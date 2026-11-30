@@ -38,7 +38,7 @@ public class BenchStatus {
     private String agingBucket;
 
     /** US-A05: set once the threshold-crossing notification has fired, so it never repeats. */
-    @Column(name = "notified_at", columnDefinition = "TIMESTAMPTZ")
+    @Column(name = "notified_at")
     private Instant notifiedAt;
 
     @Enumerated(EnumType.STRING)
@@ -51,7 +51,7 @@ public class BenchStatus {
     @Column(name = "allocation_id")
     private UUID allocationId;
 
-    @Column(name = "created_at", nullable = false, updatable = false, columnDefinition = "TIMESTAMPTZ")
+    @Column(name = "created_at", nullable = false, updatable = false)
     @Builder.Default
     private Instant createdAt = Instant.now();
 }
