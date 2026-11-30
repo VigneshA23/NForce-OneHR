@@ -54,6 +54,15 @@ FROM (VALUES
 JOIN modules mo ON mo.code = v.module_code
 WHERE p.module_id = mo.id AND p.action = v.action;
 
+-- A never-committed V313__create_exit_module.sql was applied to the shared staging DB on 2026-11-24,
+-- leaving older, differently-shaped exit_cases / exit_clearance_items / exit_settings tables (no exit
+-- cases recorded). CREATE TABLE IF NOT EXISTS below would silently keep those, and the first index on
+-- a new column then fails the migration and the app's startup (ONEHR-946). Drop them first; on any
+-- database without that stray migration this is a no-op.
+DROP TABLE IF EXISTS exit_clearance_items CASCADE;
+DROP TABLE IF EXISTS exit_cases CASCADE;
+DROP TABLE IF EXISTS exit_settings CASCADE;
+
 -- Singleton settings row (id 1): notice periods and the manager SLA before escalation.
 CREATE TABLE IF NOT EXISTS exit_settings (
     id                       SMALLINT PRIMARY KEY CHECK (id = 1),
