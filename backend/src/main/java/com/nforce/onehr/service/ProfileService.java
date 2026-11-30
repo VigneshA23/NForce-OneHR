@@ -490,6 +490,8 @@ public class ProfileService {
                 .active(user.isActive())
                 .jobCode(emp.getJobCode())
                 .probationEndDate(emp.getProbationEndDate())
+                .exitInProgress(emp.getNoticePeriodStartDate() != null && emp.getLastWorkingDay() != null)
+                .exitLastWorkingDay(emp.getLastWorkingDay())
                 .confirmationDate(emp.getConfirmationDate())
                 .businessUnitName(emp.getBusinessUnit() != null ? emp.getBusinessUnit().getName() : null)
                 .shiftName(emp.getShift() != null ? emp.getShift().getName() : null)

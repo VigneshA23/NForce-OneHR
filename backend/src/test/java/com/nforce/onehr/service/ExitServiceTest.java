@@ -1,0 +1,362 @@
+package com.nforce.onehr.service;
+
+import com.nforce.onehr.dto.exit.ExitDtos.*;
+import com.nforce.onehr.entity.Employee;
+import com.nforce.onehr.entity.EmployeeManagerHistory;
+import com.nforce.onehr.entity.ExitCase;
+import com.nforce.onehr.entity.ExitClearanceTask;
+import com.nforce.onehr.entity.ExitSettings;
+import com.nforce.onehr.entity.User;
+import com.nforce.onehr.repository.EmployeeManagerHistoryRepository;
+import com.nforce.onehr.repository.EmployeeRepository;
+import com.nforce.onehr.repository.ExitCaseRepository;
+import com.nforce.onehr.repository.ExitClearanceTaskRepository;
+import com.nforce.onehr.repository.ExitEventRepository;
+import com.nforce.onehr.repository.ExitSettingsRepository;
+import com.nforce.onehr.repository.LeaveBalanceRepository;
+import com.nforce.onehr.repository.UserRepository;
+import com.nforce.onehr.security.EffectivePermissionService;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.access.AccessDeniedException;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class ExitServiceTest {
+
+    @Mock private ExitCaseRepository caseRepository;
+    @Mock private ExitEventRepository eventRepository;
+    @Mock private ExitClearanceTaskRepository clearanceRepository;
+    @Mock private ExitSettingsRepository settingsRepository;
+    @Mock private EmployeeRepository employeeRepository;
+    @Mock private EmployeeManagerHistoryRepository historyRepository;
+    @Mock private LeaveBalanceRepository leaveBalanceRepository;
+    @Mock private UserRepository userRepository;
+    @Mock private EffectivePermissionService permissionService;
+    @Mock private AuditService auditService;
+    @Mock private NotificationService notificationService;
+    @InjectMocks private ExitService service;
+
+    private final LocalDate today = LocalDate.now();
+    private final UUID empId = UUID.randomUUID();
+    private final UUID mgrId = UUID.randomUUID();
+    private final UUID skipId = UUID.randomUUID();
+    private final UUID hrId = UUID.randomUUID();
+    private User empUser, mgrUser, skipUser, hrUser;
+    private Employee emp;
+
+    @BeforeEach
+    void setUp() {
+        empUser = User.builder().id(empId).email("emp@x.com").active(true).build();
+        mgrUser = User.builder().id(mgrId).email("mgr@x.com").active(true).build();
+        skipUser = User.builder().id(skipId).email("skip@x.com").active(true).build();
+        hrUser = User.builder().id(hrId).email("hr@x.com").active(true).build();
+        emp = Employee.builder().userId(empId).user(empUser).employeeCode("E1").fullName("Asha Rao")
+                .confirmationDate(today.minusYears(1)).build();
+
+        lenient().when(settingsRepository.findById(ExitSettings.SINGLETON_ID)).thenReturn(Optional.of(ExitSettings.builder().build()));
+        for (User u : List.of(empUser, mgrUser, skipUser, hrUser)) {
+            lenient().when(userRepository.findByEmail(u.getEmail())).thenReturn(Optional.of(u));
+            lenient().when(userRepository.findById(u.getId())).thenReturn(Optional.of(u));
+        }
+        lenient().when(employeeRepository.findByUser_Email("emp@x.com")).thenReturn(Optional.of(emp));
+        lenient().when(employeeRepository.findById(empId)).thenReturn(Optional.of(emp));
+        lenient().when(employeeRepository.findAllById(anyCollection())).thenReturn(List.of(emp));
+        lenient().when(caseRepository.save(any(ExitCase.class))).thenAnswer(i -> {
+            ExitCase c = i.getArgument(0);
+            if (c.getId() == null) c.setId(UUID.randomUUID());
+            if (c.getCreatedAt() == null) c.setCreatedAt(LocalDateTime.now());
+            return c;
+        });
+        lenient().when(caseRepository.findFirstByEmployeeUserIdAndStatusIn(eq(empId), anyCollection())).thenReturn(Optional.empty());
+        lenient().when(historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(empId))
+                .thenReturn(Optional.of(EmployeeManagerHistory.builder().employeeUserId(empId).managerUserId(mgrId).build()));
+        lenient().when(historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(mgrId))
+                .thenReturn(Optional.of(EmployeeManagerHistory.builder().employeeUserId(mgrId).managerUserId(skipId).build()));
+        lenient().when(historyRepository.findCurrentDirectReportIds(mgrId)).thenReturn(List.of(empId));
+        lenient().when(historyRepository.findCurrentDirectReportIds(skipId)).thenReturn(List.of(mgrId));
+        lenient().when(permissionService.hasAuthority(hrUser, ExitService.VIEW_ALL)).thenReturn(true);
+        lenient().when(permissionService.hasAuthority(hrUser, ExitService.APPROVE_ALL)).thenReturn(true);
+        lenient().when(permissionService.activeUserIdsWithAuthority("exit_management", "APPROVE", "ALL")).thenReturn(Set.of(hrId));
+        lenient().when(clearanceRepository.findByCaseIdOrderByCreatedAtAsc(any())).thenReturn(List.of());
+    }
+
+    private ResignRequest req(LocalDate requested) {
+        return new ResignRequest("PERSONAL", "Moving cities", requested, "asha@home.com", "+91 98765 43210");
+    }
+
+    private ExitCase pendingCase(String status) {
+        return ExitCase.builder().id(UUID.randomUUID()).employeeUserId(empId).approverUserId(mgrId).status(status)
+                .reasonCategory("PERSONAL").resignationDate(today).noticeDays(60).calculatedLwd(today.plusDays(60))
+                .createdAt(LocalDateTime.now()).build();
+    }
+
+    private ExitCase load(ExitCase c) {
+        lenient().when(caseRepository.findById(c.getId())).thenReturn(Optional.of(c));
+        return c;
+    }
+
+    // ---------------------------------------------------------------- resign
+
+    @Test
+    void resign_usesConfirmedNoticeAndStartsAtManager() {
+        ExitCaseDetail d = service.resign(req(null), null, "emp@x.com");
+        ExitCase saved = capturedCase();
+        assertEquals(ExitCase.PENDING_MANAGER, saved.getStatus());
+        assertEquals(60, saved.getNoticeDays());
+        assertEquals(today.plusDays(60), saved.getCalculatedLwd());
+        assertEquals(mgrId, saved.getApproverUserId());
+        assertNotNull(d);
+        verify(notificationService).send(eq(mgrId), eq("EXIT_SUBMITTED"), any(), any(), any());
+        verify(notificationService).send(eq(hrId), eq("EXIT_SUBMITTED"), any(), any(), any());
+    }
+
+    @Test
+    void resign_onProbationUsesProbationNotice() {
+        emp.setConfirmationDate(null);
+        emp.setProbationEndDate(today.plusMonths(2));
+        service.resign(req(null), null, "emp@x.com");
+        ExitCase saved = capturedCase();
+        assertTrue(saved.isProbation());
+        assertEquals(30, saved.getNoticeDays());
+        assertEquals(today.plusDays(30), saved.getCalculatedLwd());
+    }
+
+    @Test
+    void resign_isBlockedWhenAnExitIsAlreadyActive() {
+        when(caseRepository.findFirstByEmployeeUserIdAndStatusIn(eq(empId), anyCollection())).thenReturn(Optional.of(pendingCase(ExitCase.PENDING_MANAGER)));
+        assertThrows(IllegalStateException.class, () -> service.resign(req(null), null, "emp@x.com"));
+        verify(caseRepository, never()).save(any());
+    }
+
+    @Test
+    void resign_rejectsRequestedLwdAfterTheNoticeEnds() {
+        assertThrows(IllegalArgumentException.class, () -> service.resign(req(today.plusDays(61)), null, "emp@x.com"));
+    }
+
+    @Test
+    void resign_withNoManagerGoesStraightToHr() {
+        when(historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(empId)).thenReturn(Optional.empty());
+        service.resign(req(today.plusDays(10)), null, "emp@x.com");
+        ExitCase saved = capturedCase();
+        assertEquals(ExitCase.PENDING_HR, saved.getStatus());
+        assertNull(saved.getApproverUserId());
+    }
+
+    private ExitCase capturedCase() {
+        ArgumentCaptor<ExitCase> cap = ArgumentCaptor.forClass(ExitCase.class);
+        verify(caseRepository, org.mockito.Mockito.atLeastOnce()).save(cap.capture());
+        return cap.getAllValues().get(0);
+    }
+
+    // ---------------------------------------------------------------- manager review
+
+    @Test
+    void manager_approveMovesToHrAndSavesLwd() {
+        ExitCase c = load(pendingCase(ExitCase.PENDING_MANAGER));
+        LocalDate lwd = today.plusDays(30);
+        service.managerDecide(c.getId(), new ManagerDecisionRequest("APPROVE", "ok", lwd, true, "WAIVE"), "mgr@x.com");
+        assertEquals(ExitCase.PENDING_HR, c.getStatus());
+        assertEquals(lwd, c.getManagerLwd());
+        assertEquals(Boolean.TRUE, c.getRehireEligible());
+        assertEquals("WAIVE", c.getShortfallRecommendation());
+    }
+
+    @Test
+    void manager_holdNeedsANoteAndShowsUnderDiscussion() {
+        ExitCase c = load(pendingCase(ExitCase.PENDING_MANAGER));
+        assertThrows(IllegalArgumentException.class, () -> service.managerDecide(c.getId(), new ManagerDecisionRequest("HOLD", " ", null, null, null), "mgr@x.com"));
+        service.managerDecide(c.getId(), new ManagerDecisionRequest("HOLD", "Let's talk", null, null, null), "mgr@x.com");
+        assertEquals(ExitCase.UNDER_DISCUSSION, c.getStatus());
+        assertEquals("Let's talk", c.getManagerComment());
+    }
+
+    @Test
+    void manager_rejectWithoutCommentIsBlocked() {
+        ExitCase c = load(pendingCase(ExitCase.PENDING_MANAGER));
+        assertThrows(IllegalArgumentException.class, () -> service.managerDecide(c.getId(), new ManagerDecisionRequest("REJECT", null, null, null, null), "mgr@x.com"));
+        assertEquals(ExitCase.PENDING_MANAGER, c.getStatus());
+        service.managerDecide(c.getId(), new ManagerDecisionRequest("REJECT", "Stay please", null, null, null), "mgr@x.com");
+        assertEquals(ExitCase.REJECTED, c.getStatus());
+    }
+
+    @Test
+    void manager_whoIsNotTheApproverIsDenied_untilEscalatedThenSkipLevelMayAct() {
+        ExitCase c = load(pendingCase(ExitCase.PENDING_MANAGER));
+        ManagerDecisionRequest approve = new ManagerDecisionRequest("APPROVE", null, null, null, null);
+        assertThrows(AccessDeniedException.class, () -> service.managerDecide(c.getId(), approve, "skip@x.com"));
+        assertThrows(AccessDeniedException.class, () -> service.managerDecide(c.getId(), approve, "emp@x.com"));
+        c.setEscalatedAt(LocalDateTime.now());
+        service.managerDecide(c.getId(), approve, "skip@x.com");
+        assertEquals(ExitCase.PENDING_HR, c.getStatus());
+    }
+
+    // ---------------------------------------------------------------- HR
+
+    @Test
+    void hr_approveLocksLwdCreatesClearanceAndMarksTheEmployee() {
+        ExitCase c = load(pendingCase(ExitCase.PENDING_HR));
+        c.setManagerLwd(today.plusDays(30));
+        service.hrApprove(c.getId(), new HrApproveRequest(null, "RESIGNATION", "R1", "RECOVER", null, false), "hr@x.com");
+        assertEquals(ExitCase.APPROVED, c.getStatus());
+        assertTrue(c.isLwdLocked());
+        assertEquals(today.plusDays(30), c.getFinalLwd());
+        verify(clearanceRepository, org.mockito.Mockito.atLeast(5)).save(any(ExitClearanceTask.class));
+        assertEquals(today.plusDays(30), emp.getLastWorkingDay());
+        assertEquals(today, emp.getNoticePeriodStartDate());
+    }
+
+    @Test
+    void hr_changingTheLwdNeedsACommentAndNotifiesTheManager() {
+        ExitCase c = load(pendingCase(ExitCase.PENDING_HR));
+        c.setManagerLwd(today.plusDays(30));
+        LocalDate changed = today.plusDays(20);
+        assertThrows(IllegalArgumentException.class, () -> service.hrApprove(c.getId(), new HrApproveRequest(changed, null, null, null, null, false), "hr@x.com"));
+        service.hrApprove(c.getId(), new HrApproveRequest(changed, null, null, null, "Project ends", false), "hr@x.com");
+        assertEquals(changed, c.getFinalLwd());
+        verify(notificationService).send(eq(mgrId), eq("EXIT_LWD_CHANGED"), any(), any(), any());
+        verify(notificationService).send(eq(empId), eq("EXIT_APPROVED"), any(), any(), any());
+    }
+
+    @Test
+    void hr_pastLwdNeedsConfirmation() {
+        ExitCase c = load(pendingCase(ExitCase.PENDING_HR));
+        c.setResignationDate(today.minusDays(40));
+        c.setManagerLwd(today.minusDays(5));
+        HrApproveRequest unconfirmed = new HrApproveRequest(null, null, null, null, null, false);
+        assertThrows(IllegalStateException.class, () -> service.hrApprove(c.getId(), unconfirmed, "hr@x.com"));
+        assertEquals(ExitCase.PENDING_HR, c.getStatus());
+        service.hrApprove(c.getId(), new HrApproveRequest(null, null, null, null, null, true), "hr@x.com");
+        assertEquals(ExitCase.APPROVED, c.getStatus());
+        verify(auditService).log(eq(hrId), eq("EXIT_HR_APPROVED_PAST_LWD"), eq(c.getId()));
+    }
+
+    @Test
+    void hr_cannotApproveBeforeTheManagerUnlessEscalated_orTheirOwnExit() {
+        ExitCase c = load(pendingCase(ExitCase.PENDING_MANAGER));
+        HrApproveRequest approve = new HrApproveRequest(null, null, null, null, null, false);
+        assertThrows(IllegalStateException.class, () -> service.hrApprove(c.getId(), approve, "hr@x.com"));
+        c.setEmployeeUserId(hrId);
+        assertThrows(AccessDeniedException.class, () -> service.hrApprove(c.getId(), approve, "hr@x.com"));
+    }
+
+    // ---------------------------------------------------------------- withdrawal
+
+    @Test
+    void withdraw_beforeApprovalClosesImmediately() {
+        ExitCase c = pendingCase(ExitCase.PENDING_MANAGER);
+        when(caseRepository.findFirstByEmployeeUserIdAndStatusIn(eq(empId), anyCollection())).thenReturn(Optional.of(c));
+        service.withdraw(new WithdrawRequest("Changed my mind"), "emp@x.com");
+        assertEquals(ExitCase.WITHDRAWN, c.getStatus());
+        assertNotNull(c.getClosedAt());
+    }
+
+    @Test
+    void withdraw_afterApprovalRoutesToManagerThenHr() {
+        ExitCase c = pendingCase(ExitCase.APPROVED);
+        c.setFinalLwd(today.plusDays(10));
+        c.setLwdLocked(true);
+        load(c);
+        when(caseRepository.findFirstByEmployeeUserIdAndStatusIn(eq(empId), anyCollection())).thenReturn(Optional.of(c));
+        service.withdraw(new WithdrawRequest("Plans changed"), "emp@x.com");
+        assertEquals(ExitCase.APPROVED, c.getStatus());
+        assertEquals(ExitCase.WD_PENDING_MANAGER, c.getWithdrawalStatus());
+
+        service.managerWithdrawalDecision(c.getId(), new WithdrawalDecisionRequest(true, null), "mgr@x.com");
+        assertEquals(ExitCase.WD_PENDING_HR, c.getWithdrawalStatus());
+
+        emp.setNoticePeriodStartDate(today);
+        emp.setLastWorkingDay(c.getFinalLwd());
+        ExitClearanceTask task = ExitClearanceTask.builder().id(UUID.randomUUID()).caseId(c.getId()).department("IT").title("t").build();
+        when(clearanceRepository.findByCaseIdOrderByCreatedAtAsc(c.getId())).thenReturn(List.of(task));
+        service.hrWithdrawalDecision(c.getId(), new WithdrawalDecisionRequest(true, null), "hr@x.com");
+        assertEquals(ExitCase.WITHDRAWN, c.getStatus());
+        assertEquals(ExitClearanceTask.CANCELLED, task.getStatus());
+        assertNull(emp.getLastWorkingDay());
+        assertNull(emp.getNoticePeriodStartDate());
+    }
+
+    @Test
+    void withdraw_isRefusedOnceTheLwdHasPassed() {
+        ExitCase c = pendingCase(ExitCase.APPROVED);
+        c.setFinalLwd(today.minusDays(1));
+        when(caseRepository.findFirstByEmployeeUserIdAndStatusIn(eq(empId), anyCollection())).thenReturn(Optional.of(c));
+        assertThrows(IllegalStateException.class, () -> service.withdraw(new WithdrawRequest("late"), "emp@x.com"));
+        assertEquals(ExitCase.WD_NONE, c.getWithdrawalStatus());
+    }
+
+    // ---------------------------------------------------------------- visibility and escalation
+
+    @Test
+    void team_includesIndirectReporteesAndNobodyElse() {
+        assertEquals(Set.of(mgrId, empId), service.reporteeTree(skipId));
+        assertEquals(Set.of(empId), service.reporteeTree(mgrId));
+        assertTrue(service.reporteeTree(empId).isEmpty());
+    }
+
+    @Test
+    void teamCase_forSomeoneOutsideTheReportingLineIs403() {
+        ExitCase c = load(pendingCase(ExitCase.PENDING_MANAGER));
+        assertDoesNotThrow(() -> service.teamCase(c.getId(), "skip@x.com"));   // indirect manager
+        assertThrows(AccessDeniedException.class, () -> service.teamCase(c.getId(), "hr@x.com"));  // not in the line
+        assertThrows(AccessDeniedException.class, () -> service.teamCase(c.getId(), "emp@x.com")); // their own case via team view
+    }
+
+    @Test
+    void letter_isOnlyForTheOwnerTheReportingLineOrHr() {
+        ExitCase c = load(pendingCase(ExitCase.PENDING_MANAGER));
+        c.setLetterName("l.pdf");
+        c.setLetterType("application/pdf");
+        c.setLetterContent(new byte[]{1});
+        User stranger = User.builder().id(UUID.randomUUID()).email("x@x.com").active(true).build();
+        when(userRepository.findByEmail("x@x.com")).thenReturn(Optional.of(stranger));
+        assertThrows(AccessDeniedException.class, () -> service.letter(c.getId(), "x@x.com"));
+        assertNotNull(service.letter(c.getId(), "emp@x.com"));
+        assertNotNull(service.letter(c.getId(), "mgr@x.com"));
+        assertNotNull(service.letter(c.getId(), "hr@x.com"));
+    }
+
+    @Test
+    void access_defaultsPerRole() {
+        assertEquals("my-request", service.access("emp@x.com").defaultView());
+        assertEquals("team", service.access("mgr@x.com").defaultView());
+        ExitAccess hr = service.access("hr@x.com");
+        assertEquals("org", hr.defaultView());
+        assertTrue(hr.org());
+        assertFalse(service.access("emp@x.com").org());
+    }
+
+    @Test
+    void escalation_firesOnceAfterTheSlaToSkipLevelAndHr() {
+        ExitCase overdue = pendingCase(ExitCase.PENDING_MANAGER);
+        overdue.setCreatedAt(LocalDateTime.now().minusDays(4));
+        ExitCase fresh = pendingCase(ExitCase.PENDING_MANAGER);
+        when(caseRepository.findByStatus(ExitCase.PENDING_MANAGER)).thenReturn(List.of(overdue, fresh));
+        assertEquals(1, service.escalateOverdue(LocalDateTime.now()));
+        assertNotNull(overdue.getEscalatedAt());
+        assertNull(fresh.getEscalatedAt());
+        verify(notificationService).send(eq(skipId), eq("EXIT_ESCALATED"), any(), any(), any());
+        verify(notificationService).send(eq(hrId), eq("EXIT_ESCALATED"), any(), any(), any());
+        assertEquals(0, service.escalateOverdue(LocalDateTime.now()));
+    }
+}

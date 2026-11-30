@@ -63,6 +63,9 @@ export interface ProfileData {
   // Job tab — read-only, HR-managed
   jobCode: string | null;
   probationEndDate: string | null;
+  /** An approved exit is being served (notice period started, last working day set). */
+  exitInProgress?: boolean;
+  exitLastWorkingDay?: string | null;
   confirmationDate: string | null;
   businessUnitName: string | null;
   shiftName: string | null;

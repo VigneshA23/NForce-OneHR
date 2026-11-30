@@ -1,0 +1,803 @@
+package com.nforce.onehr.service;
+
+import com.nforce.onehr.dto.exit.ExitDtos.*;
+import com.nforce.onehr.entity.Employee;
+import com.nforce.onehr.entity.EmployeeManagerHistory;
+import com.nforce.onehr.entity.ExitCase;
+import com.nforce.onehr.entity.ExitClearanceTask;
+import com.nforce.onehr.entity.ExitEvent;
+import com.nforce.onehr.entity.ExitSettings;
+import com.nforce.onehr.entity.User;
+import com.nforce.onehr.repository.EmployeeManagerHistoryRepository;
+import com.nforce.onehr.repository.EmployeeRepository;
+import com.nforce.onehr.repository.ExitCaseRepository;
+import com.nforce.onehr.repository.ExitClearanceTaskRepository;
+import com.nforce.onehr.repository.ExitEventRepository;
+import com.nforce.onehr.repository.ExitSettingsRepository;
+import com.nforce.onehr.repository.LeaveBalanceRepository;
+import com.nforce.onehr.repository.UserRepository;
+import com.nforce.onehr.security.EffectivePermissionService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.io.IOException;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+/**
+ * Exit management: resignation, manager review, HR approval and withdrawal.
+ *
+ * <pre>
+ *   PENDING_MANAGER --approve--> PENDING_HR --HR approve--> APPROVED (serving notice, LWD locked, clearance created)
+ *        |   ^--hold--> UNDER_DISCUSSION --(approve / reject)--^
+ *        +--reject--> REJECTED
+ *   withdraw: before approval -> WITHDRAWN at once; after approval -> manager, then HR, then WITHDRAWN
+ * </pre>
+ * Three audiences, three scopes: the employee (own case only, identity from the token), the reporting
+ * line (direct and indirect reportees) and HR ({@code exit_management:*:ALL}). Every method that takes a
+ * case id checks the caller's relationship to that case in here, so a guessed id is a 403.
+ */
+@Service
+@RequiredArgsConstructor
+public class ExitService {
+
+    public static final String VIEW_ALL = "exit_management:VIEW:ALL";
+    public static final String APPROVE_ALL = "exit_management:APPROVE:ALL";
+    private static final List<String> ACTIVE = List.of(ExitCase.PENDING_MANAGER, ExitCase.UNDER_DISCUSSION,
+            ExitCase.PENDING_HR, ExitCase.APPROVED);
+    private static final long MAX_LETTER_BYTES = 5L * 1024 * 1024;
+    private static final Set<String> LETTER_EXTENSIONS = Set.of("pdf", "doc", "docx", "png", "jpg", "jpeg");
+
+    private static final String[][] DEFAULT_CLEARANCE = {
+            {"LINE_MANAGER", "Knowledge transfer and handover"},
+            {"IT", "Return laptop and accessories"},
+            {"IT", "Revoke system access and email"},
+            {"ADMIN", "Return access card, ID card and other assets"},
+            {"FINANCE", "Settle advances, expenses and dues"},
+            {"HR", "Exit interview"},
+            {"HR", "Collect and verify exit documents"},
+    };
+
+    private final ExitCaseRepository caseRepository;
+    private final ExitEventRepository eventRepository;
+    private final ExitClearanceTaskRepository clearanceRepository;
+    private final ExitSettingsRepository settingsRepository;
+    private final EmployeeRepository employeeRepository;
+    private final EmployeeManagerHistoryRepository historyRepository;
+    private final LeaveBalanceRepository leaveBalanceRepository;
+    private final UserRepository userRepository;
+    private final EffectivePermissionService permissionService;
+    private final AuditService auditService;
+    private final NotificationService notificationService;
+
+    // ================================================================== access / settings
+
+    @Transactional(readOnly = true)
+    public ExitAccess access(String email) {
+        User user = user(email);
+        boolean org = permissionService.hasAuthority(user, VIEW_ALL);
+        boolean team = !historyRepository.findCurrentDirectReportIds(user.getId()).isEmpty();
+        String def = org ? "org" : team ? "team" : "my-request";
+        return new ExitAccess(def, true, team, org);
+    }
+
+    @Transactional(readOnly = true)
+    public SettingsDto settings() {
+        return toDto(loadSettings());
+    }
+
+    @Transactional
+    public SettingsDto updateSettings(UpdateSettingsRequest req, String email) {
+        User actor = user(email);
+        ExitSettings s = loadSettings();
+        s.setNoticeDaysConfirmed(req.noticeDaysConfirmed());
+        s.setNoticeDaysProbation(req.noticeDaysProbation());
+        s.setManagerSlaDays(req.managerSlaDays());
+        s.setUpdatedBy(actor.getId());
+        settingsRepository.save(s);
+        auditService.log(actor.getId(), "EXIT_SETTINGS_UPDATED", actor.getId());
+        return toDto(s);
+    }
+
+    // ================================================================== employee: my exit, resign, withdraw
+
+    @Transactional(readOnly = true)
+    public MyExit mine(String email) {
+        Employee me = employee(email);
+        LocalDate today = LocalDate.now();
+        List<ExitCase> all = caseRepository.findByEmployeeUserIdOrderByCreatedAtDesc(me.getUserId());
+        Optional<ExitCase> active = all.stream().filter(ExitCase::isActive).findFirst();
+        View view = view(all, me.getUserId());
+        ExitCaseDetail detail = active.map(c -> detail(c, view)).orElse(null);
+        List<ExitCaseDto> history = all.stream().filter(c -> active.isEmpty() || !c.getId().equals(active.get().getId()))
+                .map(c -> toDto(c, view)).toList();
+        return new MyExit(detail, history, active.isEmpty(), preview(me, today));
+    }
+
+    @Transactional(readOnly = true)
+    public ResignPreview preview(String email) {
+        return preview(employee(email), LocalDate.now());
+    }
+
+    @Transactional
+    public ExitCaseDetail resign(ResignRequest req, MultipartFile letter, String email) {
+        Employee me = employee(email);
+        if (!me.getUser().isActive()) throw new IllegalStateException("Your account is not active");
+        if (caseRepository.findFirstByEmployeeUserIdAndStatusIn(me.getUserId(), ACTIVE).isPresent()) {
+            throw new IllegalStateException("You already have an active exit request");
+        }
+        LocalDate today = LocalDate.now();
+        ResignPreview p = preview(me, today);
+        if (req.requestedLwd() != null && (req.requestedLwd().isBefore(today) || req.requestedLwd().isAfter(p.calculatedLwd()))) {
+            throw new IllegalArgumentException("Requested last working day must be between today and " + p.calculatedLwd());
+        }
+
+        Optional<UUID> managerId = historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(me.getUserId())
+                .map(EmployeeManagerHistory::getManagerUserId);
+        ExitCase c = ExitCase.builder()
+                .employeeUserId(me.getUserId())
+                .approverUserId(managerId.orElse(null))
+                .status(managerId.isPresent() ? ExitCase.PENDING_MANAGER : ExitCase.PENDING_HR)
+                .reasonCategory(req.reasonCategory())
+                .reasonDetail(req.reasonDetail().trim())
+                .resignationDate(today)
+                .probation(p.probation())
+                .noticeDays(p.noticeDays())
+                .calculatedLwd(p.calculatedLwd())
+                .requestedLwd(req.requestedLwd())
+                .personalEmail(req.personalEmail().trim())
+                .personalPhone(req.personalPhone().trim())
+                .build();
+        attachLetter(c, letter);
+        c = caseRepository.save(c);
+
+        event(c, "SUBMITTED", "Resignation submitted" + (c.getRequestedLwd() != null ? " with requested LWD " + c.getRequestedLwd() : ""), me.getUserId());
+        if (managerId.isEmpty()) event(c, "ROUTED_TO_HR", "No reporting manager - routed to HR", null);
+        auditService.log(me.getUserId(), "EXIT_RESIGNATION_SUBMITTED", c.getId());
+
+        String name = me.getFullName();
+        if (managerId.isPresent()) {
+            notify(managerId.get(), "EXIT_SUBMITTED", "Resignation submitted",
+                    name + " has submitted a resignation for your review.", "/exit/team");
+        }
+        notifyHr(c, "EXIT_SUBMITTED", "Resignation submitted", name + " has submitted a resignation.", me.getUserId());
+        return detail(c, view(List.of(c), me.getUserId()));
+    }
+
+    @Transactional
+    public ExitCaseDetail withdraw(WithdrawRequest req, String email) {
+        Employee me = employee(email);
+        ExitCase c = caseRepository.findFirstByEmployeeUserIdAndStatusIn(me.getUserId(), ACTIVE)
+                .orElseThrow(() -> new IllegalStateException("You have no active exit request to withdraw"));
+        LocalDate today = LocalDate.now();
+        String reason = req.reason().trim();
+
+        if (!ExitCase.APPROVED.equals(c.getStatus())) {
+            // Not approved yet: nothing to unwind, the case simply closes.
+            c.setStatus(ExitCase.WITHDRAWN);
+            c.setWithdrawalReason(reason);
+            c.setWithdrawalRequestedAt(LocalDateTime.now());
+            c.setClosedAt(LocalDateTime.now());
+            caseRepository.save(c);
+            event(c, "WITHDRAWN", reason, me.getUserId());
+            auditService.log(me.getUserId(), "EXIT_WITHDRAWN", c.getId());
+            if (c.getApproverUserId() != null) {
+                notify(c.getApproverUserId(), "EXIT_WITHDRAWN", "Resignation withdrawn", me.getFullName() + " withdrew their resignation.", "/exit/team");
+            }
+            notifyHr(c, "EXIT_WITHDRAWN", "Resignation withdrawn", me.getFullName() + " withdrew their resignation.", me.getUserId());
+            return detail(c, view(List.of(c), me.getUserId()));
+        }
+
+        if (c.getFinalLwd() != null && today.isAfter(c.getFinalLwd())) {
+            throw new IllegalStateException("The last working day has passed; the resignation can no longer be withdrawn");
+        }
+        if (!ExitCase.WD_NONE.equals(c.getWithdrawalStatus())) {
+            throw new IllegalStateException("A withdrawal request has already been raised for this exit");
+        }
+        c.setWithdrawalReason(reason);
+        c.setWithdrawalRequestedAt(LocalDateTime.now());
+        c.setWithdrawalStatus(c.getApproverUserId() != null ? ExitCase.WD_PENDING_MANAGER : ExitCase.WD_PENDING_HR);
+        caseRepository.save(c);
+        event(c, "WITHDRAWAL_REQUESTED", reason, me.getUserId());
+        auditService.log(me.getUserId(), "EXIT_WITHDRAWAL_REQUESTED", c.getId());
+        if (c.getApproverUserId() != null) {
+            notify(c.getApproverUserId(), "EXIT_WITHDRAWAL_REQUESTED", "Withdrawal requested",
+                    me.getFullName() + " has asked to withdraw their approved resignation.", "/exit/team");
+        } else {
+            notifyHr(c, "EXIT_WITHDRAWAL_REQUESTED", "Withdrawal requested",
+                    me.getFullName() + " has asked to withdraw their approved resignation.", me.getUserId());
+        }
+        return detail(c, view(List.of(c), me.getUserId()));
+    }
+
+    /** The resignation letter, for the employee, anyone above them in the reporting line, or HR. */
+    @Transactional(readOnly = true)
+    public Letter letter(UUID caseId, String email) {
+        User viewer = user(email);
+        ExitCase c = load(caseId);
+        assertCanView(c, viewer);
+        if (c.getLetterContent() == null) throw new java.util.NoSuchElementException("No resignation letter was uploaded");
+        return new Letter(c.getLetterName(), c.getLetterType(), c.getLetterContent());
+    }
+
+    public record Letter(String name, String contentType, byte[] content) {}
+
+    // ================================================================== manager: team view and review
+
+    @Transactional(readOnly = true)
+    public List<ExitCaseDto> team(String email) {
+        User viewer = user(email);
+        Set<UUID> reportees = reporteeTree(viewer.getId());
+        if (reportees.isEmpty()) return List.of();
+        List<ExitCase> cases = caseRepository.findByEmployeeUserIdInOrderByCreatedAtDesc(reportees);
+        View view = view(cases, viewer.getId());
+        return cases.stream().map(c -> toDto(c, view)).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public ExitCaseDetail teamCase(UUID caseId, String email) {
+        User viewer = user(email);
+        ExitCase c = load(caseId);
+        assertInTeam(c, viewer);
+        return detail(c, view(List.of(c), viewer.getId()));
+    }
+
+    @Transactional
+    public ExitCaseDetail managerDecide(UUID caseId, ManagerDecisionRequest req, String email) {
+        User actor = user(email);
+        ExitCase c = load(caseId);
+        assertCanReview(c, actor);
+        if (!ExitCase.PENDING_MANAGER.equals(c.getStatus()) && !ExitCase.UNDER_DISCUSSION.equals(c.getStatus())) {
+            throw new IllegalStateException("This resignation is not awaiting manager review");
+        }
+        String comment = trimToNull(req.comment());
+        if (req.rehireEligible() != null) c.setRehireEligible(req.rehireEligible());
+        if (req.shortfallRecommendation() != null) c.setShortfallRecommendation(req.shortfallRecommendation());
+        Employee emp = employeeByUserId(c.getEmployeeUserId());
+
+        switch (req.action()) {
+            case "APPROVE" -> {
+                LocalDate lwd = req.lwd() != null ? req.lwd()
+                        : c.getRequestedLwd() != null ? c.getRequestedLwd() : c.getCalculatedLwd();
+                if (lwd.isBefore(c.getResignationDate())) {
+                    throw new IllegalArgumentException("Last working day cannot be before the resignation date");
+                }
+                c.setManagerLwd(lwd);
+                c.setManagerDecision("APPROVED");
+                c.setManagerComment(comment);
+                c.setManagerDecidedAt(LocalDateTime.now());
+                c.setStatus(ExitCase.PENDING_HR);
+                event(c, "MANAGER_APPROVED", join("LWD " + lwd, comment), actor.getId());
+                notify(c.getEmployeeUserId(), "EXIT_MANAGER_APPROVED", "Resignation approved by manager",
+                        "Your manager approved your resignation. It is now with HR.", "/exit/my-request");
+                notifyHr(c, "EXIT_PENDING_HR", "Resignation awaiting HR approval", emp.getFullName() + "'s resignation is ready for HR approval.", actor.getId());
+            }
+            case "HOLD" -> {
+                if (comment == null) throw new IllegalArgumentException("A note is required to hold for a retention discussion");
+                c.setManagerDecision("HOLD");
+                c.setManagerComment(comment);
+                c.setManagerDecidedAt(LocalDateTime.now());
+                c.setStatus(ExitCase.UNDER_DISCUSSION);
+                event(c, "MANAGER_HOLD", comment, actor.getId());
+                notify(c.getEmployeeUserId(), "EXIT_UNDER_DISCUSSION", "Retention discussion",
+                        "Your manager wants to discuss your resignation: " + comment, "/exit/my-request");
+            }
+            default -> {
+                if (comment == null) throw new IllegalArgumentException("A comment is required to reject a resignation");
+                c.setManagerDecision("REJECTED");
+                c.setManagerComment(comment);
+                c.setManagerDecidedAt(LocalDateTime.now());
+                c.setStatus(ExitCase.REJECTED);
+                c.setClosedAt(LocalDateTime.now());
+                event(c, "MANAGER_REJECTED", comment, actor.getId());
+                notify(c.getEmployeeUserId(), "EXIT_REJECTED", "Resignation not accepted",
+                        "Your manager did not accept your resignation: " + comment, "/exit/my-request");
+            }
+        }
+        caseRepository.save(c);
+        auditService.log(actor.getId(), "EXIT_MANAGER_" + req.action(), c.getId());
+        return detail(c, view(List.of(c), actor.getId()));
+    }
+
+    @Transactional
+    public ExitCaseDetail managerWithdrawalDecision(UUID caseId, WithdrawalDecisionRequest req, String email) {
+        User actor = user(email);
+        ExitCase c = load(caseId);
+        if (!actor.getId().equals(c.getApproverUserId())) throw new AccessDeniedException("Access denied");
+        if (!ExitCase.APPROVED.equals(c.getStatus()) || !ExitCase.WD_PENDING_MANAGER.equals(c.getWithdrawalStatus())) {
+            throw new IllegalStateException("No withdrawal request is awaiting manager review");
+        }
+        String comment = trimToNull(req.comment());
+        c.setWithdrawalManagerComment(comment);
+        if (req.approve()) {
+            c.setWithdrawalStatus(ExitCase.WD_PENDING_HR);
+            event(c, "WITHDRAWAL_MANAGER_APPROVED", comment, actor.getId());
+            notifyHr(c, "EXIT_WITHDRAWAL_PENDING_HR", "Withdrawal awaiting HR approval", "A withdrawal request is ready for HR approval.", actor.getId());
+        } else {
+            if (comment == null) throw new IllegalArgumentException("A comment is required to reject a withdrawal");
+            c.setWithdrawalStatus(ExitCase.WD_REJECTED);
+            event(c, "WITHDRAWAL_MANAGER_REJECTED", comment, actor.getId());
+            notify(c.getEmployeeUserId(), "EXIT_WITHDRAWAL_REJECTED", "Withdrawal not approved", "Your manager did not approve the withdrawal: " + comment, "/exit/my-request");
+        }
+        caseRepository.save(c);
+        auditService.log(actor.getId(), req.approve() ? "EXIT_WITHDRAWAL_MANAGER_APPROVED" : "EXIT_WITHDRAWAL_MANAGER_REJECTED", c.getId());
+        return detail(c, view(List.of(c), actor.getId()));
+    }
+
+    // ================================================================== HR: org view and approval
+
+    @Transactional(readOnly = true)
+    public List<ExitCaseDto> orgCases(String status, String q, String email) {
+        User viewer = user(email);
+        List<ExitCase> cases = status == null || status.isBlank()
+                ? caseRepository.findAllByOrderByCreatedAtDesc()
+                : caseRepository.findAllByOrderByCreatedAtDesc().stream().filter(c -> status.equals(c.getStatus())).toList();
+        View view = view(cases, viewer.getId());
+        String needle = q == null ? "" : q.trim().toLowerCase(Locale.ROOT);
+        return cases.stream().map(c -> toDto(c, view))
+                .filter(d -> needle.isEmpty()
+                        || (d.employeeName() != null && d.employeeName().toLowerCase(Locale.ROOT).contains(needle))
+                        || (d.employeeCode() != null && d.employeeCode().toLowerCase(Locale.ROOT).contains(needle)))
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public ExitCaseDetail orgCase(UUID caseId, String email) {
+        User viewer = user(email);
+        return detail(load(caseId), view(List.of(load(caseId)), viewer.getId()));
+    }
+
+    @Transactional(readOnly = true)
+    public Dashboard dashboard() {
+        List<ExitCase> all = caseRepository.findAll();
+        Map<String, Long> byStatus = new LinkedHashMap<>();
+        for (String s : List.of(ExitCase.PENDING_MANAGER, ExitCase.UNDER_DISCUSSION, ExitCase.PENDING_HR, ExitCase.APPROVED,
+                ExitCase.REJECTED, ExitCase.WITHDRAWN, ExitCase.COMPLETED)) {
+            byStatus.put(s, all.stream().filter(c -> s.equals(c.getStatus())).count());
+        }
+        long escalated = all.stream().filter(c -> c.getEscalatedAt() != null && ExitCase.PENDING_MANAGER.equals(c.getStatus())).count();
+        long wd = all.stream().filter(c -> ExitCase.WD_PENDING_HR.equals(c.getWithdrawalStatus())
+                || ExitCase.WD_PENDING_MANAGER.equals(c.getWithdrawalStatus())).count();
+        return new Dashboard(all.stream().filter(ExitCase::isActive).count(),
+                byStatus.get(ExitCase.PENDING_MANAGER), byStatus.get(ExitCase.UNDER_DISCUSSION),
+                byStatus.get(ExitCase.PENDING_HR), byStatus.get(ExitCase.APPROVED), escalated, wd, byStatus);
+    }
+
+    @Transactional
+    public ExitCaseDetail hrApprove(UUID caseId, HrApproveRequest req, String email) {
+        User actor = user(email);
+        ExitCase c = load(caseId);
+        assertNotOwn(c, actor);
+        if (!hrCanDecide(c)) throw new IllegalStateException("This resignation is not awaiting HR approval");
+
+        LocalDate baseline = c.getManagerLwd() != null ? c.getManagerLwd()
+                : c.getRequestedLwd() != null ? c.getRequestedLwd() : c.getCalculatedLwd();
+        LocalDate finalLwd = req.finalLwd() != null ? req.finalLwd() : baseline;
+        String comment = trimToNull(req.comment());
+        boolean changed = !finalLwd.equals(baseline);
+        if (changed && comment == null) {
+            throw new IllegalArgumentException("A comment is required when the last working day differs from the manager-approved date");
+        }
+        if (finalLwd.isBefore(c.getResignationDate())) {
+            throw new IllegalArgumentException("Last working day cannot be before the resignation date");
+        }
+        LocalDate today = LocalDate.now();
+        boolean past = finalLwd.isBefore(today);
+        if (past && !req.confirmPastLwd()) {
+            throw new IllegalStateException("The last working day is in the past. Confirm to approve it anyway.");
+        }
+
+        if (req.exitType() != null) c.setExitType(req.exitType());
+        if (req.reasonCode() != null) c.setReasonCode(trimToNull(req.reasonCode()));
+        if (req.shortfallDecision() != null) c.setShortfallDecision(req.shortfallDecision());
+        c.setHrComment(comment);
+        finalizeApproval(c, finalLwd, actor);
+        event(c, "HR_APPROVED", join("LWD " + finalLwd, comment), actor.getId());
+        if (changed) event(c, "LWD_CHANGED", "From " + baseline + " to " + finalLwd + ": " + comment, actor.getId());
+        if (past) event(c, "PAST_LWD_CONFIRMED", "Approved with a last working day in the past (" + finalLwd + ")", actor.getId());
+        auditService.log(actor.getId(), past ? "EXIT_HR_APPROVED_PAST_LWD" : "EXIT_HR_APPROVED", c.getId());
+
+        String msg = "HR approved your exit. Your last working day is " + finalLwd + ".";
+        notify(c.getEmployeeUserId(), "EXIT_APPROVED", "Resignation approved", msg, "/exit/my-request");
+        if (c.getApproverUserId() != null && changed) {
+            notify(c.getApproverUserId(), "EXIT_LWD_CHANGED", "Last working day changed by HR",
+                    "HR set the last working day to " + finalLwd + " (you approved " + baseline + ").", "/exit/team");
+        }
+        return detail(c, view(List.of(c), actor.getId()));
+    }
+
+    @Transactional
+    public ExitCaseDetail hrReject(UUID caseId, CommentRequest req, String email) {
+        User actor = user(email);
+        ExitCase c = load(caseId);
+        assertNotOwn(c, actor);
+        if (!hrCanDecide(c)) throw new IllegalStateException("This resignation is not awaiting HR approval");
+        c.setHrComment(req.comment().trim());
+        c.setHrDecidedBy(actor.getId());
+        c.setHrDecidedAt(LocalDateTime.now());
+        c.setStatus(ExitCase.REJECTED);
+        c.setClosedAt(LocalDateTime.now());
+        caseRepository.save(c);
+        event(c, "HR_REJECTED", c.getHrComment(), actor.getId());
+        auditService.log(actor.getId(), "EXIT_HR_REJECTED", c.getId());
+        notify(c.getEmployeeUserId(), "EXIT_REJECTED", "Resignation not approved", "HR did not approve the resignation: " + c.getHrComment(), "/exit/my-request");
+        return detail(c, view(List.of(c), actor.getId()));
+    }
+
+    @Transactional
+    public ExitCaseDetail hrWithdrawalDecision(UUID caseId, WithdrawalDecisionRequest req, String email) {
+        User actor = user(email);
+        ExitCase c = load(caseId);
+        assertNotOwn(c, actor);
+        if (!ExitCase.APPROVED.equals(c.getStatus()) || !ExitCase.WD_PENDING_HR.equals(c.getWithdrawalStatus())) {
+            throw new IllegalStateException("No withdrawal request is awaiting HR approval");
+        }
+        String comment = trimToNull(req.comment());
+        c.setWithdrawalHrComment(comment);
+        if (req.approve()) {
+            c.setStatus(ExitCase.WITHDRAWN);
+            c.setClosedAt(LocalDateTime.now());
+            c.setLwdLocked(false);
+            cancelClearance(c);
+            Employee emp = employeeByUserId(c.getEmployeeUserId());
+            if (c.getFinalLwd() != null && c.getFinalLwd().equals(emp.getLastWorkingDay())) emp.setLastWorkingDay(null);
+            emp.setNoticePeriodStartDate(null);
+            employeeRepository.save(emp);
+            event(c, "WITHDRAWAL_APPROVED", comment, actor.getId());
+            notify(c.getEmployeeUserId(), "EXIT_WITHDRAWAL_APPROVED", "Withdrawal approved", "Your resignation is withdrawn. You remain an active employee.", "/exit/my-request");
+            if (c.getApproverUserId() != null) {
+                notify(c.getApproverUserId(), "EXIT_WITHDRAWAL_APPROVED", "Resignation withdrawn", "An approved resignation on your team was withdrawn.", "/exit/team");
+            }
+        } else {
+            if (comment == null) throw new IllegalArgumentException("A comment is required to reject a withdrawal");
+            c.setWithdrawalStatus(ExitCase.WD_REJECTED);
+            event(c, "WITHDRAWAL_HR_REJECTED", comment, actor.getId());
+            notify(c.getEmployeeUserId(), "EXIT_WITHDRAWAL_REJECTED", "Withdrawal not approved", "HR did not approve the withdrawal: " + comment, "/exit/my-request");
+        }
+        caseRepository.save(c);
+        auditService.log(actor.getId(), req.approve() ? "EXIT_WITHDRAWAL_APPROVED" : "EXIT_WITHDRAWAL_HR_REJECTED", c.getId());
+        return detail(c, view(List.of(c), actor.getId()));
+    }
+
+    /** HR starts an exit for an employee (termination, retirement, ...): approved at once with the given LWD. */
+    @Transactional
+    public ExitCaseDetail initiate(InitiateRequest req, String email) {
+        User actor = user(email);
+        Employee emp = employeeByUserId(req.employeeUserId());
+        if (emp.getUserId().equals(actor.getId())) throw new AccessDeniedException("Access denied");
+        if (caseRepository.findFirstByEmployeeUserIdAndStatusIn(emp.getUserId(), ACTIVE).isPresent()) {
+            throw new IllegalStateException("This employee already has an active exit");
+        }
+        LocalDate today = LocalDate.now();
+        boolean past = req.lwd().isBefore(today);
+        if (past && !req.confirmPastLwd()) {
+            throw new IllegalStateException("The last working day is in the past. Confirm to proceed anyway.");
+        }
+        ExitCase c = ExitCase.builder()
+                .employeeUserId(emp.getUserId())
+                .approverUserId(historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(emp.getUserId())
+                        .map(EmployeeManagerHistory::getManagerUserId).orElse(null))
+                .status(ExitCase.PENDING_HR)
+                .exitType(req.exitType())
+                .reasonCategory("OTHER")
+                .reasonDetail(req.reasonDetail().trim())
+                .reasonCode(trimToNull(req.reasonCode()))
+                .resignationDate(today)
+                .probation(isProbation(emp, today))
+                .noticeDays((int) Math.max(0, ChronoUnit.DAYS.between(today, req.lwd())))
+                .calculatedLwd(req.lwd())
+                .shortfallDecision(req.shortfallDecision())
+                .build();
+        c = caseRepository.save(c);
+        event(c, "INITIATED", "Exit initiated by HR (" + req.exitType() + ")", actor.getId());
+        finalizeApproval(c, req.lwd(), actor);
+        event(c, "HR_APPROVED", "LWD " + req.lwd(), actor.getId());
+        if (past) event(c, "PAST_LWD_CONFIRMED", "Initiated with a last working day in the past (" + req.lwd() + ")", actor.getId());
+        auditService.log(actor.getId(), "EXIT_INITIATED", c.getId());
+        notify(emp.getUserId(), "EXIT_APPROVED", "Exit initiated", "HR has initiated your exit. Your last working day is " + req.lwd() + ".", "/exit/my-request");
+        if (c.getApproverUserId() != null) {
+            notify(c.getApproverUserId(), "EXIT_APPROVED", "Exit initiated", emp.getFullName() + "'s exit was initiated by HR.", "/exit/team");
+        }
+        return detail(c, view(List.of(c), actor.getId()));
+    }
+
+    // ================================================================== SLA escalation
+
+    /** Cases still awaiting the manager past the SLA go to the skip-level manager and HR, once. */
+    @Transactional
+    public int escalateOverdue(LocalDateTime now) {
+        int days = loadSettings().getManagerSlaDays();
+        int n = 0;
+        for (ExitCase c : caseRepository.findByStatus(ExitCase.PENDING_MANAGER)) {
+            if (c.getEscalatedAt() != null || c.getCreatedAt().plusDays(days).isAfter(now)) continue;
+            c.setEscalatedAt(now);
+            caseRepository.save(c);
+            event(c, "ESCALATED", "No manager action within " + days + " day(s)", null);
+            String name = employeeByUserId(c.getEmployeeUserId()).getFullName();
+            if (c.getApproverUserId() != null) {
+                historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(c.getApproverUserId())
+                        .ifPresent(h -> notify(h.getManagerUserId(), "EXIT_ESCALATED", "Resignation escalated",
+                                name + "'s resignation has waited more than " + days + " day(s) for their manager.", "/exit/team"));
+            }
+            notifyHr(c, "EXIT_ESCALATED", "Resignation escalated", name + "'s resignation was not reviewed within " + days + " day(s).", null);
+            n++;
+        }
+        return n;
+    }
+
+    // ================================================================== internals
+
+    private void finalizeApproval(ExitCase c, LocalDate finalLwd, User actor) {
+        c.setFinalLwd(finalLwd);
+        c.setLwdLocked(true);
+        c.setStatus(ExitCase.APPROVED);
+        c.setHrDecidedBy(actor.getId());
+        c.setHrDecidedAt(LocalDateTime.now());
+        caseRepository.save(c);
+        if (clearanceRepository.findByCaseIdOrderByCreatedAtAsc(c.getId()).isEmpty()) {
+            for (String[] t : DEFAULT_CLEARANCE) {
+                clearanceRepository.save(ExitClearanceTask.builder().caseId(c.getId()).department(t[0]).title(t[1]).build());
+            }
+        }
+        Employee emp = employeeByUserId(c.getEmployeeUserId());
+        emp.setNoticePeriodStartDate(c.getResignationDate());
+        emp.setLastWorkingDay(finalLwd);
+        employeeRepository.save(emp);
+    }
+
+    private void cancelClearance(ExitCase c) {
+        for (ExitClearanceTask t : clearanceRepository.findByCaseIdOrderByCreatedAtAsc(c.getId())) {
+            if (ExitClearanceTask.PENDING.equals(t.getStatus())) {
+                t.setStatus(ExitClearanceTask.CANCELLED);
+                clearanceRepository.save(t);
+            }
+        }
+    }
+
+    private boolean hrCanDecide(ExitCase c) {
+        return ExitCase.PENDING_HR.equals(c.getStatus())
+                || (ExitCase.PENDING_MANAGER.equals(c.getStatus()) && c.getEscalatedAt() != null);
+    }
+
+    private ResignPreview preview(Employee e, LocalDate today) {
+        ExitSettings s = loadSettings();
+        boolean probation = isProbation(e, today);
+        int days = probation ? s.getNoticeDaysProbation() : s.getNoticeDaysConfirmed();
+        return new ResignPreview(today, days, probation, today.plusDays(days), e.getPersonalEmail(), e.getPhone());
+    }
+
+    static boolean isProbation(Employee e, LocalDate today) {
+        if (e.getConfirmationDate() != null && !e.getConfirmationDate().isAfter(today)) return false;
+        return e.getProbationEndDate() != null && !today.isAfter(e.getProbationEndDate());
+    }
+
+    private void attachLetter(ExitCase c, MultipartFile letter) {
+        if (letter == null || letter.isEmpty()) return;
+        if (letter.getSize() > MAX_LETTER_BYTES) throw new IllegalArgumentException("The resignation letter must be 5 MB or smaller");
+        String name = letter.getOriginalFilename() == null ? "resignation-letter" : letter.getOriginalFilename().replaceAll("[\\\\/]", "_");
+        String ext = name.contains(".") ? name.substring(name.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT) : "";
+        if (!LETTER_EXTENSIONS.contains(ext)) throw new IllegalArgumentException("The resignation letter must be a PDF, Word document or image");
+        try {
+            c.setLetterContent(letter.getBytes());
+        } catch (IOException e) {
+            throw new IllegalStateException("Could not read the uploaded letter");
+        }
+        c.setLetterName(name);
+        c.setLetterType(letter.getContentType() == null ? "application/octet-stream" : letter.getContentType());
+    }
+
+    /** Direct and indirect reportees (current reporting lines only), never including the manager. */
+    Set<UUID> reporteeTree(UUID managerId) {
+        Set<UUID> seen = new HashSet<>();
+        Deque<UUID> queue = new ArrayDeque<>();
+        queue.add(managerId);
+        seen.add(managerId);
+        Set<UUID> out = new HashSet<>();
+        while (!queue.isEmpty()) {
+            for (UUID id : historyRepository.findCurrentDirectReportIds(queue.poll())) {
+                if (seen.add(id)) {
+                    out.add(id);
+                    queue.add(id);
+                }
+            }
+        }
+        return out;
+    }
+
+    private void assertInTeam(ExitCase c, User viewer) {
+        if (c.getEmployeeUserId().equals(viewer.getId()) || !reporteeTree(viewer.getId()).contains(c.getEmployeeUserId())) {
+            throw new AccessDeniedException("Access denied");
+        }
+    }
+
+    private void assertCanView(ExitCase c, User viewer) {
+        if (c.getEmployeeUserId().equals(viewer.getId())) return;
+        if (permissionService.hasAuthority(viewer, VIEW_ALL)) return;
+        if (reporteeTree(viewer.getId()).contains(c.getEmployeeUserId())) return;
+        throw new AccessDeniedException("Access denied");
+    }
+
+    /** The approver reviews; once escalated, so does the approver's own manager. */
+    private void assertCanReview(ExitCase c, User actor) {
+        if (actor.getId().equals(c.getEmployeeUserId())) throw new AccessDeniedException("Access denied");
+        if (actor.getId().equals(c.getApproverUserId())) return;
+        if (c.getEscalatedAt() != null && isSkipLevel(c, actor.getId())) return;
+        throw new AccessDeniedException("Access denied");
+    }
+
+    private boolean isSkipLevel(ExitCase c, UUID viewerId) {
+        return c.getApproverUserId() != null && historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(c.getApproverUserId())
+                .map(h -> viewerId.equals(h.getManagerUserId())).orElse(false);
+    }
+
+    private void assertNotOwn(ExitCase c, User actor) {
+        if (c.getEmployeeUserId().equals(actor.getId())) throw new AccessDeniedException("Access denied");
+    }
+
+    private ExitCase load(UUID id) {
+        return caseRepository.findById(id).orElseThrow(() -> new java.util.NoSuchElementException("Exit case not found"));
+    }
+
+    private ExitSettings loadSettings() {
+        return settingsRepository.findById(ExitSettings.SINGLETON_ID)
+                .orElseGet(() -> settingsRepository.save(ExitSettings.builder().build()));
+    }
+
+    private SettingsDto toDto(ExitSettings s) {
+        return new SettingsDto(s.getNoticeDaysConfirmed(), s.getNoticeDaysProbation(), s.getManagerSlaDays(), s.getUpdatedAt());
+    }
+
+    private User user(String email) {
+        return userRepository.findByEmail(email).orElseThrow(() -> new IllegalStateException("Actor not found"));
+    }
+
+    private Employee employee(String email) {
+        return employeeRepository.findByUser_Email(email).orElseThrow(() -> new IllegalArgumentException(
+                "No employee profile found for this account. Contact HR to complete your profile."));
+    }
+
+    private Employee employeeByUserId(UUID userId) {
+        return employeeRepository.findById(userId).orElseThrow(() -> new java.util.NoSuchElementException("Employee not found"));
+    }
+
+    private void event(ExitCase c, String event, String note, UUID actor) {
+        eventRepository.save(ExitEvent.builder().caseId(c.getId()).event(event).note(note).actorId(actor).build());
+    }
+
+    private void notify(UUID userId, String type, String title, String message, String link) {
+        notificationService.send(userId, type, title, message, link);
+    }
+
+    /** HR approvers, minus the person the case is about. */
+    private void notifyHr(ExitCase c, String type, String title, String message, UUID except) {
+        for (UUID id : permissionService.activeUserIdsWithAuthority("exit_management", "APPROVE", "ALL")) {
+            if (id.equals(c.getEmployeeUserId()) || id.equals(except)) continue;
+            notify(id, type, title, message, "/exit/org/" + c.getId());
+        }
+    }
+
+    private static String trimToNull(String s) {
+        return s == null || s.isBlank() ? null : s.trim();
+    }
+
+    private static String join(String a, String b) {
+        return b == null ? a : a + " - " + b;
+    }
+
+    // ------------------------------------------------------------------ DTO assembly
+
+    /** Names and per-case clearance counts for one rendering pass, resolved in bulk. */
+    private record View(UUID viewerId, boolean hr, Map<UUID, Employee> employees, Map<UUID, String> managers,
+                        Map<UUID, List<ExitClearanceTask>> clearance, Map<UUID, UUID> skipLevelOf) {}
+
+    private View view(Collection<ExitCase> cases, UUID viewerId) {
+        Set<UUID> ids = new HashSet<>();
+        for (ExitCase c : cases) {
+            ids.add(c.getEmployeeUserId());
+            if (c.getApproverUserId() != null) ids.add(c.getApproverUserId());
+            if (c.getHrDecidedBy() != null) ids.add(c.getHrDecidedBy());
+        }
+        ids.add(viewerId);
+        Map<UUID, Employee> employees = employeeRepository.findAllById(ids).stream()
+                .collect(Collectors.toMap(Employee::getUserId, e -> e, (a, b) -> a));
+        Map<UUID, String> managers = new HashMap<>();
+        Set<UUID> empIds = cases.stream().map(ExitCase::getEmployeeUserId).collect(Collectors.toSet());
+        if (!empIds.isEmpty()) {
+            for (Object[] m : historyRepository.findCurrentManagerInfoByEmployeeIds(empIds)) {
+                managers.put((UUID) m[0], m[3] != null ? (String) m[3] : (String) m[2]);
+            }
+        }
+        Map<UUID, List<ExitClearanceTask>> clearance = new HashMap<>();
+        Map<UUID, UUID> skip = new HashMap<>();
+        for (ExitCase c : cases) {
+            clearance.put(c.getId(), clearanceRepository.findByCaseIdOrderByCreatedAtAsc(c.getId()));
+            if (c.getApproverUserId() != null) {
+                historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(c.getApproverUserId())
+                        .ifPresent(h -> skip.put(c.getId(), h.getManagerUserId()));
+            }
+        }
+        boolean hr = permissionService.hasAuthority(userRepository.findById(viewerId).orElse(null), APPROVE_ALL);
+        return new View(viewerId, hr, employees, managers, clearance, skip);
+    }
+
+    private ExitCaseDto toDto(ExitCase c, View v) {
+        Employee e = v.employees().get(c.getEmployeeUserId());
+        List<ExitClearanceTask> tasks = v.clearance().getOrDefault(c.getId(), List.of());
+        long total = tasks.stream().filter(t -> !ExitClearanceTask.CANCELLED.equals(t.getStatus())).count();
+        long cleared = tasks.stream().filter(t -> ExitClearanceTask.CLEARED.equals(t.getStatus())).count();
+        LocalDate effective = c.getFinalLwd() != null ? c.getFinalLwd()
+                : c.getManagerLwd() != null ? c.getManagerLwd() : c.getRequestedLwd();
+        long shortfall = effective == null ? 0 : Math.max(0, ChronoUnit.DAYS.between(effective, c.getCalculatedLwd()));
+        return new ExitCaseDto(c.getId(), c.getEmployeeUserId(), e == null ? null : e.getEmployeeCode(),
+                e == null ? "Unknown" : e.getFullName(),
+                e == null || e.getDepartment() == null ? null : e.getDepartment().getName(),
+                v.managers().get(c.getEmployeeUserId()), c.getStatus(), c.getExitType(), c.getReasonCategory(),
+                c.getReasonDetail(), c.getReasonCode(), c.getResignationDate(), c.isProbation(), c.getNoticeDays(),
+                c.getCalculatedLwd(), c.getRequestedLwd(), c.getManagerLwd(), c.getFinalLwd(), c.isLwdLocked(), shortfall,
+                c.getPersonalEmail(), c.getPersonalPhone(), c.getLetterName(), c.getManagerDecision(), c.getManagerComment(),
+                c.getRehireEligible(), c.getShortfallRecommendation(), c.getHrComment(), c.getShortfallDecision(),
+                c.getEscalatedAt() != null, c.getWithdrawalStatus(), c.getWithdrawalReason(),
+                c.getWithdrawalManagerComment(), c.getWithdrawalHrComment(), actions(c, v), (int) total, (int) cleared,
+                c.getCreatedAt());
+    }
+
+    /** What the viewer can do with this case right now - the UI shows exactly these buttons. */
+    private List<String> actions(ExitCase c, View v) {
+        List<String> a = new ArrayList<>();
+        UUID me = v.viewerId();
+        LocalDate today = LocalDate.now();
+        if (me.equals(c.getEmployeeUserId())) {
+            boolean before = ExitCase.PENDING_MANAGER.equals(c.getStatus()) || ExitCase.UNDER_DISCUSSION.equals(c.getStatus())
+                    || ExitCase.PENDING_HR.equals(c.getStatus());
+            boolean afterOk = ExitCase.APPROVED.equals(c.getStatus()) && ExitCase.WD_NONE.equals(c.getWithdrawalStatus())
+                    && (c.getFinalLwd() == null || !today.isAfter(c.getFinalLwd()));
+            if (before || afterOk) a.add("WITHDRAW");
+            return a;
+        }
+        boolean reviewer = me.equals(c.getApproverUserId()) || (c.getEscalatedAt() != null && me.equals(v.skipLevelOf().get(c.getId())));
+        if (reviewer && (ExitCase.PENDING_MANAGER.equals(c.getStatus()) || ExitCase.UNDER_DISCUSSION.equals(c.getStatus()))) a.add("MANAGER_DECIDE");
+        if (me.equals(c.getApproverUserId()) && ExitCase.APPROVED.equals(c.getStatus())
+                && ExitCase.WD_PENDING_MANAGER.equals(c.getWithdrawalStatus())) a.add("MANAGER_WITHDRAWAL");
+        if (v.hr()) {
+            if (hrCanDecide(c)) { a.add("HR_APPROVE"); a.add("HR_REJECT"); }
+            if (ExitCase.APPROVED.equals(c.getStatus()) && ExitCase.WD_PENDING_HR.equals(c.getWithdrawalStatus())) a.add("HR_WITHDRAWAL");
+        }
+        return a;
+    }
+
+    private ExitCaseDetail detail(ExitCase c, View v) {
+        List<EventDto> timeline = eventRepository.findByCaseIdOrderByCreatedAtAsc(c.getId()).stream().map(ev -> {
+            String actor = null;
+            if (ev.getActorId() != null) {
+                Employee e = v.employees().get(ev.getActorId());
+                actor = e != null ? e.getFullName() : userRepository.findById(ev.getActorId()).map(User::getEmail).orElse(null);
+            }
+            return new EventDto(ev.getEvent(), ev.getNote(), actor, ev.getCreatedAt());
+        }).toList();
+        List<ClearanceTaskDto> clearance = v.clearance().getOrDefault(c.getId(), List.of()).stream()
+                .map(t -> new ClearanceTaskDto(t.getId(), t.getDepartment(), t.getTitle(), t.getStatus(), t.getClearedAt())).toList();
+        List<LeaveBalanceDto> balances = leaveBalanceRepository
+                .findByEmployeeUserIdAndYear(c.getEmployeeUserId(), LocalDate.now().getYear()).stream()
+                .map(b -> new LeaveBalanceDto(b.getLeaveType().getName(), b.getTotalDays(), b.getUsedDays(),
+                        b.getTotalDays().subtract(b.getUsedDays()))).toList();
+        return new ExitCaseDetail(toDto(c, v), timeline, clearance, balances);
+    }
+}

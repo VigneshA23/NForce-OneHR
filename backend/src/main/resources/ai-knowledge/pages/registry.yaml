@@ -155,6 +155,14 @@ pages:
         route: /comp-off-management
         description: "Employee-wise and department-wise Comp-Off summaries with filters and Excel export, approve Comp-Off credits, make audited balance adjustments, and set Comp-Off eligibility rules, validity and expiry. A Super Admin chooses whether the company uses Overtime, Comp-Off or both."
 
+  - pageId: exit
+    module: exit
+    variants:
+      - roles: [EMPLOYEE, MANAGER, HR_ADMIN, SUPER_ADMIN]
+        label: "Exit"
+        route: /exit
+        description: "Resign and track your exit, last working day and clearance progress; managers review their team's resignations and retention discussions; HR sees every exit case, approves the last working day, initiates exits and sets notice periods."
+
   - pageId: statutory-compliance
     module: payroll
     permissions: ["payroll:CONFIGURE:ALL"]

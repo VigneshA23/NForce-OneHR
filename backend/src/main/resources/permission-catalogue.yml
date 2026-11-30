@@ -243,6 +243,15 @@ modules:
         sensitivity: HIGH
         actions: { CONFIGURE: ALL }
 
+  - code: mod.exit
+    name: Exit Management
+    description: "Employee exits: resignations, approvals, clearance and offboarding."
+    children:
+      - code: exit_management
+        name: Exit Cases
+        description: "Every exit case in the organisation: view, approve and confirm last working day, initiate exits and configure notice periods and SLAs."
+        actions: { VIEW: ALL, APPROVE: ALL, CONFIGURE: ALL }
+
   - code: mod.administration
     name: Administration
     description: Users, roles and platform administration.

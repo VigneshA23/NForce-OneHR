@@ -91,6 +91,8 @@ const SIDEBAR: Spec[] = [
   ] },
   { label: 'Employee Services', children: [
     { label: 'Onboarding', leaves: ['onboarding'] },
+    { label: 'My Exit', note: EVERYONE },
+    { label: 'Exit Cases', leaves: ['exit_management'] },
     { label: 'Assets & Expenses', children: [
       { label: 'Assets', leaves: ['assets'] },
       { label: 'Expense Claims', leaves: ['expenses'] },
