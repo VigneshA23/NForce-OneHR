@@ -1,6 +1,6 @@
 import type { LucideIcon } from 'lucide-react';
 import {
-  Home, Clock, Calendar, HelpCircle, FileText, Users, GitBranch, Shield, AlertTriangle, Package, Activity, Briefcase, TrendingUp, UserX, Sparkles, Handshake, KeyRound, Wallet, Settings, ShieldCheck, BarChart3, Timer, CalendarClock, CalendarCheck,
+  Home, Clock, Calendar, HelpCircle, FileText, Users, GitBranch, Shield, AlertTriangle, Package, Activity, Briefcase, TrendingUp, UserX, Sparkles, Handshake, KeyRound, Wallet, Settings, ShieldCheck, BarChart3, Timer, CalendarClock, CalendarCheck, LogOut,
 } from 'lucide-react';
 
 export type Role = 'Employee' | 'Manager' | 'HR Admin' | 'Super Admin';
@@ -55,6 +55,7 @@ export const NAV: Record<Role, NavItem[]> = {
     item('my-skills', 'My Skills', Sparkles, 1),
     item('bench-opportunities', 'Internal Opportunities', Handshake, 1),
     item('my-documents', 'My Documents & Policies', FileText, 1),
+    item('exit', 'Exit', LogOut, 1),
     item('help', 'Help & Guidance', HelpCircle, 1),
   ],
   Manager: [
@@ -76,6 +77,7 @@ export const NAV: Record<Role, NavItem[]> = {
     item('my-skills', 'My Skills', Sparkles, 1),
     item('bench-opportunities', 'Internal Opportunities', Handshake, 1),
     item('my-documents', 'My Documents & Policies', FileText, 1),
+    item('exit', 'Exit', LogOut, 1),
     item('reports', 'Reports & Analytics', FileText, 1),
     item('audit', 'Audit History', Clock, 1),
     item('help', 'Help & Guidance', HelpCircle, 1),
@@ -98,6 +100,7 @@ export const NAV: Record<Role, NavItem[]> = {
     item('policies', 'Policies & Announcements', FileText, 1),
     item('bench-opportunities', 'Internal Opportunities', Handshake, 1),
     item('my-documents', 'My Documents & Policies', FileText, 1),
+    item('exit', 'Exit', LogOut, 1),
     item('organization', 'Organization Structure', GitBranch, 1),
     item('allocations', 'Project Allocations', Briefcase, 1),
     item('bench', 'Bench Management', UserX, 1),
@@ -139,6 +142,7 @@ export const NAV: Record<Role, NavItem[]> = {
     item('policies', 'Policies & Announcements', FileText, 1),
     item('bench-opportunities', 'Internal Opportunities', Handshake, 1),
     item('my-documents', 'My Documents & Policies', FileText, 1),
+    item('exit', 'Exit', LogOut, 1),
     item('requests', 'HR Service Requests', HelpCircle, 1),
     item('integrations', 'Integrations', FileText, 2),
     item('audit', 'Audit & Security', Clock, 1),
@@ -202,7 +206,7 @@ const NAV_HIERARCHY: HierarchyEntry[] = [
   { key: 'time-leave', label: 'Time & Leave', icon: Clock, children: ['attendance', 'overtime-management', 'leave', 'comp-off', 'comp-off-management', 'exceptions'] },
   { key: 'requests-approvals', label: 'Requests & Approvals', icon: FileText, children: ['approvals', 'requests'] },
   { key: 'insights', label: 'Insights', icon: FileText, children: ['audit', 'reports', 'api-usage'] },
-  { key: 'employee-services', label: 'Employee Services', icon: Package, children: ['onboarding', 'assets', 'allocations', 'bench', 'bench-opportunities', 'my-skills', 'performance', 'documents', 'policies', 'my-documents'] },
+  { key: 'employee-services', label: 'Employee Services', icon: Package, children: ['onboarding', 'assets', 'allocations', 'bench', 'bench-opportunities', 'my-skills', 'performance', 'documents', 'policies', 'my-documents', 'exit'] },
   { key: 'payroll', label: 'Payroll', icon: Wallet, children: ['payroll-runs', 'payroll-setup', 'statutory-compliance', 'payroll-reports'] },
   { key: 'finance', label: 'Finance', icon: Wallet, children: ['myfinances', 'finances'] },
   'help',

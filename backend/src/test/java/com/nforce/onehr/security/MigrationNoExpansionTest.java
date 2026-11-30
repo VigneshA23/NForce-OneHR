@@ -30,7 +30,9 @@ class MigrationNoExpansionTest {
             "HR_ADMIN", Set.of("projects:EDIT:ALL", "employee_sensitive:VIEW:ALL", "employee_sensitive:EDIT:ALL",
                     "employee_sensitive:APPROVE:ALL", "leave_configuration:VIEW:ALL", "leave_configuration:EDIT:ALL",
                     "leave_configuration:CONFIGURE:ALL",
-                    "overtime:CONFIGURE:ALL"),
+                    "overtime:CONFIGURE:ALL",
+                    // V328: exit_management (org-wide exit cases) is new; admin roles only.
+                    "exit_management:VIEW:ALL", "exit_management:APPROVE:ALL", "exit_management:CONFIGURE:ALL"),
             // V277 (projects:EDIT), V279 (audit_security — copied from user_management:VIEW:ALL, SA-only), V296 (employee_sensitive).
             // V306: finance:CONFIGURE splits the Employee Finances console out of payroll:CONFIGURE:ALL and is copied
             // from it (only SUPER_ADMIN holds that), so nothing new is reachable.
@@ -39,7 +41,8 @@ class MigrationNoExpansionTest {
                     "leave_configuration:EDIT:ALL", "leave_configuration:CONFIGURE:ALL", "finance:CONFIGURE:ALL",
                     "overtime:CONFIGURE:ALL",
                     // V319: compensation_policy:CONFIGURE (OT vs Comp-Off company policy) is new; Super Admin only.
-                    "compensation_policy:CONFIGURE:ALL"),
+                    "compensation_policy:CONFIGURE:ALL",
+                    "exit_management:VIEW:ALL", "exit_management:APPROVE:ALL", "exit_management:CONFIGURE:ALL"),
             "MANAGER", Set.of(),
             "EMPLOYEE", Set.of());
 

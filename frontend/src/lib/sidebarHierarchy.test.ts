@@ -53,7 +53,7 @@ const EXPECTED: Outline = [
   ]],
   ['Insights', [['Reports & Analytics'], ['Audit History'], ['Audit & Security'], ['API Usage']]],
   ['Employee Services', [
-    ['Onboarding'],
+    ['Onboarding'], ['My Exit'], ['Exit Cases'],
     ['Assets & Expenses', [['Assets'], ['Expense Claims'], ['Expense Final-Stage Override']]],
     ['Project Allocations', [['project_allocations'], ['projects']]],
     ['Bench Management'], ['Internal Opportunities'], ['My Skills'], ['Performance'],

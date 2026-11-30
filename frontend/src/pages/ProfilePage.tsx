@@ -293,6 +293,11 @@ export default function ProfilePage() {
                 <span style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 20, background: 'rgba(47,182,124,.15)', color: 'var(--ok)' }}>
                   {profile.active ? 'Active' : 'Inactive'}
                 </span>
+                {profile.exitInProgress && (
+                  <span title="An exit has been approved" style={{ fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 20, background: 'rgba(224,169,59,.16)', color: '#E0A93B' }}>
+                    Exit in progress{profile.exitLastWorkingDay ? ` · LWD ${new Date(`${profile.exitLastWorkingDay}T00:00:00`).toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' })}` : ''}
+                  </span>
+                )}
                 {/* Attendance In/Out indicator — dot painted with currentColor so it tracks the
                     same --ok/--risk tokens as the badge color with no separate declaration. */}
                 <span style={{

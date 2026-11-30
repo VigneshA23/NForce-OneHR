@@ -75,6 +75,8 @@ public class ProfileResponse {
     // Job tab — read-only, HR-managed
     private String jobCode;
     private LocalDate probationEndDate;
+    private boolean exitInProgress;
+    private LocalDate exitLastWorkingDay;
     private LocalDate confirmationDate;
     private String businessUnitName;
     private String shiftName;
