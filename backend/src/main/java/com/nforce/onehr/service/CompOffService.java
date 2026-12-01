@@ -54,6 +54,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Comparator;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -472,6 +473,36 @@ public class CompOffService {
         for (CompOffCredit c : touched) {
             event(request.getEmployeeUserId(), c.getId(), "CREDIT_UTILIZED", null,
                     "Leave " + request.getStartDate() + " to " + request.getEndDate(), actorId);
+        }
+    }
+
+    /**
+     * LV-08: gives back {@code days} of the credits an approved Comp-Off leave request spent, latest expiry first
+     * (the reverse of {@link #consume}). Days returned to a credit that has already expired count as expired.
+     */
+    @Transactional
+    public void releaseForCancelledLeave(LeaveRequest request, BigDecimal days, UUID actorId) {
+        List<CompOffUtilization> uses = new ArrayList<>(utilizationRepository.findByLeaveRequestId(request.getId()));
+        Map<UUID, CompOffCredit> credits = new HashMap<>();
+        creditRepository.findAllById(uses.stream().map(CompOffUtilization::getCreditId).toList())
+                .forEach(c -> credits.put(c.getId(), c));
+        uses.sort(Comparator.comparing((CompOffUtilization u) -> credits.containsKey(u.getCreditId())
+                ? credits.get(u.getCreditId()).getExpiresOn() : LocalDate.MIN).reversed());
+        BigDecimal left = days;
+        for (CompOffUtilization u : uses) {
+            if (left.signum() <= 0) break;
+            CompOffCredit c = credits.get(u.getCreditId());
+            if (c == null) continue;
+            BigDecimal back = u.getDays().min(left);
+            c.setUsedDays(c.getUsedDays().subtract(back).max(BigDecimal.ZERO));
+            if (CompOffCredit.EXPIRED.equals(c.getStatus())) c.setExpiredDays(c.getExpiredDays().add(back));
+            creditRepository.save(c);
+            u.setDays(u.getDays().subtract(back));
+            if (u.getDays().signum() == 0) utilizationRepository.delete(u);
+            else utilizationRepository.save(u);
+            event(request.getEmployeeUserId(), c.getId(), "CREDIT_RESTORED", back,
+                    "Leave cancelled " + request.getStartDate() + " to " + request.getEndDate(), actorId);
+            left = left.subtract(back);
         }
     }
 

@@ -46,6 +46,7 @@ public class LeaveConfigController {
     private final UserRepository userRepository;
     private final LeaveJobMonitor leaveJobMonitor;
     private final LeaveOpeningBalanceService openingBalanceService;
+    private final com.nforce.onehr.service.LeaveService leaveService;
 
     // ── Leave types ──
 
@@ -154,6 +155,14 @@ public class LeaveConfigController {
     @PreAuthorize("hasAuthority('leave_configuration:VIEW:ALL')")
     public List<LeaveBalanceResponse> employeeBalances(@PathVariable UUID userId, @RequestParam(required = false) Integer year) {
         return leaveTypeService.employeeBalances(userId, year);
+    }
+
+    /** LV-08: one employee's leave requests touching a leave year (null = current), for HR to cancel past leave. */
+    @GetMapping("/employees/{userId}/requests")
+    @PreAuthorize("hasAuthority('leave_configuration:VIEW:ALL')")
+    public List<com.nforce.onehr.dto.LeaveRequestResponse> employeeRequests(@PathVariable UUID userId,
+                                                                           @RequestParam(required = false) Integer year) {
+        return leaveService.listEmployeeRequests(userId, year);
     }
 
     // ── Opening balance upload (YE-02) ──

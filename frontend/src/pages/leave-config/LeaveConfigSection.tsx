@@ -9,8 +9,10 @@ import {
   leaveConfigApi,
   type AccrualCredit, type AccrualPreview, type DirectoryEmployee,
   type LeaveBalance, type LeaveType, type LeaveTypeClassification,
-  type LeaveJobRun, type OpeningBalanceUploadRow, type OpeningBalanceValidation,
+  type LeaveJobRun, type OpeningBalanceUploadRow, type OpeningBalanceValidation, type LeaveRequestRecord,
 } from '../../api/leave';
+import { CancelLeaveDialog } from '../../components/leave/CancelLeaveDialog';
+import { cancellationLine, hrCanCancel, shownStatus } from '../../utils/leaveCancel';
 import { orgApi } from '../../api/org';
 import * as XLSX from 'xlsx';
 import { autoSizeColumns } from '../../lib/xlsxColumns';
@@ -363,6 +365,11 @@ function EmployeeBalances({ token, canEdit }: { token: string; canEdit: boolean 
   const [error, setError] = useState('');
   const [adjusting, setAdjusting] = useState<LeaveBalance | null>(null);
   const [credits, setCredits] = useState<LeaveBalance | null>(null);
+  // LV-08: the employee's leave in that year; HR (leave:APPROVE:ALL) may cancel approved leave, started or past.
+  const can = useCan();
+  const canCancel = can('leave', 'APPROVE', 'ALL');
+  const [requests, setRequests] = useState<LeaveRequestRecord[] | null>(null);
+  const [cancelling, setCancelling] = useState<LeaveRequestRecord | null>(null);
 
   useEffect(() => {
     leaveConfigApi.employees(token).then(setEmployees).catch(e => setError(errMsg(e)));
@@ -371,7 +378,14 @@ function EmployeeBalances({ token, canEdit }: { token: string; canEdit: boolean 
   const load = useCallback(async () => {
     if (!selected) return;
     setError('');
-    try { setRows(await leaveConfigApi.employeeBalances(selected.userId, year, token)); } catch (e) { setError(errMsg(e)); }
+    try {
+      const [balances, leave] = await Promise.all([
+        leaveConfigApi.employeeBalances(selected.userId, year, token),
+        leaveConfigApi.employeeRequests(selected.userId, year, token),
+      ]);
+      setRows(balances);
+      setRequests(leave);
+    } catch (e) { setError(errMsg(e)); }
   }, [selected, year, token]);
   useEffect(() => { void load(); }, [load]);
 
@@ -456,6 +470,41 @@ function EmployeeBalances({ token, canEdit }: { token: string; canEdit: boolean 
             </tr>
           ))}
         </Table>
+      )}
+      {selected && requests && (
+        <div style={{ marginTop: 18 }}>
+          <h3 style={{ margin: '0 0 4px', fontSize: 13.5, fontWeight: 700 }}>Leave requests in {year}</h3>
+          <p style={hintS}>
+            Approved leave can be cancelled here, all of it or days at its start or end, including leave already taken
+            {canCancel ? '' : ' (needs the leave approval permission for everyone)'}. The days go back to the balance.
+          </p>
+          <Table head={['Type', 'Dates', 'Days', 'Status', '']} empty={requests.length === 0 && 'No leave requests in this year.'}>
+            {requests.map(r => (
+              <tr key={r.id}>
+                <td style={{ ...tdS, color: 'var(--txt)', fontWeight: 500 }}>{r.leaveTypeName}</td>
+                <td style={tdS}>{fmtDate(r.startDate)}{r.endDate !== r.startDate ? ` to ${fmtDate(r.endDate)}` : ''}{r.halfDay ? ' (half day)' : ''}</td>
+                <td style={tdS}>{days(r.totalDays)}</td>
+                <td style={tdS}>
+                  <Badge tone={shownStatus(r) === 'APPROVED' ? 'ok' : shownStatus(r) === 'PENDING' || shownStatus(r) === 'CANCEL_REQUESTED' ? 'warn' : 'dim'}>
+                    {shownStatus(r).replace(/_/g, ' ')}
+                  </Badge>
+                  {(r.cancellations ?? []).filter(c => c.status !== 'WITHDRAWN').map(c => (
+                    <div key={c.id} style={{ fontSize: 11, color: 'var(--txt-dim)', marginTop: 3 }} title={c.payrollNote ?? undefined}>
+                      {cancellationLine(c)}{c.payrollNote ? ` (${c.payrollNote})` : ''}
+                    </div>
+                  ))}
+                </td>
+                <td style={{ ...tdS, textAlign: 'right' }}>
+                  {canCancel && hrCanCancel(r) && <button style={secondaryBtn} onClick={() => setCancelling(r)}>Cancel leave</button>}
+                </td>
+              </tr>
+            ))}
+          </Table>
+        </div>
+      )}
+      {cancelling && selected && (
+        <CancelLeaveDialog request={cancelling} asHr employeeName={label(selected)} token={token} onClose={() => setCancelling(null)}
+          onDone={() => { showToast('success', 'Leave cancelled; the days are back in the balance'); void load(); }} />
       )}
       {adjusting && selected && (
         <AdjustDialog balance={adjusting} employeeName={label(selected)} token={token} onClose={() => setAdjusting(null)}

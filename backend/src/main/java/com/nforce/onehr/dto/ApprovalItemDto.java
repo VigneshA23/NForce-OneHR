@@ -38,6 +38,16 @@ public class ApprovalItemDto {
     private BigDecimal leaveHours;
     /** LV-02: the leave request's attachment (download at /api/leave/requests/{id}/attachment); null = none. */
     private String leaveAttachmentName;
+    /**
+     * LV-08: true = this LEAVE row is a request to cancel approved leave ({@code id} is the cancellation's; approve /
+     * reject at /api/leave/cancellations/{id}); the leave fields describe the approved leave as it stands.
+     */
+    private Boolean leaveCancellation;
+    private java.util.UUID leaveRequestId;
+    private LocalDate leaveCancelFrom;
+    private LocalDate leaveCancelTo;
+    private BigDecimal leaveCancelDays;
+    private String leaveCancelReason;
 
     // ── Attendance Regularization / Web Clock-In / WFH / Partial Day / Overtime (shared
     //    fields — WEB_CLOCK_IN has no requestedCheckOut; WFH/PARTIAL_DAY have neither;

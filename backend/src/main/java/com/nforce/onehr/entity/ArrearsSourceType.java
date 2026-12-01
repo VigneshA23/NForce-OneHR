@@ -5,6 +5,8 @@ public final class ArrearsSourceType {
     public static final String SALARY_REVISION = "SALARY_REVISION";
     public static final String LOP_REVERSAL = "LOP_REVERSAL";
     public static final String HOLD_RELEASE = "HOLD_RELEASE";
+    /** LV-08: unpaid leave cancelled after its payroll run was approved — the LOP deducted is paid back. */
+    public static final String LEAVE_CANCEL = "LEAVE_CANCEL";
 
     private ArrearsSourceType() {
     }

@@ -356,6 +356,28 @@ public class LeaveBalanceService {
         }
     }
 
+    /**
+     * LV-08: gives back days a cancelled (or partly cancelled) approved request had deducted — {@code perYear}
+     * leave year -> days. {@code start}: the request's original start, which decided the plan rule at approval.
+     * Annual types get the days back via {@link #credit} (carried-forward first, then the current year);
+     * per-occurrence types reduce the occurrence's used days. Unpaid and unlimited types deducted nothing.
+     */
+    @Transactional
+    public void release(UUID employeeUserId, LeaveType type, LocalDate start, Map<Integer, BigDecimal> perYear) {
+        if (!type.isPaid() || unlimitedInPlan(employeeUserId, type, start)) return;
+        if (type.isPerOccurrence()) {
+            BigDecimal total = perYear.values().stream().reduce(ZERO, BigDecimal::add);
+            occurrenceRepository.findCovering(employeeUserId, type.getId(), start).ifPresent(o -> {
+                o.setUsedDays(o.getUsedDays().subtract(total).max(ZERO));
+                occurrenceRepository.save(o);
+            });
+            return;
+        }
+        perYear.forEach((year, days) -> {
+            if (days.signum() > 0) credit(employeeUserId, type, year, days);
+        });
+    }
+
     /** LV-02: the employee's plan gives this paid type without limit — nothing is checked or deducted. */
     private boolean unlimitedInPlan(UUID employeeUserId, LeaveType type, LocalDate date) {
         return planRuleService.ruleFor(employeeUserId, type.getId(), date).map(LeavePlanCatalog.TypeRule::unlimited).orElse(false);

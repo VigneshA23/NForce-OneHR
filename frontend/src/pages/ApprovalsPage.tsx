@@ -104,7 +104,9 @@ function rowKey(item: Pick<ApprovalItem, 'id' | 'requestType'>): string {
  *  single-item ReviewModal and the bulk-action modal so the per-type dispatch is never
  *  duplicated (and never drifts) between the two. */
 function approveItem(item: ApprovalItem, token: string) {
-  if (item.requestType === 'LEAVE') return leaveApi.approve(item.id, token);
+  if (item.requestType === 'LEAVE') {
+    return item.leaveCancellation ? leaveApi.approveCancellation(item.id, token) : leaveApi.approve(item.id, token);
+  }
   if (item.requestType === 'REGULARIZATION') return regularizationApi.approve(item.id, token);
   if (item.requestType === 'EXPENSE') {
     return item.approvalStage === 'MANAGER'
@@ -120,7 +122,9 @@ function approveItem(item: ApprovalItem, token: string) {
 
 /** Reject-side counterpart of {@link approveItem} — same per-type dispatch, same reuse rationale. */
 function rejectItem(item: ApprovalItem, reason: string, token: string) {
-  if (item.requestType === 'LEAVE') return leaveApi.reject(item.id, reason, token);
+  if (item.requestType === 'LEAVE') {
+    return item.leaveCancellation ? leaveApi.rejectCancellation(item.id, reason, token) : leaveApi.reject(item.id, reason, token);
+  }
   if (item.requestType === 'REGULARIZATION') return regularizationApi.reject(item.id, reason, token);
   if (item.requestType === 'EXPENSE') {
     return item.approvalStage === 'MANAGER'
@@ -169,6 +173,9 @@ function fmtOvertimeHours(startIso?: string | null, endIso?: string | null) {
 
 function getRequestedDates(item: ApprovalItem) {
   if (item.requestType === 'LEAVE') {
+    if (item.leaveCancellation && item.leaveCancelFrom) {
+      return `Cancel ${item.leaveCancelFrom}${item.leaveCancelTo && item.leaveCancelTo !== item.leaveCancelFrom ? ` to ${item.leaveCancelTo}` : ''}`;
+    }
     if (!item.leaveStartDate) return EMPTY_VALUE;
     return `${item.leaveStartDate}${item.leaveEndDate && item.leaveStartDate !== item.leaveEndDate ? ` to ${item.leaveEndDate}` : ''}${item.leaveHalfDay ? ' (half day)' : ''}`;
   }
@@ -190,7 +197,7 @@ function getRequestedDates(item: ApprovalItem) {
 }
 
 function getReason(item: ApprovalItem) {
-  if (item.requestType === 'LEAVE') return item.leaveReason ?? EMPTY_VALUE;
+  if (item.requestType === 'LEAVE') return (item.leaveCancellation ? item.leaveCancelReason : item.leaveReason) ?? EMPTY_VALUE;
   if (item.requestType === 'EXPENSE') return item.businessPurpose ?? EMPTY_VALUE;
   if (item.requestType === 'ASSET_REQUEST') return item.assetRequestReason ?? EMPTY_VALUE;
   if (item.requestType === 'PROFILE_CHANGE') {
@@ -411,6 +418,11 @@ function ReviewModal({ item, mode, onClose, onApproved, onRejected, token }: {
             <div className="apv-head-name">{item.employeeName}</div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 5, flexWrap: 'wrap' }}>
               <TypeBadge type={item.requestType} />
+              {item.leaveCancellation && (
+                <span style={{ fontSize: 10.5, fontWeight: 700, padding: '3px 8px', borderRadius: 20, background: 'rgba(239,68,68,.15)', color: '#EF4444' }}>
+                  Cancellation
+                </span>
+              )}
               <span className="apv-head-sub">Submitted {fmtDate(item.createdAt)}</span>
             </div>
           </div>
@@ -420,14 +432,20 @@ function ReviewModal({ item, mode, onClose, onApproved, onRejected, token }: {
         <div className="apv-modal-body">
           {item.requestType === 'LEAVE' && (
             <div className="apv-detail-grid">
+              {item.leaveCancellation && (
+                <>
+                  <Row label="Cancel" value={`${item.leaveCancelFrom}${item.leaveCancelTo !== item.leaveCancelFrom ? ` to ${item.leaveCancelTo}` : ''} (${item.leaveCancelDays} day${item.leaveCancelDays === 1 ? '' : 's'})`} span />
+                  <Row label="Why cancel" value={item.leaveCancelReason} span />
+                </>
+              )}
               <Row label="Type" value={item.leaveTypeName} />
               <Row label="Days" value={`${item.leaveTotalDays}${yearBreakdownLabel(item.leaveStartDate, item.leaveEndDate, item.leaveHalfDay) ? ` (${yearBreakdownLabel(item.leaveStartDate, item.leaveEndDate, item.leaveHalfDay)})` : ''}`} />
               <Row label="Dates" value={`${item.leaveStartDate}${item.leaveStartDate !== item.leaveEndDate ? ` to ${item.leaveEndDate}` : ''}${item.leaveHalfDay ? ' (half day)' : ''}${item.leaveHours != null ? ` (${item.leaveHours} hours)` : ''}`} span />
-              <Row label="Reason" value={item.leaveReason} span />
+              <Row label={item.leaveCancellation ? 'Approved leave' : 'Reason'} value={item.leaveCancellation ? `${item.leaveReason ?? ''}` : item.leaveReason} span />
               {item.leaveAttachmentName && (
                 <div style={{ gridColumn: '1 / -1' }}>
                   <button type="button" className="apv-link"
-                    onClick={() => leaveApi.downloadAttachment(item.id, item.leaveAttachmentName!, token)
+                    onClick={() => leaveApi.downloadAttachment(item.leaveRequestId ?? item.id, item.leaveAttachmentName!, token)
                       .catch(e => showToast('error', e instanceof Error ? e.message : 'Download failed'))}
                     style={{ background: 'none', border: 'none', padding: 0, color: 'var(--brand)', cursor: 'pointer', fontSize: 13 }}>
                     Attachment: {item.leaveAttachmentName}

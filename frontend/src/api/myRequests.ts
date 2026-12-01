@@ -1,4 +1,5 @@
 import { API_ORIGIN } from './config';
+import type { LeaveCancellation } from './leave';
 const BASE = `${API_ORIGIN}/api/my-requests`;
 
 function authHeaders(token: string) {
@@ -35,6 +36,8 @@ export interface MyRequestItem {
   leaveTotalDays?: number;
   leaveHalfDay?: boolean;
   leaveReason?: string;
+  /** LV-08: cancellations of this leave, oldest first; status is CANCEL_REQUESTED while one waits for the manager. */
+  leaveCancellations?: LeaveCancellation[] | null;
 
   // Regularization / WFH / Partial Day / Overtime (shared — see backend MyRequestItemDto)
   attendanceDate?: string;

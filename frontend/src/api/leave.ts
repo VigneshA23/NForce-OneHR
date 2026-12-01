@@ -215,12 +215,47 @@ export interface LeaveRequestRecord {
   /** Leave year -> days, only for a request spanning two leave years (each part uses its own year's balance). */
   daysByYear?: Record<string, number> | null;
   /** PENALIZED = read-only row synthesized from an attendance penalty's leave deduction (own requests only). */
-  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'PENALIZED';
+  /** LV-08: WITHDRAWN = withdrawn while pending; CANCELLED = every day of the approved leave cancelled. */
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'PENALIZED' | 'WITHDRAWN' | 'CANCELLED';
+  /** LV-08: what to show — status, or CANCEL_REQUESTED while a cancellation waits for the manager (the leave stays approved). */
+  displayStatus?: LeaveDisplayStatus | null;
+  /** LV-08: this leave's cancellations, oldest first (absent on team / organization lists). */
+  cancellations?: LeaveCancellation[] | null;
   employeeReason: string;
   decisionReason: string | null;
   decidedByName: string | null;
   decidedAt: string | null;
   createdAt: string;
+}
+
+export type LeaveDisplayStatus = LeaveRequestRecord['status'] | 'CANCEL_REQUESTED';
+
+/** LV-08: one cancellation of an approved leave (all of it, or days at its start or end). */
+export interface LeaveCancellation {
+  id: string;
+  leaveRequestId: string;
+  cancelFrom: string;
+  cancelTo: string;
+  days: number;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN';
+  autoApproved: boolean;
+  byHr: boolean;
+  reason: string;
+  requestedByName: string;
+  requestedAt: string;
+  decidedByName: string | null;
+  decidedAt: string | null;
+  decisionReason: string | null;
+  /** The dates were in a payroll run past draft: ARREARS (paid back next run), REVIEW (regenerate the run), NO_PAY_CHANGE. */
+  payrollFlag: 'ARREARS' | 'REVIEW' | 'NO_PAY_CHANGE' | null;
+  payrollNote: string | null;
+}
+
+/** LV-08: cancel an approved leave; from/to omitted = every day. */
+export interface CancelLeavePayload {
+  from?: string | null;
+  to?: string | null;
+  reason: string;
 }
 
 export interface SubmitLeaveRequestPayload {
@@ -288,6 +323,30 @@ export const leaveApi = {
   listMine: (token: string) =>
     fetch(`${BASE}/requests/mine`, { headers: authHeaders(token) }).then(handle<LeaveRequestRecord[]>),
 
+  /** LV-08: withdraw the caller's own pending request. */
+  withdraw: (id: string, token: string) =>
+    fetch(`${BASE}/requests/${id}/withdraw`, { method: 'POST', headers: authHeaders(token) }).then(handle<LeaveRequestRecord>),
+
+  /** LV-08: cancel approved leave — own leave starting after today, or any approved leave as HR (applied at once). */
+  cancel: (id: string, payload: CancelLeavePayload, token: string) =>
+    fetch(`${BASE}/requests/${id}/cancel`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify(payload) })
+      .then(handle<LeaveRequestRecord>),
+
+  /** LV-08: take back the caller's own pending cancellation request (the leave stays). */
+  withdrawCancellation: (cancellationId: string, token: string) =>
+    fetch(`${BASE}/cancellations/${cancellationId}/withdraw`, { method: 'POST', headers: authHeaders(token) })
+      .then(handle<LeaveRequestRecord>),
+
+  approveCancellation: (cancellationId: string, token: string, reason?: string) =>
+    fetch(`${BASE}/cancellations/${cancellationId}/approve`, {
+      method: 'POST', headers: authHeaders(token), body: JSON.stringify({ reason: reason ?? null }),
+    }).then(handle<LeaveRequestRecord>),
+
+  rejectCancellation: (cancellationId: string, reason: string, token: string) =>
+    fetch(`${BASE}/cancellations/${cancellationId}/reject`, {
+      method: 'POST', headers: authHeaders(token), body: JSON.stringify({ reason }),
+    }).then(handle<LeaveRequestRecord>),
+
   listApprovals: (token: string) =>
     fetch(`${BASE}/approvals`, { headers: authHeaders(token) }).then(handle<LeaveRequestRecord[]>),
 
@@ -331,6 +390,8 @@ export interface LeavePlanSummary {
   updatedAt: string;
   /** LV-04: how a part-year entitlement is prorated. */
   proration: PlanProration;
+  /** LV-08: employees' cancellations of future approved leave are approved at once instead of going to the manager. */
+  cancellationAutoApprove: boolean;
 }
 
 /**
@@ -717,6 +778,9 @@ export const leaveConfigApi = {
   employees: (token: string) => send<DirectoryEmployee[]>('GET', `${CONFIG}/employees`, token),
   employeeBalances: (userId: string, year: number, token: string) =>
     send<LeaveBalance[]>('GET', `${CONFIG}/employees/${userId}/balances?year=${year}`, token),
+  /** LV-08: one employee's leave requests touching a leave year, with their cancellations (HR cancels past leave here). */
+  employeeRequests: (userId: string, year: number, token: string) =>
+    send<LeaveRequestRecord[]>('GET', `${CONFIG}/employees/${userId}/requests?year=${year}`, token),
   adjustBalance: (balanceId: string, payload: { entitlementDays: number; carriedForwardDays: number; reason: string }, token: string) =>
     send<LeaveBalance>('PATCH', `${CONFIG}/balances/${balanceId}`, token, payload),
 
@@ -725,9 +789,9 @@ export const leaveConfigApi = {
   plan: (id: string, token: string) => send<LeavePlanDetail>('GET', `${CONFIG}/plans/${id}`, token),
   currentPlanVersion: (id: string, token: string) => send<LeavePlanVersionDetail>('GET', `${CONFIG}/plans/${id}/current-version`, token),
   planVersion: (versionId: string, token: string) => send<LeavePlanVersionDetail>('GET', `${CONFIG}/plan-versions/${versionId}`, token),
-  createPlan: (payload: { name: string; description?: string; rules: PlanTypeRulePayload[]; proration?: PlanProration }, token: string) =>
+  createPlan: (payload: { name: string; description?: string; rules: PlanTypeRulePayload[]; proration?: PlanProration; cancellationAutoApprove?: boolean }, token: string) =>
     send<LeavePlanDetail>('POST', `${CONFIG}/plans`, token, payload),
-  updatePlan: (id: string, payload: { name: string; description?: string; proration?: PlanProration }, token: string) =>
+  updatePlan: (id: string, payload: { name: string; description?: string; proration?: PlanProration; cancellationAutoApprove?: boolean }, token: string) =>
     send<LeavePlanDetail>('PATCH', `${CONFIG}/plans/${id}`, token, payload),
   /** LV-04: leavers with a last working day in [from, to] (default ±60 days). */
   exitSettlements: (token: string, from?: string, to?: string) =>

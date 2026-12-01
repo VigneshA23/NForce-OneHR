@@ -6,6 +6,7 @@ import lombok.Data;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -39,6 +40,13 @@ public class LeaveRequestResponse {
      */
     private Map<Integer, BigDecimal> daysByYear;
     private String status;
+    /**
+     * LV-08: what to show: {@code status}, or CANCEL_REQUESTED while a cancellation of this approved request waits
+     * for the manager (the request itself stays APPROVED — it still counts as leave until then).
+     */
+    private String displayStatus;
+    /** LV-08: this request's cancellations, oldest first (empty when none; null on team / organization lists). */
+    private List<LeaveCancellationDto> cancellations;
     private String employeeReason;
     private String decisionReason;
     private String decidedByName;
