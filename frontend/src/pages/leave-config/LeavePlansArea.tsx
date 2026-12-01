@@ -53,6 +53,7 @@ function RequestRules({ type, limits, onChange, allTypes, readOnly }: {
       <div style={row}>
         {field('noticeDays', 'Notice (days)', 'None', 1)}
         {field('noticeAppliesOverDays', 'Notice only over (days)', 'Always', 0.5, limits.noticeDays.trim() === '')}
+        {field('backdateWindowDays', 'Back-dated up to (days)', 'Not allowed', 1)}
         <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 13 }}>
           <input type="checkbox" checked={limits.allowHalfDay} disabled={readOnly} onChange={e => set({ allowHalfDay: e.target.checked })} />
           Half days allowed

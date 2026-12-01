@@ -436,6 +436,7 @@ public class LeavePlanService {
                     .sandwichAppliesTo(sandwichAppliesTo(l))
                     .sandwichMinDays(sandwichOn(type, l) ? l.sandwichMinDays() : null)
                     .sandwichAcrossRequests(sandwichOn(type, l) && l.sandwichAcrossRequests())
+                    .backdateWindowDays(backdateOf(l))
                     .creditFrequency(annual && req.creditFrequency() != null ? req.creditFrequency() : LeaveEntitlementPolicy.YEARLY)
                     .creditTiming(accrualOf(type, req).timing())
                     .accrualPauseLopOverDays(accrualOf(type, req).pauseLopOverDays())
@@ -546,7 +547,12 @@ public class LeavePlanService {
                 r.getAttachmentRequiredOverDays(), r.getAttachmentAllowedTypes(), r.getAttachmentMaxMb(),
                 planRuleService.clubbingOf(r.getId()), r.isSandwichEnabled(),
                 r.getSandwichAppliesTo() == null ? LeavePlanTypeRule.SANDWICH_BOTH : r.getSandwichAppliesTo(),
-                r.getSandwichMinDays(), r.isSandwichAcrossRequests());
+                r.getSandwichMinDays(), r.isSandwichAcrossRequests(), r.getBackdateWindowDays());
+    }
+
+    /** LV-09: 0 is stored as null (not back-dated). */
+    private static Integer backdateOf(RuleLimits l) {
+        return l.backdateWindowDays() == null || l.backdateWindowDays() == 0 ? null : l.backdateWindowDays();
     }
 
     private static LeavePlanTypeEligibility eligibility(UUID ruleId, String type, String value) {
@@ -613,6 +619,7 @@ public class LeavePlanService {
             m.put("sandwichAppliesTo", sandwich ? sandwichAppliesTo(l) : null);
             m.put("sandwichMinDays", sandwich ? plain(l.sandwichMinDays()) : null);
             m.put("sandwichAcrossRequests", sandwich && l.sandwichAcrossRequests());
+            m.put("backdateWindowDays", backdateOf(l));
             AccrualSettings a = accrualOf(t, r);
             m.put("creditTiming", a.timing());
             m.put("accrualPauseLopOverDays", plain(a.pauseLopOverDays()));

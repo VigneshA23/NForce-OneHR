@@ -510,7 +510,7 @@ class AttendancePenaltyServiceTest {
         // restoration detail), not the bare status string.
         org.mockito.ArgumentCaptor<String> afterCaptor = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(auditService).log(eq(managerId), eq("ATTENDANCE_PENALTY_REVERSED"), eq(p.getId()),
-                eq(AttendancePenaltyStatus.PENDING_REVIEW), afterCaptor.capture());
+                eq("{\"status\":\"PENDING_REVIEW\"}"), afterCaptor.capture()); // jsonb column: JSON, never a bare string
         assertTrue(afterCaptor.getValue().contains("\"status\":\"REVERSED\""));
         assertTrue(afterCaptor.getValue().contains("Attendance corrected via approved regularization"));
     }
