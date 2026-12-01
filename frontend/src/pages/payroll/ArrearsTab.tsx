@@ -6,7 +6,7 @@ import { payrollApi, type ArrearsResponse } from '../../api/payroll';
 import { panelStyle, thStyle, tdStyle, fmtCurrency, fmtDate, EmptyRow, StatusBadge, SectionHead, FilterBar } from './payrollShared';
 
 const SOURCE_LABEL: Record<string, string> = {
-  SALARY_REVISION: 'Salary Revision', LOP_REVERSAL: 'LOP Reversal', HOLD_RELEASE: 'Hold Release',
+  SALARY_REVISION: 'Salary Revision', LOP_REVERSAL: 'LOP Reversal', HOLD_RELEASE: 'Hold Release', LEAVE_CANCEL: 'Leave Cancelled',
 };
 
 /** Keka's "Arrears" step - read-only, auto-computed from three triggers (backdated salary

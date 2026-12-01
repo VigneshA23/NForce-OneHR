@@ -53,7 +53,7 @@ class TeamApprovalEndpointsSecurityTest {
     @Configuration
     @EnableMethodSecurity
     static class Config {
-        @Bean LeaveController leaveController() { return new LeaveController(mock(LeaveService.class)); }
+        @Bean LeaveController leaveController() { return new LeaveController(mock(LeaveService.class), mock(com.nforce.onehr.service.LeaveCancellationService.class)); }
         @Bean ExpenseController expenseController() { return new ExpenseController(mock(ExpenseService.class)); }
         @Bean EmployeeController employeeController() { return new EmployeeController(mock(EmployeeService.class)); }
         @Bean AttendanceRequestController attendanceRequestController() {
@@ -75,6 +75,9 @@ class TeamApprovalEndpointsSecurityTest {
                 Arguments.of("leave", "GET", "/api/leave/approvals", null, "leave:APPROVE:TEAM"),
                 Arguments.of("leave", "POST", "/api/leave/requests/" + ID + "/approve", "", "leave:APPROVE:TEAM"),
                 Arguments.of("leave", "POST", "/api/leave/requests/" + ID + "/reject", REASON, "leave:APPROVE:TEAM"),
+                Arguments.of("leave", "POST", "/api/leave/cancellations/" + ID + "/approve", "{}", "leave:APPROVE:TEAM"),
+                Arguments.of("leave", "POST", "/api/leave/cancellations/" + ID + "/reject", REASON, "leave:APPROVE:TEAM"),
+                Arguments.of("leave", "GET", "/api/leave/cancellations/approvals", null, "leave:APPROVE:TEAM"),
                 Arguments.of("leave", "GET", "/api/leave/team?from=2026-01-01&to=2026-01-02", null, "leave:VIEW:TEAM"),
                 Arguments.of("leave", "GET", "/api/leave/balances/team", null, "leave:VIEW:TEAM"),
                 Arguments.of("expense", "GET", "/api/expenses/claims/pending-manager", null, "expenses:APPROVE:TEAM"),

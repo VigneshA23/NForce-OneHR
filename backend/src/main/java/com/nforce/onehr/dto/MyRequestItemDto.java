@@ -40,6 +40,8 @@ public class MyRequestItemDto {
     private BigDecimal leaveTotalDays;
     private Boolean leaveHalfDay;
     private String leaveReason;
+    /** LV-08: cancellations of this leave, oldest first (empty when none). */
+    private java.util.List<LeaveCancellationDto> leaveCancellations;
 
     // ── Attendance Regularization / WFH / Partial Day / Overtime (shared fields — see
     //    ApprovalItemDto's equivalent comment for the same reuse across these types) ──

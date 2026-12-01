@@ -141,6 +141,9 @@ LeaveController#updateRequest | SELF - own data only (ownership checked in the s
 LeaveController#submitRequestWithAttachment | SELF - own data only (ownership checked in the service)
 LeaveController#updateRequestWithAttachment | SELF - own data only (ownership checked in the service)
 LeaveController#previewRequest | SELF - own data only (ownership checked in the service)
+LeaveController#withdraw | SELF - own data only (ownership checked in the service)
+LeaveController#withdrawCancellation | SELF - own data only (ownership checked in the service)
+LeaveController#cancel | SELF - own leave, or HR with leave:APPROVE:ALL (checked in the service)
 LeaveController#downloadAttachment | SERVICE - requester, or an authorized approver of the request (checked in the service)
 MeController#accessCatalogue | OPEN - page requirements carry no user data; every signed-in user needs them
 MeController#myPermissions | SELF - own data only (ownership checked in the service)

@@ -1,4 +1,4 @@
-# Leave configuration (V310, V314, V321, V322, V323, V324, V325, V326, V327)
+# Leave configuration (V310, V314, V321, V322, V323, V324, V325, V326, V327, V329)
 
 Leave types, leave plans (each type's days, crediting, carry-forward and who it applies to), who is on which
 plan, balances and year-end live in **Organization Masters / Organization Structure → Leave** (the
@@ -313,6 +313,42 @@ before.
 **Not built:** every movement as a unified ledger entry (LV-11). The run lines, transfers and encashments
 are the record.
 
+## Withdrawing and cancelling leave (V329, LV-08)
+
+| Leave | Who | What happens |
+|---|---|---|
+| Pending | The employee | Withdrawn at once (status `WITHDRAWN`). The approver is told. Nothing was deducted. |
+| Approved, starts after today | The employee | Asks to cancel. The manager approves or rejects in the Approval Center (rejecting needs a reason). The leave stays `APPROVED` meanwhile and is shown as `CANCEL_REQUESTED`. The employee can take the request back. |
+| Approved, starts after today, plan "Approve leave cancellations automatically" | The employee | Cancelled at once. The manager is told. |
+| Approved, started or past | HR only (`leave:APPROVE:ALL`), with a reason | Cancelled at once from Leave configuration > Balances > Leave requests. |
+
+- **Partial cancellation.** All days, or days at the start or the end of the leave, so one leave remains.
+  Days in the middle: cancel from that day to the end and apply again. Half-day and hourly leave are cancelled
+  whole.
+- **Days kept.** The request keeps its own charged days outside the cancelled dates; current plan rules are not
+  applied again. A weekly off or holiday counted by the sandwich rule stays only while it is still between two
+  days of leave. With no working day left, the request becomes `CANCELLED`.
+- **Days given back.** Annual types are credited back to that year's balance, carried-forward first. Per-occurrence
+  types reduce the occurrence's used days. Comp-Off credits are returned, latest expiry first; a credit that has
+  already expired keeps the days as expired. Unpaid and unlimited types deducted nothing.
+- **Afterwards.**
+  - Attendance penalties on cancelled past days are re-checked (the same re-evaluation leave approval runs).
+  - A closed year's carry-forward is topped up.
+  - Pending neighbours sandwiched with the leave are recounted.
+- **Payroll.** When cancelled days fall in a payroll run past draft, the cancellation records a flag and a note:
+  - Unpaid leave, run approved or disbursed: `ARREARS`. An `arrears` row (source `LEAVE_CANCEL`) pays back the
+    loss of pay in the employee's next payroll. Amount = days × the payslip's gross ÷ cycle days, as for an LOP
+    reversal.
+  - Unpaid leave, run submitted: `REVIEW`. Roll the run back and regenerate it.
+  - Paid leave: `NO_PAY_CHANGE`. Pay was not affected.
+  - A draft run picks the change up when regenerated.
+- **Where it shows.**
+  - My Requests: status and a step per cancellation.
+  - Leave page: Withdraw, Cancel leave, Keep leave actions.
+  - Approval Center: Leave rows tagged "Cancellation".
+- Notifications: `LEAVE_WITHDRAWN`, `LEAVE_CANCELLATION_REQUESTED` (to the approver); `LEAVE_CANCELLED`,
+  `LEAVE_CANCELLATION_REJECTED` (to the employee).
+
 ## Migration and reset (production)
 
 V310 is additive and idempotent, and runs in one transaction:
@@ -352,6 +388,12 @@ Drop `leave_plan_allocations`, `leave_plan_type_overrides`, `leave_plan_type_eli
 `leave_plan_type_rules`, `leave_plan_versions` and `leave_plans`, and delete `assignment_rules` /
 `assignment_rule_assignments` rows of domain `LEAVE_PLAN`. The app before LV-01 reads the old tables, which
 V321 left untouched.
+
+## Rollback (V329)
+
+Set `leave_requests.status` back to `APPROVED` where `CANCELLED` and to `PENDING` where `WITHDRAWN`; the days
+given back stay given back. Drop `leave_cancellations` and `leave_plans.cancellation_auto_approve`. Pending
+`arrears` rows with source `LEAVE_CANCEL` can stay (payroll pays them) or be deleted before a run picks them up.
 
 ## Rollback (V327)
 
@@ -406,3 +448,7 @@ Leave plans (V321): `LEAVE_PLAN_CREATED`, `LEAVE_PLAN_UPDATED`, `LEAVE_PLAN_CLON
 Year-end wizard (V327): `LEAVE_YEAR_END_RUN_PREVIEWED`, `LEAVE_YEAR_END_LINE_ADJUSTED`,
 `LEAVE_YEAR_END_RUN_CONFIRMED`, `LEAVE_YEAR_END_RUN_ROLLED_BACK`. Employees get a `LEAVE_YEAR_END_OUTCOME`
 notification.
+
+Withdraw / cancel (V329): `LEAVE_REQUEST_WITHDRAWN`, `LEAVE_CANCELLATION_REQUESTED`, `LEAVE_CANCELLATION_WITHDRAWN`,
+`LEAVE_CANCELLATION_APPROVED`, `LEAVE_CANCELLATION_REJECTED`, `LEAVE_REQUEST_CANCELLED` (the change applied, with the
+days given back and any payroll flag).

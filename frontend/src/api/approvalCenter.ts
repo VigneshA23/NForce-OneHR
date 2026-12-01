@@ -45,6 +45,13 @@ export interface ApprovalItem {
   leaveHours?: number | null;
   /** LV-02: the leave request's attachment name; download with leaveApi.downloadAttachment. */
   leaveAttachmentName?: string | null;
+  /** LV-08: a request to cancel approved leave — `id` is the cancellation's; the leave fields show the leave as it stands. */
+  leaveCancellation?: boolean | null;
+  leaveRequestId?: string | null;
+  leaveCancelFrom?: string | null;
+  leaveCancelTo?: string | null;
+  leaveCancelDays?: number | null;
+  leaveCancelReason?: string | null;
 
   // Regularization / WFH / Partial Day / Overtime (shared — see backend ApprovalItemDto)
   attendanceDate?: string;

@@ -105,6 +105,7 @@ class LeaveServiceTest {
     @Mock private LeaveRuleValidator ruleValidator;
     @Mock private LeavePlanRuleService planRuleService;
     @Mock private com.nforce.onehr.repository.LeaveRequestAttachmentRepository attachmentRepository;
+    @Mock private com.nforce.onehr.repository.LeaveCancellationRepository cancellationRepository;
     @InjectMocks private LeaveService leaveService;
 
     private final UUID employeeId = UUID.randomUUID();

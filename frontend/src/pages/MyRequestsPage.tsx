@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePaged } from '../components/usePaged';
 import { TablePagination } from '../components/TablePagination';
 import { yearBreakdownLabel } from '../utils/leaveDays';
+import { cancellationLine } from '../utils/leaveCancel';
 import PageTitleBlock from '../components/PageTitleBlock';
 import DashTile from '../components/DashTile';
 import { createPortal } from 'react-dom';
@@ -23,7 +24,7 @@ import './RequestsPage.css';
 // separate polling loop. WFH/PARTIAL_DAY are both decided through AttendanceRequestService, which
 // emits ATTENDANCE_REQUEST_APPROVED/REJECTED for either.
 const REQUEST_DECISION_NOTIFICATION_TYPES = new Set([
-  'LEAVE_APPROVED', 'LEAVE_REJECTED',
+  'LEAVE_APPROVED', 'LEAVE_REJECTED', 'LEAVE_CANCELLED', 'LEAVE_CANCELLATION_REJECTED',
   'REGULARIZATION_APPROVED', 'REGULARIZATION_PARTIALLY_APPROVED', 'REGULARIZATION_REJECTED',
   'ATTENDANCE_REQUEST_APPROVED', 'ATTENDANCE_REQUEST_REJECTED',
   'OVERTIME_APPROVED', 'OVERTIME_REJECTED',
@@ -101,6 +102,10 @@ const STATUS_TONES: Record<string, string> = {
   REJECTED: 'tone-risk',
   // Leave-only: a read-only row for leave debited by an attendance penalty (LeaveService#penaltyDeductionRows).
   PENALIZED: 'tone-risk',
+  // LV-08 (leave): a cancellation waiting for the manager; withdrawn while pending; every day cancelled.
+  CANCEL_REQUESTED: 'tone-warn',
+  WITHDRAWN: 'tone-mute',
+  CANCELLED: 'tone-mute',
 };
 
 function StatusBadge({ status }: { status: string }) {
@@ -493,14 +498,18 @@ function RequestDetailModal({ item, onClose }: { item: MyRequestItem; onClose: (
   // Same per-type field set as before; Reason is pulled out into its own quoted block below.
   const reason = item.requestType === 'LEAVE' ? item.leaveReason : item.regularizationReason;
   const facts = requestFacts(item);
-  const decided = item.status === 'APPROVED' || item.status === 'REJECTED' || item.status === 'PENALIZED';
-  const tone = STATUS_TONES[item.status] ?? 'tone-mute';
-  const StepIcon = item.status === 'APPROVED' ? CheckCircle2 : item.status === 'REJECTED' || item.status === 'PENALIZED' ? XCircle : Hourglass;
-  const stepTitle = item.status === 'APPROVED' ? 'Approved'
+  // LV-08: a cancelled (or cancel-requested) leave was approved first; its cancellations follow as further steps.
+  const wasApproved = item.status === 'APPROVED' || item.status === 'CANCEL_REQUESTED' || item.status === 'CANCELLED';
+  const decided = wasApproved || item.status === 'REJECTED' || item.status === 'PENALIZED' || item.status === 'WITHDRAWN';
+  const tone = wasApproved ? 'tone-ok' : STATUS_TONES[item.status] ?? 'tone-mute';
+  const StepIcon = wasApproved ? CheckCircle2 : item.status === 'REJECTED' || item.status === 'PENALIZED' ? XCircle : Hourglass;
+  const stepTitle = wasApproved ? 'Approved'
     : item.status === 'REJECTED' ? 'Rejected'
+    : item.status === 'WITHDRAWN' ? 'Withdrawn by you'
     : item.status === 'PENALIZED' ? 'Leave deducted by attendance penalty'
     : item.status === 'PARTIALLY_APPROVED' ? 'Manager approved, awaiting final approval'
     : 'Awaiting decision';
+  const cancellations = (item.leaveCancellations ?? []).filter(c => c.status !== 'WITHDRAWN');
 
   return createPortal(
     <div className="nf-rq-overlay">
@@ -562,6 +571,18 @@ function RequestDetailModal({ item, onClose }: { item: MyRequestItem; onClose: (
                   )}
                 </div>
               </li>
+              {cancellations.map(c => (
+                <li key={c.id} className={`nf-rq-md-step ${c.status === 'PENDING' ? 'is-now' : 'is-done'}`}>
+                  <span className={`nf-rq-md-dot ${c.status === 'PENDING' ? 'tone-warn' : c.status === 'REJECTED' ? 'tone-risk' : 'tone-mute'}`}>
+                    {c.status === 'PENDING' ? <Hourglass size={13} /> : <XCircle size={13} />}
+                  </span>
+                  <div className="nf-rq-md-step-main">
+                    <div className="nf-rq-md-step-t">{c.status === 'PENDING' ? 'Cancellation requested' : c.status === 'REJECTED' ? 'Cancellation not approved' : 'Cancelled'}</div>
+                    <div className="nf-rq-md-step-s">{cancellationLine(c)}</div>
+                    <div className="nf-rq-md-step-s">Reason: {c.reason}</div>
+                  </div>
+                </li>
+              ))}
             </ol>
           </div>
         </div>

@@ -171,6 +171,7 @@ public class LeavePlanService {
                 .createdBy(actor.getId())
                 .build();
         applyProration(plan, req.proration());
+        if (req.cancellationAutoApprove() != null) plan.setCancellationAutoApprove(req.cancellationAutoApprove());
         plan = planRepository.save(plan);
         // The first version covers the whole current leave year, so the plan works for any assignment from now on.
         LeavePlanVersion v = versionRepository.save(LeavePlanVersion.builder()
@@ -199,6 +200,10 @@ public class LeavePlanService {
         plan.setName(name);
         plan.setDescription(blankToNull(req.description()));
         applyProration(plan, req.proration());
+        if (req.cancellationAutoApprove() != null && req.cancellationAutoApprove() != plan.isCancellationAutoApprove()) {
+            plan.setCancellationAutoApprove(req.cancellationAutoApprove());
+            changed = true;
+        }
         boolean prorationChanged = !prorationBefore.equals(LeaveAccrualService.Proration.of(plan));
         if (changed || prorationChanged) {
             planRepository.save(plan);
@@ -222,7 +227,7 @@ public class LeavePlanService {
                 r.carryForwardPriority(), r.eligibility(), r.limits(), r.accrual(), r.yearEnd())).toList();
         LeavePlan from = requirePlan(planId);
         PlanDetail created = create(new CreatePlanRequest(req.name(), from.getDescription(), from.getLeaveYearStartMonth(), rules,
-                prorationDto(from)), actorEmail);
+                prorationDto(from), from.isCancellationAutoApprove()), actorEmail);
         User actor = requireActor(actorEmail);
         auditService.log(actor.getId(), "LEAVE_PLAN_CLONED", created.plan().id(), null,
                 auditSnapshot.toJson(Map.of("clonedFrom", from.getName(), "name", created.plan().name())));
@@ -705,7 +710,7 @@ public class LeavePlanService {
         return new PlanSummary(p.getId(), p.getName(), p.getDescription(), p.getLeaveYearStartMonth(), p.getStatus(),
                 p.isOrgDefault(), current.map(LeavePlanVersion::getVersion).orElse(null),
                 current.map(LeavePlanVersion::getEffectiveFrom).orElse(null), typeCount, employees, p.getUpdatedAt(),
-                prorationDto(p));
+                prorationDto(p), p.isCancellationAutoApprove());
     }
 
     private static com.nforce.onehr.dto.LeavePlanDtos.Proration prorationDto(LeavePlan p) {
@@ -747,6 +752,7 @@ public class LeavePlanService {
         m.put("prorationMethod", p.getProrationMethod());
         m.put("prorationCutoffDay", p.getProrationCutoffDay());
         m.put("prorationRounding", p.getProrationRounding());
+        m.put("cancellationAutoApprove", p.isCancellationAutoApprove());
         if (rules != null) m.put("rules", rules);
         return m;
     }

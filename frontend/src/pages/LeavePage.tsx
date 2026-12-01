@@ -4,8 +4,10 @@ import PageTitleBlock from '../components/PageTitleBlock';
 import DashTile from '../components/DashTile';
 import {
   CalendarClock, CalendarPlus, CheckCircle2, ChevronLeft, ChevronRight, History, Hourglass, Pencil, Search,
-  Wallet, X, CalendarDays, ListChecks, Paperclip
+  Wallet, X, CalendarDays, ListChecks, Paperclip, Undo2, XCircle, RotateCcw
 } from 'lucide-react';
+import { CancelLeaveDialog } from '../components/leave/CancelLeaveDialog';
+import { cancellationLine, ownActions, pendingCancellation, shownStatus } from '../utils/leaveCancel';
 import './leaveModal.css';
 import { ActionDock } from '../components/ActionDock';
 import { useAuthStore } from '../store/authStore';
@@ -18,7 +20,7 @@ import { attachmentProblem, hourlyDays, previewNotes, ruleLines } from './leave-
 // Notification types that mean "this employee's own leave balance/status may have changed" —
 // mirrors the backend's LeaveService notification events (LEAVE_APPROVED/LEAVE_REJECTED). Every
 // other type (asset, regularization, helpdesk, document, ...) is deliberately ignored here.
-const LEAVE_DECISION_NOTIFICATION_TYPES = new Set(['LEAVE_APPROVED', 'LEAVE_REJECTED']);
+const LEAVE_DECISION_NOTIFICATION_TYPES = new Set(['LEAVE_APPROVED', 'LEAVE_REJECTED', 'LEAVE_CANCELLED', 'LEAVE_CANCELLATION_REJECTED']);
 
 const overlayStyle: React.CSSProperties = { position: 'fixed', inset: 0, background: 'rgba(0,0,0,.65)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 500 };
 const modalStyle: React.CSSProperties = { background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 12, width: '94vw', maxWidth: 520, maxHeight: '92vh', overflowY: 'auto', boxShadow: '0 24px 64px rgba(0,0,0,.55)' };
@@ -64,7 +66,10 @@ function shortDate(iso: string): string {
   return new Date(iso + 'T00:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
-const STATUS_COLOR: Record<string, string> = { PENDING: 'var(--warn)', APPROVED: 'var(--ok)', REJECTED: 'var(--risk)', PENALIZED: 'var(--risk)' };
+const STATUS_COLOR: Record<string, string> = {
+  PENDING: 'var(--warn)', APPROVED: 'var(--ok)', REJECTED: 'var(--risk)', PENALIZED: 'var(--risk)',
+  CANCEL_REQUESTED: 'var(--warn)', WITHDRAWN: 'var(--txt-dim)', CANCELLED: 'var(--txt-dim)',
+};
 
 function StatusBadge({ status }: { status: string }) {
   const color = STATUS_COLOR[status] ?? 'var(--txt-dim)';
@@ -74,8 +79,8 @@ function StatusBadge({ status }: { status: string }) {
       background: `color-mix(in srgb, ${color} 13%, var(--raised))`, border: `1px solid color-mix(in srgb, ${color} 30%, var(--line))`,
       borderRadius: 20, padding: '3px 9px 3px 7px', textTransform: 'uppercase', letterSpacing: '.03em',
     }}>
-      <span className={status === 'PENDING' ? 'nf-hero-status-dot' : undefined} style={{ width: 6, height: 6, borderRadius: '50%', background: color, flexShrink: 0 }} />
-      {status}
+      <span className={status === 'PENDING' || status === 'CANCEL_REQUESTED' ? 'nf-hero-status-dot' : undefined} style={{ width: 6, height: 6, borderRadius: '50%', background: color, flexShrink: 0 }} />
+      {status.replace(/_/g, ' ')}
     </span>
   );
 }
@@ -715,6 +720,27 @@ export default function LeavePage() {
     await refreshLeaveData();
   }
 
+  // LV-08: withdraw a pending request / take back a pending cancellation; cancelling opens CancelLeaveDialog.
+  const [cancelling, setCancelling] = useState<LeaveRequestRecord | null>(null);
+  async function runAction(action: () => Promise<LeaveRequestRecord>, done: string) {
+    try {
+      const updated = await action();
+      setRequests(prev => prev.map(x => x.id === updated.id ? updated : x));
+      showToast('success', done);
+      await refreshLeaveData();
+    } catch (e) {
+      showToast('error', e instanceof Error ? e.message : String(e));
+    }
+  }
+  function withdrawRequest(r: LeaveRequestRecord) {
+    if (!window.confirm(`Withdraw your ${r.leaveTypeName} request for ${r.startDate}${r.endDate !== r.startDate ? ` to ${r.endDate}` : ''}?`)) return;
+    void runAction(() => leaveApi.withdraw(r.id, token), 'Leave request withdrawn');
+  }
+  function keepLeave(r: LeaveRequestRecord) {
+    const c = pendingCancellation(r);
+    if (c) void runAction(() => leaveApi.withdrawCancellation(c.id, token), 'Cancellation request taken back; your leave stays booked');
+  }
+
   // ── History filters — presentation-only, operate on the `requests` array already loaded
   // above via the existing leaveApi.listMine()/refreshLeaveData() calls; no new API calls. ──
   const [typeFilter, setTypeFilter] = useState('');
@@ -727,6 +753,7 @@ export default function LeavePage() {
   const totalAvailable = useMemo(() => roundDays(balances.filter(isRegularPaid).reduce((s, b) => s + Math.max(0, Number(b.remainingDays)), 0)), [balances]);
   const totalUsed = useMemo(() => roundDays(balances.filter(isRegularPaid).reduce((s, b) => s + Math.max(0, Number(b.usedDays)), 0)), [balances]);
   const myPendingCount = useMemo(() => requests.filter(r => r.status === 'PENDING').length, [requests]);
+  const { showToast } = useToast();
   const todayIso = useMemo(() => { const n = new Date(); return toISODate(n.getFullYear(), n.getMonth(), n.getDate()); }, []);
   const upcoming = useMemo(
     () => requests.filter(r => r.status === 'APPROVED' && r.startDate >= todayIso).sort((a, b) => a.startDate.localeCompare(b.startDate))[0],
@@ -735,7 +762,7 @@ export default function LeavePage() {
 
   const filteredRequests = useMemo(() => requests.filter(r => {
     if (typeFilter && r.leaveTypeCode !== typeFilter) return false;
-    if (statusFilter && r.status !== statusFilter) return false;
+    if (statusFilter && shownStatus(r) !== statusFilter) return false;
     if (search.trim() && !r.employeeReason.toLowerCase().includes(search.trim().toLowerCase()) && !r.leaveTypeName.toLowerCase().includes(search.trim().toLowerCase())) return false;
     return true;
   }), [requests, typeFilter, statusFilter, search]);
@@ -743,8 +770,9 @@ export default function LeavePage() {
   const totalPages = Math.max(1, Math.ceil(filteredRequests.length / PAGE_SIZE));
   const pageSafe = Math.min(page, totalPages);
   const pageRows = filteredRequests.slice((pageSafe - 1) * PAGE_SIZE, pageSafe * PAGE_SIZE);
-  // The Actions column only exists when something on this page can be acted on (pending requests can be edited).
-  const showActions = pageRows.some(r => r.status === 'PENDING');
+  // The Actions column only exists when something on this page can be acted on: pending requests can be edited or
+  // withdrawn, future approved leave cancelled (LV-08), a waiting cancellation taken back.
+  const showActions = pageRows.some(r => { const a = ownActions(r, todayIso); return a.withdraw || a.cancel || a.keep; });
 
   function updateFilterAndResetPage(setter: (v: string) => void, value: string) { setter(value); setPage(1); }
 
@@ -837,6 +865,9 @@ export default function LeavePage() {
               <option value="APPROVED">Approved</option>
               <option value="REJECTED">Rejected</option>
               <option value="PENALIZED">Penalized</option>
+              <option value="CANCEL_REQUESTED">Cancel requested</option>
+              <option value="CANCELLED">Cancelled</option>
+              <option value="WITHDRAWN">Withdrawn</option>
             </select>
           </div>
         )}
@@ -895,7 +926,14 @@ export default function LeavePage() {
                         </div>
                       )}
                     </td>
-                    <td style={tdStyle}><StatusBadge status={r.status} /></td>
+                    <td style={tdStyle}>
+                      <StatusBadge status={shownStatus(r)} />
+                      {(r.cancellations ?? []).filter(c => c.status !== 'WITHDRAWN').map(c => (
+                        <div key={c.id} style={{ fontSize: 11, color: 'var(--txt-dim)', marginTop: 4, maxWidth: 220 }} title={c.payrollNote ?? undefined}>
+                          {cancellationLine(c)}
+                        </div>
+                      ))}
+                    </td>
                     <td style={{ ...tdStyle, maxWidth: 220 }}>
                       <div style={{ overflowWrap: 'anywhere' }} title={r.employeeReason}>{r.employeeReason}</div>
                       {r.attachmentName && (
@@ -906,12 +944,12 @@ export default function LeavePage() {
                       )}
                     </td>
                     <td style={{ ...tdStyle, maxWidth: 240 }}>
-                      {r.status === 'PENDING' ? (
-                        <span style={{ color: 'var(--txt-dim)' }}>Awaiting decision</span>
+                      {r.status === 'PENDING' || r.status === 'WITHDRAWN' ? (
+                        <span style={{ color: 'var(--txt-dim)' }}>{r.status === 'WITHDRAWN' ? 'Withdrawn by you' : 'Awaiting decision'}</span>
                       ) : (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                          <span style={{ fontSize: 10.5, fontWeight: 700, color: r.status === 'APPROVED' ? 'var(--ok)' : 'var(--risk)', textTransform: 'uppercase', letterSpacing: '.04em' }}>
-                            {r.status === 'APPROVED' ? 'Approved by' : r.status === 'PENALIZED' ? 'Deducted by' : 'Rejected by'}
+                          <span style={{ fontSize: 10.5, fontWeight: 700, color: r.status === 'APPROVED' || r.status === 'CANCELLED' ? 'var(--ok)' : 'var(--risk)', textTransform: 'uppercase', letterSpacing: '.04em' }}>
+                            {r.status === 'APPROVED' || r.status === 'CANCELLED' ? 'Approved by' : r.status === 'PENALIZED' ? 'Deducted by' : 'Rejected by'}
                           </span>
                           <span style={{ color: 'var(--txt)', fontWeight: 600 }}>{r.decidedByName}</span>
                           {r.decidedAt && <span style={{ fontSize: 11.5, color: 'var(--txt-dim)' }}>{formatDecisionTimestamp(r.decidedAt)}</span>}
@@ -928,9 +966,16 @@ export default function LeavePage() {
                     </td>
                     {showActions && (
                       <td style={tdStyle}>
-                        {r.status === 'PENDING' && (
-                          <ActionDock items={[{ label: 'Edit', icon: Pencil, onClick: () => setEditingRequest(r) }]} />
-                        )}
+                        {(() => {
+                          const a = ownActions(r, todayIso);
+                          const items = [
+                            ...(a.withdraw ? [{ label: 'Edit', icon: Pencil, onClick: () => setEditingRequest(r) },
+                              { label: 'Withdraw', icon: Undo2, onClick: () => withdrawRequest(r) }] : []),
+                            ...(a.cancel ? [{ label: 'Cancel leave', icon: XCircle, onClick: () => setCancelling(r) }] : []),
+                            ...(a.keep ? [{ label: 'Keep leave (take back cancellation)', icon: RotateCcw, onClick: () => keepLeave(r) }] : []),
+                          ];
+                          return items.length > 0 ? <ActionDock items={items} /> : null;
+                        })()}
                       </td>
                     )}
                   </tr>
@@ -958,6 +1003,15 @@ export default function LeavePage() {
       )}
       {editingRequest && (
         <RequestLeaveModal types={types} balances={balances} currentYear={currentYear} editingRequest={editingRequest} token={token} onClose={() => setEditingRequest(null)} onSaved={handleSaved} />
+      )}
+      {cancelling && (
+        <CancelLeaveDialog request={cancelling} asHr={false} token={token} onClose={() => setCancelling(null)}
+          onDone={updated => {
+            setRequests(prev => prev.map(x => x.id === updated.id ? updated : x));
+            showToast('success', updated.status === 'CANCELLED' || updated.totalDays < cancelling.totalDays
+              ? 'Leave cancelled; the days are back in your balance' : 'Cancellation sent to your manager');
+            void refreshLeaveData();
+          }} />
       )}
     </div>
   );

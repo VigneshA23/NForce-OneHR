@@ -59,7 +59,8 @@ class LeaveConfigEndpointsSecurityTest {
             UserRepository users = mock(UserRepository.class);
             when(users.findByEmail(any())).thenReturn(Optional.of(User.builder().id(UUID.randomUUID()).email("user@test.com").build()));
             return new LeaveConfigController(mock(LeaveTypeService.class), mock(LeaveYearEndService.class), mock(com.nforce.onehr.service.LeaveAccrualService.class), users,
-                    mock(com.nforce.onehr.service.LeaveJobMonitor.class), mock(com.nforce.onehr.service.LeaveOpeningBalanceService.class));
+                    mock(com.nforce.onehr.service.LeaveJobMonitor.class), mock(com.nforce.onehr.service.LeaveOpeningBalanceService.class),
+                    mock(com.nforce.onehr.service.LeaveService.class));
         }
 
         @Bean com.nforce.onehr.controller.LeavePlanController leavePlanController() {
@@ -127,6 +128,7 @@ class LeaveConfigEndpointsSecurityTest {
                 Arguments.of("POST", "/api/leave-config/opening-balances/apply?year=2027", "[]", EDIT),
                 Arguments.of("GET", "/api/leave-config/employees", null, VIEW),
                 Arguments.of("GET", "/api/leave-config/employees/" + ID + "/balances", null, VIEW),
+                Arguments.of("GET", "/api/leave-config/employees/" + ID + "/requests", null, VIEW),
                 Arguments.of("PATCH", "/api/leave-config/balances/" + ID, "{\"entitlementDays\":15,\"carriedForwardDays\":0,\"reason\":\"Correction\"}", EDIT));
     }
 

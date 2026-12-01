@@ -35,6 +35,7 @@ import java.util.stream.Collectors;
 public class ApprovalCenterService {
 
     private final LeaveService leaveService;
+    private final LeaveCancellationService leaveCancellationService;
     private final RegularizationService regularizationService;
     private final ExpenseService expenseService;
     private final AssetService assetService;
@@ -67,6 +68,10 @@ public class ApprovalCenterService {
         if (granted.contains("leave:APPROVE:TEAM")) {
             leaveService.listPendingApprovals(email).stream()
                     .map(this::leaveToApprovalItem).forEach(items::add);
+            // LV-08: cancellations of approved leave waiting for the same approver — LEAVE rows whose id is the
+            // cancellation's (approve / reject them at /api/leave/cancellations/{id}).
+            leaveCancellationService.listPendingApprovals(email).stream()
+                    .map(this::cancellationToApprovalItem).forEach(items::add);
         }
         // Regularization — TEAM: requests assigned to them; ALL (HR/SA): all pending
         if (granted.contains("regularization:APPROVE:TEAM")) {
@@ -161,6 +166,20 @@ public class ApprovalCenterService {
                 .leaveHours(r.getHours())
                 .leaveAttachmentName(r.getAttachmentName())
                 .build();
+    }
+
+    private ApprovalItemDto cancellationToApprovalItem(LeaveCancellationService.PendingCancellation p) {
+        ApprovalItemDto item = leaveToApprovalItem(p.request());
+        item.setId(p.cancellation().id().toString());
+        item.setCreatedAt(p.cancellation().requestedAt() != null
+                ? p.cancellation().requestedAt().atZone(ZoneId.of("UTC")).toInstant() : null);
+        item.setLeaveCancellation(true);
+        item.setLeaveRequestId(p.request().getId());
+        item.setLeaveCancelFrom(p.cancellation().cancelFrom());
+        item.setLeaveCancelTo(p.cancellation().cancelTo());
+        item.setLeaveCancelDays(p.cancellation().days());
+        item.setLeaveCancelReason(p.cancellation().reason());
+        return item;
     }
 
     private ApprovalItemDto regularizationToApprovalItem(RegularizationResponse r) {

@@ -21,7 +21,7 @@ const COLOR: Record<string, string> = {
 const DAY_LABEL = { WEEKDAY: 'Working day', WEEKLY_OFF: 'Weekly off', HOLIDAY: 'Holiday' } as const;
 const EVENT_LABEL: Record<string, string> = {
   CREDIT_GENERATED: 'Credit generated', CREDIT_APPROVED: 'Credit approved', CREDIT_REJECTED: 'Credit rejected',
-  CREDIT_UTILIZED: 'Used for leave', CREDIT_EXPIRED: 'Expired', ADJUSTED_ADD: 'Adjusted (added)',
+  CREDIT_UTILIZED: 'Used for leave', CREDIT_RESTORED: 'Returned (leave cancelled)', CREDIT_EXPIRED: 'Expired', ADJUSTED_ADD: 'Adjusted (added)',
   ADJUSTED_DEDUCT: 'Adjusted (deducted)', OT_SELECTED: 'Overtime selected',
 };
 

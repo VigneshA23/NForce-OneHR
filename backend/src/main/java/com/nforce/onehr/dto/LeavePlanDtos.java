@@ -28,7 +28,7 @@ public final class LeavePlanDtos {
     public record PlanSummary(UUID id, String name, String description, int leaveYearStartMonth, String status,
                               boolean orgDefault, Integer currentVersion, LocalDate currentVersionFrom,
                               int leaveTypeCount, long employeeCount, LocalDateTime updatedAt,
-                              Proration proration) {}
+                              Proration proration, boolean cancellationAutoApprove) {}
 
     /**
      * LV-04: how the plan prorates a part-year entitlement. {@code method} MONTHS (whole months; with
@@ -182,22 +182,36 @@ public final class LeavePlanDtos {
             @Size(max = 500) String description,
             @Min(1) @Max(12) Integer leaveYearStartMonth,
             @NotNull @Size(max = 100) @Valid List<TypeRuleRequest> rules,
-            @Valid Proration proration) {
+            @Valid Proration proration,
+            Boolean cancellationAutoApprove) {
 
         public CreatePlanRequest(String name, String description, Integer leaveYearStartMonth, List<TypeRuleRequest> rules) {
-            this(name, description, leaveYearStartMonth, rules, null);
+            this(name, description, leaveYearStartMonth, rules, null, null);
+        }
+
+        public CreatePlanRequest(String name, String description, Integer leaveYearStartMonth, List<TypeRuleRequest> rules,
+                                 Proration proration) {
+            this(name, description, leaveYearStartMonth, rules, proration, null);
         }
     }
 
-    /** {@code proration} null = leave it as it is. */
+    /**
+     * {@code proration} null = leave it as it is. LV-08 {@code cancellationAutoApprove}: employees' cancellations of
+     * future approved leave are approved at once instead of going to the manager; null = leave it as it is.
+     */
     public record UpdatePlanRequest(
             @NotBlank @Size(max = 100) String name,
             @Size(max = 500) String description,
             @Min(1) @Max(12) Integer leaveYearStartMonth,
-            @Valid Proration proration) {
+            @Valid Proration proration,
+            Boolean cancellationAutoApprove) {
 
         public UpdatePlanRequest(String name, String description, Integer leaveYearStartMonth) {
-            this(name, description, leaveYearStartMonth, null);
+            this(name, description, leaveYearStartMonth, null, null);
+        }
+
+        public UpdatePlanRequest(String name, String description, Integer leaveYearStartMonth, Proration proration) {
+            this(name, description, leaveYearStartMonth, proration, null);
         }
     }
 

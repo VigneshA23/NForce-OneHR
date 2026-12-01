@@ -2,6 +2,8 @@ package com.nforce.onehr.service;
 
 import com.nforce.onehr.config.AttendanceProperties;
 import com.nforce.onehr.dto.CreateLeaveRequestRequest;
+import com.nforce.onehr.dto.LeaveCancellationDto;
+import com.nforce.onehr.entity.LeaveCancellation;
 import com.nforce.onehr.dto.LeaveBalanceResponse;
 import com.nforce.onehr.dto.LeavePreviewResponse;
 import com.nforce.onehr.dto.LeaveRequestResponse;
@@ -23,6 +25,7 @@ import com.nforce.onehr.entity.User;
 import com.nforce.onehr.repository.AttendancePenaltyRepository;
 import com.nforce.onehr.repository.EmployeeManagerHistoryRepository;
 import com.nforce.onehr.repository.EmployeeRepository;
+import com.nforce.onehr.repository.LeaveCancellationRepository;
 import com.nforce.onehr.repository.LeaveRequestAttachmentRepository;
 import com.nforce.onehr.repository.LeaveRequestRepository;
 import com.nforce.onehr.repository.LeaveTypeRepository;
@@ -76,6 +79,12 @@ public class LeaveService {
     private static final DateTimeFormatter NOTIFICATION_DATE_FMT = DateTimeFormatter.ofPattern("d MMM yyyy");
     private static final String APPROVALS_LINK = "/approvals?type=LEAVE";
     private static final String EMPLOYEE_LEAVE_LINK = "/my-requests?type=LEAVE";
+    /** LV-08: shown (never stored) for an approved request whose cancellation waits for the manager. */
+    public static final String CANCEL_REQUESTED = "CANCEL_REQUESTED";
+    /** LV-08: the employee withdrew the request while it was pending. */
+    public static final String WITHDRAWN = "WITHDRAWN";
+    /** LV-08: every day of the approved request was cancelled (days given back). */
+    public static final String CANCELLED = "CANCELLED";
 
     private final UserRepository userRepository;
     private final EmployeeRepository employeeRepository;
@@ -100,6 +109,8 @@ public class LeaveService {
     private final LeaveRuleValidator ruleValidator;
     private final LeavePlanRuleService planRuleService;
     private final LeaveRequestAttachmentRepository attachmentRepository;
+    // LV-08: cancellations shown on each request (the cancelling itself lives in LeaveCancellationService).
+    private final LeaveCancellationRepository cancellationRepository;
     /** LV-02: hourly leave is converted to days at this many hours a day. */
     @Value("${app.leave.hours-per-day:8}")
     private BigDecimal hoursPerDay = new BigDecimal("8");
@@ -578,6 +589,59 @@ public class LeaveService {
     }
 
     /**
+     * LV-08: fills {@code cancellations} (oldest first) with one query, and shows a request whose cancellation is
+     * waiting for the manager as CANCEL_REQUESTED. Synthesized rows (penalty deductions) get none.
+     */
+    List<LeaveRequestResponse> withCancellations(List<LeaveRequestResponse> rows) {
+        if (rows.isEmpty()) return rows;
+        Map<UUID, List<LeaveCancellation>> byRequest = new HashMap<>();
+        for (LeaveCancellation c : cancellationRepository.findByLeaveRequestIdInOrderByRequestedAtAsc(
+                rows.stream().map(LeaveRequestResponse::getId).toList())) {
+            byRequest.computeIfAbsent(c.getLeaveRequestId(), k -> new ArrayList<>()).add(c);
+        }
+        Set<UUID> people = new HashSet<>();
+        byRequest.values().forEach(list -> list.forEach(c -> {
+            people.add(c.getRequestedBy());
+            if (c.getDecidedBy() != null) people.add(c.getDecidedBy());
+        }));
+        Map<UUID, String> names = namesByUserIds(people);
+        for (LeaveRequestResponse r : rows) {
+            List<LeaveCancellation> list = byRequest.getOrDefault(r.getId(), List.of());
+            r.setCancellations(list.stream().map(c -> toCancellationDto(c, names)).toList());
+            if (r.getDisplayStatus() == null) r.setDisplayStatus(r.getStatus());
+            if (list.stream().anyMatch(c -> LeaveCancellation.PENDING.equals(c.getStatus()))) {
+                r.setDisplayStatus(CANCEL_REQUESTED);
+            }
+        }
+        return rows;
+    }
+
+    static LeaveCancellationDto toCancellationDto(LeaveCancellation c, Map<UUID, String> names) {
+        return new LeaveCancellationDto(c.getId(), c.getLeaveRequestId(), c.getCancelFrom(), c.getCancelTo(), c.getDays(),
+                c.getStatus(), c.isAutoApproved(), c.isByHr(), c.getReason(),
+                names.getOrDefault(c.getRequestedBy(), "Unknown"), c.getRequestedAt(),
+                c.getDecidedBy() == null ? null : names.getOrDefault(c.getDecidedBy(), "Unknown"), c.getDecidedAt(),
+                c.getDecisionReason(), c.getPayrollFlag(), c.getPayrollNote());
+    }
+
+    /**
+     * LV-08: one employee's requests that touch leave year {@code year} (null = current), newest first, with their
+     * cancellations — HR's view (Leave configuration > Balances) for cancelling leave already started or past.
+     */
+    @Transactional(readOnly = true)
+    public List<LeaveRequestResponse> listEmployeeRequests(UUID employeeUserId, Integer year) {
+        int y = year == null ? LeaveBalanceService.leaveYearOf(leaveBalanceService.today()) : year;
+        List<LeaveRequest> requests = leaveRequestRepository.findByEmployeeUserIdOrderByCreatedAtDesc(employeeUserId).stream()
+                .filter(r -> !r.getStartDate().isAfter(LeaveBalanceService.yearEnd(y))
+                        && !r.getEndDate().isBefore(LeaveBalanceService.yearStart(y)))
+                .toList();
+        Map<UUID, String> namesById = namesByUserIds(collectNameIds(requests));
+        Map<UUID, String> codesById = codesByUserIds(Set.of(employeeUserId));
+        return withCancellations(withAttachmentNames(requests.stream()
+                .map(r -> toRequestResponse(r, namesById, codesById)).collect(Collectors.toList())));
+    }
+
+    /**
      * Entitlement check shared by {@link #submitRequest} and {@link #update}. Unpaid types are
      * unlimited and never touch a paid balance, but an employee with paid leave still available
      * (any regular paid type, current request's leave year) must use that first — a business rule,
@@ -614,7 +678,7 @@ public class LeaveService {
         rows.addAll(penaltyDeductionRows(actor.getId(), employeeName(actor.getId()), codesById.get(actor.getId())));
         rows.sort(Comparator.comparing(LeaveRequestResponse::getCreatedAt,
                 Comparator.nullsLast(Comparator.reverseOrder())));
-        return withAttachmentNames(rows);
+        return withCancellations(withAttachmentNames(rows));
     }
 
     /**
@@ -707,9 +771,9 @@ public class LeaveService {
                     .collect(Collectors.toList());
             Map<UUID, String> namesById = namesByUserIds(collectNameIds(requests));
             Map<UUID, String> codesById = codesByUserIds(collectEmployeeIds(requests));
-            return withAttachmentNames(requests.stream()
+            return withCancellations(withAttachmentNames(requests.stream()
                     .map(r -> toRequestResponse(r, namesById, codesById))
-                    .collect(Collectors.toList()));
+                    .collect(Collectors.toList())));
         }
         List<UUID> reportIds = historyRepository.findByManagerUserIdAndEffectiveToIsNull(actor.getId()).stream()
                 .map(EmployeeManagerHistory::getEmployeeUserId)
@@ -720,9 +784,9 @@ public class LeaveService {
         List<LeaveRequest> requests = leaveRequestRepository.findByEmployeeUserIdInAndStatusOrderByCreatedAtAsc(reportIds, "PENDING");
         Map<UUID, String> namesById = namesByUserIds(collectNameIds(requests));
         Map<UUID, String> codesById = codesByUserIds(collectEmployeeIds(requests));
-        return withAttachmentNames(requests.stream()
+        return withCancellations(withAttachmentNames(requests.stream()
                 .map(r -> toRequestResponse(r, namesById, codesById))
-                .collect(Collectors.toList()));
+                .collect(Collectors.toList())));
     }
 
     /**
@@ -850,10 +914,18 @@ public class LeaveService {
      * knowing which kind of leave was approved.
      */
     private void reevaluatePenaltiesForApprovedLeave(LeaveRequest request, User actor) {
-        for (LocalDate date = request.getStartDate(); !date.isAfter(request.getEndDate()); date = date.plusDays(1)) {
-            exceptionService.reevaluateAndReverseIfInvalid(request.getEmployeeUserId(), date,
+        reevaluatePenalties(request.getEmployeeUserId(), request.getStartDate(), request.getEndDate(), "Leave approved for ", actor);
+    }
+
+    /**
+     * The same per-day re-evaluation for [from, to]; LV-08 runs it over cancelled days (penalties on those days are
+     * re-checked against the attendance and leave now on record). {@code reasonPrefix} + the date is the reason.
+     */
+    void reevaluatePenalties(UUID employeeUserId, LocalDate from, LocalDate to, String reasonPrefix, User actor) {
+        for (LocalDate date = from; !date.isAfter(to); date = date.plusDays(1)) {
+            exceptionService.reevaluateAndReverseIfInvalid(employeeUserId, date,
                     ExceptionService.LEAVE_REEVALUATION_TYPES, actor.getId(),
-                    "Leave approved for " + date.format(NOTIFICATION_DATE_FMT), "ATTENDANCE_PENALTY_REVERSED");
+                    reasonPrefix + date.format(NOTIFICATION_DATE_FMT), "ATTENDANCE_PENALTY_REVERSED");
         }
     }
 
@@ -891,7 +963,7 @@ public class LeaveService {
      * request just rejected ("sandwich across requests") no longer has that neighbour, so its days are counted
      * again. Approved requests are left as they are (their days are already deducted).
      */
-    private void recountSandwichedNeighbours(LeaveRequest rejected, User actor) {
+    void recountSandwichedNeighbours(LeaveRequest rejected, User actor) {
         for (LeaveRequest r : leaveRequestRepository.findActiveInRange(rejected.getEmployeeUserId(), Set.of("PENDING"),
                 rejected.getStartDate().minusDays(31), rejected.getEndDate().plusDays(31))) {
             if (r.getId().equals(rejected.getId()) || !r.getLeaveType().getId().equals(rejected.getLeaveType().getId())) continue;
@@ -931,17 +1003,7 @@ public class LeaveService {
      * as-is — no new notification model/queue/delivery mechanism.
      */
     private void notifySubmission(LeaveRequest request, LeaveType type, User actor) {
-        List<UUID> recipients;
-        Optional<SuperAdminRouting> routing = superAdminRouting(actor.getId());
-        if (routing.isPresent()) {
-            UUID routed = routing.get().approverId();
-            recipients = routed != null ? List.of(routed) : otherActiveSuperAdminIds(actor.getId());
-        } else {
-            recipients = historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(actor.getId())
-                    .map(EmployeeManagerHistory::getManagerUserId)
-                    .map(List::of)
-                    .orElse(List.of());
-        }
+        List<UUID> recipients = approverRecipients(actor.getId());
         String message = employeeName(actor.getId()) + " has submitted a " + type.getName() + " request from "
                 + request.getStartDate().format(NOTIFICATION_DATE_FMT) + " to "
                 + request.getEndDate().format(NOTIFICATION_DATE_FMT) + " (" + dayLabel(request.getTotalDays()) + ").";
@@ -970,7 +1032,33 @@ public class LeaveService {
                 EMPLOYEE_LEAVE_LINK);
     }
 
-    private static String dayLabel(BigDecimal days) {
+    /**
+     * Who an employee's leave requests route to: a Super Admin's eligible manager or every other active Super
+     * Admin (see {@link #superAdminRouting}); otherwise the current reporting manager (none = nobody).
+     */
+    List<UUID> approverRecipients(UUID employeeUserId) {
+        Optional<SuperAdminRouting> routing = superAdminRouting(employeeUserId);
+        if (routing.isPresent()) {
+            UUID routed = routing.get().approverId();
+            return routed != null ? List.of(routed) : otherActiveSuperAdminIds(employeeUserId);
+        }
+        return historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(employeeUserId)
+                .map(EmployeeManagerHistory::getManagerUserId)
+                .map(List::of)
+                .orElse(List.of());
+    }
+
+    /** "Paid Leave from 3 Dec 2026 to 5 Dec 2026 (3 days)" — the request as notifications describe it. */
+    static String describe(LeaveRequest r) {
+        return r.getLeaveType().getName() + " from " + r.getStartDate().format(NOTIFICATION_DATE_FMT) + " to "
+                + r.getEndDate().format(NOTIFICATION_DATE_FMT) + " (" + dayLabel(r.getTotalDays()) + ")";
+    }
+
+    static String date(LocalDate d) {
+        return d.format(NOTIFICATION_DATE_FMT);
+    }
+
+    static String dayLabel(BigDecimal days) {
         return formatDays(days) + " day" + (days.compareTo(BigDecimal.ONE) == 0 ? "" : "s");
     }
 
@@ -985,7 +1073,7 @@ public class LeaveService {
      * A reporting relationship alone never authorizes a decision. A Super Admin's OWN leave is
      * routed by {@link #superAdminRouting} instead — the override does not apply to it.
      */
-    private void requireAuthorizedApprover(User actor, UUID employeeId) {
+    void requireAuthorizedApprover(User actor, UUID employeeId) {
         if (actor.getId().equals(employeeId)) {
             throw new AccessDeniedException("You cannot decide on your own leave request");
         }
@@ -1021,7 +1109,7 @@ public class LeaveService {
         }
     }
 
-    private boolean hasOverrideRole(User actor) {
+    boolean hasOverrideRole(User actor) {
         return effectivePermissionService.hasAuthority(actor, APPROVER_OVERRIDE_AUTHORITY);
     }
 
@@ -1077,12 +1165,12 @@ public class LeaveService {
         return user.getRoles().stream().anyMatch(r -> roleCode.equals(r.getCode()));
     }
 
-    private User requireActor(String email) {
+    User requireActor(String email) {
         return userRepository.findByEmail(email)
                 .orElseThrow(() -> new IllegalStateException("Actor not found"));
     }
 
-    private String employeeName(UUID userId) {
+    String employeeName(UUID userId) {
         return employeeRepository.findById(userId)
                 .map(Employee::getFullName)
                 .orElseGet(() -> userRepository.findById(userId).map(User::getEmail).orElse("Unknown"));
@@ -1101,7 +1189,7 @@ public class LeaveService {
      * row, falling back to a single batch {@code userRepository.findAllById} (email) for any ids
      * Employee doesn't cover — same two-tier fallback as {@link #employeeName(UUID)}, just batched.
      */
-    private Map<UUID, String> namesByUserIds(Set<UUID> ids) {
+    Map<UUID, String> namesByUserIds(Set<UUID> ids) {
         if (ids.isEmpty()) return Map.of();
         Map<UUID, String> namesById = new HashMap<>();
         for (Object[] row : employeeRepository.findNamesByUserIds(ids)) {
@@ -1171,7 +1259,12 @@ public class LeaveService {
         return LeaveBalanceService.daysByYear(r.getStartDate(), r.getEndDate(), r.getTotalDays());
     }
 
-    private LeaveRequestResponse toRequestResponse(LeaveRequest r) {
+    LeaveRequestResponse toRequestResponse(LeaveRequest r) {
+        LeaveRequestResponse out = toRequestResponseOnly(r);
+        return r.getId() == null ? out : withCancellations(new ArrayList<>(List.of(out))).get(0);
+    }
+
+    private LeaveRequestResponse toRequestResponseOnly(LeaveRequest r) {
         return LeaveRequestResponse.builder()
                 .id(r.getId())
                 .employeeUserId(r.getEmployeeUserId())
@@ -1194,6 +1287,7 @@ public class LeaveService {
                                 .map(row -> (String) row[1]).findFirst().orElse(null))
                 .daysByYear(yearBreakdown(r))
                 .status(r.getStatus())
+                .displayStatus(r.getStatus())
                 .employeeReason(r.getEmployeeReason())
                 .decisionReason(r.getDecisionReason())
                 .decidedByName(r.getDecidedBy() != null ? employeeName(r.getDecidedBy()) : null)
@@ -1231,6 +1325,7 @@ public class LeaveService {
                 .hours(LeaveDurationType.HOURLY.equals(r.getDurationType()) ? r.getLeaveHours() : null)
                 .daysByYear(yearBreakdown(r))
                 .status(r.getStatus())
+                .displayStatus(r.getStatus())
                 .employeeReason(r.getEmployeeReason())
                 .decisionReason(r.getDecisionReason())
                 .decidedByName(r.getDecidedBy() != null ? namesById.getOrDefault(r.getDecidedBy(), "Unknown") : null)
