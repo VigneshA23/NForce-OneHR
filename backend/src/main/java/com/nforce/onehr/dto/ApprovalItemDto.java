@@ -48,6 +48,10 @@ public class ApprovalItemDto {
     private LocalDate leaveCancelTo;
     private BigDecimal leaveCancelDays;
     private String leaveCancelReason;
+    /** LV-09: applied for after it started. */
+    private Boolean leaveBackdated;
+    /** LV-09: its days are in a payroll cycle already processed — only HR can approve it; null otherwise. */
+    private String leavePayrollLockNote;
 
     // ── Attendance Regularization / Web Clock-In / WFH / Partial Day / Overtime (shared
     //    fields — WEB_CLOCK_IN has no requestedCheckOut; WFH/PARTIAL_DAY have neither;

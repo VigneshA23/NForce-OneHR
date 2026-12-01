@@ -111,6 +111,8 @@ public class LeaveService {
     private final LeaveRequestAttachmentRepository attachmentRepository;
     // LV-08: cancellations shown on each request (the cancelling itself lives in LeaveCancellationService).
     private final LeaveCancellationRepository cancellationRepository;
+    // LV-09: a request whose days fall in a payroll run past draft needs HR to approve it.
+    private final LeavePayrollLocks payrollLocks;
     /** LV-02: hourly leave is converted to days at this many hours a day. */
     @Value("${app.leave.hours-per-day:8}")
     private BigDecimal hoursPerDay = new BigDecimal("8");
@@ -172,7 +174,8 @@ public class LeaveService {
                 l.noticeAppliesOverDays(), l.allowHalfDay(), l.allowHourly(), l.minHours(), l.attachmentRequiredOverDays(),
                 LeaveRuleValidator.allowedExtensions(l), l.attachmentMaxMb(),
                 l.clubbingBlocked().stream().map(id -> typeNames.getOrDefault(id, "another leave type")).sorted().toList(),
-                hoursPerDay, l.sandwich().enabled(), l.sandwich().appliesTo(), l.sandwich().minDays(), l.sandwich().acrossRequests());
+                hoursPerDay, l.sandwich().enabled(), l.sandwich().appliesTo(), l.sandwich().minDays(), l.sandwich().acrossRequests(),
+                l.backdateDays());
     }
 
     /**
@@ -286,9 +289,7 @@ public class LeaveService {
         // other consumers), not the JVM default, so a server running in UTC doesn't roll the day
         // over hours early/late relative to the employee's actual calendar day.
         LocalDate today = LocalDate.now(ZoneId.of(attendanceProperties.getZone()));
-        if (req.getStartDate().isBefore(today)) {
-            throw new IllegalArgumentException("Leave cannot be requested for a date before today");
-        }
+        requireWithinBackdateWindow(actor.getId(), type, req.getStartDate(), today);
         // LV-07: the range may cross weekly offs and holidays; only working days count unless the sandwich
         // rule counts the ones in between. A range with no working day is refused. Maternity: calendar days.
         LeaveDayCalculator.Result count = dayCalculator.calculate(actor.getId(), type, req.getStartDate(), req.getEndDate(),
@@ -396,9 +397,9 @@ public class LeaveService {
         requireValidHours(req);
 
         LocalDate today = LocalDate.now(ZoneId.of(attendanceProperties.getZone()));
-        if (req.getStartDate().isBefore(today)) {
-            throw new IllegalArgumentException("Leave cannot be requested for a date before today");
-        }
+        // LV-09: a back-dated request keeps the window it was made in (counted from the day it was first applied for).
+        LocalDate appliedOn = existing.getCreatedAt() == null ? today : existing.getCreatedAt().toLocalDate();
+        requireWithinBackdateWindow(actor.getId(), type, req.getStartDate(), appliedOn.isBefore(today) ? appliedOn : today);
         LeaveDayCalculator.Result count = dayCalculator.calculate(actor.getId(), type, req.getStartDate(), req.getEndDate(),
                 fractionOf(req), existingId, existing.getCreatedAt());
 
@@ -461,6 +462,36 @@ public class LeaveService {
         throw new IllegalArgumentException(a.reason());
     }
 
+    /**
+     * LV-09: leave may start before {@code appliedOn} only within the type's back-dated window in the employee's plan
+     * (e.g. Sick 7 days); with no window, not before today at all (the behaviour before LV-09).
+     */
+    private void requireWithinBackdateWindow(UUID employeeUserId, LeaveType type, LocalDate start, LocalDate appliedOn) {
+        if (!start.isBefore(appliedOn)) return;
+        int window = planRuleService.ruleFor(employeeUserId, type.getId(), start)
+                .map(r -> r.limits().backdateDays()).orElse(0);
+        if (window <= 0) {
+            throw new IllegalArgumentException("Leave cannot be requested for a date before today");
+        }
+        LocalDate earliest = appliedOn.minusDays(window);
+        if (start.isBefore(earliest)) {
+            throw new IllegalArgumentException(type.getName() + " can be applied for up to " + window + " day"
+                    + (window == 1 ? "" : "s") + " back: the earliest start is " + earliest.format(NOTIFICATION_DATE_FMT) + ".");
+        }
+    }
+
+    /** LV-09: the request was made after it started (back-dated). */
+    static boolean isBackdated(LeaveRequest r) {
+        return r.getCreatedAt() != null && r.getStartDate() != null && r.getStartDate().isBefore(r.getCreatedAt().toLocalDate());
+    }
+
+    /** LV-09: locked payroll cycles a still-pending request falls in (approving it then needs HR); empty otherwise. */
+    private List<String> lockedCyclesOf(LeaveRequest r) {
+        LocalDate today = LocalDate.now(ZoneId.of(attendanceProperties.getZone()));
+        if (!"PENDING".equals(r.getStatus()) || r.getStartDate() == null || !r.getStartDate().isBefore(today)) return List.of();
+        return payrollLocks.lockedCycles(r.getEmployeeUserId(), r.getStartDate(), r.getEndDate());
+    }
+
     /** LV-02: hourly leave is one day, neither a half day, more than 0 and less than a full day's hours. */
     private void requireValidHours(CreateLeaveRequestRequest req) {
         if (req.getHours() == null) return;
@@ -512,7 +543,8 @@ public class LeaveService {
         }
         String problem = null;
         try {
-            if (req.getStartDate().isBefore(today)) throw new IllegalArgumentException("Leave cannot be requested for a date before today");
+            LocalDate appliedOn = editing == null || editing.getCreatedAt() == null ? today : editing.getCreatedAt().toLocalDate();
+            requireWithinBackdateWindow(actor.getId(), type, req.getStartDate(), appliedOn.isBefore(today) ? appliedOn : today);
             requireAvailable(actor.getId(), type, req.getStartDate(), editing == null || !editing.getLeaveType().getId().equals(type.getId()));
             boolean overlaps = excludeId == null
                     ? leaveRequestRepository.existsByEmployeeUserIdAndStatusInAndStartDateLessThanEqualAndEndDateGreaterThanEqual(
@@ -594,6 +626,13 @@ public class LeaveService {
      */
     List<LeaveRequestResponse> withCancellations(List<LeaveRequestResponse> rows) {
         if (rows.isEmpty()) return rows;
+        // LV-09: a pending back-dated request in a locked payroll cycle needs HR to approve it.
+        LocalDate today = LocalDate.now(ZoneId.of(attendanceProperties.getZone()));
+        for (LeaveRequestResponse r : rows) {
+            if (!"PENDING".equals(r.getStatus()) || r.getStartDate() == null || !r.getStartDate().isBefore(today)) continue;
+            List<String> locked = payrollLocks.lockedCycles(r.getEmployeeUserId(), r.getStartDate(), r.getEndDate());
+            if (!locked.isEmpty()) r.setPayrollLockNote(LeavePayrollLocks.describe(locked) + ", so HR must approve this leave.");
+        }
         Map<UUID, List<LeaveCancellation>> byRequest = new HashMap<>();
         for (LeaveCancellation c : cancellationRepository.findByLeaveRequestIdInOrderByRequestedAtAsc(
                 rows.stream().map(LeaveRequestResponse::getId).toList())) {
@@ -864,6 +903,12 @@ public class LeaveService {
             throw new IllegalStateException("Leave request has already been decided");
         }
 
+        // LV-09: days in a payroll run past draft — only HR may approve, so payroll can be corrected.
+        List<String> lockedCycles = lockedCyclesOf(request);
+        if (!lockedCycles.isEmpty() && !hasOverrideRole(actor)) {
+            throw new IllegalStateException(LeavePayrollLocks.describe(lockedCycles) + ", so HR must approve this leave.");
+        }
+
         // LV-06: tenure / probation on the leave's start date (the employee's dates may have changed since).
         requireAvailable(request.getEmployeeUserId(), request.getLeaveType(), request.getStartDate(), false);
         // LV-02: the plan's rules are checked again (everything except notice) — they may have changed,
@@ -893,7 +938,10 @@ public class LeaveService {
         request.setDecidedAt(LocalDateTime.now(ZoneId.of(attendanceProperties.getZone())));
         request = leaveRequestRepository.save(request);
 
-        String after = auditSnapshot.toJson(Map.of("status", "APPROVED", "decidedBy", actor.getId().toString()));
+        Map<String, Object> afterMap = new java.util.LinkedHashMap<>(Map.of("status", "APPROVED", "decidedBy", actor.getId().toString()));
+        if (isBackdated(request)) afterMap.put("backdated", true);
+        if (!lockedCycles.isEmpty()) afterMap.put("lockedPayrollCycles", lockedCycles);
+        String after = auditSnapshot.toJson(afterMap);
         auditService.log(actor.getId(), "LEAVE_REQUEST_APPROVED", request.getId(), before, after);
 
         notifyDecision(request, "LEAVE_APPROVED", "Leave Request Approved", "approved", null, actor);
@@ -1007,6 +1055,8 @@ public class LeaveService {
         String message = employeeName(actor.getId()) + " has submitted a " + type.getName() + " request from "
                 + request.getStartDate().format(NOTIFICATION_DATE_FMT) + " to "
                 + request.getEndDate().format(NOTIFICATION_DATE_FMT) + " (" + dayLabel(request.getTotalDays()) + ").";
+        List<String> locked = lockedCyclesOf(request);
+        if (!locked.isEmpty()) message += " " + LeavePayrollLocks.describe(locked) + ", so HR must approve it.";
         for (UUID recipient : recipients) {
             notificationService.send(recipient, "LEAVE_REQUEST_SUBMITTED", "New Leave Request", message, APPROVALS_LINK);
         }
@@ -1288,6 +1338,7 @@ public class LeaveService {
                 .daysByYear(yearBreakdown(r))
                 .status(r.getStatus())
                 .displayStatus(r.getStatus())
+                .backdated(isBackdated(r))
                 .employeeReason(r.getEmployeeReason())
                 .decisionReason(r.getDecisionReason())
                 .decidedByName(r.getDecidedBy() != null ? employeeName(r.getDecidedBy()) : null)
@@ -1326,6 +1377,7 @@ public class LeaveService {
                 .daysByYear(yearBreakdown(r))
                 .status(r.getStatus())
                 .displayStatus(r.getStatus())
+                .backdated(isBackdated(r))
                 .employeeReason(r.getEmployeeReason())
                 .decisionReason(r.getDecisionReason())
                 .decidedByName(r.getDecidedBy() != null ? namesById.getOrDefault(r.getDecidedBy(), "Unknown") : null)

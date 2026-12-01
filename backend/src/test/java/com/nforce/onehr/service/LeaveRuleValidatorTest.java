@@ -122,6 +122,13 @@ class LeaveRuleValidatorTest {
     }
 
     @Test
+    void notice_doesNotApplyToBackdatedLeave() {
+        var l = limits(m -> { m.put("notice", 30); return m; });
+        var backdated = candidate(sick, TODAY.minusDays(3), TODAY.minusDays(1), "3");
+        assertTrue(check(backdated, l, List.of()).isEmpty(), "LV-09: leave already started needs no notice");
+    }
+
+    @Test
     void maxRequestsPerMonthAndYear_countPendingAndApprovedOfTheSameType() {
         var perMonth = limits(m -> { m.put("perMonth", 1); return m; });
         List<LeaveRequest> others = List.of(existing(sick, MON.plusDays(14), MON.plusDays(14), "1"),

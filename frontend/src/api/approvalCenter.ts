@@ -52,6 +52,10 @@ export interface ApprovalItem {
   leaveCancelTo?: string | null;
   leaveCancelDays?: number | null;
   leaveCancelReason?: string | null;
+  /** LV-09: applied for after it started. */
+  leaveBackdated?: boolean | null;
+  /** LV-09: its days are in a payroll cycle already processed — only HR can approve it. */
+  leavePayrollLockNote?: string | null;
 
   // Regularization / WFH / Partial Day / Overtime (shared — see backend ApprovalItemDto)
   attendanceDate?: string;

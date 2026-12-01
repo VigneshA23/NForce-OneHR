@@ -116,6 +116,8 @@ export interface LeaveRuleSummary {
   sandwichAppliesTo: SandwichAppliesTo;
   sandwichMinDays: number | null;
   sandwichAcrossRequests: boolean;
+  /** LV-09: leave may start up to this many days back (0 = not before today). */
+  backdateWindowDays: number;
 }
 
 export type SandwichAppliesTo = 'HOLIDAYS' | 'WEEK_OFFS' | 'BOTH';
@@ -221,6 +223,10 @@ export interface LeaveRequestRecord {
   displayStatus?: LeaveDisplayStatus | null;
   /** LV-08: this leave's cancellations, oldest first (absent on team / organization lists). */
   cancellations?: LeaveCancellation[] | null;
+  /** LV-09: applied for after it started. */
+  backdated?: boolean;
+  /** LV-09: a pending request in a payroll cycle already processed — only HR can approve it. */
+  payrollLockNote?: string | null;
   employeeReason: string;
   decisionReason: string | null;
   decidedByName: string | null;
@@ -482,6 +488,8 @@ export interface PlanRuleLimits {
   sandwichAppliesTo: SandwichAppliesTo;
   sandwichMinDays: number | null;
   sandwichAcrossRequests: boolean;
+  /** LV-09: leave may start up to this many days before it is applied for; null = not back-dated. */
+  backdateWindowDays: number | null;
 }
 
 export interface LeavePlanVersionDetail {

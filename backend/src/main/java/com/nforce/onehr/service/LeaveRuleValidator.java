@@ -85,7 +85,8 @@ public class LeaveRuleValidator {
             return Optional.of(name + " requests can be at most " + daysText(l.maxDaysPerRequest()) + " (this one is "
                     + daysText(requested) + ").");
         }
-        if (!atApproval && l.noticeDays() != null && l.noticeDays() > 0
+        // LV-09: notice is about planning ahead; it doesn't apply to back-dated leave (e.g. sick days already taken).
+        if (!atApproval && !c.start().isBefore(today) && l.noticeDays() != null && l.noticeDays() > 0
                 && (l.noticeAppliesOverDays() == null || requested.compareTo(l.noticeAppliesOverDays()) > 0)) {
             LocalDate applyBy = c.start().minusDays(l.noticeDays());
             if (today.isAfter(applyBy)) {

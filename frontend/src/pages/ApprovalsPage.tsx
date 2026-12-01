@@ -423,6 +423,11 @@ function ReviewModal({ item, mode, onClose, onApproved, onRejected, token }: {
                   Cancellation
                 </span>
               )}
+              {item.leaveBackdated && !item.leaveCancellation && (
+                <span style={{ fontSize: 10.5, fontWeight: 700, padding: '3px 8px', borderRadius: 20, background: 'rgba(245,158,11,.15)', color: '#B45309' }}>
+                  Back-dated
+                </span>
+              )}
               <span className="apv-head-sub">Submitted {fmtDate(item.createdAt)}</span>
             </div>
           </div>
@@ -437,6 +442,9 @@ function ReviewModal({ item, mode, onClose, onApproved, onRejected, token }: {
                   <Row label="Cancel" value={`${item.leaveCancelFrom}${item.leaveCancelTo !== item.leaveCancelFrom ? ` to ${item.leaveCancelTo}` : ''} (${item.leaveCancelDays} day${item.leaveCancelDays === 1 ? '' : 's'})`} span />
                   <Row label="Why cancel" value={item.leaveCancelReason} span />
                 </>
+              )}
+              {item.leavePayrollLockNote && !item.leaveCancellation && (
+                <div style={{ gridColumn: '1 / -1', fontSize: 12.5, color: 'var(--warn)', fontWeight: 600 }}>{item.leavePayrollLockNote}</div>
               )}
               <Row label="Type" value={item.leaveTypeName} />
               <Row label="Days" value={`${item.leaveTotalDays}${yearBreakdownLabel(item.leaveStartDate, item.leaveEndDate, item.leaveHalfDay) ? ` (${yearBreakdownLabel(item.leaveStartDate, item.leaveEndDate, item.leaveHalfDay)})` : ''}`} />

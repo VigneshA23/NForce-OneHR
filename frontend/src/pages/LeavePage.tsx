@@ -14,7 +14,7 @@ import { useAuthStore } from '../store/authStore';
 import { leaveApi, type LeaveType, type LeaveBalance, type LeavePreview, type LeaveRequestRecord, type SubmitLeaveRequestPayload } from '../api/leave';
 import { useToast } from '../context/ToastContext';
 import { subscribeToNewNotifications } from '../lib/notificationEvents';
-import { daysByYear, roundDays, viewableBalanceYears, yearBreakdownLabel } from '../utils/leaveDays';
+import { backdateEarliest, daysByYear, roundDays, viewableBalanceYears, yearBreakdownLabel } from '../utils/leaveDays';
 import { attachmentProblem, hourlyDays, previewNotes, ruleLines } from './leave-config/planRules';
 
 // Notification types that mean "this employee's own leave balance/status may have changed" —
@@ -323,6 +323,8 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, onClo
   // LV-06: held back today by tenure / probation — leave can start from this date (null = not held back).
   const heldBack = types.find(t => t.code === form.leaveTypeCode);
   const availableFrom = heldBack?.availableFrom && heldBack.availableFrom > today ? heldBack.availableFrom : null;
+  // LV-09: the type's back-dated window — the earliest start date the form allows (the server re-checks it).
+  const earliestStart = availableFrom ?? backdateEarliest(today, rules?.backdateWindowDays ?? 0);
   const hourly = form.hours != null;
   const singleDay = form.halfDay || hourly;
   const effectiveEndDate = singleDay ? form.startDate : form.endDate;
@@ -424,7 +426,11 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, onClo
     if (!form.reason.trim()) { setError('A reason is required.'); return; }
     // Early-UX only, same as the balance check below — the backend independently re-validates
     // this against its own (timezone-correct) notion of "today" regardless of what's checked here.
-    if (form.startDate < today) { setError('Leave cannot be requested for a date before today.'); return; }
+    if (!isEdit && form.startDate < earliestStart) {
+      setError(earliestStart === today ? 'Leave cannot be requested for a date before today.'
+        : `This leave can be applied for up to ${rules?.backdateWindowDays} day(s) back (from ${earliestStart}).`);
+      return;
+    }
     if (form.halfDay && !form.halfDaySession) { setError('Select First Half or Second Half.'); return; }
     if (hourly && !(Number(form.hours) > 0 && Number(form.hours) < (rules?.hoursPerDay ?? 8))) {
       setError(`Enter the hours: more than 0 and less than ${rules?.hoursPerDay ?? 8}.`);
@@ -540,7 +546,7 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, onClo
               </div>
               <div className="nf-lv-grid">
                 <Field label="Start Date *">
-                  <input type="date" min={availableFrom ?? today} style={inputStyle} value={form.startDate} onChange={e => setForm(f => ({ ...f, startDate: e.target.value, endDate: f.halfDay || f.hours != null ? e.target.value : f.endDate }))} />
+                  <input type="date" min={earliestStart} style={inputStyle} value={form.startDate} onChange={e => setForm(f => ({ ...f, startDate: e.target.value, endDate: f.halfDay || f.hours != null ? e.target.value : f.endDate }))} />
                 </Field>
                 <Field label="End Date *">
                   <input type="date" style={inputStyle} value={singleDay ? form.startDate : form.endDate} disabled={singleDay} min={form.startDate} onChange={e => setForm(f => ({ ...f, endDate: e.target.value }))} />
@@ -928,6 +934,8 @@ export default function LeavePage() {
                     </td>
                     <td style={tdStyle}>
                       <StatusBadge status={shownStatus(r)} />
+                      {r.backdated && <div style={{ fontSize: 11, color: 'var(--txt-dim)', marginTop: 4 }}>Back-dated</div>}
+                      {r.payrollLockNote && <div style={{ fontSize: 11, color: 'var(--warn)', marginTop: 4, maxWidth: 220 }}>{r.payrollLockNote}</div>}
                       {(r.cancellations ?? []).filter(c => c.status !== 'WITHDRAWN').map(c => (
                         <div key={c.id} style={{ fontSize: 11, color: 'var(--txt-dim)', marginTop: 4, maxWidth: 220 }} title={c.payrollNote ?? undefined}>
                           {cancellationLine(c)}

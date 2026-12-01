@@ -346,7 +346,10 @@ public class AttendancePenaltyService {
         if (penalty.getLopDays() != null && penalty.getLopDays().signum() > 0) {
             afterSnapshot.put("lopReversed", penalty.getLopDays());
         }
-        auditService.log(actorId, auditAction, penalty.getId(), before, auditSnapshot.toJson(afterSnapshot));
+        // before_state is a jsonb column: a bare status string is not valid JSON and failed the audit insert at commit,
+        // which rolled back the caller's transaction (e.g. a leave approval that reverses a penalty).
+        auditService.log(actorId, auditAction, penalty.getId(), auditSnapshot.toJson(Map.of("status", before)),
+                auditSnapshot.toJson(afterSnapshot));
         notifyPenaltyReversed(penalty, newStatus, reason);
     }
 

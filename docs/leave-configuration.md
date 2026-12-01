@@ -1,4 +1,4 @@
-# Leave configuration (V310, V314, V321, V322, V323, V324, V325, V326, V327, V329)
+# Leave configuration (V310, V314, V321, V322, V323, V324, V325, V326, V327, V329, V330)
 
 Leave types, leave plans (each type's days, crediting, carry-forward and who it applies to), who is on which
 plan, balances and year-end live in **Organization Masters / Organization Structure → Leave** (the
@@ -313,6 +313,21 @@ before.
 **Not built:** every movement as a unified ledger entry (LV-11). The run lines, transfers and encashments
 are the record.
 
+## Back-dated leave (V330, LV-09)
+
+- **Window per type.** Each type in a plan has "Back-dated up to (days)", e.g. Sick 7, Annual blank. Blank or 0
+  means leave can't start before today, as before. Leave may start up to that many days before the day it is
+  applied for. When a pending request is edited, the window counts from the day it was first applied for.
+- **Notice** rules don't apply to back-dated leave.
+- **Locked payroll.** A back-dated request whose dates fall in a payroll cycle whose run is submitted, approved or
+  disbursed can still be submitted. Only HR (`leave:APPROVE:ALL`) can approve it; a manager gets "Payroll for … is
+  already processed, so HR must approve this leave." The approver's notification, the Approval Center row and the
+  employee's request say so. The check runs at approval for any pending request that started in the past.
+- **Approval** runs the usual attendance-penalty re-check over the leave's days, so a no-attendance penalty on
+  them is reversed. The approval audit records `backdated` and `lockedPayrollCycles`.
+- **Not automated:** pay already processed for those days is not corrected (for example, loss of pay already
+  deducted for an absence now covered by paid leave). HR corrects it with an LOP override, which raises arrears.
+
 ## Withdrawing and cancelling leave (V329, LV-08)
 
 | Leave | Who | What happens |
@@ -388,6 +403,10 @@ Drop `leave_plan_allocations`, `leave_plan_type_overrides`, `leave_plan_type_eli
 `leave_plan_type_rules`, `leave_plan_versions` and `leave_plans`, and delete `assignment_rules` /
 `assignment_rule_assignments` rows of domain `LEAVE_PLAN`. The app before LV-01 reads the old tables, which
 V321 left untouched.
+
+## Rollback (V330)
+
+Drop `leave_plan_type_rules.backdate_window_days` (and its check). Back-dated requests already made stay.
 
 ## Rollback (V329)
 
