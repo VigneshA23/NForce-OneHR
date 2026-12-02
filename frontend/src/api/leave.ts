@@ -168,6 +168,8 @@ export interface LeaveRuleSummary {
   sandwichAcrossRequests: boolean;
   /** LV-09: leave may start up to this many days back (0 = not before today). */
   backdateWindowDays: number;
+  /** LV-15: the balance may go this far below zero beyond the year's entitlement (plan editor summary only). */
+  negativeBalanceLimitDays?: number | null;
 }
 
 export type SandwichAppliesTo = 'HOLIDAYS' | 'WEEK_OFFS' | 'BOTH';
@@ -236,6 +238,8 @@ export interface LeaveBalance {
   upcomingCreditDays?: number | null;
   /** What a new request may use, including credits still to come this year (leave in advance). */
   availableToApplyDays?: number | null;
+  /** LV-15: how far below zero the balance may go beyond the year's entitlement (already in availableToApplyDays). */
+  negativeLimitDays?: number | null;
   nextCreditDate?: string | null;
   nextCreditDays?: number | null;
 }
@@ -603,6 +607,8 @@ export interface PlanRuleLimits {
   sandwichAcrossRequests: boolean;
   /** LV-09: leave may start up to this many days before it is applied for; null = not back-dated. */
   backdateWindowDays: number | null;
+  /** LV-15: the balance may go this far below zero once the year's whole entitlement is used; 0 / null = not at all. */
+  negativeBalanceLimitDays?: number | null;
 }
 
 export interface LeavePlanVersionDetail {
@@ -717,6 +723,8 @@ export interface YearEndRunLine {
   carryDays: number;
   encashDays: number;
   lapseDays: number;
+  /** LV-15: a balance below zero at year end, carried into next year as days already used. */
+  advanceDays?: number | null;
   expiresOn: string | null;
   encashBasis: 'BASIC' | 'BASIC_DA' | null;
   encashDivisor: number | null;

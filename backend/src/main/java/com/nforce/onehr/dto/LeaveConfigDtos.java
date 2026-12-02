@@ -72,7 +72,8 @@ public final class LeaveConfigDtos {
                                     String leaveTypeName, BigDecimal closingDays, BigDecimal suggestedCarry,
                                     BigDecimal suggestedEncash, BigDecimal carryDays, BigDecimal encashDays, BigDecimal lapseDays,
                                     LocalDate expiresOn, String encashBasis, Integer encashDivisor, BigDecimal monthlyBase,
-                                    BigDecimal encashAmount, String note, boolean adjusted, String encashmentStatus) {}
+                                    BigDecimal encashAmount, String note, boolean adjusted, String encashmentStatus,
+                                    BigDecimal advanceDays) {}
 
     /** {@code alreadyClosed}: balances of the year closed before LV-05 (by the nightly job), not part of the run. */
     public record YearEndRunDetail(YearEndRunSummary run, List<YearEndRunLineDto> lines, int alreadyClosed, int leaversSkipped) {}

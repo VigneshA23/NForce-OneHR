@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { roundDays, daysByYear, viewableBalanceYears, yearlyQuota, yearBreakdownLabel, backdateEarliest, partialDayLabel, quarterDayHours, daysAsHours } from './leaveDays';
+import { roundDays, daysByYear, viewableBalanceYears, yearlyQuota, yearBreakdownLabel, backdateEarliest, partialDayLabel, quarterDayHours, daysAsHours, advanceImpact } from './leaveDays';
 
 describe('roundDays', () => {
   it('strips IEEE-754 noise from a subtraction of two exact 2-decimal values', () => {
@@ -81,5 +81,19 @@ describe('hours and day equivalents (LV-13)', () => {
     expect(quarterDayHours(9)).toBe(2.25);
     expect(quarterDayHours(8)).toBe(2);
     expect(daysAsHours(12.5, 9)).toBe(112.5);
+  });
+});
+
+describe('advanceImpact (LV-15)', () => {
+  it('says nothing while the credited balance stays at or above zero', () => {
+    expect(advanceImpact(3, 10, 0, 3)).toBeNull();
+  });
+  it('covers an advance from credits still to come this year', () => {
+    expect(advanceImpact(1, 10, 0, 2.5)).toBe('You will go -1.5 days into advance leave, covered by your credits still to come this year.');
+  });
+  it("names the part beyond the year's entitlement", () => {
+    // 0 credited left, nothing still to come, 2 days allowed below zero: a 1.5-day request goes beyond the year.
+    expect(advanceImpact(0, 2, 2, 1.5)).toBe("You will go -1.5 days into advance leave, 1.5 days of it beyond this year's entitlement: recovered from next year's credits first (or from your final settlement if you leave).");
+    expect(advanceImpact(-1, 2, 2, 1)).toContain('-2 days into advance leave, 1 day of it beyond');
   });
 });

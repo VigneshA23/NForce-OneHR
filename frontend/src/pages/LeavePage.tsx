@@ -17,7 +17,7 @@ import { leaveApi, type LeaveType, type LeaveBalance, type LeavePreview, type Le
 import { useToast } from '../context/ToastContext';
 import { subscribeToNewNotifications } from '../lib/notificationEvents';
 import { allowanceLine, approvalNote, choiceLabel, firstAvailable, isOptionalHolidayType } from '../utils/optionalHolidays';
-import { backdateEarliest, daysAsHours, daysByYear, fmtHours, partialDayLabel, quarterDayHours, roundDays, viewableBalanceYears, yearBreakdownLabel } from '../utils/leaveDays';
+import { advanceImpact, backdateEarliest, daysAsHours, daysByYear, fmtHours, partialDayLabel, quarterDayHours, roundDays, viewableBalanceYears, yearBreakdownLabel } from '../utils/leaveDays';
 import { attachmentProblem, hourlyDays, previewNotes, ruleLines } from './leave-config/planRules';
 
 // Notification types that mean "this employee's own leave balance/status may have changed" —
@@ -299,6 +299,8 @@ type YearCheck = {
   year: number; days: number; balance: LeaveBalance | null; loading: boolean;
   /** Credited balance left (current year) or expected balance left (a year that hasn't started). */
   available: number; applyLimit: number; exceeds: boolean; advance: number;
+  /** LV-15: what the request does to the credited balance when it takes it below zero (null = it doesn't). */
+  impact: string | null; negativeLimit: number;
 };
 
 /** Same wording as the backend's per-year check (LeaveBalanceService#requireAvailable). */
@@ -424,7 +426,7 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
   const selectedType = types.find(t => t.code === form.leaveTypeCode);
   const yearChecks: YearCheck[] = [...segments.entries()].map(([year, days]) => {
     const b = balanceFor(year, form.leaveTypeCode);
-    if (!b) return { year, days, balance: null, loading: b === undefined, available: 0, applyLimit: Infinity, exceeds: false, advance: 0 };
+    if (!b) return { year, days, balance: null, loading: b === undefined, available: 0, applyLimit: Infinity, exceeds: false, advance: 0, impact: null, negativeLimit: 0 };
     const remaining = Number(b.remainingDays);
     // Monthly-credited leave may use the rest of the year's quota in advance (availableToApplyDays);
     // in a year that hasn't started that is the whole expected quota less what is already requested.
@@ -432,13 +434,14 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
     const available = b.expected ? applyLimit : remaining;
     const exceeds = days > applyLimit;
     const advance = !b.expected && !exceeds ? roundDays(Math.max(0, days - Math.max(0, remaining))) : 0;
-    return { year, days, balance: b, loading: false, available, applyLimit, exceeds, advance };
+    const negativeLimit = Number(b.negativeLimitDays ?? 0);
+    const impact = !exceeds ? advanceImpact(b.expected ? applyLimit - negativeLimit : remaining, applyLimit, negativeLimit, days) : null;
+    return { year, days, balance: b, loading: false, available, applyLimit, exceeds, advance, impact, negativeLimit };
   });
   const checked = yearChecks.filter(c => c.balance && (c.balance.entitlementBasis ?? 'ANNUAL') === 'ANNUAL');
   const multiYear = yearChecks.length > 1;
   const shortYear = checked.find(c => c.exceeds);
   const exceedsBalance = !!shortYear;
-  const advanceDays = roundDays(checked.reduce((s, c) => s + c.advance, 0));
   const requestedDays = [...segments.values()].reduce((s, d) => s + d, 0);
 
   // Mirrors the backend's "use paid leave before unpaid" rule (LeaveService#validateEntitlement), which
@@ -550,18 +553,18 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
                 <div key={c.year} className={`nf-lv-bal${c.exceeds ? ' over' : ''}`}>
                   {c.year} {c.balance!.leaveTypeName}: {roundDays(Math.max(0, c.available))} day{roundDays(Math.max(0, c.available)) === 1 ? '' : 's'} {c.balance!.expected ? 'expected' : 'available'}
                   {!c.balance!.expected && c.applyLimit > Math.max(0, c.available) && (
-                    <> · up to {roundDays(c.applyLimit)} including credits still to come this year</>
+                    <> · up to {roundDays(c.applyLimit)} including credits still to come this year{c.negativeLimit > 0 ? ` and ${roundDays(c.negativeLimit)} below zero` : ''}</>
                   )}
                   {multiYear && <> · this request uses {roundDays(c.days)}</>}
                   {c.exceeds && ' - not enough for this request'}
                 </div>
               ))}
               {yearChecks.some(c => c.loading) && <div className="nf-lv-bal">Checking balance…</div>}
-              {advanceDays > 0 && (
-                <div className="nf-lv-warn">
-                  {advanceDays} day{advanceDays === 1 ? '' : 's'} of this request will be taken in advance and covered by your upcoming credits.
+              {checked.filter(c => c.impact).map(c => (
+                <div key={`impact-${c.year}`} className="nf-lv-warn" data-testid="leave-advance-impact">
+                  {multiYear ? `${c.year}: ` : ''}{c.impact}
                 </div>
-              )}
+              ))}
               {blockedUnpaidWithPaidBalance && (
                 <div className="nf-lv-warn">
                   You cannot apply for unpaid leave while you have an available paid leave balance.

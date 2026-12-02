@@ -18,7 +18,7 @@ import {
   primaryBtn, secondaryBtn, tdS, type Confirm,
 } from './leaveConfigUi';
 import {
-  accrualSummary, firstOfNextMonth, formsFor, isoDate, limitsPayload, modeFor, prorationExample, ruleLines, summaryOf, toPayload,
+  accrualSummary, firstOfNextMonth, formsFor, isoDate, limitsPayload, modeFor, negativeBalanceAllowed, prorationExample, ruleLines, summaryOf, toPayload,
   yearEndSummary, type AccrualForm, type LimitsForm, type RuleForm, type YearEndForm,
 } from './planRules';
 import type { Lookups } from './LeaveConfigSection';
@@ -55,6 +55,8 @@ function RequestRules({ type, limits, onChange, allTypes, readOnly }: {
         {field('noticeDays', 'Notice (days)', 'None', 1)}
         {field('noticeAppliesOverDays', 'Notice only over (days)', 'Always', 0.5, limits.noticeDays.trim() === '')}
         {field('backdateWindowDays', 'Back-dated up to (days)', 'Not allowed', 1)}
+        {field('negativeBalanceLimitDays', 'Below zero up to (days)', 'Not allowed', 0.5,
+          limits.entitlementMode !== 'QUOTA' || !negativeBalanceAllowed(type))}
         <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 13 }}>
           <input type="checkbox" checked={limits.allowHalfDay} disabled={readOnly} onChange={e => set({ allowHalfDay: e.target.checked })} />
           Half days allowed

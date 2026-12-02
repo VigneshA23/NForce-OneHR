@@ -368,4 +368,16 @@ class LeavePlanServiceTest {
         assertThrows(IllegalArgumentException.class, () -> service.create(new CreatePlanRequest("Apprentices", null, 4, List.of()), "hr@test.com"));
         verify(planRepo, never()).save(any());
     }
+
+    @Test
+    void rules_negativeBalance_onlyForRegularPaidLeaveWithDays() {
+        // LV-15: unpaid leave has no balance to go below zero.
+        LeavePlanDtos.RuleLimits negative = new LeavePlanDtos.RuleLimits("QUOTA", null, null, null, null, null, null, null,
+                true, false, null, null, null, null, List.of(), false, "BOTH", null, false, null, new BigDecimal("2"));
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> service.validateRules(List.of(
+                new TypeRuleRequest(unpaid.getId(), null, null, false, null, null, null, null, negative))));
+        assertTrue(e.getMessage().contains("negative balance"), e.getMessage());
+        assertEquals(1, service.validateRules(List.of(
+                new TypeRuleRequest(paid.getId(), BigDecimal.TEN, null, false, null, null, null, null, negative))).size());
+    }
 }

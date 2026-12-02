@@ -1,4 +1,4 @@
-# Leave configuration (V310, V314, V321, V322, V323, V324, V325, V326, V327, V329, V330, V331, V332, V340)
+# Leave configuration (V310, V314, V321, V322, V323, V324, V325, V326, V327, V329, V330, V331, V332, V340, V341)
 
 Leave types, leave plans (each type's days, crediting, carry-forward and who it applies to), who is on which
 plan, balances and year-end live in **Organization Masters / Organization Structure → Leave** (the
@@ -313,6 +313,29 @@ before.
 **Not built:** every movement as a unified ledger entry (LV-11). The run lines, transfers and encashments
 are the record.
 
+## Negative balance / advance leave (V341, LV-15)
+
+Since V314, monthly-credited leave can already use the rest of the year's credits early (the credited balance goes
+negative and later credits recover it). LV-15 adds, per leave type in a plan, a limit **beyond the year's whole
+entitlement**: *Below zero up to (days)* in the plan editor's request rules (`negative_balance_limit_days`, 0 = not
+allowed, the default, so existing plans don't change). Regular paid leave with a number of days only (not unpaid,
+per-occurrence, unlimited, earned-only, Comp-Off or Optional Holiday).
+
+- **Applying.** What can be applied for is the credited balance + credits still to come this year + the limit. The
+  Request Leave form says what the request does when it takes the balance below zero: "You will go -1.5 days into
+  advance leave, covered by your credits still to come this year", or, when part of it is beyond the year's
+  entitlement, that this part is recovered from next year's credits first (or from the final settlement). Submission
+  and approval both check the limit. "Use paid leave before unpaid" and penalty debits still look at credited days only.
+- **Future credits offset it first.** Within the year, credits raise the credited total while the used days stay,
+  so they pay off the negative balance before anything is available again. At **year end** the wizard shows the
+  balance below zero as *Advance carried*; confirming moves it into the next year as days already used (the closed
+  year ends at zero; ledger entries `CARRY_FORWARD` on both years), so the next year's credits pay it off first. A
+  rollback puts it back.
+- **Exit.** A balance still negative on the last working day is the recovery already computed for leavers
+  (`leave_exit_settlements.recovery_days`, LV-04) and flagged on payroll's Joiners & Exits list.
+  `LeaveExitService.recoveryDays` returns it for a final settlement. The F&F module on dev (`ExitFnfService`) doesn't
+  deduct it yet: add a recovery line there once it is merged.
+
 ## Optional (restricted) holidays (V340, LV-14)
 
 HR marks a holiday **optional** when adding or editing it (Leave & Holidays > Holidays). An optional holiday is not a
@@ -512,6 +535,15 @@ Drop `leave_plan_allocations`, `leave_plan_type_overrides`, `leave_plan_type_eli
 `leave_plan_type_rules`, `leave_plan_versions` and `leave_plans`, and delete `assignment_rules` /
 `assignment_rule_assignments` rows of domain `LEAVE_PLAN`. The app before LV-01 reads the old tables, which
 V321 left untouched.
+
+## Rollback (V341)
+
+1. Run a year-end rollback, or move `leave_carry_forward_transfers.advance_carried_days` back by hand (next year's
+   `used_days` down, the closed year's up), before dropping it.
+2. Drop `leave_carry_forward_transfers.advance_carried_days`, `leave_year_end_run_lines.advance_days` and
+   `leave_plan_type_rules.negative_balance_limit_days`.
+
+Balances already below zero stay as they are; new requests can again use only the year's entitlement.
 
 ## Rollback (V340)
 

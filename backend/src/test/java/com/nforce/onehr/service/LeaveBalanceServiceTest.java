@@ -367,4 +367,55 @@ class LeaveBalanceServiceTest {
         verify(balanceRepo).insertIfAbsent(emp, sick.getId(), Y, BigDecimal.ZERO);
         verify(balanceRepo, times(2)).insertIfAbsent(any(), any(), anyInt(), any());
     }
+
+    // ── LV-15: negative balance beyond the year's whole entitlement ──
+
+    /** The balance service with Annual Leave at 15 days a year and the plan allowing {@code limit} days below zero. */
+    private LeaveBalanceService withNegativeLimit(String limit) {
+        LeavePlanCatalog.Limits l = new LeavePlanCatalog.Limits(com.nforce.onehr.entity.LeavePlanTypeRule.MODE_QUOTA, null, null,
+                null, null, null, null, null, true, false, null, null, null, null, java.util.Set.of(), LeavePlanCatalog.Sandwich.OFF,
+                null, new BigDecimal(limit));
+        LeavePlanRuleService plans = mock(LeavePlanRuleService.class);
+        lenient().when(plans.ruleFor(any(), any(), any())).thenReturn(Optional.of(new LeavePlanCatalog.TypeRule(UUID.randomUUID(),
+                UUID.randomUUID(), null, annual.getId(), new BigDecimal("15"), "YEARLY", false, null, null, LeaveType.CF_FIRST,
+                LeaveEligibilityService.Rules.EVERYONE, l)));
+        return new LeaveBalanceService(typeRepo, balanceRepo, requestRepo, plans, occurrenceRepo, new AttendanceProperties(),
+                TestLeaveBalances.yearlyAccrual(balanceRepo, policyRepo), TestLeaveBalances.everyoneEligible(), mock(LeaveLedger.class));
+    }
+
+    @Test
+    void negativeLimit_letsTheBalanceGoBelowZero_downToTheLimit_andNoFurther() {
+        LeaveBalanceService s = withNegativeLimit("2");
+        LeaveBalance b = put(annual, Y, "15", "15"); // the whole year's entitlement used
+        LocalDate day = LocalDate.of(Y, 6, 1);
+
+        s.requireAvailable(emp, annual, day, day.plusDays(1), new BigDecimal("2"), null);
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> s.requireAvailable(emp, annual, day, day.plusDays(2), new BigDecimal("2.5"), null));
+        assertTrue(e.getMessage().contains("Not enough " + Y + " Annual Leave"), e.getMessage());
+
+        s.consume(emp, annual, day, day.plusDays(1), new BigDecimal("2"));
+        assertDays("17", b.getUsedDays());
+        assertDays("-2", s.position(b, null).remaining());
+        assertThrows(IllegalStateException.class, () -> s.consume(emp, annual, day, day, new BigDecimal("0.5")));
+    }
+
+    @Test
+    void negativeLimit_isShownAsPartOfWhatCanBeAppliedFor() {
+        LeaveBalanceService s = withNegativeLimit("1.5");
+        LeaveBalance b = put(annual, Y, "15", "14");
+
+        var r = s.toResponse(b);
+        assertDays("1.5", r.getNegativeLimitDays());
+        assertDays("2.5", r.getAvailableToApplyDays()); // 1 left + 1.5 below zero
+        assertDays("0", withNegativeLimit("0").toResponse(b).getNegativeLimitDays());
+    }
+
+    @Test
+    void withoutANegativeLimit_theWholeEntitlementIsTheCeiling_asBefore() {
+        LeaveBalanceService s = withNegativeLimit("0");
+        put(annual, Y, "15", "15");
+        LocalDate day = LocalDate.of(Y, 6, 1);
+        assertThrows(IllegalArgumentException.class, () -> s.requireAvailable(emp, annual, day, day, BigDecimal.ONE, null));
+    }
 }

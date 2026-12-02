@@ -49,6 +49,11 @@ public class LeaveYearEndRunLine {
     @Column(name = "lapse_days", nullable = false)
     private BigDecimal lapseDays;
 
+    /** LV-15: the balance below zero at year end (advance leave), carried into next year as days already used. */
+    @Column(name = "advance_days", nullable = false)
+    @Builder.Default
+    private BigDecimal advanceDays = BigDecimal.ZERO;
+
     @Column(name = "expires_on")
     private LocalDate expiresOn;
 

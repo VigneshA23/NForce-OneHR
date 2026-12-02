@@ -52,6 +52,8 @@ public class LeaveBalanceResponse {
     private BigDecimal upcomingCreditDays;
     /** What a new request may use including advance: remaining + upcoming credits. Can exceed remainingDays. */
     private BigDecimal availableToApplyDays;
+    /** LV-15: how far below zero the balance may go beyond the year's whole entitlement (included in availableToApplyDays). */
+    private BigDecimal negativeLimitDays;
     private LocalDate nextCreditDate;
     private BigDecimal nextCreditDays;
 
