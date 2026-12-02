@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePaged } from '../components/usePaged';
 import { TablePagination } from '../components/TablePagination';
-import { partialDayLabel, yearBreakdownLabel } from '../utils/leaveDays';
+import { halfDayEdgesLabel, partialDayLabel, yearBreakdownLabel } from '../utils/leaveDays';
 import { cancellationLine } from '../utils/leaveCancel';
 import { leaveTypeLabel } from '../utils/optionalHolidays';
 import PageTitleBlock from '../components/PageTitleBlock';
@@ -171,7 +171,7 @@ function ItemDetail({ item }: { item: MyRequestItem }) {
         <div className="nf-rq-strong">{leaveTypeLabel(item.leaveTypeName ?? 'Leave', item.leaveHolidayName)}</div>
         <SummaryLine>
           {item.leaveStartDate}{item.leaveStartDate !== item.leaveEndDate ? ` to ${item.leaveEndDate}` : ''}
-          {' '}({item.leaveTotalDays} day{item.leaveTotalDays !== 1 ? 's' : ''}{item.leaveHalfDay ? ', half' : ''})
+          {' '}({item.leaveTotalDays} day{item.leaveTotalDays !== 1 ? 's' : ''}{item.leaveHalfDay ? ', half' : ''}{halfDayEdgesLabel(item.leaveStartSession, item.leaveEndSession) ? `, ${halfDayEdgesLabel(item.leaveStartSession, item.leaveEndSession)}` : ''})
         </SummaryLine>
       </div>
     );
@@ -470,7 +470,7 @@ type Fact = { icon: LucideIcon; label: string; value: string; wide?: boolean };
 function requestFacts(item: MyRequestItem): Fact[] {
   if (item.requestType === 'LEAVE') {
     const partial = partialDayLabel(item.leaveDurationType, item.leaveHours, item.leaveTotalDays);
-    const range = `${fmtDate(item.leaveStartDate)}${item.leaveStartDate !== item.leaveEndDate ? ` to ${fmtDate(item.leaveEndDate)}` : ''}${item.leaveHalfDay ? ' (half day)' : ''}${partial ? ` (${partial})` : ''}`;
+    const range = `${fmtDate(item.leaveStartDate)}${item.leaveStartDate !== item.leaveEndDate ? ` to ${fmtDate(item.leaveEndDate)}` : ''}${item.leaveHalfDay ? ' (half day)' : ''}${halfDayEdgesLabel(item.leaveStartSession, item.leaveEndSession) ? ` (${halfDayEdgesLabel(item.leaveStartSession, item.leaveEndSession)})` : ''}${partial ? ` (${partial})` : ''}`;
     return [
       { icon: Layers, label: 'Leave type', value: item.leaveTypeName ? leaveTypeLabel(item.leaveTypeName, item.leaveHolidayName) : '-' },
       { icon: Sun, label: 'Days', value: `${item.leaveTotalDays ?? '-'}${yearBreakdownLabel(item.leaveDaysByYear) ? ` (${yearBreakdownLabel(item.leaveDaysByYear)})` : ''}` },

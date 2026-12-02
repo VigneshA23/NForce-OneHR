@@ -17,7 +17,7 @@ import { leaveApi, type LeaveType, type LeaveBalance, type LeavePreview, type Le
 import { useToast } from '../context/ToastContext';
 import { subscribeToNewNotifications } from '../lib/notificationEvents';
 import { allowanceLine, approvalNote, choiceLabel, firstAvailable, isOptionalHolidayType } from '../utils/optionalHolidays';
-import { advanceImpact, backdateEarliest, daysAsHours, daysByYear, fmtHours, partialDayLabel, quarterDayHours, roundDays, viewableBalanceYears, yearBreakdownLabel } from '../utils/leaveDays';
+import { advanceImpact, backdateEarliest, daysAsHours, daysByYear, fmtHours, halfDayEdgesLabel, partialDayLabel, quarterDayHours, roundDays, viewableBalanceYears, withHalfDayEdges, yearBreakdownLabel } from '../utils/leaveDays';
 import { attachmentProblem, hourlyDays, previewNotes, ruleLines } from './leave-config/planRules';
 
 // Notification types that mean "this employee's own leave balance/status may have changed" —
@@ -328,6 +328,11 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
     endDate: editingRequest.endDate,
     halfDay: editingRequest.halfDay,
     halfDaySession: editingRequest.halfDaySession ?? undefined,
+    // A request that starts / ends with a half day reopens in "Custom", with the full-day side shown as such.
+    ...(editingRequest.startSession || editingRequest.endSession ? {
+      startSession: editingRequest.startSession ?? 'FIRST_HALF',
+      endSession: editingRequest.endSession ?? 'SECOND_HALF',
+    } : {}),
     hours: editingRequest.durationType === 'HOURLY' ? editingRequest.hours ?? null : null,
     quarterDay: editingRequest.durationType === 'QUARTER_DAY',
     reason: editingRequest.employeeReason,
@@ -356,6 +361,14 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
   const quarterDay = !!form.quarterDay;
   const singleDay = form.halfDay || hourly || quarterDay;
   const effectiveEndDate = singleDay ? form.startDate : form.endDate;
+  const halfDayAllowed = !isOptionalHoliday && (rules ? rules.allowHalfDay : true);
+  // A range of more than one date may start in the second half of its first date and/or end after the first half
+  // of its last date ("Custom"); each such date counts half a day.
+  const multiDate = !singleDay && !!form.startDate && !!form.endDate && form.endDate > form.startDate;
+  const customHalves = multiDate && halfDayAllowed && (form.startSession != null || form.endSession != null);
+  const startHalf = customHalves && form.startSession === 'SECOND_HALF';
+  const endHalf = customHalves && form.endSession === 'FIRST_HALF';
+  const sessionFields = customHalves ? { startSession: form.startSession, endSession: form.endSession } : { startSession: undefined, endSession: undefined };
   // LV-13: a day of leave is the employee's shift length (the server converts on the leave date's shift).
   const shiftHours = rules?.hoursPerDay ?? 8;
   const hoursDays = hourly ? hourlyDays(Number(form.hours), shiftHours) : quarterDay ? 0.25 : null;
@@ -374,19 +387,21 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
       leaveApi.preview({
         leaveTypeCode: form.leaveTypeCode, startDate: form.startDate, endDate: effectiveEndDate, halfDay: form.halfDay,
         halfDaySession: form.halfDaySession, hours: form.hours, quarterDay,
+        startSession: startHalf ? 'SECOND_HALF' : undefined, endSession: endHalf ? 'FIRST_HALF' : undefined,
       }, token, editingId)
         .then(p => { if (seq === previewSeq.current) setPreview(p); })
         .catch(() => undefined);
     }, 300);
     return () => clearTimeout(timer);
-  }, [form.leaveTypeCode, form.startDate, effectiveEndDate, form.halfDay, form.halfDaySession, form.hours, quarterDay, token, editingId]);
+  }, [form.leaveTypeCode, form.startDate, effectiveEndDate, form.halfDay, form.halfDaySession, form.hours, quarterDay, startHalf, endHalf, token, editingId]);
   const counted = preview?.totalDays != null ? preview : null;
 
   const segments = useMemo(() => counted
     ? new Map(Object.entries(counted.daysByYear).map(([y, d]) => [Number(y), Number(d)] as [number, number]))
     : hoursDays != null
       ? new Map([[Number(form.startDate.slice(0, 4)), hoursDays]])
-      : daysByYear(form.startDate, effectiveEndDate, form.halfDay), [counted, form.startDate, effectiveEndDate, form.halfDay, hoursDays]);
+      : withHalfDayEdges(daysByYear(form.startDate, effectiveEndDate, form.halfDay), form.startDate, effectiveEndDate, startHalf, endHalf),
+  [counted, form.startDate, effectiveEndDate, form.halfDay, hoursDays, startHalf, endHalf]);
   const segmentYearsKey = [...segments.keys()].join(',');
   useEffect(() => {
     for (const y of segments.keys()) {
@@ -403,9 +418,14 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
   // already uses its full balance isn't wrongly flagged as over-limit. Mirrors the backend's own
   // exclusion (LeaveService#update), keyed off the request's ORIGINAL type/days. A no-op for an
   // originally-Unpaid request, which never reserved against any balance row.
-  const editingDaysByYear = useMemo(() => editingRequest && editingRequest.leaveTypeClassification === 'PAID'
-    ? daysByYear(editingRequest.startDate, editingRequest.endDate, editingRequest.halfDay)
-    : new Map<number, number>(), [editingRequest]);
+  const editingDaysByYear = useMemo(() => {
+    if (!editingRequest || editingRequest.leaveTypeClassification !== 'PAID') return new Map<number, number>();
+    // What the request is charged (half-day edges and uncounted weekly offs included); per year when it spans two.
+    if (editingRequest.daysByYear) {
+      return new Map(Object.entries(editingRequest.daysByYear).map(([y, d]) => [Number(y), Number(d)] as [number, number]));
+    }
+    return new Map([[Number(editingRequest.startDate.slice(0, 4)), Number(editingRequest.totalDays)]]);
+  }, [editingRequest]);
   const balanceFor = (year: number, typeCode: string): LeaveBalance | null | undefined => {
     const list = balancesByYear[year];
     if (list === undefined) return undefined; // still loading
@@ -487,7 +507,7 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
     }
     setSubmitting(true); setError(null);
     try {
-      const payload = { ...form, endDate: singleDay ? form.startDate : form.endDate, hours: hourly ? Number(form.hours) : null, quarterDay };
+      const payload = { ...form, ...sessionFields, endDate: singleDay ? form.startDate : form.endDate, hours: hourly ? Number(form.hours) : null, quarterDay };
       const saved = editingRequest
         ? await leaveApi.update(editingRequest.id, payload, token, file)
         : await leaveApi.submit(payload, token, file);
@@ -505,7 +525,6 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
   const dayCount = Number.isFinite(requestedDays) && requestedDays > 0 ? requestedDays : null;
   const ruleList = rules ? ruleLines(rules) : [];
   const attachmentNeeded = rules?.attachmentRequiredOverDays != null && dayCount != null && dayCount > rules.attachmentRequiredOverDays;
-  const halfDayAllowed = !isOptionalHoliday && (rules ? rules.allowHalfDay : true);
   const hourlyAllowed = rules?.allowHourly ?? false;
   // LV-13: a quarter day comes with hourly leave, when a quarter of the shift meets the type's minimum hours.
   const quarterDayAllowed = hourlyAllowed && (rules?.minHours == null || quarterDayHours(rules?.hoursPerDay ?? 8) >= rules.minHours);
@@ -533,7 +552,8 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
                   if (isOptionalHolidayType(e.target.value)) { // LV-14: one whole day, the first holiday still open
                     const first = firstAvailable(nextType?.optionalHolidays);
                     setForm(f => ({ ...f, leaveTypeCode: e.target.value, halfDay: false, halfDaySession: undefined, hours: null,
-                      quarterDay: false, startDate: first?.date ?? f.startDate, endDate: first?.date ?? f.startDate }));
+                      quarterDay: false, startSession: undefined, endSession: undefined,
+                      startDate: first?.date ?? f.startDate, endDate: first?.date ?? f.startDate }));
                     return;
                   }
                   const next = nextType?.rules ?? null;
@@ -542,6 +562,8 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
                     ...f, leaveTypeCode: e.target.value,
                     halfDay: f.halfDay && (next ? next.allowHalfDay : true),
                     halfDaySession: f.halfDay && (next ? next.allowHalfDay : true) ? f.halfDaySession : undefined,
+                    startSession: next && !next.allowHalfDay ? undefined : f.startSession,
+                    endSession: next && !next.allowHalfDay ? undefined : f.endSession,
                     hours: f.hours != null && next?.allowHourly ? f.hours : null,
                     quarterDay: !!f.quarterDay && !!next?.allowHourly,
                   }));
@@ -615,6 +637,40 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
                   <input type="date" style={inputStyle} value={singleDay ? form.startDate : form.endDate} disabled={singleDay} min={form.startDate} onChange={e => setForm(f => ({ ...f, endDate: e.target.value }))} />
                 </Field>
               </div>
+              )}
+              {multiDate && halfDayAllowed && (
+                <>
+                  <div className="nf-lv-sessions" role="radiogroup" aria-label="Duration">
+                    <label>
+                      <input type="radio" name="leaveRangeMode" checked={!customHalves}
+                        onChange={() => setForm(f => ({ ...f, startSession: undefined, endSession: undefined }))} />
+                      Full days
+                    </label>
+                    <label>
+                      <input type="radio" name="leaveRangeMode" checked={customHalves}
+                        onChange={() => setForm(f => ({ ...f, startSession: 'FIRST_HALF', endSession: 'SECOND_HALF' }))} />
+                      Custom
+                    </label>
+                  </div>
+                  {customHalves && (
+                    <div className="nf-lv-grid" style={{ marginTop: 12 }} data-testid="leave-custom-halves">
+                      <Field label={`Start date (${form.startDate})`}>
+                        <select style={inputStyle} aria-label="Start date session" value={form.startSession ?? 'FIRST_HALF'}
+                          onChange={e => setForm(f => ({ ...f, startSession: e.target.value as 'FIRST_HALF' | 'SECOND_HALF' }))}>
+                          <option value="FIRST_HALF">First Half (full day)</option>
+                          <option value="SECOND_HALF">Second Half (afternoon only)</option>
+                        </select>
+                      </Field>
+                      <Field label={`End date (${form.endDate})`}>
+                        <select style={inputStyle} aria-label="End date session" value={form.endSession ?? 'SECOND_HALF'}
+                          onChange={e => setForm(f => ({ ...f, endSession: e.target.value as 'FIRST_HALF' | 'SECOND_HALF' }))}>
+                          <option value="FIRST_HALF">First Half (morning only)</option>
+                          <option value="SECOND_HALF">Second Half (full day)</option>
+                        </select>
+                      </Field>
+                    </div>
+                  )}
+                </>
               )}
               {halfDayAllowed && (
                 <label htmlFor="halfDay" className={`nf-lv-half${form.halfDay ? ' on' : ''}`} style={{ marginTop: 12, marginBottom: 0 }}>
@@ -1009,7 +1065,7 @@ export default function LeavePage({ optionalHolidayId, onOptionalHolidayHandled 
                         </span>
                       </div>
                     </td>
-                    <td style={{ ...tdStyle, color: 'var(--txt)', fontWeight: 600 }}>{r.startDate}{r.startDate !== r.endDate ? ` to ${r.endDate}` : ''}{r.halfDay ? ` (${r.halfDaySession === 'SECOND_HALF' ? 'second half' : 'first half'})` : ''}{partialDayLabel(r.durationType, r.hours, r.totalDays) ? ` (${partialDayLabel(r.durationType, r.hours, r.totalDays)})` : ''}</td>
+                    <td style={{ ...tdStyle, color: 'var(--txt)', fontWeight: 600 }}>{r.startDate}{r.startDate !== r.endDate ? ` to ${r.endDate}` : ''}{r.halfDay ? ` (${r.halfDaySession === 'SECOND_HALF' ? 'second half' : 'first half'})` : ''}{halfDayEdgesLabel(r.startSession, r.endSession) ? ` (${halfDayEdgesLabel(r.startSession, r.endSession)})` : ''}{partialDayLabel(r.durationType, r.hours, r.totalDays) ? ` (${partialDayLabel(r.durationType, r.hours, r.totalDays)})` : ''}</td>
                     <td style={tdStyle}>
                       <span className="nf-rep-code">{r.totalDays}</span>
                       {r.sandwichedDays ? (

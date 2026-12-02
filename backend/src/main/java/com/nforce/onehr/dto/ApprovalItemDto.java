@@ -38,6 +38,10 @@ public class ApprovalItemDto {
      */
     private java.util.Map<Integer, BigDecimal> leaveDaysByYear;
     private Boolean leaveHalfDay;
+    /** A multi-day leave starting in the afternoon: SECOND_HALF; null otherwise. */
+    private String leaveStartSession;
+    /** A multi-day leave ending at midday: FIRST_HALF; null otherwise. */
+    private String leaveEndSession;
     private String leaveReason;
     /** LV-02: hours of an hourly leave request; null otherwise. */
     private BigDecimal leaveHours;

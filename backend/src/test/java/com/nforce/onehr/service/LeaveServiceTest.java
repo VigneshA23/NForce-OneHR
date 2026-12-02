@@ -711,6 +711,94 @@ class LeaveServiceTest {
         assertEquals(0, crossYear.getTotalDays().compareTo(split.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add)));
     }
 
+    // ── YE-03 enhancement: multi-day requests that start / end with a half day ──────────────────
+
+    private CreateLeaveRequestRequest edgeRequest(LocalDate start, LocalDate end, String startSession, String endSession) {
+        CreateLeaveRequestRequest req = request(start, end, false, "Travel");
+        req.setStartSession(startSession);
+        req.setEndSession(endSession);
+        return req;
+    }
+
+    @Test
+    void submitRequest_twoDaysStartingSecondHalfEndingFirstHalf_takesOneDay_andStoresTheSessions() {
+        when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
+        when(leaveTypeRepository.findByCode("ANNUAL")).thenReturn(Optional.of(annual));
+        when(leaveBalanceRepository.findByEmployeeUserIdAndLeaveTypeIdAndYear(eq(employeeId), eq(annual.getId()), any()))
+                .thenReturn(Optional.of(balanceOf(new BigDecimal("20"), BigDecimal.ZERO)));
+        when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
+        ArgumentCaptor<LeaveRequest> captor = ArgumentCaptor.forClass(LeaveRequest.class);
+
+        LocalDate mon = weekdayFrom(LocalDate.now().plusDays(1));
+        stubWorkingDays(mon);
+        LeaveRequestResponse resp = leaveService.submitRequest(edgeRequest(mon, mon.plusDays(1), "SECOND_HALF", "FIRST_HALF"), employeeEmail);
+
+        assertEquals(0, new BigDecimal("1").compareTo(resp.getTotalDays()));
+        assertEquals("SECOND_HALF", resp.getStartSession());
+        assertEquals("FIRST_HALF", resp.getEndSession());
+        verify(leaveRequestRepository).save(captor.capture());
+        LeaveRequest saved = captor.getValue();
+        assertFalse(saved.isHalfDay());
+        assertEquals(LeaveDurationType.FULL_DAY, saved.getDurationType());
+        assertEquals("SECOND_HALF", saved.getStartSession());
+        assertEquals("FIRST_HALF", saved.getEndSession());
+        LeaveDayCounts counts = LeaveDayCounts.parse(saved.getDayCounts());
+        assertEquals(0, new BigDecimal("0.5").compareTo(counts.working().get(mon)));
+        assertEquals(0, new BigDecimal("0.5").compareTo(counts.working().get(mon.plusDays(1))));
+        // The plan's "half day allowed" rule applies to half-day edges too.
+        ArgumentCaptor<LeaveRuleValidator.Candidate> c = ArgumentCaptor.forClass(LeaveRuleValidator.Candidate.class);
+        verify(ruleValidator).validate(c.capture(), any(), eq(false));
+        assertTrue(c.getValue().halfDay());
+    }
+
+    @Test
+    void submitRequest_fullDaySessions_areStoredAsFullDays() {
+        when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
+        when(leaveTypeRepository.findByCode("ANNUAL")).thenReturn(Optional.of(annual));
+        when(leaveBalanceRepository.findByEmployeeUserIdAndLeaveTypeIdAndYear(eq(employeeId), eq(annual.getId()), any()))
+                .thenReturn(Optional.of(balanceOf(new BigDecimal("20"), BigDecimal.ZERO)));
+        when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        LocalDate mon = weekdayFrom(LocalDate.now().plusDays(1));
+        stubWorkingDays(mon);
+        // Starting in the first half and ending in the second half is the whole of both days.
+        LeaveRequestResponse resp = leaveService.submitRequest(edgeRequest(mon, mon.plusDays(2), "FIRST_HALF", "SECOND_HALF"), employeeEmail);
+        assertEquals(0, new BigDecimal("3").compareTo(resp.getTotalDays()));
+        assertNull(resp.getStartSession());
+        assertNull(resp.getEndSession());
+    }
+
+    @Test
+    void submitRequest_halfDayEdges_areRefusedOnOneDate_withHalfDay_orWhenThePlanDisallowsHalfDays() {
+        when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
+        when(leaveTypeRepository.findByCode("ANNUAL")).thenReturn(Optional.of(annual));
+        LocalDate mon = weekdayFrom(LocalDate.now().plusDays(1));
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> leaveService.submitRequest(edgeRequest(mon, mon, "SECOND_HALF", null), employeeEmail));
+        assertTrue(e.getMessage().contains("more than one date"), e.getMessage());
+
+        CreateLeaveRequestRequest both = edgeRequest(mon, mon.plusDays(1), "SECOND_HALF", null);
+        both.setHalfDay(true);
+        both.setHalfDaySession(LeaveHalfDaySession.FIRST_HALF);
+        assertThrows(IllegalArgumentException.class, () -> leaveService.submitRequest(both, employeeEmail));
+
+        e = assertThrows(IllegalArgumentException.class,
+                () -> leaveService.submitRequest(edgeRequest(mon, mon.plusDays(1), "MORNING", null), employeeEmail));
+        assertTrue(e.getMessage().contains("First Half or Second Half"), e.getMessage());
+    }
+
+    @Test
+    void edgesOf_mapsTheSessionsToHalfDayEdges() {
+        LocalDate mon = weekdayFrom(LocalDate.now().plusDays(1));
+        assertEquals(new LeaveDayCalculator.Edges(true, true), LeaveService.edgesOf(edgeRequest(mon, mon.plusDays(1), "SECOND_HALF", "FIRST_HALF")));
+        assertEquals(new LeaveDayCalculator.Edges(true, false), LeaveService.edgesOf(edgeRequest(mon, mon.plusDays(1), "SECOND_HALF", "SECOND_HALF")));
+        assertEquals(new LeaveDayCalculator.Edges(false, true), LeaveService.edgesOf(edgeRequest(mon, mon.plusDays(1), "FIRST_HALF", "FIRST_HALF")));
+        assertEquals(LeaveDayCalculator.Edges.NONE, LeaveService.edgesOf(edgeRequest(mon, mon.plusDays(1), null, "")));
+        // The full-day sessions on a single date are fine (nothing is halved).
+        assertEquals(LeaveDayCalculator.Edges.NONE, LeaveService.edgesOf(edgeRequest(mon, mon, "FIRST_HALF", "SECOND_HALF")));
+    }
+
     @Test
     void submitRequest_halfDayAcrossMultipleDates_isRejected() {
         when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));

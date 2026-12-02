@@ -70,6 +70,33 @@ export function daysByYear(startIso: string, endIso: string, halfDay: boolean): 
 }
 
 /**
+ * A multi-day request that starts and/or ends with a half day: takes the half off the first / last date's leave
+ * year in a {@link daysByYear} split (the form's estimate until the server's day count arrives).
+ */
+export function withHalfDayEdges(split: Map<number, number>, startIso: string, endIso: string,
+  startHalf: boolean, endHalf: boolean): Map<number, number> {
+  const out = new Map(split);
+  const take = (iso: string) => {
+    const y = Number(iso.slice(0, 4));
+    if (out.has(y)) out.set(y, Math.max(0, (out.get(y) ?? 0) - 0.5));
+  };
+  if (startHalf && startIso) take(startIso);
+  if (endHalf && endIso) take(endIso);
+  return out;
+}
+
+/**
+ * "starts second half, ends first half" for a multi-day request whose first date is only the afternoon and/or
+ * whose last date is only the morning; null when both ends are full days.
+ */
+export function halfDayEdgesLabel(startSession?: string | null, endSession?: string | null): string | null {
+  const parts: string[] = [];
+  if (startSession === 'SECOND_HALF') parts.push('starts second half');
+  if (endSession === 'FIRST_HALF') parts.push('ends first half');
+  return parts.length ? parts.join(', ') : null;
+}
+
+/**
  * "2026: 6d · 2027: 1d" for a request spanning two leave years (each portion is charged to its own
  * year's balance — YE-03), or null for the usual single-year request.
  *

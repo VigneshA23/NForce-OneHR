@@ -647,7 +647,7 @@ public class ExceptionService {
                 continue;
             }
             start.datesUntil(end.plusDays(1)).forEach(date ->
-                    result.put(leave.getEmployeeUserId() + "|" + date, leave.isHalfDay()));
+                    result.put(leave.getEmployeeUserId() + "|" + date, leave.isHalfOn(date)));
         }
         return result;
     }

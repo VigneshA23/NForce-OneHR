@@ -135,6 +135,88 @@ class LeaveDayCalculatorTest {
         assertDays("3", LeaveDayCalculator.count(MON, MON, null, false, on("WEEK_OFFS", "2", true), days, List.of(friday), null).total());
     }
 
+    // ── YE-03 enhancement: a range that starts and/or ends with a half day ──────────────────────
+
+    private LeaveDayCalculator.Result edges(LocalDate start, LocalDate end, boolean startHalf, boolean endHalf,
+                                            LeavePlanCatalog.Sandwich s, List<LeaveRequest> neighbours) {
+        return LeaveDayCalculator.count(start, end, null, new LeaveDayCalculator.Edges(startHalf, endHalf), false, s, days,
+                neighbours, null);
+    }
+
+    @Test
+    void edges_twoDaysStartingSecondHalfAndEndingFirstHalf_isOneDay() {
+        LocalDate tue = MON.plusDays(1);
+        LeaveDayCalculator.Result r = edges(MON, tue, true, true, LeavePlanCatalog.Sandwich.OFF, List.of());
+        assertDays("1", r.total());
+        assertDays("0.5", r.counts().working().get(MON));
+        assertDays("0.5", r.counts().working().get(tue));
+        assertEquals(List.of("Second half", "First half"), r.days().stream().map(LeaveDayCalculator.Day::note).toList());
+    }
+
+    @Test
+    void edges_onlyOneEnd_andFullDaysInBetween() {
+        LocalDate thu = MON.plusDays(3); // Mon..Thu, Wednesday the holiday (not counted, sandwich off)
+        assertDays("2.5", edges(MON, thu, true, false, LeavePlanCatalog.Sandwich.OFF, List.of()).total());
+        assertDays("2.5", edges(MON, thu, false, true, LeavePlanCatalog.Sandwich.OFF, List.of()).total());
+        assertDays("2", edges(MON, thu, true, true, LeavePlanCatalog.Sandwich.OFF, List.of()).total());
+        // No edges: unchanged.
+        assertDays("3", edges(MON, thu, false, false, LeavePlanCatalog.Sandwich.OFF, List.of()).total());
+    }
+
+    @Test
+    void edges_aWeekendInsideTheRangeIsStillSandwiched() {
+        // Friday afternoon to Monday morning, weekends sandwiched: 0.5 + 2 + 0.5.
+        LeaveDayCalculator.Result r = edges(FRI, MON, true, true, on("WEEK_OFFS", null, false), List.of());
+        assertDays("3", r.total());
+        assertDays("2", r.sandwichedDays());
+        // The sandwich minimum counts the half days as halves: 1 working day < 2.
+        assertDays("1", edges(FRI, MON, true, true, on("WEEK_OFFS", "2", false), List.of()).total());
+    }
+
+    @Test
+    void edges_mustFallOnWorkingDays_andNeedMoreThanOneDate() {
+        LocalDate sat = FRI.plusDays(1);
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> edges(sat, MON, true, false, LeavePlanCatalog.Sandwich.OFF, List.of()));
+        assertTrue(e.getMessage().contains("weekly-off"), e.getMessage());
+        e = assertThrows(IllegalArgumentException.class, () -> edges(FRI, HOLIDAY, false, true, LeavePlanCatalog.Sandwich.OFF, List.of()));
+        assertTrue(e.getMessage().contains("holiday"), e.getMessage());
+        e = assertThrows(IllegalArgumentException.class, () -> edges(MON, MON, true, false, LeavePlanCatalog.Sandwich.OFF, List.of()));
+        assertTrue(e.getMessage().contains("more than one date"), e.getMessage());
+        // Per-occurrence leave (Maternity) is whole calendar days.
+        e = assertThrows(IllegalArgumentException.class, () -> LeaveDayCalculator.count(MON, MON.plusDays(3), null,
+                new LeaveDayCalculator.Edges(true, false), true, LeavePlanCatalog.Sandwich.OFF, null, List.of(), null));
+        assertTrue(e.getMessage().contains("whole calendar days"), e.getMessage());
+    }
+
+    @Test
+    void edges_acrossRequests_aHalfDayEdgeDoesNotJoinUpWithTheNeighbour() {
+        LocalDateTime now = LocalDateTime.of(2027, 2, 1, 10, 0);
+        LeaveRequest friday = neighbour(FRI, FRI, "1", now.minusDays(1));
+        LocalDate tue = MON.plusDays(1);
+        // Monday morning worked: the weekend isn't charged to the Monday-afternoon request.
+        assertDays("1.5", edges(MON, tue, true, false, on("WEEK_OFFS", null, true), List.of(friday)).total());
+        // A full Monday start still carries the gap.
+        assertDays("4", edges(MON, tue, false, false, on("WEEK_OFFS", null, true), List.of(friday)).total());
+        // A neighbour that ends with a half day on that Friday doesn't join up either.
+        LeaveRequest thuToFriMorning = neighbour(FRI.minusDays(1), FRI, "1.5", now.minusDays(1));
+        thuToFriMorning.setEndSession("FIRST_HALF");
+        assertDays("2", edges(MON, tue, false, false, on("WEEK_OFFS", null, true), List.of(thuToFriMorning)).total());
+    }
+
+    @Test
+    void isHalfOn_marksOnlyTheHalfDates() {
+        LeaveRequest r = neighbour(FRI, MON.plusDays(1), "2", null);
+        r.setStartSession("SECOND_HALF");
+        r.setEndSession("FIRST_HALF");
+        assertTrue(r.isHalfOn(FRI));
+        assertFalse(r.isHalfOn(MON));
+        assertTrue(r.isHalfOn(MON.plusDays(1)));
+        LeaveRequest single = neighbour(FRI, FRI, "0.5", null);
+        single.setHalfDay(true);
+        assertTrue(single.isHalfOn(FRI));
+    }
+
     @Test
     void dayCounts_splitByYear_cutOff_andRoundTrip() {
         TreeMap<LocalDate, BigDecimal> working = new TreeMap<>(Map.of(LocalDate.of(2026, 12, 31), BigDecimal.ONE,

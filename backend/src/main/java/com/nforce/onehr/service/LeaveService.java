@@ -300,6 +300,7 @@ public class LeaveService {
             throw new IllegalArgumentException("A half-day request must specify First Half or Second Half");
         }
         requireValidHours(req, actor.getId());
+        LeaveDayCalculator.Edges edges = edgesOf(req);
         if (type.isOptionalHoliday()) requireWholeSingleDay(req);
 
         // "Today" is resolved in the business timezone (same convention as AttendanceProperties'
@@ -310,7 +311,7 @@ public class LeaveService {
         // LV-07: the range may cross weekly offs and holidays; only working days count unless the sandwich
         // rule counts the ones in between. A range with no working day is refused. Maternity: calendar days.
         LeaveDayCalculator.Result count = dayCalculator.calculate(actor.getId(), type, req.getStartDate(), req.getEndDate(),
-                fractionOf(req, actor.getId()), null, null);
+                fractionOf(req, actor.getId()), edges, null, null);
         // Any existing PENDING/APPROVED request whose date range overlaps this new one blocks the
         // submission, regardless of whether the new request starts today, in the future, or spans
         // multiple days; REJECTED never blocks. Overlap test: existing.start <= new.end AND
@@ -324,7 +325,7 @@ public class LeaveService {
         boolean hasFile = attachment != null && !attachment.isEmpty();
         if (hasFile) checkAttachment(actor.getId(), type, req.getStartDate(), attachment);
         ruleValidator.validate(new LeaveRuleValidator.Candidate(actor.getId(), type, req.getStartDate(), req.getEndDate(),
-                totalDays, req.isHalfDay(), partialHours(req, actor.getId()), hasFile, null), today, false);
+                totalDays, req.isHalfDay() || edges.any(), partialHours(req, actor.getId()), hasFile, null), today, false);
 
         validateEntitlement(actor.getId(), type, req.getStartDate(), req.getEndDate(), totalDays, null, count.counts());
         // LV-14: which optional holiday this is, and whether the location lets it through without approval.
@@ -339,6 +340,8 @@ public class LeaveService {
                 .endDate(req.getEndDate())
                 .halfDay(req.isHalfDay())
                 .halfDaySession(req.isHalfDay() ? req.getHalfDaySession() : null)
+                .startSession(edges.startHalf() ? LeaveHalfDaySession.SECOND_HALF : null)
+                .endSession(edges.endHalf() ? LeaveHalfDaySession.FIRST_HALF : null)
                 .totalDays(totalDays)
                 .status("PENDING")
                 .employeeReason(req.getReason().trim())
@@ -425,13 +428,14 @@ public class LeaveService {
             throw new IllegalArgumentException("A half-day request must specify First Half or Second Half");
         }
         requireValidHours(req, actor.getId());
+        LeaveDayCalculator.Edges edges = edgesOf(req);
 
         LocalDate today = LocalDate.now(ZoneId.of(attendanceProperties.getZone()));
         // LV-09: a back-dated request keeps the window it was made in (counted from the day it was first applied for).
         LocalDate appliedOn = existing.getCreatedAt() == null ? today : existing.getCreatedAt().toLocalDate();
         requireWithinBackdateWindow(actor.getId(), type, req.getStartDate(), appliedOn.isBefore(today) ? appliedOn : today);
         LeaveDayCalculator.Result count = dayCalculator.calculate(actor.getId(), type, req.getStartDate(), req.getEndDate(),
-                fractionOf(req, actor.getId()), existingId, existing.getCreatedAt());
+                fractionOf(req, actor.getId()), edges, existingId, existing.getCreatedAt());
 
         if (leaveRequestRepository.existsByEmployeeUserIdAndStatusInAndStartDateLessThanEqualAndEndDateGreaterThanEqualAndIdNot(
                 actor.getId(), OVERLAP_BLOCKING_STATUSES, req.getEndDate(), req.getStartDate(), existingId)) {
@@ -443,7 +447,7 @@ public class LeaveService {
         if (newFile) checkAttachment(actor.getId(), type, req.getStartDate(), attachment);
         boolean hasFile = newFile || attachmentRepository.existsByLeaveRequestId(existingId);
         ruleValidator.validate(new LeaveRuleValidator.Candidate(actor.getId(), type, req.getStartDate(), req.getEndDate(),
-                totalDays, req.isHalfDay(), partialHours(req, actor.getId()), hasFile, existingId), today, false);
+                totalDays, req.isHalfDay() || edges.any(), partialHours(req, actor.getId()), hasFile, existingId), today, false);
 
         validateEntitlement(actor.getId(), type, req.getStartDate(), req.getEndDate(), totalDays, existingId, count.counts());
 
@@ -452,6 +456,7 @@ public class LeaveService {
                 "startDate", existing.getStartDate().toString(),
                 "endDate", existing.getEndDate().toString(),
                 "halfDay", existing.isHalfDay(),
+                "halfDayEdges", edgesLabel(existing),
                 "totalDays", existing.getTotalDays(),
                 "reason", existing.getEmployeeReason()));
 
@@ -463,6 +468,8 @@ public class LeaveService {
         existing.setEndDate(req.getEndDate());
         existing.setHalfDay(req.isHalfDay());
         existing.setHalfDaySession(req.isHalfDay() ? req.getHalfDaySession() : null);
+        existing.setStartSession(edges.startHalf() ? LeaveHalfDaySession.SECOND_HALF : null);
+        existing.setEndSession(edges.endHalf() ? LeaveHalfDaySession.FIRST_HALF : null);
         existing.setTotalDays(totalDays);
         existing.setEmployeeReason(req.getReason().trim());
         existing.setDurationType(durationTypeOf(req));
@@ -476,6 +483,7 @@ public class LeaveService {
                 "startDate", existing.getStartDate().toString(),
                 "endDate", existing.getEndDate().toString(),
                 "halfDay", existing.isHalfDay(),
+                "halfDayEdges", edgesLabel(existing),
                 "totalDays", existing.getTotalDays(),
                 "reason", existing.getEmployeeReason()));
         auditService.log(actor.getId(), "LEAVE_REQUEST_UPDATED", existing.getId(), before, after);
@@ -577,6 +585,46 @@ public class LeaveService {
     }
 
     /**
+     * A multi-day request's half-day first / last date: the start date's session SECOND_HALF (leave from the
+     * afternoon) and the end date's session FIRST_HALF (back after the morning) each make that date half a day;
+     * FIRST_HALF / SECOND_HALF the other way round, or none, is a full day. Not combined with a single-date half
+     * day, quarter day or hours, and only for a range of more than one date.
+     */
+    static LeaveDayCalculator.Edges edgesOf(CreateLeaveRequestRequest req) {
+        String start = blankToNull(req.getStartSession());
+        String end = blankToNull(req.getEndSession());
+        for (String s : new String[] {start, end}) {
+            if (s != null && !LeaveHalfDaySession.FIRST_HALF.equals(s) && !LeaveHalfDaySession.SECOND_HALF.equals(s)) {
+                throw new IllegalArgumentException("A start or end session must be First Half or Second Half.");
+            }
+        }
+        LeaveDayCalculator.Edges edges = new LeaveDayCalculator.Edges(
+                LeaveHalfDaySession.SECOND_HALF.equals(start), LeaveHalfDaySession.FIRST_HALF.equals(end));
+        if (!edges.any()) return edges;
+        if (req.isHalfDay() || req.isQuarterDay() || req.getHours() != null) {
+            throw new IllegalArgumentException("Choose either a half day, quarter day or hours on one date, "
+                    + "or a range that starts or ends with a half day, not both.");
+        }
+        if (req.getEndDate() == null || req.getStartDate() == null || !req.getEndDate().isAfter(req.getStartDate())) {
+            throw new IllegalArgumentException("Starting or ending with a half day needs a request of more than one date. "
+                    + "For one date, choose Half day.");
+        }
+        return edges;
+    }
+
+    private static String blankToNull(String s) {
+        return s == null || s.isBlank() ? null : s.trim();
+    }
+
+    /** "starts second half, ends first half", or "" (for the audit trail). */
+    static String edgesLabel(LeaveRequest r) {
+        List<String> parts = new ArrayList<>();
+        if (LeaveHalfDaySession.SECOND_HALF.equals(r.getStartSession())) parts.add("starts second half");
+        if (LeaveHalfDaySession.FIRST_HALF.equals(r.getEndSession())) parts.add("ends first half");
+        return String.join(", ", parts);
+    }
+
+    /**
      * The days of a single-date request: 0.5 for a half day, 0.25 for a quarter day, hours / the employee's shift
      * length that day for hourly leave; null = full days.
      */
@@ -620,14 +668,16 @@ public class LeaveService {
         LocalDate today = LocalDate.now(ZoneId.of(attendanceProperties.getZone()));
         UUID excludeId = editing == null ? null : editing.getId();
         LeaveDayCalculator.Result count;
+        LeaveDayCalculator.Edges edges;
         try {
             if (req.getEndDate().isBefore(req.getStartDate())) throw new IllegalArgumentException("End date cannot be before start date");
             if ((req.isHalfDay() || req.getHours() != null || req.isQuarterDay()) && !req.getEndDate().isEqual(req.getStartDate())) {
                 throw new IllegalArgumentException("A half-day, quarter-day or hourly request must use the same start and end date");
             }
             requireValidHours(req, actor.getId());
+            edges = edgesOf(req);
             count = dayCalculator.calculate(actor.getId(), type, req.getStartDate(), req.getEndDate(), fractionOf(req, actor.getId()),
-                    excludeId, editing == null ? null : editing.getCreatedAt());
+                    edges, excludeId, editing == null ? null : editing.getCreatedAt());
         } catch (IllegalArgumentException e) {
             return LeavePreviewResponse.refused(e.getMessage());
         }
@@ -647,7 +697,7 @@ public class LeaveService {
                             actor.getId(), OVERLAP_BLOCKING_STATUSES, req.getEndDate(), req.getStartDate(), excludeId);
             if (overlaps) throw new IllegalArgumentException("You already have a pending or approved leave request that overlaps these dates.");
             ruleValidator.validate(new LeaveRuleValidator.Candidate(actor.getId(), type, req.getStartDate(), req.getEndDate(),
-                    count.total(), req.isHalfDay(), partialHours(req, actor.getId()), true, excludeId), today, false);
+                    count.total(), req.isHalfDay() || edges.any(), partialHours(req, actor.getId()), true, excludeId), today, false);
             validateEntitlement(actor.getId(), type, req.getStartDate(), req.getEndDate(), count.total(), excludeId, count.counts());
         } catch (IllegalArgumentException | IllegalStateException e) {
             problem = e.getMessage();
@@ -1545,6 +1595,8 @@ public class LeaveService {
                 .endDate(r.getEndDate())
                 .halfDay(r.isHalfDay())
                 .halfDaySession(r.getHalfDaySession())
+                .startSession(r.getStartSession())
+                .endSession(r.getEndSession())
                 .totalDays(r.getTotalDays())
                 .sandwichedDays(sandwichedOf(r))
                 .durationType(r.getDurationType())
@@ -1588,6 +1640,8 @@ public class LeaveService {
                 .endDate(r.getEndDate())
                 .halfDay(r.isHalfDay())
                 .halfDaySession(r.getHalfDaySession())
+                .startSession(r.getStartSession())
+                .endSession(r.getEndSession())
                 .totalDays(r.getTotalDays())
                 .sandwichedDays(sandwichedOf(r))
                 .durationType(r.getDurationType())

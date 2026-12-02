@@ -37,6 +37,9 @@ export interface MyRequestItem {
   /** Days charged per leave year for a cross-year request (they add up to leaveTotalDays); null for a single-year one. */
   leaveDaysByYear?: Record<string, number> | null;
   leaveHalfDay?: boolean;
+  /** A multi-day leave that starts in the afternoon (SECOND_HALF) / ends at midday (FIRST_HALF). */
+  leaveStartSession?: 'SECOND_HALF' | null;
+  leaveEndSession?: 'FIRST_HALF' | null;
   leaveReason?: string;
   /** LV-08: cancellations of this leave, oldest first; status is CANCEL_REQUESTED while one waits for the manager. */
   leaveCancellations?: LeaveCancellation[] | null;

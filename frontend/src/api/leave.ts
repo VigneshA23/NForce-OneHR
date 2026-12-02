@@ -260,6 +260,10 @@ export interface LeaveRequestRecord {
   endDate: string;
   halfDay: boolean;
   halfDaySession: 'FIRST_HALF' | 'SECOND_HALF' | null;
+  /** A multi-day request that starts in the afternoon: SECOND_HALF (its first date is half a day); null = full. */
+  startSession?: 'SECOND_HALF' | null;
+  /** A multi-day request that ends at midday: FIRST_HALF (its last date is half a day); null = full. */
+  endSession?: 'FIRST_HALF' | null;
   totalDays: number;
   /** LV-07: weekly offs / holidays included in totalDays by the sandwich rule. */
   sandwichedDays?: number | null;
@@ -365,6 +369,13 @@ export interface SubmitLeaveRequestPayload {
   endDate: string;
   halfDay: boolean;
   halfDaySession?: 'FIRST_HALF' | 'SECOND_HALF';
+  /**
+   * A multi-day request's first date: SECOND_HALF = from the afternoon (half a day); FIRST_HALF / omitted = full day.
+   * Not with halfDay / hours / quarterDay.
+   */
+  startSession?: 'FIRST_HALF' | 'SECOND_HALF';
+  /** A multi-day request's last date: FIRST_HALF = until midday (half a day); SECOND_HALF / omitted = full day. */
+  endSession?: 'FIRST_HALF' | 'SECOND_HALF';
   /** LV-02: hours on a single day (hourly leave); omit for a full or half day. */
   hours?: number | null;
   /** LV-13: a quarter of a day on a single date (offered where the type allows hourly leave). */

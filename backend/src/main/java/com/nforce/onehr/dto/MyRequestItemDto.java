@@ -44,6 +44,10 @@ public class MyRequestItemDto {
      */
     private java.util.Map<Integer, BigDecimal> leaveDaysByYear;
     private Boolean leaveHalfDay;
+    /** A multi-day leave starting in the afternoon: SECOND_HALF; null otherwise. */
+    private String leaveStartSession;
+    /** A multi-day leave ending at midday: FIRST_HALF; null otherwise. */
+    private String leaveEndSession;
     private String leaveReason;
     /** LV-08: cancellations of this leave, oldest first (empty when none). */
     private java.util.List<LeaveCancellationDto> leaveCancellations;

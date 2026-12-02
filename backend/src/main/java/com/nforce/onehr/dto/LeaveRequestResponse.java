@@ -25,6 +25,10 @@ public class LeaveRequestResponse {
     private LocalDate endDate;
     private boolean halfDay;
     private String halfDaySession;
+    /** A multi-day request that starts in the afternoon: SECOND_HALF; null = its first date is a full day. */
+    private String startSession;
+    /** A multi-day request that ends at midday: FIRST_HALF; null = its last date is a full day. */
+    private String endSession;
     private BigDecimal totalDays;
     /** LV-07: weekly offs / holidays included in totalDays by the sandwich rule (0 when none). */
     private BigDecimal sandwichedDays;

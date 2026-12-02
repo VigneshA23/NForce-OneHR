@@ -42,6 +42,20 @@ public class LeaveRequest {
     @Column(name = "half_day_session", length = 20)
     private String halfDaySession;
 
+    /**
+     * A multi-day request that starts in the afternoon: SECOND_HALF (its first date counts half a day); null = the
+     * first date is a full day. Only SECOND_HALF is stored (V342).
+     */
+    @Column(name = "start_session", length = 20)
+    private String startSession;
+
+    /**
+     * A multi-day request that ends at midday: FIRST_HALF (its last date counts half a day); null = the last date is
+     * a full day. Only FIRST_HALF is stored (V342).
+     */
+    @Column(name = "end_session", length = 20)
+    private String endSession;
+
     @Column(name = "total_days", nullable = false)
     private BigDecimal totalDays;
 
@@ -95,6 +109,13 @@ public class LeaveRequest {
 
     @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt;
+
+    /** Whether only half of {@code date} is leave: a single half day, or the half-day first / last date of a range. */
+    public boolean isHalfOn(LocalDate date) {
+        if (halfDay) return date.equals(startDate);
+        return (LeaveHalfDaySession.SECOND_HALF.equals(startSession) && date.equals(startDate))
+                || (LeaveHalfDaySession.FIRST_HALF.equals(endSession) && date.equals(endDate));
+    }
 
     @PrePersist
     protected void onCreate() {

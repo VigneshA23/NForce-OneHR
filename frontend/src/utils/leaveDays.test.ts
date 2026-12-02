@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { roundDays, daysByYear, viewableBalanceYears, yearlyQuota, yearBreakdownLabel, backdateEarliest, partialDayLabel, quarterDayHours, daysAsHours, advanceImpact } from './leaveDays';
+import { roundDays, daysByYear, viewableBalanceYears, yearlyQuota, yearBreakdownLabel, backdateEarliest, partialDayLabel, quarterDayHours, daysAsHours, advanceImpact, withHalfDayEdges, halfDayEdgesLabel } from './leaveDays';
 
 describe('roundDays', () => {
   it('strips IEEE-754 noise from a subtraction of two exact 2-decimal values', () => {
@@ -103,5 +103,28 @@ describe('advanceImpact (LV-15)', () => {
     // 0 credited left, nothing still to come, 2 days allowed below zero: a 1.5-day request goes beyond the year.
     expect(advanceImpact(0, 2, 2, 1.5)).toBe("You will go -1.5 days into advance leave, 1.5 days of it beyond this year's entitlement: recovered from next year's credits first (or from your final settlement if you leave).");
     expect(advanceImpact(-1, 2, 2, 1)).toContain('-2 days into advance leave, 1 day of it beyond');
+  });
+});
+
+describe('half-day start / end of a multi-day request (YE-03 enhancement)', () => {
+  it('takes half a day off the first and/or last date', () => {
+    const split = daysByYear('2027-03-08', '2027-03-09', false);
+    expect(withHalfDayEdges(split, '2027-03-08', '2027-03-09', true, true).get(2027)).toBe(1);
+    expect(withHalfDayEdges(split, '2027-03-08', '2027-03-09', true, false).get(2027)).toBe(1.5);
+    expect(withHalfDayEdges(split, '2027-03-08', '2027-03-09', false, false).get(2027)).toBe(2);
+  });
+
+  it('charges each half to its own leave year across New Year', () => {
+    const split = daysByYear('2026-12-31', '2027-01-01', false);
+    const out = withHalfDayEdges(split, '2026-12-31', '2027-01-01', true, true);
+    expect(out.get(2026)).toBe(0.5);
+    expect(out.get(2027)).toBe(0.5);
+  });
+
+  it('labels the half-day ends', () => {
+    expect(halfDayEdgesLabel('SECOND_HALF', 'FIRST_HALF')).toBe('starts second half, ends first half');
+    expect(halfDayEdgesLabel('SECOND_HALF', null)).toBe('starts second half');
+    expect(halfDayEdgesLabel(null, 'FIRST_HALF')).toBe('ends first half');
+    expect(halfDayEdgesLabel(undefined, undefined)).toBeNull();
   });
 });

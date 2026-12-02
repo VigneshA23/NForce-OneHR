@@ -78,6 +78,8 @@ public class MyRequestsController {
                 .leaveTotalDays(r.getTotalDays())
                 .leaveDaysByYear(r.getDaysByYear())
                 .leaveHalfDay(r.isHalfDay())
+                .leaveStartSession(r.getStartSession())
+                .leaveEndSession(r.getEndSession())
                 .leaveReason(r.getEmployeeReason())
                 .build();
     }
