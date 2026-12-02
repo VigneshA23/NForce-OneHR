@@ -29,6 +29,28 @@ public class ExitSettings {
     @Builder.Default
     private int managerSlaDays = 3;
 
+    /** Pay component the per-day buyout / recovery rate is based on: BASIC or GROSS. */
+    @Column(name = "buyout_basis", nullable = false, length = 10)
+    @Builder.Default
+    private String buyoutBasis = "BASIC";
+
+    /** When true, available leave of the configured type is used first to reduce a notice shortfall. */
+    @Column(name = "allow_leave_adjustment", nullable = false)
+    private boolean allowLeaveAdjustment;
+
+    @Column(name = "leave_adjust_type_id")
+    private UUID leaveAdjustTypeId;
+
+    /** Retirement age used to default the last working day of a retirement (date of birth + this many years). */
+    @Column(name = "retirement_age", nullable = false)
+    @Builder.Default
+    private int retirementAge = 60;
+
+    /** The exit interview opens this many days before the last working day. */
+    @Column(name = "interview_window_days", nullable = false)
+    @Builder.Default
+    private int interviewWindowDays = 7;
+
     @Column(name = "updated_by")
     private UUID updatedBy;
 

@@ -8,6 +8,7 @@ import MyExitView from './exit/MyExitView';
 import TeamExitsView from './exit/TeamExitsView';
 import OrgExitsView from './exit/OrgExitsView';
 import CaseDetailView from './exit/CaseDetailView';
+import { MyClearanceView } from './exit/ClearanceViews';
 
 const tabStyle = (active: boolean): React.CSSProperties => ({
   padding: '8px 14px', fontSize: 13, fontWeight: 600, textDecoration: 'none', borderBottom: `2px solid ${active ? 'var(--accent, #3b82f6)' : 'transparent'}`,
@@ -24,8 +25,11 @@ const VIEW_PATH = { 'my-request': '/exit/my-request', team: '/exit/team', org: '
 export default function ExitPage() {
   const token = useAuthStore((s) => s.token)!;
   const [access, setAccess] = useState<ExitAccess | null>(null);
+  const [hasTasks, setHasTasks] = useState(false);
 
   useEffect(() => { exitApi.access(token).then(setAccess).catch(() => setAccess({ defaultView: 'my-request', me: true, team: false, org: false })); }, [token]);
+  // Owners (manager, IT, Admin, Finance, HR) get a clearance inbox; everyone else never sees the tab.
+  useEffect(() => { exitApi.myClearance(token).then((r) => setHasTasks(r.length > 0)).catch(() => setHasTasks(false)); }, [token]);
 
   if (!access) return <div style={{ color: 'var(--txt-mut)' }}>Loading…</div>;
   const home = VIEW_PATH[access.defaultView];
@@ -39,6 +43,7 @@ export default function ExitPage() {
       <div style={{ display: 'flex', gap: 4, borderBottom: '1px solid var(--line2)' }}>
         <NavLink to="/exit/my-request" style={({ isActive }) => tabStyle(isActive)}>Me → Exit</NavLink>
         {access.team && <NavLink to="/exit/team" style={({ isActive }) => tabStyle(isActive)}>Team → Exits</NavLink>}
+        {(hasTasks || access.org) && <NavLink to="/exit/clearance" style={({ isActive }) => tabStyle(isActive)}>Clearance tasks</NavLink>}
         {access.org && <NavLink to="/exit/org" style={({ isActive }) => tabStyle(isActive)}>Org → Exits</NavLink>}
       </div>
       <Routes>
@@ -46,6 +51,7 @@ export default function ExitPage() {
         <Route path="my-request" element={<MyExitView />} />
         <Route path="team" element={access.team ? <TeamExitsView /> : <Navigate to={home} replace />} />
         <Route path="team/:caseId" element={access.team ? <CaseDetailView mode="team" /> : <Navigate to={home} replace />} />
+        <Route path="clearance" element={<MyClearanceView />} />
         <Route path="org" element={access.org ? <OrgExitsView /> : <Navigate to={home} replace />} />
         <Route path="org/:caseId" element={access.org ? <CaseDetailView mode="org" /> : <Navigate to={home} replace />} />
         <Route path="*" element={<Navigate to={home} replace />} />

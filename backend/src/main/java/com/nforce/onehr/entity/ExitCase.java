@@ -3,6 +3,7 @@ package com.nforce.onehr.entity;
 import jakarta.persistence.*;
 import lombok.*;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.UUID;
@@ -16,6 +17,8 @@ public class ExitCase {
     public static final String UNDER_DISCUSSION = "UNDER_DISCUSSION";
     public static final String PENDING_HR = "PENDING_HR";
     public static final String APPROVED = "APPROVED";
+    /** Approved, and every department has cleared its tasks (US-E08). Still serving notice until the LWD. */
+    public static final String CLEARANCE_COMPLETED = "CLEARANCE_COMPLETED";
     public static final String REJECTED = "REJECTED";
     public static final String WITHDRAWN = "WITHDRAWN";
     public static final String COMPLETED = "COMPLETED";
@@ -119,6 +122,95 @@ public class ExitCase {
     @Column(name = "shortfall_decision", length = 20)
     private String shortfallDecision;
 
+    // ---- US-E07: HR-initiated exits
+    @Column(name = "initiated_by_hr", nullable = false)
+    private boolean initiatedByHr;
+
+    /** Approved with a last working day of today ("Approved - Immediate"). */
+    @Column(nullable = false)
+    private boolean immediate;
+
+    /** Termination with immediate effect: system access is revoked on the last working day. */
+    @Column(name = "immediate_effect", nullable = false)
+    private boolean immediateEffect;
+
+    @Column(name = "absent_since")
+    private LocalDate absentSince;
+
+    /** Comma-separated ISO dates on which absconding notices were sent. */
+    @Column(name = "notices_sent_dates", length = 500)
+    private String noticesSentDates;
+
+    /** Full and final settlement is on hold (absconding) until HR releases it. */
+    @Column(name = "fnf_hold", nullable = false)
+    private boolean fnfHold;
+
+    @Column(name = "fnf_hold_reason")
+    private String fnfHoldReason;
+
+    @Column(name = "fnf_released_by")
+    private UUID fnfReleasedBy;
+
+    @Column(name = "fnf_released_at")
+    private LocalDateTime fnfReleasedAt;
+
+    @Column(name = "fnf_release_comment")
+    private String fnfReleaseComment;
+
+    @Column(name = "access_revoke_on")
+    private LocalDate accessRevokeOn;
+
+    @Column(name = "clearance_completed_at")
+    private LocalDateTime clearanceCompletedAt;
+
+    // ---- US-E06: notice served, shortfall and recovery
+    @Column(name = "notice_served_days")
+    private Integer noticeServedDays;
+
+    @Column(name = "shortfall_days")
+    private Integer shortfallDays;
+
+    @Column(name = "leave_adjusted_days", nullable = false)
+    @Builder.Default
+    private BigDecimal leaveAdjustedDays = BigDecimal.ZERO;
+
+    @Column(name = "leave_adjust_type_id")
+    private UUID leaveAdjustTypeId;
+
+    @Column(name = "leave_adjust_year")
+    private Integer leaveAdjustYear;
+
+    @Column(name = "net_shortfall_days")
+    private BigDecimal netShortfallDays;
+
+    @Column(name = "buyout_basis", length = 10)
+    private String buyoutBasis;
+
+    @Column(name = "per_day_pay")
+    private BigDecimal perDayPay;
+
+    @Column(name = "recovery_amount", nullable = false)
+    @Builder.Default
+    private BigDecimal recoveryAmount = BigDecimal.ZERO;
+
+    @Column(name = "shortfall_waived", nullable = false)
+    private boolean shortfallWaived;
+
+    @Column(name = "waiver_reason")
+    private String waiverReason;
+
+    @Column(name = "waived_by")
+    private UUID waivedBy;
+
+    @Column(name = "waived_at")
+    private LocalDateTime waivedAt;
+
+    @Column(name = "pay_missing", nullable = false)
+    private boolean payMissing;
+
+    @Column(name = "notice_calculated_at")
+    private LocalDateTime noticeCalculatedAt;
+
     @Column(name = "escalated_at")
     private LocalDateTime escalatedAt;
 
@@ -153,7 +245,12 @@ public class ExitCase {
     /** True while the case still occupies the employee's single live-exit slot. */
     public boolean isActive() {
         return PENDING_MANAGER.equals(status) || UNDER_DISCUSSION.equals(status)
-                || PENDING_HR.equals(status) || APPROVED.equals(status);
+                || PENDING_HR.equals(status) || isApprovedPhase();
+    }
+
+    /** Approved by HR: serving notice, with or without clearance finished. */
+    public boolean isApprovedPhase() {
+        return APPROVED.equals(status) || CLEARANCE_COMPLETED.equals(status);
     }
 
     @PrePersist

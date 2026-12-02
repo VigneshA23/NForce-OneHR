@@ -4,13 +4,16 @@ import {
   exitApi, type ExitCase, type ExitDashboard, type ExitSettings, type ExitType, type ShortfallDecision,
 } from '../../api/exit';
 import { employeesApi, type EmployeeRecord } from '../../api/employees';
+import { leaveConfigApi, type LeaveType } from '../../api/leave';
 import { useAuthStore } from '../../store/authStore';
 import { useCan } from '../../lib/access';
 import { useToast } from '../../context/ToastContext';
-import { btn, card, EXIT_TYPE_LABEL, Field, fmt, input, labelStyle, SHORTFALL_LABEL, STATUS_LABEL, today } from './shared';
+import { ClearanceConfig, InterviewQuestionsConfig } from './ExitConfigViews';
+import { InterviewAnalytics } from './InterviewViews';
+import { btn, btnGhost, card, EXIT_TYPE_LABEL, Field, fmt, input, labelStyle, SHORTFALL_LABEL, STATUS_LABEL, today } from './shared';
 import { CaseTable } from './TeamExitsView';
 
-type Tab = 'cases' | 'dashboard' | 'settings' | 'initiate';
+type Tab = 'cases' | 'dashboard' | 'settings' | 'initiate' | 'clearance' | 'interview';
 
 function Dashboard() {
   const token = useAuthStore((s) => s.token)!;
@@ -51,9 +54,13 @@ function Settings() {
   const { showToast } = useToast();
   const [s, setS] = useState<Omit<ExitSettings, 'updatedAt'> | null>(null);
   const editable = can('exit_management', 'CONFIGURE');
+  const [leaveTypes, setLeaveTypes] = useState<LeaveType[]>([]);
+  useEffect(() => {
+    leaveConfigApi.listTypes(token).then((t) => setLeaveTypes(t.filter((x) => x.active && x.classification === 'PAID'))).catch(() => setLeaveTypes([]));
+  }, [token]);
   useEffect(() => { exitApi.settings(token).then(({ updatedAt: _u, ...rest }) => setS(rest)).catch(() => undefined); }, [token]);
   if (!s) return <div style={{ color: 'var(--txt-mut)' }}>Loading…</div>;
-  const num = (k: keyof typeof s) => (
+  const num = (k: 'noticeDaysConfirmed' | 'noticeDaysProbation' | 'managerSlaDays') => (
     <input type="number" min={0} style={input} disabled={!editable} value={s[k]} onChange={(e) => setS({ ...s, [k]: Number(e.target.value) })} />
   );
   const save = () => exitApi.updateSettings(token, s).then(() => showToast('success', 'Settings saved'))
@@ -63,7 +70,32 @@ function Settings() {
       <Field label="Notice period – confirmed employees (days)">{num('noticeDaysConfirmed')}</Field>
       <Field label="Notice period – employees on probation (days)">{num('noticeDaysProbation')}</Field>
       <Field label="Manager SLA before escalation (days)">{num('managerSlaDays')}</Field>
+      <Field label="Buyout / recovery is calculated on">
+        <select style={input} disabled={!editable} value={s.buyoutBasis} onChange={(e) => setS({ ...s, buyoutBasis: e.target.value as 'BASIC' | 'GROSS' })}>
+          <option value="BASIC">Basic pay</option>
+          <option value="GROSS">Gross pay</option>
+        </select>
+      </Field>
+      <label style={{ fontSize: 13, display: 'flex', gap: 8, alignItems: 'center' }}>
+        <input type="checkbox" disabled={!editable} checked={s.allowLeaveAdjustment} onChange={(e) => setS({ ...s, allowLeaveAdjustment: e.target.checked })} />
+        Allow available leave to be adjusted against a notice shortfall
+      </label>
+      {s.allowLeaveAdjustment && (
+        <Field label="Leave type used for the adjustment (e.g. Earned Leave)">
+          <select style={input} disabled={!editable} value={s.leaveAdjustTypeId ?? ''} onChange={(e) => setS({ ...s, leaveAdjustTypeId: e.target.value || null })}>
+            <option value="">Select…</option>
+            {leaveTypes.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
+        </Field>
+      )}
+      <Field label="Retirement age (years)">
+        <input type="number" min={40} max={80} style={input} disabled={!editable} value={s.retirementAge} onChange={(e) => setS({ ...s, retirementAge: Number(e.target.value) })} />
+      </Field>
+      <Field label="Exit interview opens (days before the last working day)">
+        <input type="number" min={0} max={60} style={input} disabled={!editable} value={s.interviewWindowDays} onChange={(e) => setS({ ...s, interviewWindowDays: Number(e.target.value) })} />
+      </Field>
       {editable && <div><button style={btn} onClick={save}>Save settings</button></div>}
+
     </div>
   );
 }
@@ -76,24 +108,48 @@ function Initiate({ onDone }: { onDone: (id: string) => void }) {
   const [exitType, setExitType] = useState<ExitType>('TERMINATION');
   const [reasonDetail, setReason] = useState('');
   const [reasonCode, setCode] = useState('');
+  const [noticeDate, setNoticeDate] = useState(today());
   const [lwd, setLwd] = useState('');
+  const [immediateEffect, setImmediate] = useState(false);
+  const [absentSince, setAbsentSince] = useState('');
+  const [notices, setNotices] = useState<string[]>([]);
   const [shortfall, setShortfall] = useState<ShortfallDecision | ''>('');
+  const [letter, setLetter] = useState<File | null>(null);
+  const [retirementNote, setRetirementNote] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   useEffect(() => { employeesApi.list(token).then(setPeople).catch(() => setPeople([])); }, [token]);
 
+  // Retirement: the LWD defaults to date of birth + the policy retirement age.
+  useEffect(() => {
+    setRetirementNote('');
+    if (exitType !== 'RETIREMENT' || !employeeUserId) return;
+    exitApi.retirementDate(token, employeeUserId)
+      .then((r) => { setLwd(r.retirementDate); setRetirementNote(`Retirement date from date of birth ${fmt(r.dateOfBirth)} and retirement age ${r.retirementAge}.`); })
+      .catch((e) => setRetirementNote(e instanceof Error ? e.message : 'Could not work out the retirement date'));
+  }, [token, exitType, employeeUserId]);
+  useEffect(() => { if (exitType !== 'TERMINATION') setImmediate(false); }, [exitType]);
+  useEffect(() => { if (immediateEffect) setLwd(today()); }, [immediateEffect]);
+
+  const absconding = exitType === 'ABSCONDING';
   const submit = async () => {
     const e: Record<string, string> = {};
     if (!employeeUserId) e.employee = 'Select an employee';
     if (!reasonDetail.trim()) e.reason = 'Enter a reason';
     if (!lwd) e.lwd = 'Choose the last working day';
+    if (absconding && !absentSince) e.absent = 'Enter the date the employee has been absent since';
+    if (noticeDate && lwd && noticeDate > lwd) e.notice = 'The notice date cannot be after the last working day';
     setErrors(e);
     if (Object.keys(e).length) return;
     const past = lwd < today();
     if (past && !window.confirm(`The last working day (${fmt(lwd)}) is in the past. Proceed anyway? This will be logged.`)) return;
     setBusy(true);
     try {
-      const d = await exitApi.initiate(token, { employeeUserId, exitType, reasonDetail: reasonDetail.trim(), reasonCode: reasonCode.trim() || undefined, lwd, shortfallDecision: shortfall || null, confirmPastLwd: past });
+      const d = await exitApi.initiate(token, {
+        employeeUserId, exitType, reasonDetail: reasonDetail.trim(), reasonCode: reasonCode.trim() || undefined, lwd, noticeDate: noticeDate || null,
+        immediateEffect, absentSince: absconding ? absentSince : null, noticesSentDates: absconding ? notices.filter(Boolean) : [],
+        shortfallDecision: shortfall || null, confirmPastLwd: past,
+      }, letter);
       showToast('success', 'Exit initiated');
       onDone(d.exitCase.id);
     } catch (err) {
@@ -111,22 +167,55 @@ function Initiate({ onDone }: { onDone: (id: string) => void }) {
       </Field>
       <Field label="Exit type">
         <select style={input} value={exitType} onChange={(e) => setExitType(e.target.value as ExitType)}>
-          {(Object.keys(EXIT_TYPE_LABEL) as ExitType[]).map((k) => <option key={k} value={k}>{EXIT_TYPE_LABEL[k]}</option>)}
+          {(Object.keys(EXIT_TYPE_LABEL) as ExitType[]).filter((k) => k !== 'RESIGNATION').map((k) => <option key={k} value={k}>{EXIT_TYPE_LABEL[k]}</option>)}
         </select>
       </Field>
       <Field label="Reason" error={errors.reason}><textarea style={{ ...input, minHeight: 70 }} value={reasonDetail} onChange={(e) => setReason(e.target.value)} /></Field>
       <Field label="Reason code"><input style={input} maxLength={60} value={reasonCode} onChange={(e) => setCode(e.target.value)} /></Field>
-      <Field label="Last working day" error={errors.lwd}><input type="date" style={input} value={lwd} onChange={(e) => setLwd(e.target.value)} /></Field>
-      <Field label="Notice shortfall">
-        <select style={input} value={shortfall} onChange={(e) => setShortfall(e.target.value as ShortfallDecision | '')}>
-          <option value="">No decision</option>
-          {(Object.keys(SHORTFALL_LABEL) as ShortfallDecision[]).map((k) => <option key={k} value={k}>{SHORTFALL_LABEL[k]}</option>)}
-        </select>
+      {absconding && (
+        <>
+          <Field label="Absent since" error={errors.absent}><input type="date" style={input} max={today()} value={absentSince} onChange={(e) => setAbsentSince(e.target.value)} /></Field>
+          <Field label="Dates notices were sent">
+            <div style={{ display: 'grid', gap: 6 }}>
+              {notices.map((n, i) => (
+                <div key={i} style={{ display: 'flex', gap: 6 }}>
+                  <input type="date" style={input} max={today()} value={n} onChange={(e) => setNotices(notices.map((x, j) => (j === i ? e.target.value : x)))} />
+                  <button type="button" style={btnGhost} onClick={() => setNotices(notices.filter((_, j) => j !== i))}>Remove</button>
+                </div>
+              ))}
+              <div><button type="button" style={btnGhost} onClick={() => setNotices([...notices, ''])}>+ Add date</button></div>
+            </div>
+          </Field>
+          <div style={{ fontSize: 12, color: '#E0A93B' }}>The employee will not be notified on their work email, and F&amp;F is held until HR releases it.</div>
+        </>
+      )}
+      {exitType === 'TERMINATION' && (
+        <label style={{ fontSize: 13, display: 'flex', gap: 8, alignItems: 'center' }}>
+          <input type="checkbox" checked={immediateEffect} onChange={(e) => setImmediate(e.target.checked)} />
+          Termination with immediate effect (system access is revoked on the last working day)
+        </label>
+      )}
+      <Field label="Notice date" error={errors.notice}><input type="date" style={input} value={noticeDate} onChange={(e) => setNoticeDate(e.target.value)} /></Field>
+      <Field label="Last working day" error={errors.lwd}>
+        <input type="date" style={input} disabled={immediateEffect} value={lwd} onChange={(e) => setLwd(e.target.value)} />
+        {retirementNote && <div style={{ fontSize: 12, color: 'var(--txt-mut)', marginTop: 4 }}>{retirementNote}</div>}
+      </Field>
+      {(exitType === 'TERMINATION' || absconding) && (
+        <Field label="Notice shortfall">
+          <select style={input} value={shortfall} onChange={(e) => setShortfall(e.target.value as ShortfallDecision | '')}>
+            <option value="">Follow policy</option>
+            {(Object.keys(SHORTFALL_LABEL) as ShortfallDecision[]).map((k) => <option key={k} value={k}>{SHORTFALL_LABEL[k]}</option>)}
+          </select>
+        </Field>
+      )}
+      <Field label={exitType === 'TERMINATION' ? 'Termination letter / show-cause notice (optional)' : 'Supporting document (optional)'}>
+        <input type="file" accept=".pdf,.doc,.docx,.png,.jpg,.jpeg" onChange={(e) => setLetter(e.target.files?.[0] ?? null)} />
       </Field>
       <div><button style={btn} disabled={busy} onClick={submit}>{busy ? 'Saving…' : 'Initiate exit'}</button></div>
     </div>
   );
 }
+
 
 /** Org → Exits: dashboard, every exit case, settings and HR-initiated exits. */
 export default function OrgExitsView() {
@@ -149,7 +238,7 @@ export default function OrgExitsView() {
   }, [token, tab, status, q, showToast]);
 
   const tabs = useMemo<[Tab, string][]>(() => [
-    ['cases', 'All exits'], ['dashboard', 'Dashboard'], ...(can('exit_management', 'APPROVE') ? [['initiate', 'Initiate exit'] as [Tab, string]] : []), ['settings', 'Settings'],
+    ['cases', 'All exits'], ['dashboard', 'Dashboard'], ...(can('exit_management', 'APPROVE') ? [['initiate', 'Initiate exit'] as [Tab, string]] : []), ['clearance', 'Clearance setup'], ['interview', 'Exit interviews'], ['settings', 'Settings'],
   ], [can]);
 
   return (
@@ -161,6 +250,13 @@ export default function OrgExitsView() {
       </div>
       {tab === 'dashboard' && <Dashboard />}
       {tab === 'settings' && <Settings />}
+      {tab === 'clearance' && <ClearanceConfig />}
+      {tab === 'interview' && (
+        <div style={{ display: 'grid', gap: 16 }}>
+          <InterviewAnalytics />
+          <InterviewQuestionsConfig />
+        </div>
+      )}
       {tab === 'initiate' && <Initiate onDone={(id) => navigate(`/exit/org/${id}`)} />}
       {tab === 'cases' && (
         <div style={card}>

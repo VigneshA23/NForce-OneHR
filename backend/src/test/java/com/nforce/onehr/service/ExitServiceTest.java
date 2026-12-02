@@ -55,6 +55,8 @@ class ExitServiceTest {
     @Mock private EffectivePermissionService permissionService;
     @Mock private AuditService auditService;
     @Mock private NotificationService notificationService;
+    @Mock private ExitNoticeService noticeService;
+    @Mock private ExitClearanceService clearanceService;
     @InjectMocks private ExitService service;
 
     private final LocalDate today = LocalDate.now();
@@ -217,11 +219,11 @@ class ExitServiceTest {
     void hr_approveLocksLwdCreatesClearanceAndMarksTheEmployee() {
         ExitCase c = load(pendingCase(ExitCase.PENDING_HR));
         c.setManagerLwd(today.plusDays(30));
-        service.hrApprove(c.getId(), new HrApproveRequest(null, "RESIGNATION", "R1", "RECOVER", null, false), "hr@x.com");
+        service.hrApprove(c.getId(), new HrApproveRequest(null, "RESIGNATION", "R1", "RECOVER", null, false, null, null), "hr@x.com");
         assertEquals(ExitCase.APPROVED, c.getStatus());
         assertTrue(c.isLwdLocked());
         assertEquals(today.plusDays(30), c.getFinalLwd());
-        verify(clearanceRepository, org.mockito.Mockito.atLeast(5)).save(any(ExitClearanceTask.class));
+        verify(clearanceService).createTasks(c, today.plusDays(30), today);
         assertEquals(today.plusDays(30), emp.getLastWorkingDay());
         assertEquals(today, emp.getNoticePeriodStartDate());
     }
@@ -231,8 +233,8 @@ class ExitServiceTest {
         ExitCase c = load(pendingCase(ExitCase.PENDING_HR));
         c.setManagerLwd(today.plusDays(30));
         LocalDate changed = today.plusDays(20);
-        assertThrows(IllegalArgumentException.class, () -> service.hrApprove(c.getId(), new HrApproveRequest(changed, null, null, null, null, false), "hr@x.com"));
-        service.hrApprove(c.getId(), new HrApproveRequest(changed, null, null, null, "Project ends", false), "hr@x.com");
+        assertThrows(IllegalArgumentException.class, () -> service.hrApprove(c.getId(), new HrApproveRequest(changed, null, null, null, null, false, null, null), "hr@x.com"));
+        service.hrApprove(c.getId(), new HrApproveRequest(changed, null, null, null, "Project ends", false, null, null), "hr@x.com");
         assertEquals(changed, c.getFinalLwd());
         verify(notificationService).send(eq(mgrId), eq("EXIT_LWD_CHANGED"), any(), any(), any());
         verify(notificationService).send(eq(empId), eq("EXIT_APPROVED"), any(), any(), any());
@@ -243,10 +245,10 @@ class ExitServiceTest {
         ExitCase c = load(pendingCase(ExitCase.PENDING_HR));
         c.setResignationDate(today.minusDays(40));
         c.setManagerLwd(today.minusDays(5));
-        HrApproveRequest unconfirmed = new HrApproveRequest(null, null, null, null, null, false);
+        HrApproveRequest unconfirmed = new HrApproveRequest(null, null, null, null, null, false, null, null);
         assertThrows(IllegalStateException.class, () -> service.hrApprove(c.getId(), unconfirmed, "hr@x.com"));
         assertEquals(ExitCase.PENDING_HR, c.getStatus());
-        service.hrApprove(c.getId(), new HrApproveRequest(null, null, null, null, null, true), "hr@x.com");
+        service.hrApprove(c.getId(), new HrApproveRequest(null, null, null, null, null, true, null, null), "hr@x.com");
         assertEquals(ExitCase.APPROVED, c.getStatus());
         verify(auditService).log(eq(hrId), eq("EXIT_HR_APPROVED_PAST_LWD"), eq(c.getId()));
     }
@@ -254,7 +256,7 @@ class ExitServiceTest {
     @Test
     void hr_cannotApproveBeforeTheManagerUnlessEscalated_orTheirOwnExit() {
         ExitCase c = load(pendingCase(ExitCase.PENDING_MANAGER));
-        HrApproveRequest approve = new HrApproveRequest(null, null, null, null, null, false);
+        HrApproveRequest approve = new HrApproveRequest(null, null, null, null, null, false, null, null);
         assertThrows(IllegalStateException.class, () -> service.hrApprove(c.getId(), approve, "hr@x.com"));
         c.setEmployeeUserId(hrId);
         assertThrows(AccessDeniedException.class, () -> service.hrApprove(c.getId(), approve, "hr@x.com"));
@@ -287,11 +289,9 @@ class ExitServiceTest {
 
         emp.setNoticePeriodStartDate(today);
         emp.setLastWorkingDay(c.getFinalLwd());
-        ExitClearanceTask task = ExitClearanceTask.builder().id(UUID.randomUUID()).caseId(c.getId()).department("IT").title("t").build();
-        when(clearanceRepository.findByCaseIdOrderByCreatedAtAsc(c.getId())).thenReturn(List.of(task));
         service.hrWithdrawalDecision(c.getId(), new WithdrawalDecisionRequest(true, null), "hr@x.com");
         assertEquals(ExitCase.WITHDRAWN, c.getStatus());
-        assertEquals(ExitClearanceTask.CANCELLED, task.getStatus());
+        verify(clearanceService).cancel(c);
         assertNull(emp.getLastWorkingDay());
         assertNull(emp.getNoticePeriodStartDate());
     }
@@ -358,5 +358,82 @@ class ExitServiceTest {
         verify(notificationService).send(eq(skipId), eq("EXIT_ESCALATED"), any(), any(), any());
         verify(notificationService).send(eq(hrId), eq("EXIT_ESCALATED"), any(), any(), any());
         assertEquals(0, service.escalateOverdue(LocalDateTime.now()));
+    }
+
+    // ---------------------------------------------------------------- US-E07: HR-initiated exits
+
+    private InitiateRequest initiate(String type, LocalDate lwd, boolean immediateEffect, LocalDate absentSince, List<LocalDate> notices) {
+        return new InitiateRequest(empId, type, "Reason", null, lwd, null, immediateEffect, absentSince, notices, null, false);
+    }
+
+    @Test
+    void initiate_skipsSubmissionAndIsApprovedServingNotice() {
+        service.initiate(initiate("TERMINATION", today.plusDays(10), false, null, null), null, "hr@x.com");
+        ExitCase saved = capturedCase();
+        assertEquals(ExitCase.APPROVED, saved.getStatus());
+        assertTrue(saved.isInitiatedByHr());
+        assertFalse(saved.isImmediate());
+        assertFalse(saved.isFnfHold());
+        verify(clearanceService).createTasks(any(ExitCase.class), eq(today.plusDays(10)), eq(today));
+        verify(notificationService).send(eq(empId), eq("EXIT_APPROVED"), any(), any(), any());
+    }
+
+    @Test
+    void initiate_lwdTodayIsImmediate() {
+        service.initiate(initiate("TERMINATION", today, false, null, null), null, "hr@x.com");
+        assertTrue(capturedCase().isImmediate());
+    }
+
+    @Test
+    void initiate_terminationWithImmediateEffectUsesTodayAndRevokesAccessOnTheLwd() {
+        service.initiate(initiate("TERMINATION", null, true, null, null), null, "hr@x.com");
+        ExitCase saved = capturedCase();
+        assertTrue(saved.isImmediateEffect());
+        assertEquals(today, saved.getFinalLwd());
+        assertEquals(today, saved.getAccessRevokeOn());
+    }
+
+    @Test
+    void initiate_abscondingHoldsFnfAndDoesNotNotifyTheEmployee() {
+        LocalDate since = today.minusDays(5);
+        service.initiate(initiate("ABSCONDING", today, false, since, List.of(today.minusDays(3), today.minusDays(1))), null, "hr@x.com");
+        ExitCase saved = capturedCase();
+        assertTrue(saved.isFnfHold());
+        assertNull(saved.getFnfReleasedAt());
+        assertEquals(since, saved.getAbsentSince());
+        assertEquals(today.minusDays(3) + "," + today.minusDays(1), saved.getNoticesSentDates());
+        verify(notificationService, never()).send(eq(empId), any(), any(), any(), any());
+    }
+
+    @Test
+    void initiate_abscondingNeedsTheAbsentSinceDate() {
+        assertThrows(IllegalArgumentException.class,
+                () -> service.initiate(initiate("ABSCONDING", today, false, null, null), null, "hr@x.com"));
+    }
+
+    @Test
+    void initiate_retirementDefaultsTheLwdFromDateOfBirthAndRetirementAge() {
+        emp.setDateOfBirth(LocalDate.of(1970, 6, 15));
+        service.initiate(initiate("RETIREMENT", null, false, null, null), null, "hr@x.com");
+        assertEquals(LocalDate.of(2030, 6, 15), capturedCase().getFinalLwd());
+        assertEquals(LocalDate.of(2030, 6, 15), service.retirementDate(empId).retirementDate());
+    }
+
+    @Test
+    void initiate_retirementWithoutDateOfBirthIsRejected() {
+        assertThrows(IllegalStateException.class,
+                () -> service.initiate(initiate("RETIREMENT", null, false, null, null), null, "hr@x.com"));
+    }
+
+    @Test
+    void releaseFnf_needsAHoldAndRecordsTheRelease() {
+        ExitCase c = load(pendingCase(ExitCase.APPROVED));
+        assertThrows(IllegalStateException.class, () -> service.releaseFnf(c.getId(), new FnfReleaseRequest("ok"), "hr@x.com"));
+        c.setFnfHold(true);
+        service.releaseFnf(c.getId(), new FnfReleaseRequest(" Cleared by legal "), "hr@x.com");
+        assertNotNull(c.getFnfReleasedAt());
+        assertEquals(hrId, c.getFnfReleasedBy());
+        assertEquals("Cleared by legal", c.getFnfReleaseComment());
+        assertThrows(IllegalStateException.class, () -> service.releaseFnf(c.getId(), new FnfReleaseRequest("again"), "hr@x.com"));
     }
 }
