@@ -17,6 +17,7 @@ import { formatDurationMinutes } from '../context/TimeFormatContext';
 import { subscribeToNewNotifications } from '../lib/notificationEvents';
 import { TabBar } from '../components/TabBar';
 import './RequestsPage.css';
+import { ApprovalSteps } from '../components/leave/ApprovalSteps';
 
 // Every notification type the backend emits for a decision on one of this page's request types
 // (see NotificationService) — mirrors the LEAVE_APPROVED/LEAVE_REJECTED pattern LeavePage already
@@ -558,6 +559,9 @@ function RequestDetailModal({ item, onClose }: { item: MyRequestItem; onClose: (
                 <span className={`nf-rq-md-dot ${tone}`}><StepIcon size={13} /></span>
                 <div className="nf-rq-md-step-main">
                   <div className="nf-rq-md-step-t">{stepTitle}</div>
+                  {(item.leaveApprovalSteps?.length ?? 0) > 0 && (
+                    <div style={{ margin: '6px 0' }}><ApprovalSteps steps={item.leaveApprovalSteps} compact /></div>
+                  )}
                   {decided && (item.decidedByName || item.decidedAt) && (
                     <div className="nf-rq-md-step-s">
                       <UserCheck size={12} /> {item.decidedByName ?? 'System'}{item.decidedAt ? ` on ${fmtDate(item.decidedAt)}` : ''}

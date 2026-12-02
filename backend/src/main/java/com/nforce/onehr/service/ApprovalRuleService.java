@@ -2,19 +2,25 @@ package com.nforce.onehr.service;
 
 import com.nforce.onehr.dto.workflow.*;
 import com.nforce.onehr.entity.ApprovalRule;
+import com.nforce.onehr.entity.ApprovalRuleLevel;
+import com.nforce.onehr.entity.LeaveType;
 import com.nforce.onehr.entity.Employee;
 import com.nforce.onehr.entity.Role;
 import com.nforce.onehr.entity.User;
+import com.nforce.onehr.repository.ApprovalRuleLevelRepository;
 import com.nforce.onehr.repository.ApprovalRuleRepository;
+import com.nforce.onehr.repository.LeaveTypeRepository;
 import com.nforce.onehr.repository.EmployeeRepository;
 import com.nforce.onehr.repository.RoleRepository;
 import com.nforce.onehr.repository.UserRepository;
+import com.nforce.onehr.security.EffectivePermissionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -48,13 +54,31 @@ public class ApprovalRuleService {
 
     public static final Set<String> SUPPORTED_REQUEST_TYPES = Set.of(
             ApprovalRuleEvaluationService.REQUEST_TYPE_EXPENSE,
-            ApprovalRuleEvaluationService.REQUEST_TYPE_PAYROLL_RUN
+            ApprovalRuleEvaluationService.REQUEST_TYPE_PAYROLL_RUN,
+            ApprovalRuleEvaluationService.REQUEST_TYPE_LEAVE
     );
 
     public static final Map<String, Set<String>> CONDITION_FIELDS_BY_REQUEST_TYPE = Map.of(
             ApprovalRuleEvaluationService.REQUEST_TYPE_EXPENSE, Set.of(ApprovalRuleEvaluationService.CONDITION_FIELD_AMOUNT),
-            ApprovalRuleEvaluationService.REQUEST_TYPE_PAYROLL_RUN, Set.of(ApprovalRuleEvaluationService.CONDITION_FIELD_TOTAL_NET)
+            ApprovalRuleEvaluationService.REQUEST_TYPE_PAYROLL_RUN, Set.of(ApprovalRuleEvaluationService.CONDITION_FIELD_TOTAL_NET),
+            ApprovalRuleEvaluationService.REQUEST_TYPE_LEAVE, Set.of(ApprovalRuleEvaluationService.CONDITION_FIELD_DAYS)
     );
+
+    /** LV-12: what a LEAVE rule level may be, in picker order, with its label. */
+    public static final Map<String, String> LEAVE_LEVEL_TYPES = leaveLevelTypes();
+    public static final int MAX_LEAVE_LEVELS = 5;
+    public static final int MAX_SLA_HOURS = 720;
+    public static final int DEFAULT_LEAVE_PRIORITY = 100;
+    private static final String LEAVE_APPROVER_AUTHORITY = "leave:APPROVE:TEAM";
+
+    private static Map<String, String> leaveLevelTypes() {
+        Map<String, String> m = new LinkedHashMap<>();
+        m.put(ApprovalRuleLevel.REPORTING_MANAGER, "Reporting manager");
+        m.put(ApprovalRuleLevel.SKIP_LEVEL_MANAGER, "Skip-level manager");
+        m.put(ApprovalRuleLevel.HR, "HR");
+        m.put(ApprovalRuleLevel.USER, "Named user");
+        return java.util.Collections.unmodifiableMap(m);
+    }
 
     public static final Set<String> SUPPORTED_OPERATORS = Set.of(">", ">=", "<", "<=", "=");
 
@@ -83,6 +107,10 @@ public class ApprovalRuleService {
     private final UserRepository userRepository;
     private final EmployeeRepository employeeRepository;
     private final RoleRepository roleRepository;
+    // LV-12: LEAVE rules - their levels, the leave type they may be limited to, and who may be named at a level.
+    private final ApprovalRuleLevelRepository levelRepository;
+    private final LeaveTypeRepository leaveTypeRepository;
+    private final EffectivePermissionService effectivePermissionService;
 
     // ── Metadata (drives the rule-builder form's dropdowns) ──
 
@@ -96,6 +124,12 @@ public class ApprovalRuleService {
                 .operators(List.copyOf(SUPPORTED_OPERATORS))
                 .approvalRoles(List.copyOf(stageLabels.keySet()))
                 .approvalRoleLabels(stageLabels)
+                .leaveTypes(leaveTypeRepository.findAll().stream().filter(LeaveType::isActive)
+                        .sorted(Comparator.comparing(LeaveType::getName, String.CASE_INSENSITIVE_ORDER))
+                        .map(t -> new ApprovalRuleMetadataResponse.Option(t.getId().toString(), t.getName())).toList())
+                .leaveLevelTypes(LEAVE_LEVEL_TYPES.entrySet().stream()
+                        .map(e -> new ApprovalRuleMetadataResponse.Option(e.getKey(), e.getValue())).toList())
+                .leaveApprovers(leaveApproverOptions())
                 .build();
     }
 
@@ -118,6 +152,17 @@ public class ApprovalRuleService {
     public ApprovalRuleResponse create(ApprovalRuleRequest req, String actorEmail) {
         User actor = requireUser(actorEmail);
         validate(req, null);
+        if (isLeave(req.getRequestType())) {
+            ApprovalRule rule = ApprovalRule.builder()
+                    .ruleName(req.getRuleName().trim())
+                    .requestType(req.getRequestType())
+                    .active(false)
+                    .createdBy(actor.getId())
+                    .build();
+            rule = saveLeave(rule, req);
+            log.info("Approval rule created: id={} requestType=LEAVE levels={} by={}", rule.getId(), req.getLevels().size(), actor.getId());
+            return toResponse(rule);
+        }
 
         ApprovalRule rule = ApprovalRule.builder()
                 .ruleName(req.getRuleName().trim())
@@ -139,6 +184,25 @@ public class ApprovalRuleService {
         User actor = requireUser(actorEmail);
         ApprovalRule rule = requireRule(id);
         validate(req, id);
+
+        // An active rule can't change request type: activation differs (one active EXPENSE / PAYROLL_RUN rule,
+        // several LEAVE rules), so the switch would bypass it.
+        if (rule.isActive() && !rule.getRequestType().equals(req.getRequestType())) {
+            throw new IllegalStateException("Deactivate the rule before changing its request type");
+        }
+        if (isLeave(req.getRequestType())) {
+            rule.setRuleName(req.getRuleName().trim());
+            rule.setRequestType(req.getRequestType());
+            rule.setUpdatedBy(actor.getId());
+            rule = saveLeave(rule, req);
+            log.info("Approval rule updated: id={} requestType=LEAVE by={}", rule.getId(), actor.getId());
+            return toResponse(rule);
+        }
+        if (isLeave(rule.getRequestType())) {
+            levelRepository.deleteByRuleId(rule.getId());
+            rule.setLeaveTypeId(null);
+            rule.setPriority(null);
+        }
 
         // Editing an ACTIVE rule is allowed and takes effect immediately for any request
         // submitted from this point on — ExpenseService#submit always reads the live active rule
@@ -162,6 +226,7 @@ public class ApprovalRuleService {
         if (rule.isActive()) {
             throw new IllegalStateException("Cannot delete an active rule — deactivate it first");
         }
+        levelRepository.deleteByRuleId(rule.getId());
         ruleRepository.delete(rule);
         log.info("Approval rule deleted: id={}", id);
     }
@@ -181,6 +246,14 @@ public class ApprovalRuleService {
         User actor = requireUser(actorEmail);
         ApprovalRule rule = requireRule(id);
         String requestType = rule.getRequestType();
+        if (isLeave(requestType)) {
+            // LV-12: several LEAVE rules may be active together - the first match by priority routes a request.
+            rule.setActive(true);
+            rule.setUpdatedBy(actor.getId());
+            rule = ruleRepository.save(rule);
+            log.info("Approval rule activated: id={} requestType=LEAVE by={}", rule.getId(), actor.getId());
+            return toResponse(rule);
+        }
 
         ruleRepository.findByRequestTypeAndActiveTrue(requestType)
                 .filter(other -> !other.getId().equals(id))
@@ -218,6 +291,7 @@ public class ApprovalRuleService {
 
     @Transactional(readOnly = true)
     public ApprovalRulePreviewResponse preview(ApprovalRulePreviewRequest req) {
+        if (isLeave(req.getRequestType())) return previewLeave(req);
         validateCore(req.getRequestType(), req.getConditionField(), req.getOperator(), req.getConditionValue(), req.getApprovalStages());
         List<String> stages = normalizeStages(req.getApprovalStages());
         BigDecimal conditionValue = new BigDecimal(req.getConditionValue().trim());
@@ -269,6 +343,21 @@ public class ApprovalRuleService {
     // ── Validation ──
 
     private void validate(ApprovalRuleRequest req, UUID excludeId) {
+        if (isLeave(req.getRequestType())) {
+            validateLeave(req.getConditionField(), req.getOperator(), req.getConditionValue(), req.getLeaveTypeId(),
+                    req.getPriority(), req.getLevels());
+            UUID self = excludeId != null ? excludeId : new UUID(0, 0);
+            BigDecimal days = new BigDecimal(req.getConditionValue().trim());
+            boolean duplicate = ruleRepository.findByRequestTypeOrderByCreatedAtDesc(req.getRequestType()).stream()
+                    .anyMatch(r -> !r.getId().equals(self) && java.util.Objects.equals(r.getLeaveTypeId(), req.getLeaveTypeId())
+                            && r.getOperator().equals(req.getOperator())
+                            && new BigDecimal(r.getConditionValue()).compareTo(days) == 0);
+            if (duplicate) {
+                throw new IllegalArgumentException(
+                        "A leave rule with the same leave type, operator and number of days already exists");
+            }
+            return;
+        }
         validateCore(req.getRequestType(), req.getConditionField(), req.getOperator(), req.getConditionValue(), req.getApprovalStages());
 
         boolean duplicate = ruleRepository.existsByRequestTypeAndConditionFieldAndOperatorAndConditionValueAndIdNot(
@@ -377,6 +466,166 @@ public class ApprovalRuleService {
         return stages.stream().map(String::trim).filter(s -> !s.isEmpty()).collect(Collectors.toList());
     }
 
+    // ── LV-12: LEAVE rules ──
+
+    private static boolean isLeave(String requestType) {
+        return ApprovalRuleEvaluationService.REQUEST_TYPE_LEAVE.equals(requestType);
+    }
+
+    /**
+     * A LEAVE rule: DAYS compared with a number of days, optionally one leave type, a priority (1-999), and 1-5
+     * levels - each a reporting manager, skip-level manager, HR, or a named active user who can approve leave
+     * (leave:APPROVE:TEAM), with an optional SLA of 1-720 hours. The same approver can't appear twice.
+     */
+    private void validateLeave(String conditionField, String operator, String conditionValue, UUID leaveTypeId,
+                               Integer priority, List<ApprovalRuleLevelDto> levels) {
+        if (!ApprovalRuleEvaluationService.CONDITION_FIELD_DAYS.equals(conditionField)) {
+            throw new IllegalArgumentException("Invalid condition field '" + conditionField + "' for request type LEAVE");
+        }
+        if (!SUPPORTED_OPERATORS.contains(operator)) {
+            throw new IllegalArgumentException("Invalid operator: " + operator);
+        }
+        if (conditionValue == null || conditionValue.isBlank()) {
+            throw new IllegalArgumentException("Number of days is required");
+        }
+        BigDecimal days;
+        try {
+            days = new BigDecimal(conditionValue.trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Number of days must be a number: " + conditionValue);
+        }
+        if (days.signum() < 0 || days.compareTo(new BigDecimal("366")) > 0) {
+            throw new IllegalArgumentException("Number of days must be between 0 and 366");
+        }
+        if (leaveTypeId != null && leaveTypeRepository.findById(leaveTypeId).isEmpty()) {
+            throw new IllegalArgumentException("Unknown leave type");
+        }
+        if (priority != null && (priority < 1 || priority > 999)) {
+            throw new IllegalArgumentException("Priority must be between 1 and 999");
+        }
+        if (levels == null || levels.isEmpty()) {
+            throw new IllegalArgumentException("Add at least one approval level");
+        }
+        if (levels.size() > MAX_LEAVE_LEVELS) {
+            throw new IllegalArgumentException("A leave rule can have at most " + MAX_LEAVE_LEVELS + " levels");
+        }
+        Set<String> seen = new HashSet<>();
+        for (int i = 0; i < levels.size(); i++) {
+            ApprovalRuleLevelDto level = levels.get(i);
+            String at = "Level " + (i + 1) + ": ";
+            String type = level.getApproverType();
+            if (type == null || !LEAVE_LEVEL_TYPES.containsKey(type)) {
+                throw new IllegalArgumentException(at + "choose who approves");
+            }
+            if (ApprovalRuleLevel.USER.equals(type)) {
+                if (level.getApproverUserId() == null) {
+                    throw new IllegalArgumentException(at + "choose the user who approves");
+                }
+                User user = userRepository.findById(level.getApproverUserId())
+                        .filter(u -> u.isActive() && u.getDeletedAt() == null)
+                        .orElseThrow(() -> new IllegalArgumentException(at + "the user is not an active user"));
+                if (!effectivePermissionService.hasAuthority(user, LEAVE_APPROVER_AUTHORITY)) {
+                    throw new IllegalArgumentException(at + userDisplayName(user.getId())
+                            + " can't approve leave (they need the leave approval permission)");
+                }
+            } else if (level.getApproverUserId() != null) {
+                throw new IllegalArgumentException(at + "only a named-user level takes a user");
+            }
+            if (level.getSlaHours() != null && (level.getSlaHours() < 1 || level.getSlaHours() > MAX_SLA_HOURS)) {
+                throw new IllegalArgumentException(at + "the SLA must be between 1 and " + MAX_SLA_HOURS + " hours");
+            }
+            if (!seen.add(type + ":" + level.getApproverUserId())) {
+                throw new IllegalArgumentException(at + "the same approver is already a level of this rule");
+            }
+        }
+    }
+
+    /** Saves a validated LEAVE rule and replaces its levels. */
+    private ApprovalRule saveLeave(ApprovalRule rule, ApprovalRuleRequest req) {
+        rule.setConditionField(ApprovalRuleEvaluationService.CONDITION_FIELD_DAYS);
+        rule.setOperator(req.getOperator());
+        rule.setConditionValue(new BigDecimal(req.getConditionValue().trim()).stripTrailingZeros().toPlainString());
+        rule.setLeaveTypeId(req.getLeaveTypeId());
+        rule.setPriority(req.getPriority() != null ? req.getPriority() : DEFAULT_LEAVE_PRIORITY);
+        rule.setApprovalStages(ApprovalRuleEvaluationService.toCsv(
+                req.getLevels().stream().map(ApprovalRuleLevelDto::getApproverType).toList()));
+        rule = ruleRepository.save(rule);
+        levelRepository.deleteByRuleId(rule.getId());
+        List<ApprovalRuleLevel> levels = new ArrayList<>();
+        for (int i = 0; i < req.getLevels().size(); i++) {
+            ApprovalRuleLevelDto l = req.getLevels().get(i);
+            levels.add(ApprovalRuleLevel.builder().ruleId(rule.getId()).levelNo(i + 1).approverType(l.getApproverType())
+                    .approverUserId(ApprovalRuleLevel.USER.equals(l.getApproverType()) ? l.getApproverUserId() : null)
+                    .slaHours(l.getSlaHours()).build());
+        }
+        levelRepository.saveAll(levels);
+        return rule;
+    }
+
+    /**
+     * Preview of a draft LEAVE rule against a sample request (days, and a leave type - the rule's own when not
+     * given): does it match, which levels it would route through, and what the active rules route it to today.
+     */
+    private ApprovalRulePreviewResponse previewLeave(ApprovalRulePreviewRequest req) {
+        validateLeave(req.getConditionField(), req.getOperator(), req.getConditionValue(), req.getLeaveTypeId(), null,
+                req.getLevels());
+        BigDecimal conditionValue = new BigDecimal(req.getConditionValue().trim());
+        BigDecimal sampleDays = req.getSampleValue() != null ? req.getSampleValue() : conditionValue;
+        UUID sampleType = req.getSampleLeaveTypeId() != null ? req.getSampleLeaveTypeId() : req.getLeaveTypeId();
+        ApprovalRule draft = ApprovalRule.builder().leaveTypeId(req.getLeaveTypeId()).operator(req.getOperator())
+                .conditionValue(conditionValue.toPlainString()).build();
+        boolean matches = ApprovalRuleEvaluationService.leaveRuleMatches(draft, sampleType, sampleDays);
+
+        List<String> current = evaluationService.evaluateLeave(sampleType, sampleDays)
+                .map(r -> levelLabels(levelsOf(r.getId())))
+                .orElse(List.of(LEAVE_LEVEL_TYPES.get(ApprovalRuleLevel.REPORTING_MANAGER)));
+        List<String> draftRouting = levelLabels(req.getLevels().stream().map(l -> ApprovalRuleLevel.builder()
+                .approverType(l.getApproverType()).approverUserId(l.getApproverUserId()).slaHours(l.getSlaHours()).build()).toList());
+
+        String typeName = sampleType == null ? "Any leave type"
+                : leaveTypeRepository.findById(sampleType).map(LeaveType::getName).orElse("Leave");
+        boolean typeMatches = req.getLeaveTypeId() == null || req.getLeaveTypeId().equals(sampleType);
+        return ApprovalRulePreviewResponse.builder()
+                .conditionField(req.getConditionField())
+                .operator(req.getOperator())
+                .conditionValue(conditionValue.toPlainString())
+                .sampleValue(sampleDays)
+                .conditionExpression(typeName + (typeMatches ? "" : " (the rule is for another type)") + ", "
+                        + sampleDays.stripTrailingZeros().toPlainString() + " days " + req.getOperator() + " "
+                        + conditionValue.toPlainString())
+                .conditionResult(matches)
+                .currentRouting(current)
+                .newRouting(matches ? draftRouting : current)
+                .build();
+    }
+
+    private List<ApprovalRuleLevel> levelsOf(UUID ruleId) {
+        return levelRepository.findByRuleIdOrderByLevelNoAsc(ruleId);
+    }
+
+    /** "Reporting manager (48h)", "HR", "Ravi Kumar (24h)". */
+    private List<String> levelLabels(List<ApprovalRuleLevel> levels) {
+        return levels.stream().map(l -> levelLabel(l.getApproverType(), l.getApproverUserId())
+                + (l.getSlaHours() != null ? " (" + l.getSlaHours() + "h)" : "")).toList();
+    }
+
+    private String levelLabel(String type, UUID userId) {
+        if (ApprovalRuleLevel.USER.equals(type)) return userId == null ? "Named user" : userDisplayName(userId);
+        return LEAVE_LEVEL_TYPES.getOrDefault(type, type);
+    }
+
+    /** Active users who can approve leave (leave:APPROVE:TEAM or above), by name - who a level may name. */
+    private List<ApprovalRuleMetadataResponse.Option> leaveApproverOptions() {
+        Set<UUID> ids = effectivePermissionService.activeUserIdsWithAuthority("leave", "APPROVE", "TEAM");
+        if (ids == null || ids.isEmpty()) return List.of();
+        Map<UUID, String> names = employeeRepository.findAllById(ids).stream()
+                .collect(Collectors.toMap(Employee::getUserId, Employee::getFullName, (a, b) -> a));
+        return userRepository.findAllById(ids).stream()
+                .map(u -> new ApprovalRuleMetadataResponse.Option(u.getId().toString(), names.getOrDefault(u.getId(), u.getEmail())))
+                .sorted(Comparator.comparing(ApprovalRuleMetadataResponse.Option::label, String.CASE_INSENSITIVE_ORDER))
+                .toList();
+    }
+
     // ── Helpers ──
 
     private ApprovalRule requireRule(UUID id) {
@@ -390,7 +639,19 @@ public class ApprovalRuleService {
     }
 
     private ApprovalRuleResponse toResponse(ApprovalRule rule) {
+        boolean leave = isLeave(rule.getRequestType());
+        List<ApprovalRuleLevelDto> levels = !leave || rule.getId() == null ? List.of() : levelsOf(rule.getId()).stream()
+                .map(l -> ApprovalRuleLevelDto.builder().approverType(l.getApproverType()).approverUserId(l.getApproverUserId())
+                        .slaHours(l.getSlaHours())
+                        .approverName(l.getApproverUserId() != null ? userDisplayName(l.getApproverUserId()) : null)
+                        .label(levelLabel(l.getApproverType(), l.getApproverUserId())).build())
+                .toList();
         return ApprovalRuleResponse.builder()
+                .leaveTypeId(rule.getLeaveTypeId())
+                .leaveTypeName(rule.getLeaveTypeId() == null ? null
+                        : leaveTypeRepository.findById(rule.getLeaveTypeId()).map(LeaveType::getName).orElse(null))
+                .priority(rule.getPriority())
+                .levels(levels)
                 .id(rule.getId())
                 .ruleName(rule.getRuleName())
                 .requestType(rule.getRequestType())

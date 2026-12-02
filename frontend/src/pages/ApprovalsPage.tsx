@@ -16,6 +16,9 @@ import { AttachmentViewerModal } from '../components/helpContent/AttachmentViewe
 import { ReceiptViewerModal } from '../components/expenses/ReceiptViewerModal';
 import { leaveApi } from '../api/leave';
 import { yearBreakdownLabel } from '../utils/leaveDays';
+import { approvalProgressLine, currentStep } from '../utils/leaveApprovalChain';
+import { ApprovalSteps } from '../components/leave/ApprovalSteps';
+import { DelegationDialog } from '../components/leave/DelegationDialog';
 import { regularizationApi } from '../api/attendance';
 import { expensesApi } from '../api/expenses';
 import { assetsApi } from '../api/assets';
@@ -379,8 +382,13 @@ function ReviewModal({ item, mode, onClose, onApproved, onRejected, token }: {
   async function handleApprove() {
     setSubmitting(true);
     try {
-      await approveItem(item, token);
-      showToast('success', `Approved ${item.employeeName}'s request`);
+      const result = await approveItem(item, token);
+      // LV-12: approving one level of a multi-level leave request moves it on to the next level.
+      const movedOn = item.requestType === 'LEAVE' && !item.leaveCancellation
+        && (result as { status?: string } | undefined)?.status === 'PENDING';
+      showToast('success', movedOn
+        ? `Approved at your level; ${item.employeeName}'s request moves to the next level`
+        : `Approved ${item.employeeName}'s request`);
       onApproved();
       onClose();
     } catch (e) {
@@ -423,6 +431,21 @@ function ReviewModal({ item, mode, onClose, onApproved, onRejected, token }: {
                   Cancellation
                 </span>
               )}
+              {item.leaveBackdated && !item.leaveCancellation && (
+                <span style={{ fontSize: 10.5, fontWeight: 700, padding: '3px 8px', borderRadius: 20, background: 'rgba(245,158,11,.15)', color: '#B45309' }}>
+                  Back-dated
+                </span>
+              )}
+              {!item.leaveCancellation && currentStep(item.leaveApprovalSteps) && (
+                <span style={{ fontSize: 10.5, fontWeight: 700, padding: '3px 8px', borderRadius: 20, background: 'color-mix(in srgb, var(--info) 15%, transparent)', color: 'var(--info)' }}>
+                  Level {currentStep(item.leaveApprovalSteps)!.level} of {item.leaveApprovalSteps!.length}
+                </span>
+              )}
+              {item.leaveApprovingFor && (
+                <span style={{ fontSize: 10.5, fontWeight: 700, padding: '3px 8px', borderRadius: 20, background: 'color-mix(in srgb, var(--brand) 14%, transparent)', color: 'var(--brand)' }}>
+                  For {item.leaveApprovingFor}
+                </span>
+              )}
               <span className="apv-head-sub">Submitted {fmtDate(item.createdAt)}</span>
             </div>
           </div>
@@ -437,6 +460,20 @@ function ReviewModal({ item, mode, onClose, onApproved, onRejected, token }: {
                   <Row label="Cancel" value={`${item.leaveCancelFrom}${item.leaveCancelTo !== item.leaveCancelFrom ? ` to ${item.leaveCancelTo}` : ''} (${item.leaveCancelDays} day${item.leaveCancelDays === 1 ? '' : 's'})`} span />
                   <Row label="Why cancel" value={item.leaveCancelReason} span />
                 </>
+              )}
+              {item.leavePayrollLockNote && !item.leaveCancellation && (
+                <div style={{ gridColumn: '1 / -1', fontSize: 12.5, color: 'var(--warn)', fontWeight: 600 }}>{item.leavePayrollLockNote}</div>
+              )}
+              {item.leaveApprovingFor && (
+                <div style={{ gridColumn: '1 / -1', fontSize: 12.5, color: 'var(--txt-mut)' }}>
+                  You are deciding for {item.leaveApprovingFor}, who has handed you their leave approvals.
+                </div>
+              )}
+              {!item.leaveCancellation && (item.leaveApprovalSteps?.length ?? 0) > 0 && (
+                <div style={{ gridColumn: '1 / -1' }}>
+                  <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--txt-mut)', textTransform: 'uppercase', letterSpacing: '.04em', marginBottom: 6 }}>Approval levels</div>
+                  <ApprovalSteps steps={item.leaveApprovalSteps} />
+                </div>
               )}
               <Row label="Type" value={item.leaveTypeName} />
               <Row label="Days" value={`${item.leaveTotalDays}${yearBreakdownLabel(item.leaveStartDate, item.leaveEndDate, item.leaveHalfDay) ? ` (${yearBreakdownLabel(item.leaveStartDate, item.leaveEndDate, item.leaveHalfDay)})` : ''}`} />
@@ -748,6 +785,7 @@ export default function ApprovalsPage() {
   const [searchParams] = useSearchParams();
   const [items, setItems] = useState<ApprovalItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [delegating, setDelegating] = useState(false);
   const [typeFilter, setTypeFilter] = useState<RequestType | 'ALL'>(() => {
     const t = searchParams.get('type');
     return (ALL_TYPES as string[]).includes(t ?? '') ? (t as RequestType) : 'ALL';
@@ -848,7 +886,14 @@ export default function ApprovalsPage() {
       <PageTitleBlock card icon={ClipboardCheck} style={{ marginBottom: 18 }}>
           <h1 className="apv-title">Approval Center</h1>
           <p className="apv-subtitle">All pending requests requiring your decision.</p>
+          {can('leave', 'APPROVE', 'TEAM') && (
+            <button type="button" onClick={() => setDelegating(true)}
+              style={{ marginTop: 8, padding: 0, background: 'none', border: 'none', color: 'var(--info)', fontSize: 12.5, fontWeight: 600, cursor: 'pointer', textDecoration: 'underline' }}>
+              Delegate my leave approvals
+            </button>
+          )}
       </PageTitleBlock>
+      {delegating && <DelegationDialog token={token} onClose={() => { setDelegating(false); reloadQueue(); }} />}
 
       {/* Search + request-type tabs in one card. Tabs scroll horizontally on narrow viewports
          rather than wrapping into a tall block, so the table stays close to the filters. */}
@@ -1023,6 +1068,10 @@ export default function ApprovalsPage() {
                       <td className="apv-cell-submitted apv-submitted" data-label="Submitted">{fmtDate(item.createdAt)}</td>
                       <td className="apv-cell-status">
                         <span className="apv-status"><Clock size={11} aria-hidden="true" /> Pending</span>
+                        {item.requestType === 'LEAVE' && !item.leaveCancellation && approvalProgressLine(item.leaveApprovalSteps) && (
+                          <div className="apv-status-sub">{approvalProgressLine(item.leaveApprovalSteps)}</div>
+                        )}
+                        {item.leaveApprovingFor && <div className="apv-status-sub">For {item.leaveApprovingFor}</div>}
                         {/* Expense claims now surface to HR/SA before Manager approval too (see
                             ApprovalCenterController's expense branch) — this makes that stage
                             visible at a glance in the queue itself, not just inside the detail

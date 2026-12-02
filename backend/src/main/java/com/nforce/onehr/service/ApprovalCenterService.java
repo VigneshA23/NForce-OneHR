@@ -165,6 +165,10 @@ public class ApprovalCenterService {
                 .leaveReason(r.getEmployeeReason())
                 .leaveHours(r.getHours())
                 .leaveAttachmentName(r.getAttachmentName())
+                .leaveBackdated(r.isBackdated())
+                .leavePayrollLockNote(r.getPayrollLockNote())
+                .leaveApprovalSteps(r.getApprovalSteps())
+                .leaveApprovingFor(r.getApprovingForName())
                 .build();
     }
 

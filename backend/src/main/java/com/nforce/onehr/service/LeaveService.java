@@ -111,6 +111,11 @@ public class LeaveService {
     private final LeaveRequestAttachmentRepository attachmentRepository;
     // LV-08: cancellations shown on each request (the cancelling itself lives in LeaveCancellationService).
     private final LeaveCancellationRepository cancellationRepository;
+    // LV-09: a request whose days fall in a payroll run past draft needs HR to approve it.
+    private final LeavePayrollLocks payrollLocks;
+    // LV-12: multi-level approval (Workflow Studio LEAVE rules) and approvers' delegations.
+    private final LeaveApprovalChainService approvalChain;
+    private final ApprovalDelegationService delegationService;
     /** LV-02: hourly leave is converted to days at this many hours a day. */
     @Value("${app.leave.hours-per-day:8}")
     private BigDecimal hoursPerDay = new BigDecimal("8");
@@ -172,7 +177,8 @@ public class LeaveService {
                 l.noticeAppliesOverDays(), l.allowHalfDay(), l.allowHourly(), l.minHours(), l.attachmentRequiredOverDays(),
                 LeaveRuleValidator.allowedExtensions(l), l.attachmentMaxMb(),
                 l.clubbingBlocked().stream().map(id -> typeNames.getOrDefault(id, "another leave type")).sorted().toList(),
-                hoursPerDay, l.sandwich().enabled(), l.sandwich().appliesTo(), l.sandwich().minDays(), l.sandwich().acrossRequests());
+                hoursPerDay, l.sandwich().enabled(), l.sandwich().appliesTo(), l.sandwich().minDays(), l.sandwich().acrossRequests(),
+                l.backdateDays());
     }
 
     /**
@@ -286,9 +292,7 @@ public class LeaveService {
         // other consumers), not the JVM default, so a server running in UTC doesn't roll the day
         // over hours early/late relative to the employee's actual calendar day.
         LocalDate today = LocalDate.now(ZoneId.of(attendanceProperties.getZone()));
-        if (req.getStartDate().isBefore(today)) {
-            throw new IllegalArgumentException("Leave cannot be requested for a date before today");
-        }
+        requireWithinBackdateWindow(actor.getId(), type, req.getStartDate(), today);
         // LV-07: the range may cross weekly offs and holidays; only working days count unless the sandwich
         // rule counts the ones in between. A range with no working day is refused. Maternity: calendar days.
         LeaveDayCalculator.Result count = dayCalculator.calculate(actor.getId(), type, req.getStartDate(), req.getEndDate(),
@@ -337,7 +341,10 @@ public class LeaveService {
         if (hasFile) storeAttachment(request.getId(), attachment, actor.getId());
 
         auditService.log(actor.getId(), "LEAVE_REQUEST_SUBMITTED", request.getId());
-        notifySubmission(request, type, actor);
+        // LV-12: a matching Workflow Studio LEAVE rule routes the request through its levels (and notifies level 1);
+        // otherwise — and always for a Super Admin's own leave — the single-level routing below.
+        boolean chained = routing.isEmpty() && approvalChain.route(request, actor, false);
+        if (!chained) notifySubmission(request, type, actor);
         return toRequestResponse(request);
     }
 
@@ -396,9 +403,9 @@ public class LeaveService {
         requireValidHours(req);
 
         LocalDate today = LocalDate.now(ZoneId.of(attendanceProperties.getZone()));
-        if (req.getStartDate().isBefore(today)) {
-            throw new IllegalArgumentException("Leave cannot be requested for a date before today");
-        }
+        // LV-09: a back-dated request keeps the window it was made in (counted from the day it was first applied for).
+        LocalDate appliedOn = existing.getCreatedAt() == null ? today : existing.getCreatedAt().toLocalDate();
+        requireWithinBackdateWindow(actor.getId(), type, req.getStartDate(), appliedOn.isBefore(today) ? appliedOn : today);
         LeaveDayCalculator.Result count = dayCalculator.calculate(actor.getId(), type, req.getStartDate(), req.getEndDate(),
                 fractionOf(req), existingId, existing.getCreatedAt());
 
@@ -448,6 +455,8 @@ public class LeaveService {
                 "totalDays", existing.getTotalDays(),
                 "reason", existing.getEmployeeReason()));
         auditService.log(actor.getId(), "LEAVE_REQUEST_UPDATED", existing.getId(), before, after);
+        // LV-12: the changed request is routed again from level 1 (the levels' approvals were for the old details).
+        if (superAdminRouting(actor.getId()).isEmpty()) approvalChain.route(existing, actor, true);
         return toRequestResponse(existing);
     }
 
@@ -459,6 +468,36 @@ public class LeaveService {
         LeaveEligibilityService.Availability a = leaveEligibilityService.availability(employeeUserId, type, start);
         if (a.available() || (!a.forEmployee() && !requireForEmployee)) return;
         throw new IllegalArgumentException(a.reason());
+    }
+
+    /**
+     * LV-09: leave may start before {@code appliedOn} only within the type's back-dated window in the employee's plan
+     * (e.g. Sick 7 days); with no window, not before today at all (the behaviour before LV-09).
+     */
+    private void requireWithinBackdateWindow(UUID employeeUserId, LeaveType type, LocalDate start, LocalDate appliedOn) {
+        if (!start.isBefore(appliedOn)) return;
+        int window = planRuleService.ruleFor(employeeUserId, type.getId(), start)
+                .map(r -> r.limits().backdateDays()).orElse(0);
+        if (window <= 0) {
+            throw new IllegalArgumentException("Leave cannot be requested for a date before today");
+        }
+        LocalDate earliest = appliedOn.minusDays(window);
+        if (start.isBefore(earliest)) {
+            throw new IllegalArgumentException(type.getName() + " can be applied for up to " + window + " day"
+                    + (window == 1 ? "" : "s") + " back: the earliest start is " + earliest.format(NOTIFICATION_DATE_FMT) + ".");
+        }
+    }
+
+    /** LV-09: the request was made after it started (back-dated). */
+    static boolean isBackdated(LeaveRequest r) {
+        return r.getCreatedAt() != null && r.getStartDate() != null && r.getStartDate().isBefore(r.getCreatedAt().toLocalDate());
+    }
+
+    /** LV-09: locked payroll cycles a still-pending request falls in (approving it then needs HR); empty otherwise. */
+    private List<String> lockedCyclesOf(LeaveRequest r) {
+        LocalDate today = LocalDate.now(ZoneId.of(attendanceProperties.getZone()));
+        if (!"PENDING".equals(r.getStatus()) || r.getStartDate() == null || !r.getStartDate().isBefore(today)) return List.of();
+        return payrollLocks.lockedCycles(r.getEmployeeUserId(), r.getStartDate(), r.getEndDate());
     }
 
     /** LV-02: hourly leave is one day, neither a half day, more than 0 and less than a full day's hours. */
@@ -512,7 +551,8 @@ public class LeaveService {
         }
         String problem = null;
         try {
-            if (req.getStartDate().isBefore(today)) throw new IllegalArgumentException("Leave cannot be requested for a date before today");
+            LocalDate appliedOn = editing == null || editing.getCreatedAt() == null ? today : editing.getCreatedAt().toLocalDate();
+            requireWithinBackdateWindow(actor.getId(), type, req.getStartDate(), appliedOn.isBefore(today) ? appliedOn : today);
             requireAvailable(actor.getId(), type, req.getStartDate(), editing == null || !editing.getLeaveType().getId().equals(type.getId()));
             boolean overlaps = excludeId == null
                     ? leaveRequestRepository.existsByEmployeeUserIdAndStatusInAndStartDateLessThanEqualAndEndDateGreaterThanEqual(
@@ -571,7 +611,12 @@ public class LeaveService {
         LeaveRequest request = leaveRequestRepository.findById(requestId)
                 .orElseThrow(() -> new IllegalArgumentException("Leave request not found"));
         if (!request.getEmployeeUserId().equals(actor.getId())) {
-            requireAuthorizedApprover(actor, request.getEmployeeUserId());
+            // LV-12: on a multi-level request, anyone at one of its levels (or approving for the current one) too.
+            try {
+                requireAuthorizedApprover(actor, request.getEmployeeUserId());
+            } catch (AccessDeniedException e) {
+                if (!approvalChain.isParticipant(request.getId(), actor.getId())) throw e;
+            }
         }
         return attachmentRepository.findByLeaveRequestId(requestId)
                 .orElseThrow(() -> new IllegalArgumentException("This leave request has no attachment"));
@@ -594,6 +639,13 @@ public class LeaveService {
      */
     List<LeaveRequestResponse> withCancellations(List<LeaveRequestResponse> rows) {
         if (rows.isEmpty()) return rows;
+        // LV-09: a pending back-dated request in a locked payroll cycle needs HR to approve it.
+        LocalDate today = LocalDate.now(ZoneId.of(attendanceProperties.getZone()));
+        for (LeaveRequestResponse r : rows) {
+            if (!"PENDING".equals(r.getStatus()) || r.getStartDate() == null || !r.getStartDate().isBefore(today)) continue;
+            List<String> locked = payrollLocks.lockedCycles(r.getEmployeeUserId(), r.getStartDate(), r.getEndDate());
+            if (!locked.isEmpty()) r.setPayrollLockNote(LeavePayrollLocks.describe(locked) + ", so HR must approve this leave.");
+        }
         Map<UUID, List<LeaveCancellation>> byRequest = new HashMap<>();
         for (LeaveCancellation c : cancellationRepository.findByLeaveRequestIdInOrderByRequestedAtAsc(
                 rows.stream().map(LeaveRequestResponse::getId).toList())) {
@@ -605,7 +657,11 @@ public class LeaveService {
             if (c.getDecidedBy() != null) people.add(c.getDecidedBy());
         }));
         Map<UUID, String> names = namesByUserIds(people);
+        // LV-12: each multi-level request's levels.
+        Map<UUID, List<com.nforce.onehr.dto.LeaveApprovalStepDto>> steps = approvalChain.stepsFor(
+                rows.stream().map(LeaveRequestResponse::getId).toList());
         for (LeaveRequestResponse r : rows) {
+            if (steps != null) r.setApprovalSteps(steps.getOrDefault(r.getId(), List.of()));
             List<LeaveCancellation> list = byRequest.getOrDefault(r.getId(), List.of());
             r.setCancellations(list.stream().map(c -> toCancellationDto(c, names)).toList());
             if (r.getDisplayStatus() == null) r.setDisplayStatus(r.getStatus());
@@ -775,18 +831,62 @@ public class LeaveService {
                     .map(r -> toRequestResponse(r, namesById, codesById))
                     .collect(Collectors.toList())));
         }
-        List<UUID> reportIds = historyRepository.findByManagerUserIdAndEffectiveToIsNull(actor.getId()).stream()
-                .map(EmployeeManagerHistory::getEmployeeUserId)
-                .collect(Collectors.toList());
-        if (reportIds.isEmpty()) {
+        // LV-12: single-level requests of the caller's direct reports — and of the reports of anyone who handed the
+        // caller their approvals today — plus multi-level requests whose current level is the caller's (or that
+        // delegator's). A report's multi-level request waiting at another level isn't the caller's to decide.
+        LocalDate today = LocalDate.now(ZoneId.of(attendanceProperties.getZone()));
+        Set<UUID> delegators = delegationService.delegatorsFor(actor.getId(), today);
+        Map<UUID, UUID> managerOf = new HashMap<>();
+        for (UUID manager : concat(actor.getId(), delegators)) {
+            for (EmployeeManagerHistory h : historyRepository.findByManagerUserIdAndEffectiveToIsNull(manager)) {
+                if (manager.equals(actor.getId()) || !managerOf.containsKey(h.getEmployeeUserId())) {
+                    managerOf.put(h.getEmployeeUserId(), manager);
+                }
+            }
+        }
+        List<LeaveRequest> direct = managerOf.isEmpty() ? List.of()
+                : leaveRequestRepository.findByEmployeeUserIdInAndStatusOrderByCreatedAtAsc(new ArrayList<>(managerOf.keySet()), "PENDING");
+        Set<UUID> chained = approvalChain.chainedIds(direct.stream().map(LeaveRequest::getId).toList());
+        Map<UUID, UUID> approvingFor = new HashMap<>();
+        Map<UUID, LeaveRequest> byId = new java.util.LinkedHashMap<>();
+        for (LeaveRequest r : direct) {
+            if (chained.contains(r.getId()) || r.getEmployeeUserId().equals(actor.getId())) continue;
+            byId.put(r.getId(), r);
+            UUID manager = managerOf.get(r.getEmployeeUserId());
+            if (!manager.equals(actor.getId())) approvingFor.put(r.getId(), manager);
+        }
+        Map<UUID, Optional<UUID>> awaiting = approvalChain.awaiting(actor.getId(), today);
+        if (!awaiting.isEmpty()) {
+            for (LeaveRequest r : leaveRequestRepository.findAllById(awaiting.keySet())) {
+                if (!"PENDING".equals(r.getStatus()) || r.getEmployeeUserId().equals(actor.getId())) continue;
+                byId.put(r.getId(), r);
+                awaiting.get(r.getId()).ifPresent(d -> approvingFor.put(r.getId(), d));
+            }
+        }
+        if (byId.isEmpty()) {
             return List.of();
         }
-        List<LeaveRequest> requests = leaveRequestRepository.findByEmployeeUserIdInAndStatusOrderByCreatedAtAsc(reportIds, "PENDING");
+        List<LeaveRequest> requests = byId.values().stream()
+                .sorted(Comparator.comparing(LeaveRequest::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder())))
+                .toList();
         Map<UUID, String> namesById = namesByUserIds(collectNameIds(requests));
+        Map<UUID, String> delegatorNames = namesByUserIds(new HashSet<>(approvingFor.values()));
         Map<UUID, String> codesById = codesByUserIds(collectEmployeeIds(requests));
-        return withCancellations(withAttachmentNames(requests.stream()
+        List<LeaveRequestResponse> rows = withCancellations(withAttachmentNames(requests.stream()
                 .map(r -> toRequestResponse(r, namesById, codesById))
                 .collect(Collectors.toList())));
+        for (LeaveRequestResponse row : rows) {
+            UUID d = approvingFor.get(row.getId());
+            if (d != null) row.setApprovingForName(delegatorNames.get(d));
+        }
+        return rows;
+    }
+
+    private static List<UUID> concat(UUID first, Collection<UUID> rest) {
+        List<UUID> out = new ArrayList<>();
+        out.add(first);
+        out.addAll(rest);
+        return out;
     }
 
     /**
@@ -859,9 +959,20 @@ public class LeaveService {
         User actor = requireActor(actorEmail);
         LeaveRequest request = leaveRequestRepository.findById(requestId)
                 .orElseThrow(() -> new IllegalArgumentException("Leave request not found"));
-        requireAuthorizedApprover(actor, request.getEmployeeUserId());
+        LeaveApprovalChainService.Decider decider = requireDecider(actor, request);
         if (!"PENDING".equals(request.getStatus())) {
             throw new IllegalStateException("Leave request has already been decided");
+        }
+        // LV-12: in a multi-level chain this approves the current level; the leave itself is approved below only
+        // when no level is left.
+        if (decider != null && !approvalChain.approve(request, actor, decider)) {
+            return toRequestResponse(request);
+        }
+
+        // LV-09: days in a payroll run past draft — only HR may approve, so payroll can be corrected.
+        List<String> lockedCycles = lockedCyclesOf(request);
+        if (!lockedCycles.isEmpty() && !hasOverrideRole(actor)) {
+            throw new IllegalStateException(LeavePayrollLocks.describe(lockedCycles) + ", so HR must approve this leave.");
         }
 
         // LV-06: tenure / probation on the leave's start date (the employee's dates may have changed since).
@@ -884,7 +995,7 @@ public class LeaveService {
         } else {
             leaveBalanceService.consume(request.getEmployeeUserId(), request.getLeaveType(),
                     request.getStartDate(), request.getEndDate(), request.getTotalDays(),
-                    LeaveDayCounts.parse(request.getDayCounts()));
+                    LeaveDayCounts.parse(request.getDayCounts()), request.getId(), actor.getId());
         }
 
         String before = auditSnapshot.toJson(Map.of("status", "PENDING"));
@@ -893,7 +1004,10 @@ public class LeaveService {
         request.setDecidedAt(LocalDateTime.now(ZoneId.of(attendanceProperties.getZone())));
         request = leaveRequestRepository.save(request);
 
-        String after = auditSnapshot.toJson(Map.of("status", "APPROVED", "decidedBy", actor.getId().toString()));
+        Map<String, Object> afterMap = new java.util.LinkedHashMap<>(Map.of("status", "APPROVED", "decidedBy", actor.getId().toString()));
+        if (isBackdated(request)) afterMap.put("backdated", true);
+        if (!lockedCycles.isEmpty()) afterMap.put("lockedPayrollCycles", lockedCycles);
+        String after = auditSnapshot.toJson(afterMap);
         auditService.log(actor.getId(), "LEAVE_REQUEST_APPROVED", request.getId(), before, after);
 
         notifyDecision(request, "LEAVE_APPROVED", "Leave Request Approved", "approved", null, actor);
@@ -934,10 +1048,12 @@ public class LeaveService {
         User actor = requireActor(actorEmail);
         LeaveRequest request = leaveRequestRepository.findById(requestId)
                 .orElseThrow(() -> new IllegalArgumentException("Leave request not found"));
-        requireAuthorizedApprover(actor, request.getEmployeeUserId());
+        LeaveApprovalChainService.Decider decider = requireDecider(actor, request);
         if (!"PENDING".equals(request.getStatus())) {
             throw new IllegalStateException("Leave request has already been decided");
         }
+        // LV-12: a rejection at any level rejects the request; the levels still to come are closed.
+        if (decider != null) approvalChain.reject(request, actor, decider, reason.trim());
 
         String before = auditSnapshot.toJson(Map.of("status", "PENDING"));
         request.setStatus("REJECTED");
@@ -1007,6 +1123,8 @@ public class LeaveService {
         String message = employeeName(actor.getId()) + " has submitted a " + type.getName() + " request from "
                 + request.getStartDate().format(NOTIFICATION_DATE_FMT) + " to "
                 + request.getEndDate().format(NOTIFICATION_DATE_FMT) + " (" + dayLabel(request.getTotalDays()) + ").";
+        List<String> locked = lockedCyclesOf(request);
+        if (!locked.isEmpty()) message += " " + LeavePayrollLocks.describe(locked) + ", so HR must approve it.";
         for (UUID recipient : recipients) {
             notificationService.send(recipient, "LEAVE_REQUEST_SUBMITTED", "New Leave Request", message, APPROVALS_LINK);
         }
@@ -1040,12 +1158,32 @@ public class LeaveService {
         Optional<SuperAdminRouting> routing = superAdminRouting(employeeUserId);
         if (routing.isPresent()) {
             UUID routed = routing.get().approverId();
-            return routed != null ? List.of(routed) : otherActiveSuperAdminIds(employeeUserId);
+            return routed != null ? withDelegates(List.of(routed), employeeUserId) : otherActiveSuperAdminIds(employeeUserId);
         }
         return historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(employeeUserId)
                 .map(EmployeeManagerHistory::getManagerUserId)
-                .map(List::of)
+                .map(m -> withDelegates(List.of(m), employeeUserId))
                 .orElse(List.of());
+    }
+
+    /** LV-12: the approvers plus whoever approves for them today (never the employee themself). */
+    private List<UUID> withDelegates(List<UUID> approvers, UUID employeeUserId) {
+        LocalDate today = LocalDate.now(ZoneId.of(attendanceProperties.getZone()));
+        java.util.LinkedHashSet<UUID> out = new java.util.LinkedHashSet<>(approvers);
+        Map<UUID, UUID> delegates = delegationService.activeDelegates(approvers, today);
+        if (delegates != null) out.addAll(delegates.values());
+        out.remove(employeeUserId);
+        return List.copyOf(out);
+    }
+
+    /** LV-12: who a pending request waits for now — its current level (multi-level), else {@link #approverRecipients}. */
+    List<UUID> currentApproverRecipients(LeaveRequest r) {
+        return approvalChain.isChained(r.getId()) ? approvalChain.currentRecipients(r) : approverRecipients(r.getEmployeeUserId());
+    }
+
+    /** LV-12: a withdrawn request's open levels are closed. */
+    void closeApprovalChain(UUID requestId, String note) {
+        approvalChain.close(requestId, note);
     }
 
     /** "Paid Leave from 3 Dec 2026 to 5 Dec 2026 (3 days)" — the request as notifications describe it. */
@@ -1081,7 +1219,7 @@ public class LeaveService {
         if (routing.isPresent()) {
             UUID routed = routing.get().approverId();
             boolean allowed = routed != null
-                    ? routed.equals(actor.getId())
+                    ? routed.equals(actor.getId()) || isDelegateToday(routed, actor)
                     : employeeHasRole(actor, "SUPER_ADMIN") && hasOverrideRole(actor);
             if (!allowed) {
                 throw new AccessDeniedException("You are not authorized to decide on this leave request");
@@ -1104,9 +1242,36 @@ public class LeaveService {
         }
         EmployeeManagerHistory current = historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(employeeId)
                 .orElseThrow(() -> new AccessDeniedException("This employee has no assigned manager"));
-        if (!current.getManagerUserId().equals(actor.getId())) {
+        // LV-12: or the manager handed the caller their leave approvals for today.
+        if (!current.getManagerUserId().equals(actor.getId()) && !isDelegateToday(current.getManagerUserId(), actor)) {
             throw new AccessDeniedException("You are not the current manager of this employee");
         }
+    }
+
+    private boolean isDelegateToday(UUID approverId, User actor) {
+        return delegationService.isDelegate(approverId, actor.getId(), LocalDate.now(ZoneId.of(attendanceProperties.getZone())));
+    }
+
+    /**
+     * LV-12: the approve / reject gate. A multi-level request: whoever may act at its current level (see
+     * {@link LeaveApprovalChainService#requireDecider}) — returned; otherwise {@link #requireAuthorizedApprover}
+     * (returns null). Nobody decides their own request either way.
+     */
+    LeaveApprovalChainService.Decider requireDecider(User actor, LeaveRequest request) {
+        if (actor.getId().equals(request.getEmployeeUserId())) {
+            throw new AccessDeniedException("You cannot decide on your own leave request");
+        }
+        if (approvalChain.isChained(request.getId())) {
+            if (!"PENDING".equals(request.getStatus())) {
+                throw new IllegalStateException("Leave request has already been decided");
+            }
+            if (!hasOverrideRole(actor) && !effectivePermissionService.hasAuthority(actor, APPROVER_TEAM_AUTHORITY)) {
+                throw new AccessDeniedException("Missing " + APPROVER_TEAM_AUTHORITY);
+            }
+            return approvalChain.requireDecider(actor, request, hasOverrideRole(actor));
+        }
+        requireAuthorizedApprover(actor, request.getEmployeeUserId());
+        return null;
     }
 
     boolean hasOverrideRole(User actor) {
@@ -1288,6 +1453,7 @@ public class LeaveService {
                 .daysByYear(yearBreakdown(r))
                 .status(r.getStatus())
                 .displayStatus(r.getStatus())
+                .backdated(isBackdated(r))
                 .employeeReason(r.getEmployeeReason())
                 .decisionReason(r.getDecisionReason())
                 .decidedByName(r.getDecidedBy() != null ? employeeName(r.getDecidedBy()) : null)
@@ -1326,6 +1492,7 @@ public class LeaveService {
                 .daysByYear(yearBreakdown(r))
                 .status(r.getStatus())
                 .displayStatus(r.getStatus())
+                .backdated(isBackdated(r))
                 .employeeReason(r.getEmployeeReason())
                 .decisionReason(r.getDecisionReason())
                 .decidedByName(r.getDecidedBy() != null ? namesById.getOrDefault(r.getDecidedBy(), "Unknown") : null)

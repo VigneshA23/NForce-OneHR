@@ -47,6 +47,17 @@ public class LeaveRequestResponse {
     private String displayStatus;
     /** LV-08: this request's cancellations, oldest first (empty when none; null on team / organization lists). */
     private List<LeaveCancellationDto> cancellations;
+    /** LV-09: the request was made after its start date. */
+    private boolean backdated;
+    /** LV-09: a pending request in a payroll cycle already processed — only HR can approve it; null otherwise. */
+    private String payrollLockNote;
+    /**
+     * LV-12: the levels of a multi-level request (Workflow Studio LEAVE rule), in order; empty for a single-level
+     * request (null on team / organization lists).
+     */
+    private List<LeaveApprovalStepDto> approvalSteps;
+    /** LV-12: in an approver's queue, whose approval the viewer gives as their delegate (null = their own). */
+    private String approvingForName;
     private String employeeReason;
     private String decisionReason;
     private String decidedByName;

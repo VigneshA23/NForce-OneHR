@@ -105,6 +105,10 @@ public class LeavePlanTypeRule {
     @Column(name = "attachment_max_mb")
     private Integer attachmentMaxMb;
 
+    /** LV-09: leave may start up to this many days before the day it is applied for; null / 0 = not back-dated. */
+    @Column(name = "backdate_window_days")
+    private Integer backdateWindowDays;
+
     // ── LV-06: dated "applies to" conditions, checked on the leave's start date ──
 
     /** Months of service since joining before the type can be taken; null = none. */

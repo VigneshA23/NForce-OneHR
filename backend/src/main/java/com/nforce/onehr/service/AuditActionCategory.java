@@ -110,6 +110,13 @@ public enum AuditActionCategory {
             // LeaveYearEndWizardService — LV-05 closing a leave year, HR's adjustments and rollbacks.
             "LEAVE_YEAR_END_RUN_PREVIEWED", "LEAVE_YEAR_END_LINE_ADJUSTED", "LEAVE_YEAR_END_RUN_CONFIRMED",
             "LEAVE_YEAR_END_RUN_ROLLED_BACK",
+            // LeaveTypeService / LeaveLedgerService — LV-11 manual credits / debits of a leave balance (single,
+            // bulk upload or opening balance); the reason is in the after-state and the ledger.
+            "LEAVE_BALANCE_ADJUSTED",
+            // LeaveApprovalChainService / ApprovalDelegationService - LV-12 a level of a multi-level leave approval
+            // approved or escalated past its SLA, and approvers handing their leave approvals to someone else.
+            "LEAVE_APPROVAL_LEVEL_APPROVED", "LEAVE_APPROVAL_ESCALATED",
+            "APPROVAL_DELEGATION_CREATED", "APPROVAL_DELEGATION_REVOKED",
             // SalaryStructureService — Payroll Epic (ONEHR-579) US-C01: defining a Salary
             // Structure template is HR configuration, not a self-submitted request, same
             // treatment as LeaveTypeService above.

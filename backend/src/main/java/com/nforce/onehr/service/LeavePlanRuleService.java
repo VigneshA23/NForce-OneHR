@@ -172,7 +172,7 @@ public class LeavePlanRuleService {
                 r.getMinHours(), r.getAttachmentRequiredOverDays(), r.getAttachmentAllowedTypes(), r.getAttachmentMaxMb(),
                 Set.copyOf(clubbingBlocked), new LeavePlanCatalog.Sandwich(r.isSandwichEnabled(),
                         r.getSandwichAppliesTo() == null ? LeavePlanTypeRule.SANDWICH_BOTH : r.getSandwichAppliesTo(),
-                        r.getSandwichMinDays(), r.isSandwichAcrossRequests()));
+                        r.getSandwichMinDays(), r.isSandwichAcrossRequests()), r.getBackdateWindowDays());
     }
 
     /** The leave types a rule blocks from being taken adjacent to it (the plan editor). */

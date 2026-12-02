@@ -82,6 +82,7 @@ export interface LimitsForm {
   sandwichAppliesTo: SandwichAppliesTo;
   sandwichMinDays: string;
   sandwichAcrossRequests: boolean;
+  backdateWindowDays: string;
 }
 
 export const EMPTY_LIMITS: LimitsForm = {
@@ -89,6 +90,7 @@ export const EMPTY_LIMITS: LimitsForm = {
   maxConsecutiveDays: '', noticeDays: '', noticeAppliesOverDays: '', allowHalfDay: true, allowHourly: false, minHours: '',
   attachmentRequiredOverDays: '', attachmentAllowedTypes: '', attachmentMaxMb: '', notNextToTypeIds: [],
   sandwichEnabled: false, sandwichAppliesTo: 'BOTH', sandwichMinDays: '', sandwichAcrossRequests: false,
+  backdateWindowDays: '',
 };
 
 function limitsForm(l: PlanRuleLimits | null | undefined): LimitsForm {
@@ -103,6 +105,7 @@ function limitsForm(l: PlanRuleLimits | null | undefined): LimitsForm {
     attachmentMaxMb: str(l.attachmentMaxMb), notNextToTypeIds: l.notNextToTypeIds ?? [],
     sandwichEnabled: l.sandwichEnabled ?? false, sandwichAppliesTo: l.sandwichAppliesTo ?? 'BOTH',
     sandwichMinDays: str(l.sandwichMinDays), sandwichAcrossRequests: l.sandwichAcrossRequests ?? false,
+    backdateWindowDays: l.backdateWindowDays ? String(l.backdateWindowDays) : '',
   };
 }
 
@@ -196,7 +199,8 @@ function num(v: string, label: string, min: number, max: number, int = false): n
 }
 
 type NumericLimit = 'minDaysPerRequest' | 'maxDaysPerRequest' | 'maxRequestsPerMonth' | 'maxRequestsPerYear' | 'maxConsecutiveDays'
-  | 'noticeDays' | 'noticeAppliesOverDays' | 'minHours' | 'attachmentRequiredOverDays' | 'attachmentMaxMb' | 'sandwichMinDays';
+  | 'noticeDays' | 'noticeAppliesOverDays' | 'minHours' | 'attachmentRequiredOverDays' | 'attachmentMaxMb' | 'sandwichMinDays'
+  | 'backdateWindowDays';
 
 /** The limits payload for one type, or the first problem. Mirrors the server's checks. */
 export function limitsPayload(t: LeaveType, f: LimitsForm, mode: EntitlementMode): PlanRuleLimits | string {
@@ -212,6 +216,7 @@ export function limitsPayload(t: LeaveType, f: LimitsForm, mode: EntitlementMode
     ['attachmentRequiredOverDays', 'attachment required over', 0, 366, false],
     ['attachmentMaxMb', 'maximum file size', 1, 10, true],
     ['sandwichMinDays', 'sandwich minimum days', 0.5, 366, false],
+    ['backdateWindowDays', 'back-dated days', 0, 365, true],
   ];
   const out = {} as Record<NumericLimit, number | null>;
   for (const [key, label, min, max, int] of fields) {
@@ -249,6 +254,7 @@ export function limitsPayload(t: LeaveType, f: LimitsForm, mode: EntitlementMode
     ...(f.sandwichEnabled && t.entitlementBasis !== 'PER_OCCURRENCE'
       ? { sandwichEnabled: true, sandwichAppliesTo: f.sandwichAppliesTo, sandwichMinDays: out.sandwichMinDays, sandwichAcrossRequests: f.sandwichAcrossRequests }
       : { sandwichEnabled: false, sandwichAppliesTo: 'BOTH' as const, sandwichMinDays: null, sandwichAcrossRequests: false }),
+    backdateWindowDays: out.backdateWindowDays ? out.backdateWindowDays : null,
   };
 }
 
@@ -276,6 +282,7 @@ export function ruleLines(r: LeaveRuleSummary): string[] {
   if (r.noticeDays != null) {
     out.push(`Apply ${dayText(r.noticeDays)} ahead${r.noticeAppliesOverDays != null ? ` for more than ${dayText(r.noticeAppliesOverDays)}` : ''}`);
   }
+  if (r.backdateWindowDays > 0) out.push(`Can be applied for up to ${dayText(r.backdateWindowDays)} back`);
   if (!r.allowHalfDay) out.push('No half days');
   if (r.allowHourly) out.push(`Can be taken by the hour${r.minHours != null ? ` (at least ${plural(r.minHours, 'hour')})` : ''}`);
   if (r.attachmentRequiredOverDays != null) {
@@ -299,6 +306,7 @@ export function summaryOf(l: PlanRuleLimits, typeName: (id: string) => string): 
     attachmentAllowedTypes: (l.attachmentAllowedTypes ?? '').split(',').filter(Boolean),
     notNextTo: l.notNextToTypeIds.map(typeName),
     hoursPerDay: 8,
+    backdateWindowDays: l.backdateWindowDays ?? 0,
   };
 }
 

@@ -647,7 +647,7 @@ public class RoleAdminService {
 
     private static final List<String> ACTION_ORDER = List.of(
             Permission.VIEW, Permission.CREATE, Permission.EDIT, Permission.DELETE,
-            Permission.APPROVE, Permission.REVERT, Permission.EXPORT, Permission.CONFIGURE);
+            Permission.APPROVE, Permission.REVERT, Permission.EXPORT, Permission.CONFIGURE, Permission.ADJUST);
     private static final Comparator<Grant> GRANT_ORDER = Comparator.comparing(Grant::module)
             .thenComparingInt(g -> ACTION_ORDER.indexOf(g.action()));
 

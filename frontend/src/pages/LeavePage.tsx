@@ -7,14 +7,16 @@ import {
   Wallet, X, CalendarDays, ListChecks, Paperclip, Undo2, XCircle, RotateCcw
 } from 'lucide-react';
 import { CancelLeaveDialog } from '../components/leave/CancelLeaveDialog';
+import { LedgerDialog } from '../components/leave/LedgerDialog';
 import { cancellationLine, ownActions, pendingCancellation, shownStatus } from '../utils/leaveCancel';
+import { approvalProgressLine, stepStatusText, stepWho } from '../utils/leaveApprovalChain';
 import './leaveModal.css';
 import { ActionDock } from '../components/ActionDock';
 import { useAuthStore } from '../store/authStore';
 import { leaveApi, type LeaveType, type LeaveBalance, type LeavePreview, type LeaveRequestRecord, type SubmitLeaveRequestPayload } from '../api/leave';
 import { useToast } from '../context/ToastContext';
 import { subscribeToNewNotifications } from '../lib/notificationEvents';
-import { daysByYear, roundDays, viewableBalanceYears, yearBreakdownLabel } from '../utils/leaveDays';
+import { backdateEarliest, daysByYear, roundDays, viewableBalanceYears, yearBreakdownLabel } from '../utils/leaveDays';
 import { attachmentProblem, hourlyDays, previewNotes, ruleLines } from './leave-config/planRules';
 
 // Notification types that mean "this employee's own leave balance/status may have changed" —
@@ -323,6 +325,8 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, onClo
   // LV-06: held back today by tenure / probation — leave can start from this date (null = not held back).
   const heldBack = types.find(t => t.code === form.leaveTypeCode);
   const availableFrom = heldBack?.availableFrom && heldBack.availableFrom > today ? heldBack.availableFrom : null;
+  // LV-09: the type's back-dated window — the earliest start date the form allows (the server re-checks it).
+  const earliestStart = availableFrom ?? backdateEarliest(today, rules?.backdateWindowDays ?? 0);
   const hourly = form.hours != null;
   const singleDay = form.halfDay || hourly;
   const effectiveEndDate = singleDay ? form.startDate : form.endDate;
@@ -424,7 +428,11 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, onClo
     if (!form.reason.trim()) { setError('A reason is required.'); return; }
     // Early-UX only, same as the balance check below — the backend independently re-validates
     // this against its own (timezone-correct) notion of "today" regardless of what's checked here.
-    if (form.startDate < today) { setError('Leave cannot be requested for a date before today.'); return; }
+    if (!isEdit && form.startDate < earliestStart) {
+      setError(earliestStart === today ? 'Leave cannot be requested for a date before today.'
+        : `This leave can be applied for up to ${rules?.backdateWindowDays} day(s) back (from ${earliestStart}).`);
+      return;
+    }
     if (form.halfDay && !form.halfDaySession) { setError('Select First Half or Second Half.'); return; }
     if (hourly && !(Number(form.hours) > 0 && Number(form.hours) < (rules?.hoursPerDay ?? 8))) {
       setError(`Enter the hours: more than 0 and less than ${rules?.hoursPerDay ?? 8}.`);
@@ -540,7 +548,7 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, onClo
               </div>
               <div className="nf-lv-grid">
                 <Field label="Start Date *">
-                  <input type="date" min={availableFrom ?? today} style={inputStyle} value={form.startDate} onChange={e => setForm(f => ({ ...f, startDate: e.target.value, endDate: f.halfDay || f.hours != null ? e.target.value : f.endDate }))} />
+                  <input type="date" min={earliestStart} style={inputStyle} value={form.startDate} onChange={e => setForm(f => ({ ...f, startDate: e.target.value, endDate: f.halfDay || f.hours != null ? e.target.value : f.endDate }))} />
                 </Field>
                 <Field label="End Date *">
                   <input type="date" style={inputStyle} value={singleDay ? form.startDate : form.endDate} disabled={singleDay} min={form.startDate} onChange={e => setForm(f => ({ ...f, endDate: e.target.value }))} />
@@ -639,6 +647,9 @@ export default function LeavePage() {
   const [loading, setLoading] = useState(true);
   const [leaveError, setLeaveError] = useState('');
   const [showRequest, setShowRequest] = useState(false);
+  // LV-11: the employee's own leave ledger (every credit and debit, with the running balance).
+  const [showLedger, setShowLedger] = useState(false);
+  const loadMyLedger = useCallback((y: number) => leaveApi.myLedger(token, y), [token]);
   const [editingRequest, setEditingRequest] = useState<LeaveRequestRecord | null>(null);
   // YE-04: the balance cards can switch to next year's (read-only, expected) balances from 1 November.
   const balanceYears = useMemo(() => viewableBalanceYears(), []);
@@ -787,6 +798,9 @@ export default function LeavePage() {
             <h1 style={{ fontFamily: 'Inter, sans-serif', fontSize: 20, fontWeight: 700, color: 'var(--txt)', margin: 0 }}>Leave</h1>
             <p style={{ fontSize: 12.5, color: 'var(--txt-mut)', marginTop: 3 }}>View your balance, request leave, and track approvals.</p>
         </PageTitleBlock>
+        <button onClick={() => setShowLedger(true)} className="nf-act-btn" style={{ padding: '9px 14px', marginLeft: 'auto', marginRight: 10, display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+          <History size={14} /> Leave ledger
+        </button>
         <button onClick={() => setShowRequest(true)} disabled={types.length === 0} style={{ ...primaryButtonStyle, padding: '10px 18px', cursor: types.length === 0 ? 'not-allowed' : 'pointer', opacity: types.length === 0 ? 0.6 : 1, boxShadow: types.length === 0 ? 'none' : '0 2px 10px rgba(177,17,22,.25)' }}>
           <CalendarPlus size={14} /> Request Leave
         </button>
@@ -928,6 +942,14 @@ export default function LeavePage() {
                     </td>
                     <td style={tdStyle}>
                       <StatusBadge status={shownStatus(r)} />
+                      {r.backdated && <div style={{ fontSize: 11, color: 'var(--txt-dim)', marginTop: 4 }}>Back-dated</div>}
+                      {r.status === 'PENDING' && approvalProgressLine(r.approvalSteps) && (
+                        <div style={{ fontSize: 11, color: 'var(--txt-dim)', marginTop: 4, maxWidth: 220 }}
+                          title={(r.approvalSteps ?? []).map(s => `Level ${s.level}: ${stepWho(s)} · ${stepStatusText(s)}`).join('\n')}>
+                          {approvalProgressLine(r.approvalSteps)}
+                        </div>
+                      )}
+                      {r.payrollLockNote && <div style={{ fontSize: 11, color: 'var(--warn)', marginTop: 4, maxWidth: 220 }}>{r.payrollLockNote}</div>}
                       {(r.cancellations ?? []).filter(c => c.status !== 'WITHDRAWN').map(c => (
                         <div key={c.id} style={{ fontSize: 11, color: 'var(--txt-dim)', marginTop: 4, maxWidth: 220 }} title={c.payrollNote ?? undefined}>
                           {cancellationLine(c)}
@@ -1003,6 +1025,10 @@ export default function LeavePage() {
       )}
       {editingRequest && (
         <RequestLeaveModal types={types} balances={balances} currentYear={currentYear} editingRequest={editingRequest} token={token} onClose={() => setEditingRequest(null)} onSaved={handleSaved} />
+      )}
+      {showLedger && (
+        <LedgerDialog title="My leave ledger" years={[new Date().getFullYear() - 1, new Date().getFullYear(), new Date().getFullYear() + 1]}
+          initialYear={new Date().getFullYear()} load={loadMyLedger} fileStem="my-leave-ledger" onClose={() => setShowLedger(false)} />
       )}
       {cancelling && (
         <CancelLeaveDialog request={cancelling} asHr={false} token={token} onClose={() => setCancelling(null)}

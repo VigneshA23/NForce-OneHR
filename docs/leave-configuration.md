@@ -1,4 +1,4 @@
-# Leave configuration (V310, V314, V321, V322, V323, V324, V325, V326, V327, V329)
+# Leave configuration (V310, V314, V321, V322, V323, V324, V325, V326, V327, V329, V330, V331, V332)
 
 Leave types, leave plans (each type's days, crediting, carry-forward and who it applies to), who is on which
 plan, balances and year-end live in **Organization Masters / Organization Structure → Leave** (the
@@ -313,6 +313,104 @@ before.
 **Not built:** every movement as a unified ledger entry (LV-11). The run lines, transfers and encashments
 are the record.
 
+## Multi-level approval, escalation and delegation (V332, LV-12)
+
+Leave approval chains are Workflow Studio rules (`approval_rules`) with request type **LEAVE**, managed by whoever
+holds `approval_rules` permissions (seeded: Super Admin only; grant them to a role such as HR Admin under Roles &
+Permissions if HR should manage chains).
+
+- **A LEAVE rule** matches on the number of days (condition `DAYS`, e.g. `> 5`) and optionally one leave type. It has
+  1 to 5 **levels**, each one of:
+  - the reporting manager;
+  - the skip-level manager (the reporting manager's manager);
+  - HR (anyone holding `leave:APPROVE:ALL`);
+  - a named user, who must hold `leave:APPROVE:TEAM`.
+
+  Each level may have an **SLA** in hours (1 to 720).
+- **Several LEAVE rules can be active together.** The first that matches a request, lowest priority first (default
+  100), routes it. Other request types keep one active rule each.
+- **No matching rule, nothing changes.** The request is approved by the reporting manager alone, as before. A Super
+  Admin's own leave always keeps its own routing.
+- **The chain is copied onto the request** (`leave_request_approvals`) when it is submitted, with the people resolved
+  then. Later rule edits or manager changes don't change a request in flight. Editing a pending request routes it
+  again from level 1.
+- **Approving.**
+  - Approving a level moves the request to the next level and tells the employee and the next approver.
+  - Only the last level approves the leave: balance, ledger and payroll lock (LV-09) are checked then.
+  - A rejection at any level rejects the request.
+  - Holders of `leave:APPROVE:ALL` can still act at any level. Their approval counts for that level only (and for a
+    later HR level, which is then approved automatically).
+- **Levels approved or skipped automatically.**
+  - A level whose approver already approved an earlier level is approved automatically.
+  - A level nobody can take is skipped, with the reason. That covers: no reporting or skip-level manager, the
+    requester themselves, an inactive user, or someone without `leave:APPROVE:TEAM`.
+  - If every level was skipped, HR decides.
+- **SLA escalation.** Every 15 minutes (`app.leave.approval-escalation.cron`), a level past its SLA is marked
+  Escalated and the next level takes over. After the last level, HR takes over. Escalation never approves leave by
+  itself. An HR level past its SLA stays with HR, and HR is reminded once.
+- **Delegation.**
+  - An approver can hand their leave approvals to someone who also approves leave, for a date range of up to 180
+    days. This is done from Approval Center > Delegate my leave approvals.
+  - The delegate decides the requests waiting for that approver: their direct reports' single-level requests,
+    chain levels naming them, and leave cancellations. Each decision records whose approval it was.
+  - One delegate at a time. One hop only. HR levels are not delegated.
+  - The delegator can revoke the delegation at any time.
+
+Shown to:
+- **The employee:** the levels on My Requests, and "Level 2 of 3 · with …" on their Leave page.
+- **Approvers:** the levels and SLA due time in the Approval Center.
+
+## Leave ledger and HR adjustments (V331, LV-11)
+
+Every movement of a yearly paid-leave balance is a row in `leave_ledger_entries`: Opening, Accrual, Availed,
+Cancelled (reversal), Penalty deduction, Carry-forward, Lapse, Encashment, Manual adjustment. Each row has a signed
+number of days, a bucket (this year's credit or carried forward), what caused it and who.
+
+- **The balance rows stay.** The app still computes with `leave_balances`. Every place that changes one also writes
+  the ledger in the same transaction:
+  - accrual credits and re-credits;
+  - leave approval, and cancellation (LV-08);
+  - attendance-penalty deductions and their reversals, and late-arrival penalties;
+  - year-end close-out (carried out, encashed, lapsed) and its rollback, carry-forward top-ups and expiries;
+  - opening-balance uploads (as Opening) and manual adjustments.
+- **Reconciliation.** The entries of a balance add up to (credited − used) + (carried forward − used − expired),
+  less what left the year at year end once it is closed. Leave configuration > Balances > Ledger check lists any
+  balance that doesn't (`GET /api/leave-config/ledger/reconciliation?year=`). A mismatch means a balance was changed
+  outside the app, e.g. by SQL.
+- **Backfill (migration).** V331 writes the history it can find:
+  - accrual credits;
+  - approved leave, by charged date (requests from before V323 in their start year);
+  - active penalty deductions;
+  - carry-forward in and out, expiries, encashments and lapses.
+  Then one Opening entry per balance covers whatever that history doesn't explain (manual changes before LV-11,
+  late-arrival penalties). Every balance reconciles from the start.
+- **Who sees it.** The employee sees their own (Leave page > Leave ledger). HR sees anyone's (Leave configuration >
+  Balances > pick an employee > Leave ledger). Both export to Excel through the shared column auto-size helper.
+- **Manual adjustment** needs the new permission `leave:ADJUST` (HR Admin and Super Admin), a reason, days in steps
+  of 0.5, and a bucket. A debit can't take more than is left in that bucket. It is audited as
+  `LEAVE_BALANCE_ADJUSTED` and shows in the ledger with the reason. Adjusting a closed year tops up its carry-forward.
+  This credit / debit replaces the old Adjust dialog, which overwrote the totals (that endpoint stays for the
+  opening-balance upload).
+- **Bulk adjustment.** An Excel template with Employee Code, Leave Type, Year, Days (signed), Bucket and Reason. Upload
+  checks every row, including debits that add up across rows. Nothing is saved until the whole file is clean, then
+  every row is applied in one transaction.
+- **Not covered:** per-occurrence types (Maternity) and Comp-Off, which keeps its own credit history.
+
+## Back-dated leave (V330, LV-09)
+
+- **Window per type.** Each type in a plan has "Back-dated up to (days)", e.g. Sick 7, Annual blank. Blank or 0
+  means leave can't start before today, as before. Leave may start up to that many days before the day it is
+  applied for. When a pending request is edited, the window counts from the day it was first applied for.
+- **Notice** rules don't apply to back-dated leave.
+- **Locked payroll.** A back-dated request whose dates fall in a payroll cycle whose run is submitted, approved or
+  disbursed can still be submitted. Only HR (`leave:APPROVE:ALL`) can approve it; a manager gets "Payroll for … is
+  already processed, so HR must approve this leave." The approver's notification, the Approval Center row and the
+  employee's request say so. The check runs at approval for any pending request that started in the past.
+- **Approval** runs the usual attendance-penalty re-check over the leave's days, so a no-attendance penalty on
+  them is reversed. The approval audit records `backdated` and `lockedPayrollCycles`.
+- **Not automated:** pay already processed for those days is not corrected (for example, loss of pay already
+  deducted for an absence now covered by paid leave). HR corrects it with an LOP override, which raises arrears.
+
 ## Withdrawing and cancelling leave (V329, LV-08)
 
 | Leave | Who | What happens |
@@ -389,6 +487,23 @@ Drop `leave_plan_allocations`, `leave_plan_type_overrides`, `leave_plan_type_eli
 `assignment_rule_assignments` rows of domain `LEAVE_PLAN`. The app before LV-01 reads the old tables, which
 V321 left untouched.
 
+## Rollback (V332)
+
+1. Drop `approval_delegations`, `leave_request_approvals`, `approval_rule_levels` and `leave_requests.approval_rule_id`.
+2. Delete the `approval_rules` rows of request type LEAVE, then drop `leave_type_id` and `priority`.
+3. Recreate `idx_approval_rules_one_active_per_type` on `(request_type) WHERE active = true`.
+
+Pending requests then wait for their reporting manager (single level), as before.
+
+## Rollback (V331)
+
+Drop `leave_ledger_entries`. Delete the `leave:ADJUST` role grants and permission, and restore
+`chk_permission_action` without `ADJUST`. Balances are untouched: the ledger never changed them.
+
+## Rollback (V330)
+
+Drop `leave_plan_type_rules.backdate_window_days` (and its check). Back-dated requests already made stay.
+
 ## Rollback (V329)
 
 Set `leave_requests.status` back to `APPROVED` where `CANCELLED` and to `PENDING` where `WITHDRAWN`; the days
@@ -452,3 +567,11 @@ notification.
 Withdraw / cancel (V329): `LEAVE_REQUEST_WITHDRAWN`, `LEAVE_CANCELLATION_REQUESTED`, `LEAVE_CANCELLATION_WITHDRAWN`,
 `LEAVE_CANCELLATION_APPROVED`, `LEAVE_CANCELLATION_REJECTED`, `LEAVE_REQUEST_CANCELLED` (the change applied, with the
 days given back and any payroll flag).
+
+Ledger (V331): `LEAVE_BALANCE_ADJUSTED` (manual credit / debit, bulk or single, with the reason; now also listed on
+the audit pages).
+
+Approval chains (V332): `LEAVE_APPROVAL_LEVEL_APPROVED` (a level approved, by whom and for whom),
+`LEAVE_APPROVAL_ESCALATED` (a level past its SLA; actor: system), `APPROVAL_DELEGATION_CREATED`,
+`APPROVAL_DELEGATION_REVOKED`. Notifications: `LEAVE_LEVEL_APPROVED` (to the employee), `LEAVE_APPROVAL_ESCALATED`,
+`LEAVE_APPROVAL_DELEGATED`.

@@ -79,3 +79,12 @@ export function yearBreakdownLabel(startIso?: string | null, endIso?: string | n
   if (parts.size < 2) return null;
   return [...parts.entries()].map(([y, d]) => `${y}: ${roundDays(d)}d`).join(' · ');
 }
+
+/** LV-09: the yyyy-mm-dd date `days` before `todayIso` — the earliest start of a back-dated request (`todayIso` when 0). */
+export function backdateEarliest(todayIso: string, days: number): string {
+  if (!days || days <= 0) return todayIso;
+  const d = new Date(todayIso + 'T00:00:00');
+  d.setDate(d.getDate() - days);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}

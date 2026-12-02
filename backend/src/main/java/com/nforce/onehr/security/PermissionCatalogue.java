@@ -35,7 +35,7 @@ public class PermissionCatalogue {
 
     /** Canonical display order of actions. */
     public static final List<String> ACTION_ORDER =
-            List.of("VIEW", "CREATE", "EDIT", "DELETE", "APPROVE", "EXPORT", "CONFIGURE");
+            List.of("VIEW", "CREATE", "EDIT", "DELETE", "APPROVE", "EXPORT", "CONFIGURE", "ADJUST");
 
     /** Lowest and highest scope an action supports; {@code allows} is range membership. */
     public record ScopeRange(String min, String max) {

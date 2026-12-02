@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { roundDays, daysByYear, viewableBalanceYears, yearlyQuota, yearBreakdownLabel } from './leaveDays';
+import { roundDays, daysByYear, viewableBalanceYears, yearlyQuota, yearBreakdownLabel, backdateEarliest } from './leaveDays';
 
 describe('roundDays', () => {
   it('strips IEEE-754 noise from a subtraction of two exact 2-decimal values', () => {
@@ -56,5 +56,15 @@ describe('yearBreakdownLabel', () => {
   it('is null for a single-year request', () => {
     expect(yearBreakdownLabel('2026-12-01', '2026-12-04', false)).toBeNull();
     expect(yearBreakdownLabel(null, null, false)).toBeNull();
+  });
+});
+
+describe('backdateEarliest (LV-09)', () => {
+  it('is today with no window', () => {
+    expect(backdateEarliest('2026-12-01', 0)).toBe('2026-12-01');
+  });
+  it('goes back the window, across month and year ends', () => {
+    expect(backdateEarliest('2026-12-01', 7)).toBe('2026-11-24');
+    expect(backdateEarliest('2027-01-03', 7)).toBe('2026-12-27');
   });
 });

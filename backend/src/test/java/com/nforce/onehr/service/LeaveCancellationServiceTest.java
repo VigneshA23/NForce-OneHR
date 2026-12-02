@@ -130,11 +130,13 @@ class LeaveCancellationServiceTest {
     void withdrawingAPendingRequestMarksItWithdrawnAndTellsTheApprover() {
         LeaveRequest r = approved(paid, nextMonday(today), 2);
         r.setStatus("PENDING");
+        when(leaveService.currentApproverRecipients(r)).thenReturn(List.of(managerId));
 
         service.withdraw(r.getId(), "emp@test.com");
 
         assertEquals(LeaveService.WITHDRAWN, r.getStatus());
         verify(notificationService).send(eq(managerId), eq("LEAVE_WITHDRAWN"), any(), contains("withdrawn"), any());
+        verify(leaveService).closeApprovalChain(r.getId(), "Withdrawn by the employee");
         verify(auditService).log(eq(employeeId), eq("LEAVE_REQUEST_WITHDRAWN"), eq(r.getId()), any(), any());
         verify(leaveYearEndService).refreshTransfers(employeeId, paid, r.getStartDate(), r.getEndDate());
         verifyNoInteractions(leaveBalanceService);
@@ -182,7 +184,7 @@ class LeaveCancellationServiceTest {
         assertEquals(LeaveCancellation.APPROVED, c.getStatus());
         assertTrue(c.isAutoApproved());
         verify(leaveBalanceService).release(eq(employeeId), eq(paid), eq(r.getStartDate()),
-                argThat(m -> m.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add).compareTo(new BigDecimal("3")) == 0));
+                argThat(m -> m.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add).compareTo(new BigDecimal("3")) == 0), eq(r.getId()), any());
         verify(notificationService).send(eq(managerId), eq("LEAVE_CANCELLED"), any(), contains("automatically"), any());
     }
 
@@ -234,7 +236,7 @@ class LeaveCancellationServiceTest {
         assertTrue(c.isByHr());
         assertEquals(0, new BigDecimal("2").compareTo(c.getDays()));
         verify(leaveBalanceService).release(eq(employeeId), eq(paid), eq(r.getStartDate()),
-                argThat(m -> m.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add).compareTo(new BigDecimal("2")) == 0));
+                argThat(m -> m.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add).compareTo(new BigDecimal("2")) == 0), eq(r.getId()), eq(hrId));
         verify(leaveService).reevaluatePenalties(employeeId, from, from.plusDays(1), "Leave cancelled for ", hr);
         verify(notificationService).send(eq(employeeId), eq("LEAVE_CANCELLED"), any(), contains("Came back to work"), any());
         verify(auditService).log(eq(hrId), eq("LEAVE_REQUEST_CANCELLED"), eq(r.getId()), any(), any());
@@ -298,7 +300,7 @@ class LeaveCancellationServiceTest {
         service.cancel(r.getId(), new CancelLeaveRequest(null, null, "Worked"), "hr@test.com");
 
         verify(compOffService).releaseForCancelledLeave(r, new BigDecimal("1"), hrId);
-        verify(leaveBalanceService, never()).release(any(), any(), any(), any());
+        verify(leaveBalanceService, never()).release(any(), any(), any(), any(), any(), any());
     }
 
     // ── manager decides ──
