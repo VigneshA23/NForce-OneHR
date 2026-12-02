@@ -87,10 +87,27 @@ public final class LeavePlanCatalog {
                          Integer noticeDays, BigDecimal noticeAppliesOverDays, boolean allowHalfDay, boolean allowHourly,
                          BigDecimal minHours, BigDecimal attachmentRequiredOverDays, String attachmentAllowedTypes,
                          Integer attachmentMaxMb, java.util.Set<UUID> clubbingBlocked, Sandwich sandwich,
-                         Integer backdateWindowDays) {
+                         Integer backdateWindowDays, BigDecimal negativeBalanceLimitDays) {
 
         public static final Limits NONE = new Limits(com.nforce.onehr.entity.LeavePlanTypeRule.MODE_QUOTA, null, null, null, null,
-                null, null, null, true, false, null, null, null, null, java.util.Set.of(), Sandwich.OFF, null);
+                null, null, null, true, false, null, null, null, null, java.util.Set.of(), Sandwich.OFF, null, BigDecimal.ZERO);
+
+        /** Without a negative balance limit (LV-09 shape). */
+        public Limits(String entitlementMode, BigDecimal minDaysPerRequest, BigDecimal maxDaysPerRequest,
+                      Integer maxRequestsPerMonth, Integer maxRequestsPerYear, BigDecimal maxConsecutiveDays,
+                      Integer noticeDays, BigDecimal noticeAppliesOverDays, boolean allowHalfDay, boolean allowHourly,
+                      BigDecimal minHours, BigDecimal attachmentRequiredOverDays, String attachmentAllowedTypes,
+                      Integer attachmentMaxMb, java.util.Set<UUID> clubbingBlocked, Sandwich sandwich, Integer backdateWindowDays) {
+            this(entitlementMode, minDaysPerRequest, maxDaysPerRequest, maxRequestsPerMonth, maxRequestsPerYear,
+                    maxConsecutiveDays, noticeDays, noticeAppliesOverDays, allowHalfDay, allowHourly, minHours,
+                    attachmentRequiredOverDays, attachmentAllowedTypes, attachmentMaxMb, clubbingBlocked, sandwich,
+                    backdateWindowDays, BigDecimal.ZERO);
+        }
+
+        /** LV-15: days the balance may go below zero beyond the year's whole entitlement (0 = none). */
+        public BigDecimal negativeLimit() {
+            return negativeBalanceLimitDays == null ? BigDecimal.ZERO : negativeBalanceLimitDays;
+        }
 
         /** Without a back-dated window (LV-07 shape). */
         public Limits(String entitlementMode, BigDecimal minDaysPerRequest, BigDecimal maxDaysPerRequest,
@@ -100,7 +117,7 @@ public final class LeavePlanCatalog {
                       Integer attachmentMaxMb, java.util.Set<UUID> clubbingBlocked, Sandwich sandwich) {
             this(entitlementMode, minDaysPerRequest, maxDaysPerRequest, maxRequestsPerMonth, maxRequestsPerYear,
                     maxConsecutiveDays, noticeDays, noticeAppliesOverDays, allowHalfDay, allowHourly, minHours,
-                    attachmentRequiredOverDays, attachmentAllowedTypes, attachmentMaxMb, clubbingBlocked, sandwich, null);
+                    attachmentRequiredOverDays, attachmentAllowedTypes, attachmentMaxMb, clubbingBlocked, sandwich, (Integer) null);
         }
 
         /** LV-09: how many days back this type may start (0 = not back-dated). */

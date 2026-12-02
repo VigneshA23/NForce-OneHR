@@ -40,7 +40,12 @@ export interface ApprovalItem {
   leaveStartDate?: string;
   leaveEndDate?: string;
   leaveTotalDays?: number;
+  /** Days charged per leave year for a cross-year request (they add up to leaveTotalDays); null for a single-year one. */
+  leaveDaysByYear?: Record<string, number> | null;
   leaveHalfDay?: boolean;
+  /** A multi-day leave that starts in the afternoon (SECOND_HALF) / ends at midday (FIRST_HALF). */
+  leaveStartSession?: 'SECOND_HALF' | null;
+  leaveEndSession?: 'FIRST_HALF' | null;
   leaveReason?: string;
   /** LV-02: hours of an hourly leave request. */
   leaveHours?: number | null;
@@ -59,6 +64,8 @@ export interface ApprovalItem {
   leavePayrollLockNote?: string | null;
   /** LV-13: FULL_DAY / HALF_DAY / HOURLY / QUARTER_DAY. */
   leaveDurationType?: string | null;
+  /** LV-14: the optional holiday an Optional Holiday request is for. */
+  leaveHolidayName?: string | null;
   /** LV-12: the levels of a multi-level leave request (empty for a single-level one). */
   leaveApprovalSteps?: LeaveApprovalStep[] | null;
   /** LV-12: whose approval the viewer gives here as their delegate (null = their own). */

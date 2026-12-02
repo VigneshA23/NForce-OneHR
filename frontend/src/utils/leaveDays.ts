@@ -70,14 +70,46 @@ export function daysByYear(startIso: string, endIso: string, halfDay: boolean): 
 }
 
 /**
- * "2026: 2d · 2027: 2d" for a request spanning two leave years (each portion is charged to its own
- * year's balance — YE-03), or null for the usual single-year request.
+ * A multi-day request that starts and/or ends with a half day: takes the half off the first / last date's leave
+ * year in a {@link daysByYear} split (the form's estimate until the server's day count arrives).
  */
-export function yearBreakdownLabel(startIso?: string | null, endIso?: string | null, halfDay?: boolean | null): string | null {
-  if (!startIso || !endIso || startIso.slice(0, 4) === endIso.slice(0, 4)) return null;
-  const parts = daysByYear(startIso, endIso, !!halfDay);
-  if (parts.size < 2) return null;
-  return [...parts.entries()].map(([y, d]) => `${y}: ${roundDays(d)}d`).join(' · ');
+export function withHalfDayEdges(split: Map<number, number>, startIso: string, endIso: string,
+  startHalf: boolean, endHalf: boolean): Map<number, number> {
+  const out = new Map(split);
+  const take = (iso: string) => {
+    const y = Number(iso.slice(0, 4));
+    if (out.has(y)) out.set(y, Math.max(0, (out.get(y) ?? 0) - 0.5));
+  };
+  if (startHalf && startIso) take(startIso);
+  if (endHalf && endIso) take(endIso);
+  return out;
+}
+
+/**
+ * "starts second half, ends first half" for a multi-day request whose first date is only the afternoon and/or
+ * whose last date is only the morning; null when both ends are full days.
+ */
+export function halfDayEdgesLabel(startSession?: string | null, endSession?: string | null): string | null {
+  const parts: string[] = [];
+  if (startSession === 'SECOND_HALF') parts.push('starts second half');
+  if (endSession === 'FIRST_HALF') parts.push('ends first half');
+  return parts.length ? parts.join(', ') : null;
+}
+
+/**
+ * "2026: 6d · 2027: 1d" for a request spanning two leave years (each portion is charged to its own
+ * year's balance — YE-03), or null for the usual single-year request.
+ *
+ * Takes the backend's own split (`daysByYear` on a leave request, `leaveDaysByYear` on a My Requests /
+ * Approval Center item), which counts the days actually charged — weekly offs and holidays inside the
+ * range are not, unless the sandwich rule charges them — so the parts always add up to the request's
+ * total. Do NOT rebuild it from the date range with `daysByYear` above: that counts calendar days.
+ */
+export function yearBreakdownLabel(byYear?: Record<string, number> | null): string | null {
+  if (!byYear) return null;
+  const parts = Object.entries(byYear).map(([y, d]) => [Number(y), Number(d)] as const).sort((a, b) => a[0] - b[0]);
+  if (parts.length < 2) return null;
+  return parts.map(([y, d]) => `${y}: ${roundDays(d)}d`).join(' · ');
 }
 
 /** LV-09: the yyyy-mm-dd date `days` before `todayIso` — the earliest start of a back-dated request (`todayIso` when 0). */
@@ -113,4 +145,21 @@ export function partialDayLabel(durationType: string | null | undefined, hours: 
   if (hours == null || (durationType !== 'HOURLY' && durationType !== 'QUARTER_DAY')) return null;
   const dayText = days == null ? '' : ` = ${roundDays(Number(days))} day${Number(days) === 1 ? '' : 's'}`;
   return `${durationType === 'QUARTER_DAY' ? 'Quarter day: ' : ''}${fmtHours(Number(hours))} h${dayText}`;
+}
+
+/**
+ * LV-15: what a request does to the credited balance. {@code remaining}: credited days left now (may already be
+ * negative); {@code applyLimit}: what can be applied for in total (credits still to come this year and the plan's
+ * allowance below zero included); {@code negativeLimit}: that allowance. Null when the balance stays at or above zero.
+ */
+export function advanceImpact(remaining: number, applyLimit: number, negativeLimit: number, days: number): string | null {
+  const after = roundDays(remaining - days);
+  if (after >= 0) return null;
+  const beyond = roundDays(days - (applyLimit - negativeLimit));
+  const plural = (n: number) => `${n} day${n === 1 ? '' : 's'}`;
+  const head = `You will go ${after} day${after === -1 ? '' : 's'} into advance leave`;
+  if (beyond > 0) {
+    return `${head}, ${plural(beyond)} of it beyond this year's entitlement: recovered from next year's credits first (or from your final settlement if you leave).`;
+  }
+  return `${head}, covered by your credits still to come this year.`;
 }

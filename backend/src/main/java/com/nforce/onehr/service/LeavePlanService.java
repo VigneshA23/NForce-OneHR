@@ -380,6 +380,10 @@ public class LeavePlanService {
             }
             LeaveType type = leaveTypeRepository.findById(r.leaveTypeId())
                     .orElseThrow(() -> new NoSuchElementException("Leave type not found: " + r.leaveTypeId()));
+            if (type.isOptionalHoliday()) {
+                throw new IllegalArgumentException(type.getName() + " isn't part of a leave plan: each location's allowance "
+                        + "is set on the Holidays page.");
+            }
             types.put(type.getId(), type);
             RuleLimits l = limitsOf(r);
             String mode = modeOf(type, l);
@@ -437,6 +441,7 @@ public class LeavePlanService {
                     .sandwichMinDays(sandwichOn(type, l) ? l.sandwichMinDays() : null)
                     .sandwichAcrossRequests(sandwichOn(type, l) && l.sandwichAcrossRequests())
                     .backdateWindowDays(backdateOf(l))
+                    .negativeBalanceLimitDays(negativeOf(l))
                     .creditFrequency(annual && req.creditFrequency() != null ? req.creditFrequency() : LeaveEntitlementPolicy.YEARLY)
                     .creditTiming(accrualOf(type, req).timing())
                     .accrualPauseLopOverDays(accrualOf(type, req).pauseLopOverDays())
@@ -500,6 +505,10 @@ public class LeavePlanService {
         if (l.minHours() != null && !l.allowHourly()) {
             throw new IllegalArgumentException(n + "minimum hours only applies when leave by the hour is allowed.");
         }
+        if (l.negativeBalanceLimitDays() != null && l.negativeBalanceLimitDays().signum() > 0
+                && (!type.isAnnualBalance() || !LeavePlanTypeRule.MODE_QUOTA.equals(modeOf(type, l)))) {
+            throw new IllegalArgumentException(n + "a negative balance is only possible for regular paid leave with a number of days.");
+        }
         if (l.noticeAppliesOverDays() != null && l.noticeDays() == null) {
             throw new IllegalArgumentException(n + "set the notice days for \"notice applies over\" to mean anything.");
         }
@@ -547,7 +556,13 @@ public class LeavePlanService {
                 r.getAttachmentRequiredOverDays(), r.getAttachmentAllowedTypes(), r.getAttachmentMaxMb(),
                 planRuleService.clubbingOf(r.getId()), r.isSandwichEnabled(),
                 r.getSandwichAppliesTo() == null ? LeavePlanTypeRule.SANDWICH_BOTH : r.getSandwichAppliesTo(),
-                r.getSandwichMinDays(), r.isSandwichAcrossRequests(), r.getBackdateWindowDays());
+                r.getSandwichMinDays(), r.isSandwichAcrossRequests(), r.getBackdateWindowDays(),
+                r.getNegativeBalanceLimitDays());
+    }
+
+    /** LV-15: null is stored as 0 (no negative balance). */
+    private static BigDecimal negativeOf(RuleLimits l) {
+        return l.negativeBalanceLimitDays() == null ? BigDecimal.ZERO : l.negativeBalanceLimitDays().stripTrailingZeros();
     }
 
     /** LV-09: 0 is stored as null (not back-dated). */
@@ -620,6 +635,7 @@ public class LeavePlanService {
             m.put("sandwichMinDays", sandwich ? plain(l.sandwichMinDays()) : null);
             m.put("sandwichAcrossRequests", sandwich && l.sandwichAcrossRequests());
             m.put("backdateWindowDays", backdateOf(l));
+            m.put("negativeBalanceLimitDays", plain(negativeOf(l)));
             AccrualSettings a = accrualOf(t, r);
             m.put("creditTiming", a.timing());
             m.put("accrualPauseLopOverDays", plain(a.pauseLopOverDays()));

@@ -140,6 +140,20 @@ class WorkingDayServiceTest {
     }
 
     @Test
+    void optionalHoliday_staysAWorkingDay_unlessTakenAsLeave() {
+        // LV-14: an optional holiday is a day off only for the employees who took it — as approved leave.
+        LocalDate wednesday = monday.plusDays(2);
+        when(holidayRepository.findByLocation_IdInAndActiveTrue(Set.of(locationA.getId())))
+                .thenReturn(List.of(Holiday.builder().holidayDate(wednesday).location(locationA).active(true).optional(true).build()));
+        Employee employee = employee(locationA, null, null);
+
+        WorkingDaySchedule schedule = service.computeExpectedWorkingDays(employee, monday, sunday);
+
+        assertEquals(5, schedule.getExpectedWorkingDays());
+        assertTrue(schedule.getWorkingDates().contains(wednesday));
+    }
+
+    @Test
     void multipleLocations_bulk_appliesEachEmployeesOwnLocationHolidaysOnly() {
         LocalDate wednesday = monday.plusDays(2);
         LocalDate thursday = monday.plusDays(3);

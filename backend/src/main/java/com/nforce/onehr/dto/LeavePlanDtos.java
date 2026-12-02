@@ -98,7 +98,8 @@ public final class LeavePlanDtos {
      * {@code sandwichAppliesTo} HOLIDAYS, WEEK_OFFS or BOTH; {@code sandwichMinDays} only when the leave covers at
      * least that many working days; {@code sandwichAcrossRequests} also between adjacent requests of the type.
      * LV-09 {@code backdateWindowDays}: leave may start up to this many days before it is applied for (null / 0 = not
-     * back-dated).
+     * back-dated). LV-15 {@code negativeBalanceLimitDays}: the balance may go this far below zero once the year's whole
+     * entitlement is used (null / 0 = not at all; regular paid quota types only).
      */
     public record RuleLimits(
             @Pattern(regexp = "QUOTA|UNLIMITED|EARNED_ONLY") String entitlementMode,
@@ -120,7 +121,8 @@ public final class LeavePlanDtos {
             @Pattern(regexp = "HOLIDAYS|WEEK_OFFS|BOTH") String sandwichAppliesTo,
             @DecimalMin("0.5") @DecimalMax("366") BigDecimal sandwichMinDays,
             boolean sandwichAcrossRequests,
-            @Min(0) @Max(365) Integer backdateWindowDays) {
+            @Min(0) @Max(365) Integer backdateWindowDays,
+            @DecimalMin("0") @DecimalMax("365") BigDecimal negativeBalanceLimitDays) {
 
         /** No limits: quota, half days allowed, no sandwich, nothing else. */
         public static final RuleLimits DEFAULTS = new RuleLimits("QUOTA", null, null, null, null, null, null, null,
@@ -148,7 +150,21 @@ public final class LeavePlanDtos {
             this(entitlementMode, minDaysPerRequest, maxDaysPerRequest, maxRequestsPerMonth, maxRequestsPerYear,
                     maxConsecutiveDays, noticeDays, noticeAppliesOverDays, allowHalfDay, allowHourly, minHours,
                     attachmentRequiredOverDays, attachmentAllowedTypes, attachmentMaxMb, notNextToTypeIds,
-                    sandwichEnabled, sandwichAppliesTo, sandwichMinDays, sandwichAcrossRequests, null);
+                    sandwichEnabled, sandwichAppliesTo, sandwichMinDays, sandwichAcrossRequests, (Integer) null);
+        }
+
+        /** Without a negative balance limit (LV-09 shape). */
+        public RuleLimits(String entitlementMode, BigDecimal minDaysPerRequest, BigDecimal maxDaysPerRequest,
+                          Integer maxRequestsPerMonth, Integer maxRequestsPerYear, BigDecimal maxConsecutiveDays,
+                          Integer noticeDays, BigDecimal noticeAppliesOverDays, Boolean allowHalfDay, boolean allowHourly,
+                          BigDecimal minHours, BigDecimal attachmentRequiredOverDays, String attachmentAllowedTypes,
+                          Integer attachmentMaxMb, List<UUID> notNextToTypeIds, boolean sandwichEnabled,
+                          String sandwichAppliesTo, BigDecimal sandwichMinDays, boolean sandwichAcrossRequests,
+                          Integer backdateWindowDays) {
+            this(entitlementMode, minDaysPerRequest, maxDaysPerRequest, maxRequestsPerMonth, maxRequestsPerYear,
+                    maxConsecutiveDays, noticeDays, noticeAppliesOverDays, allowHalfDay, allowHourly, minHours,
+                    attachmentRequiredOverDays, attachmentAllowedTypes, attachmentMaxMb, notNextToTypeIds,
+                    sandwichEnabled, sandwichAppliesTo, sandwichMinDays, sandwichAcrossRequests, backdateWindowDays, null);
         }
     }
 

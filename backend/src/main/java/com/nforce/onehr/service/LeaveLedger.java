@@ -54,6 +54,21 @@ public class LeaveLedger {
                 "Carried forward from " + fromYear + suffix, actorId);
     }
 
+    /**
+     * LV-15: a negative balance (advance leave) leaves the closed year, bringing it back to zero, and becomes days
+     * already used in the next one, where its credits pay it off. {@code reverse}: a rolled-back year-end.
+     */
+    public void advanceCarried(UUID employeeUserId, LeaveType type, int fromYear, BigDecimal days, UUID transferId,
+                               UUID actorId, boolean reverse) {
+        BigDecimal sign = reverse ? BigDecimal.ONE.negate() : BigDecimal.ONE;
+        String suffix = reverse ? " (year-end rolled back)" : "";
+        record(employeeUserId, type, fromYear, LocalDate.of(fromYear, 12, 31), LeaveLedgerEntry.CARRY_FORWARD, LeaveLedgerEntry.CURRENT,
+                nz(days).multiply(sign), "YEAR_END", transferId, "Advance leave carried to " + (fromYear + 1) + suffix, actorId);
+        record(employeeUserId, type, fromYear + 1, LeaveBalanceService.yearStart(fromYear + 1), LeaveLedgerEntry.CARRY_FORWARD,
+                LeaveLedgerEntry.CURRENT, nz(days).multiply(sign.negate()), "YEAR_END", transferId,
+                "Advance leave carried from " + fromYear + ", paid off by this year's credits" + suffix, actorId);
+    }
+
     private static BigDecimal nz(BigDecimal d) {
         return d == null ? BigDecimal.ZERO : d;
     }

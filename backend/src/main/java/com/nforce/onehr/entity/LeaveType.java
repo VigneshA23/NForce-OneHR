@@ -20,6 +20,8 @@ public class LeaveType {
     /** The two built-in types (V314): every install has exactly one of each; never deleted or reclassified. */
     public static final String SYSTEM_PAID = "PAID";
     public static final String SYSTEM_UNPAID = "UNPAID";
+    /** LV-14: the built-in type employees take optional holidays with (V340). Outside leave plans, no balance. */
+    public static final String OPTIONAL_HOLIDAY_CODE = "OPTIONAL_HOLIDAY";
 
     public static final String CF_FIRST = "CARRY_FORWARD_FIRST";
     public static final String CURRENT_FIRST = "CURRENT_FIRST";
@@ -94,9 +96,14 @@ public class LeaveType {
         return LeaveTypeClassification.PAID.equals(classification);
     }
 
+    /** LV-14: an optional holiday taken through the leave flow — paid, counted against the location's yearly allowance. */
+    public boolean isOptionalHoliday() {
+        return OPTIONAL_HOLIDAY_CODE.equals(code);
+    }
+
     /** Paid, yearly-balance leave: the only kind that has a {@link LeaveBalance} row. */
     public boolean isAnnualBalance() {
-        return isPaid() && !isCompOff() && BASIS_ANNUAL.equals(entitlementBasis);
+        return isPaid() && !isCompOff() && !isOptionalHoliday() && BASIS_ANNUAL.equals(entitlementBasis);
     }
 
     public boolean isPerOccurrence() {

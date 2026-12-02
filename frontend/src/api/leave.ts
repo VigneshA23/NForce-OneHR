@@ -1,4 +1,5 @@
 import { API_ORIGIN } from './config';
+import type { OptionalHolidayOptions } from './holidays';
 const BASE = `${API_ORIGIN}/api/leave`;
 
 function authHeaders(token: string) {
@@ -133,6 +134,8 @@ export interface LeaveType {
   availableFrom?: string | null;
   /** LV-06: why it is held back. */
   availabilityNote?: string | null;
+  /** LV-14: for the built-in Optional Holiday type, the employee's optional holidays and allowance. */
+  optionalHolidays?: OptionalHolidayOptions | null;
 }
 
 /** LV-02: QUOTA = the plan's days; UNLIMITED = paid, nothing deducted; EARNED_ONLY = only what HR credits. */
@@ -165,6 +168,8 @@ export interface LeaveRuleSummary {
   sandwichAcrossRequests: boolean;
   /** LV-09: leave may start up to this many days back (0 = not before today). */
   backdateWindowDays: number;
+  /** LV-15: the balance may go this far below zero beyond the year's entitlement (plan editor summary only). */
+  negativeBalanceLimitDays?: number | null;
 }
 
 export type SandwichAppliesTo = 'HOLIDAYS' | 'WEEK_OFFS' | 'BOTH';
@@ -233,6 +238,8 @@ export interface LeaveBalance {
   upcomingCreditDays?: number | null;
   /** What a new request may use, including credits still to come this year (leave in advance). */
   availableToApplyDays?: number | null;
+  /** LV-15: how far below zero the balance may go beyond the year's entitlement (already in availableToApplyDays). */
+  negativeLimitDays?: number | null;
   nextCreditDate?: string | null;
   nextCreditDays?: number | null;
 }
@@ -253,6 +260,10 @@ export interface LeaveRequestRecord {
   endDate: string;
   halfDay: boolean;
   halfDaySession: 'FIRST_HALF' | 'SECOND_HALF' | null;
+  /** A multi-day request that starts in the afternoon: SECOND_HALF (its first date is half a day); null = full. */
+  startSession?: 'SECOND_HALF' | null;
+  /** A multi-day request that ends at midday: FIRST_HALF (its last date is half a day); null = full. */
+  endSession?: 'FIRST_HALF' | null;
   totalDays: number;
   /** LV-07: weekly offs / holidays included in totalDays by the sandwich rule. */
   sandwichedDays?: number | null;
@@ -278,6 +289,8 @@ export interface LeaveRequestRecord {
   approvalSteps?: LeaveApprovalStep[] | null;
   /** LV-12: in an approver's queue — whose approval the viewer gives as their delegate. */
   approvingForName?: string | null;
+  /** LV-14: the optional holiday an Optional Holiday request is for. */
+  holidayName?: string | null;
   employeeReason: string;
   decisionReason: string | null;
   decidedByName: string | null;
@@ -356,6 +369,13 @@ export interface SubmitLeaveRequestPayload {
   endDate: string;
   halfDay: boolean;
   halfDaySession?: 'FIRST_HALF' | 'SECOND_HALF';
+  /**
+   * A multi-day request's first date: SECOND_HALF = from the afternoon (half a day); FIRST_HALF / omitted = full day.
+   * Not with halfDay / hours / quarterDay.
+   */
+  startSession?: 'FIRST_HALF' | 'SECOND_HALF';
+  /** A multi-day request's last date: FIRST_HALF = until midday (half a day); SECOND_HALF / omitted = full day. */
+  endSession?: 'FIRST_HALF' | 'SECOND_HALF';
   /** LV-02: hours on a single day (hourly leave); omit for a full or half day. */
   hours?: number | null;
   /** LV-13: a quarter of a day on a single date (offered where the type allows hourly leave). */
@@ -598,6 +618,8 @@ export interface PlanRuleLimits {
   sandwichAcrossRequests: boolean;
   /** LV-09: leave may start up to this many days before it is applied for; null = not back-dated. */
   backdateWindowDays: number | null;
+  /** LV-15: the balance may go this far below zero once the year's whole entitlement is used; 0 / null = not at all. */
+  negativeBalanceLimitDays?: number | null;
 }
 
 export interface LeavePlanVersionDetail {
@@ -712,6 +734,8 @@ export interface YearEndRunLine {
   carryDays: number;
   encashDays: number;
   lapseDays: number;
+  /** LV-15: a balance below zero at year end, carried into next year as days already used. */
+  advanceDays?: number | null;
   expiresOn: string | null;
   encashBasis: 'BASIC' | 'BASIC_DA' | null;
   encashDivisor: number | null;

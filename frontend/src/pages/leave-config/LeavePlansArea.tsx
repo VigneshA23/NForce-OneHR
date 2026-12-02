@@ -4,7 +4,8 @@
  * on the Assignment tab. Rule changes are saved as a version from a chosen date; earlier versions stay
  * as history. One plan is the organization default, used for anyone not assigned another plan.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { isOptionalHolidayType } from '../../utils/optionalHolidays';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { KebabMenu, type KebabItem } from '../../components/KebabMenu';
 import { useToast } from '../../context/ToastContext';
@@ -17,7 +18,7 @@ import {
   primaryBtn, secondaryBtn, tdS, type Confirm,
 } from './leaveConfigUi';
 import {
-  accrualSummary, firstOfNextMonth, formsFor, isoDate, limitsPayload, modeFor, prorationExample, ruleLines, summaryOf, toPayload,
+  accrualSummary, firstOfNextMonth, formsFor, isoDate, limitsPayload, modeFor, negativeBalanceAllowed, prorationExample, ruleLines, summaryOf, toPayload,
   yearEndSummary, type AccrualForm, type LimitsForm, type RuleForm, type YearEndForm,
 } from './planRules';
 import type { Lookups } from './LeaveConfigSection';
@@ -54,6 +55,8 @@ function RequestRules({ type, limits, onChange, allTypes, readOnly }: {
         {field('noticeDays', 'Notice (days)', 'None', 1)}
         {field('noticeAppliesOverDays', 'Notice only over (days)', 'Always', 0.5, limits.noticeDays.trim() === '')}
         {field('backdateWindowDays', 'Back-dated up to (days)', 'Not allowed', 1)}
+        {field('negativeBalanceLimitDays', 'Below zero up to (days)', 'Not allowed', 0.5,
+          limits.entitlementMode !== 'QUOTA' || !negativeBalanceAllowed(type))}
         <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 13 }}>
           <input type="checkbox" checked={limits.allowHalfDay} disabled={readOnly} onChange={e => set({ allowHalfDay: e.target.checked })} />
           Half days allowed
@@ -562,9 +565,11 @@ function CloneDialog({ plan, token, onClose, onSaved }: { plan: LeavePlanSummary
 
 // ── Area ───────────────────────────────────────────────────────────────────────
 
-export default function LeavePlansArea({ types, token, canConfigure, lookups }: {
+export default function LeavePlansArea({ types: allTypes, token, canConfigure, lookups }: {
   types: LeaveType[]; token: string; canConfigure: boolean; lookups: Lookups;
 }) {
+  // LV-14: Optional Holiday isn't part of a plan (each location's allowance is set on the Holidays page).
+  const types = useMemo(() => allTypes.filter(t => !isOptionalHolidayType(t.code)), [allTypes]);
   const { showToast } = useToast();
   const [plans, setPlans] = useState<LeavePlanSummary[] | null>(null);
   const [error, setError] = useState('');

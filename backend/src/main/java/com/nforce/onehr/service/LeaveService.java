@@ -9,6 +9,7 @@ import com.nforce.onehr.dto.LeavePreviewResponse;
 import com.nforce.onehr.dto.LeaveRequestResponse;
 import com.nforce.onehr.dto.LeaveRuleSummary;
 import com.nforce.onehr.dto.LeaveTypeResponse;
+import com.nforce.onehr.dto.OptionalHolidayDtos;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -79,6 +80,7 @@ public class LeaveService {
     private static final DateTimeFormatter NOTIFICATION_DATE_FMT = DateTimeFormatter.ofPattern("d MMM yyyy");
     private static final String APPROVALS_LINK = "/approvals?type=LEAVE";
     private static final String EMPLOYEE_LEAVE_LINK = "/my-requests?type=LEAVE";
+    private static final String TEAM_LEAVE_LINK = "/my-team";
     /** LV-08: shown (never stored) for an approved request whose cancellation waits for the manager. */
     public static final String CANCEL_REQUESTED = "CANCEL_REQUESTED";
     /** LV-08: the employee withdrew the request while it was pending. */
@@ -118,6 +120,8 @@ public class LeaveService {
     private final ApprovalDelegationService delegationService;
     // LV-13: hours of leave convert to days at the employee's shift length on the leave date.
     private final LeaveShiftHours shiftHours;
+    // LV-14: optional holidays are taken with the built-in Optional Holiday type, outside leave plans.
+    private final OptionalHolidayService optionalHolidays;
     private static final ObjectMapper PENALTY_JSON = new ObjectMapper();
     // @Lazy breaks a genuine construction-time cycle: LeaveService -> ExceptionService ->
     // AttendancePenaltyEvaluationService -> EmployeeService -> LeaveService (EmployeeService has
@@ -152,9 +156,10 @@ public class LeaveService {
         BigDecimal myHoursPerDay = shiftHours.hoursPerDay(actor.getId(), today);
         // LV-06: a type held back today by tenure or probation is still listed, with when it becomes available
         // (leave starting on/after that date can already be applied for).
-        return leaveEligibilityService.typesForEmployee(actor.getId(), leaveTypeRepository.findByActiveTrueOrderByNameAsc())
+        List<LeaveTypeResponse> out = leaveEligibilityService.typesForEmployee(actor.getId(), leaveTypeRepository.findByActiveTrueOrderByNameAsc())
                 .entrySet().stream()
                 .filter(e -> compOffOn || !CompOffService.isCompOffType(e.getKey()))
+                .filter(e -> !e.getKey().isOptionalHoliday())
                 .map(e -> {
                     LeaveType t = e.getKey();
                     LeaveEligibilityService.Availability a = e.getValue();
@@ -167,7 +172,14 @@ public class LeaveService {
                             .availabilityNote(a.available() ? null : a.reason())
                             .build();
                 })
-                .collect(Collectors.toList());
+                .collect(Collectors.toCollection(ArrayList::new));
+        // LV-14: offered while the employee's location has optional holidays they could still take.
+        optionalHolidays.type().ifPresent(t -> optionalHolidays.optionsFor(actor.getId())
+                .filter(o -> o.holidays().stream().anyMatch(c -> OptionalHolidayDtos.AVAILABLE.equals(c.status())))
+                .ifPresent(o -> out.add(LeaveTypeResponse.builder().id(t.getId()).code(t.getCode()).name(t.getName())
+                        .classification(t.getClassification()).entitlementBasis(t.getEntitlementBasis())
+                        .systemKey(t.getSystemKey()).active(true).optionalHolidays(o).build())));
+        return out;
     }
 
     /** LV-02: the apply form's view of a type's rules. */
@@ -274,7 +286,8 @@ public class LeaveService {
         if (!type.isActive()) {
             throw new IllegalArgumentException(type.getName() + " is no longer available for new requests.");
         }
-        requireAvailable(actor.getId(), type, req.getStartDate(), true);
+        // LV-14: an optional holiday is checked against the employee's location below, not a leave plan.
+        if (!type.isOptionalHoliday()) requireAvailable(actor.getId(), type, req.getStartDate(), true);
 
         if (req.getEndDate().isBefore(req.getStartDate())) {
             throw new IllegalArgumentException("End date cannot be before start date");
@@ -287,6 +300,8 @@ public class LeaveService {
             throw new IllegalArgumentException("A half-day request must specify First Half or Second Half");
         }
         requireValidHours(req, actor.getId());
+        LeaveDayCalculator.Edges edges = edgesOf(req);
+        if (type.isOptionalHoliday()) requireWholeSingleDay(req);
 
         // "Today" is resolved in the business timezone (same convention as AttendanceProperties'
         // other consumers), not the JVM default, so a server running in UTC doesn't roll the day
@@ -296,7 +311,7 @@ public class LeaveService {
         // LV-07: the range may cross weekly offs and holidays; only working days count unless the sandwich
         // rule counts the ones in between. A range with no working day is refused. Maternity: calendar days.
         LeaveDayCalculator.Result count = dayCalculator.calculate(actor.getId(), type, req.getStartDate(), req.getEndDate(),
-                fractionOf(req, actor.getId()), null, null);
+                fractionOf(req, actor.getId()), edges, null, null);
         // Any existing PENDING/APPROVED request whose date range overlaps this new one blocks the
         // submission, regardless of whether the new request starts today, in the future, or spans
         // multiple days; REJECTED never blocks. Overlap test: existing.start <= new.end AND
@@ -310,9 +325,13 @@ public class LeaveService {
         boolean hasFile = attachment != null && !attachment.isEmpty();
         if (hasFile) checkAttachment(actor.getId(), type, req.getStartDate(), attachment);
         ruleValidator.validate(new LeaveRuleValidator.Candidate(actor.getId(), type, req.getStartDate(), req.getEndDate(),
-                totalDays, req.isHalfDay(), partialHours(req, actor.getId()), hasFile, null), today, false);
+                totalDays, req.isHalfDay() || edges.any(), partialHours(req, actor.getId()), hasFile, null), today, false);
 
         validateEntitlement(actor.getId(), type, req.getStartDate(), req.getEndDate(), totalDays, null, count.counts());
+        // LV-14: which optional holiday this is, and whether the location lets it through without approval.
+        UUID holidayId = type.isOptionalHoliday()
+                ? optionalHolidays.requireTakeable(actor.getId(), req.getStartDate(), null, null).getId() : null;
+        boolean approvedOnSubmit = type.isOptionalHoliday() && !optionalHolidays.needsApproval(actor.getId());
 
         LeaveRequest request = LeaveRequest.builder()
                 .employeeUserId(actor.getId())
@@ -321,6 +340,8 @@ public class LeaveService {
                 .endDate(req.getEndDate())
                 .halfDay(req.isHalfDay())
                 .halfDaySession(req.isHalfDay() ? req.getHalfDaySession() : null)
+                .startSession(edges.startHalf() ? LeaveHalfDaySession.SECOND_HALF : null)
+                .endSession(edges.endHalf() ? LeaveHalfDaySession.FIRST_HALF : null)
                 .totalDays(totalDays)
                 .status("PENDING")
                 .employeeReason(req.getReason().trim())
@@ -328,12 +349,13 @@ public class LeaveService {
                 .durationType(durationTypeOf(req))
                 .leaveHours(partialHours(req, actor.getId()))
                 .dayCounts(count.counts().toJson())
+                .holidayId(holidayId)
                 .build();
         // A Super Admin's own leave must never be self-approvable: fail the submission up front
         // (rather than leave a request nobody may decide) when neither an eligible manager nor
         // another active Super Admin exists to route it to.
         Optional<SuperAdminRouting> routing = superAdminRouting(actor.getId());
-        if (routing.isPresent() && routing.get().approverId() == null && otherActiveSuperAdminIds(actor.getId()).isEmpty()) {
+        if (!approvedOnSubmit && routing.isPresent() && routing.get().approverId() == null && otherActiveSuperAdminIds(actor.getId()).isEmpty()) {
             throw new IllegalArgumentException(
                     "No eligible approver is available for your leave request. Contact your administrator.");
         }
@@ -341,6 +363,7 @@ public class LeaveService {
         if (hasFile) storeAttachment(request.getId(), attachment, actor.getId());
 
         auditService.log(actor.getId(), "LEAVE_REQUEST_SUBMITTED", request.getId());
+        if (approvedOnSubmit) return toRequestResponse(approveOptionalHolidayOnSubmit(request, actor));
         // LV-12: a matching Workflow Studio LEAVE rule routes the request through its levels (and notifies level 1);
         // otherwise — and always for a Super Admin's own leave — the single-level routing below.
         boolean chained = routing.isEmpty() && approvalChain.route(request, actor, false);
@@ -381,6 +404,10 @@ public class LeaveService {
 
         LeaveType type = leaveTypeRepository.findByCode(req.getLeaveTypeCode())
                 .orElseThrow(() -> new IllegalArgumentException("Unknown leave type: " + req.getLeaveTypeCode()));
+        // LV-14: an optional holiday request is for one holiday; choosing another is a new request.
+        if (existing.getLeaveType().isOptionalHoliday() || type.isOptionalHoliday()) {
+            throw new IllegalArgumentException("An optional holiday request can't be edited. Withdraw it and choose the holiday again.");
+        }
         // A request already on a since-deactivated type may still be edited; switching TO one may not.
         boolean typeChanged = !type.getId().equals(existing.getLeaveType().getId());
         if (!type.isActive() && typeChanged) {
@@ -401,13 +428,14 @@ public class LeaveService {
             throw new IllegalArgumentException("A half-day request must specify First Half or Second Half");
         }
         requireValidHours(req, actor.getId());
+        LeaveDayCalculator.Edges edges = edgesOf(req);
 
         LocalDate today = LocalDate.now(ZoneId.of(attendanceProperties.getZone()));
         // LV-09: a back-dated request keeps the window it was made in (counted from the day it was first applied for).
         LocalDate appliedOn = existing.getCreatedAt() == null ? today : existing.getCreatedAt().toLocalDate();
         requireWithinBackdateWindow(actor.getId(), type, req.getStartDate(), appliedOn.isBefore(today) ? appliedOn : today);
         LeaveDayCalculator.Result count = dayCalculator.calculate(actor.getId(), type, req.getStartDate(), req.getEndDate(),
-                fractionOf(req, actor.getId()), existingId, existing.getCreatedAt());
+                fractionOf(req, actor.getId()), edges, existingId, existing.getCreatedAt());
 
         if (leaveRequestRepository.existsByEmployeeUserIdAndStatusInAndStartDateLessThanEqualAndEndDateGreaterThanEqualAndIdNot(
                 actor.getId(), OVERLAP_BLOCKING_STATUSES, req.getEndDate(), req.getStartDate(), existingId)) {
@@ -419,7 +447,7 @@ public class LeaveService {
         if (newFile) checkAttachment(actor.getId(), type, req.getStartDate(), attachment);
         boolean hasFile = newFile || attachmentRepository.existsByLeaveRequestId(existingId);
         ruleValidator.validate(new LeaveRuleValidator.Candidate(actor.getId(), type, req.getStartDate(), req.getEndDate(),
-                totalDays, req.isHalfDay(), partialHours(req, actor.getId()), hasFile, existingId), today, false);
+                totalDays, req.isHalfDay() || edges.any(), partialHours(req, actor.getId()), hasFile, existingId), today, false);
 
         validateEntitlement(actor.getId(), type, req.getStartDate(), req.getEndDate(), totalDays, existingId, count.counts());
 
@@ -428,6 +456,7 @@ public class LeaveService {
                 "startDate", existing.getStartDate().toString(),
                 "endDate", existing.getEndDate().toString(),
                 "halfDay", existing.isHalfDay(),
+                "halfDayEdges", edgesLabel(existing),
                 "totalDays", existing.getTotalDays(),
                 "reason", existing.getEmployeeReason()));
 
@@ -439,6 +468,8 @@ public class LeaveService {
         existing.setEndDate(req.getEndDate());
         existing.setHalfDay(req.isHalfDay());
         existing.setHalfDaySession(req.isHalfDay() ? req.getHalfDaySession() : null);
+        existing.setStartSession(edges.startHalf() ? LeaveHalfDaySession.SECOND_HALF : null);
+        existing.setEndSession(edges.endHalf() ? LeaveHalfDaySession.FIRST_HALF : null);
         existing.setTotalDays(totalDays);
         existing.setEmployeeReason(req.getReason().trim());
         existing.setDurationType(durationTypeOf(req));
@@ -452,6 +483,7 @@ public class LeaveService {
                 "startDate", existing.getStartDate().toString(),
                 "endDate", existing.getEndDate().toString(),
                 "halfDay", existing.isHalfDay(),
+                "halfDayEdges", edgesLabel(existing),
                 "totalDays", existing.getTotalDays(),
                 "reason", existing.getEmployeeReason()));
         auditService.log(actor.getId(), "LEAVE_REQUEST_UPDATED", existing.getId(), before, after);
@@ -468,6 +500,33 @@ public class LeaveService {
         LeaveEligibilityService.Availability a = leaveEligibilityService.availability(employeeUserId, type, start);
         if (a.available() || (!a.forEmployee() && !requireForEmployee)) return;
         throw new IllegalArgumentException(a.reason());
+    }
+
+    /** LV-14: an optional holiday is taken as one whole day. */
+    private static void requireWholeSingleDay(CreateLeaveRequestRequest req) {
+        if (req.isHalfDay() || req.isQuarterDay() || req.getHours() != null || !req.getEndDate().isEqual(req.getStartDate())) {
+            throw new IllegalArgumentException("An optional holiday is taken as one whole day, on the holiday's date.");
+        }
+    }
+
+    /**
+     * LV-14: the employee's location lets optional holidays through without approval, so the request is approved as it
+     * is submitted (no balance to deduct; the day is approved leave from now on). The manager is told.
+     */
+    private LeaveRequest approveOptionalHolidayOnSubmit(LeaveRequest request, User actor) {
+        request.setStatus("APPROVED");
+        request.setDecidedAt(LocalDateTime.now(ZoneId.of(attendanceProperties.getZone())));
+        request = leaveRequestRepository.save(request);
+        auditService.log(null, "LEAVE_REQUEST_APPROVED", request.getId(), auditSnapshot.toJson(Map.of("status", "PENDING")),
+                auditSnapshot.toJson(Map.of("status", "APPROVED", "automatic", true,
+                        "reason", "Optional holidays at this location don't need approval")));
+        String holiday = optionalHolidays.names(List.of(request.getHolidayId())).getOrDefault(request.getHolidayId(), "an optional holiday");
+        String message = employeeName(actor.getId()) + " is taking " + holiday + " (optional holiday) on "
+                + request.getStartDate().format(NOTIFICATION_DATE_FMT) + ".";
+        for (UUID recipient : approverRecipients(actor.getId())) {
+            notificationService.send(recipient, "LEAVE_OPTIONAL_HOLIDAY_TAKEN", "Optional Holiday Taken", message, TEAM_LEAVE_LINK);
+        }
+        return request;
     }
 
     /**
@@ -526,6 +585,46 @@ public class LeaveService {
     }
 
     /**
+     * A multi-day request's half-day first / last date: the start date's session SECOND_HALF (leave from the
+     * afternoon) and the end date's session FIRST_HALF (back after the morning) each make that date half a day;
+     * FIRST_HALF / SECOND_HALF the other way round, or none, is a full day. Not combined with a single-date half
+     * day, quarter day or hours, and only for a range of more than one date.
+     */
+    static LeaveDayCalculator.Edges edgesOf(CreateLeaveRequestRequest req) {
+        String start = blankToNull(req.getStartSession());
+        String end = blankToNull(req.getEndSession());
+        for (String s : new String[] {start, end}) {
+            if (s != null && !LeaveHalfDaySession.FIRST_HALF.equals(s) && !LeaveHalfDaySession.SECOND_HALF.equals(s)) {
+                throw new IllegalArgumentException("A start or end session must be First Half or Second Half.");
+            }
+        }
+        LeaveDayCalculator.Edges edges = new LeaveDayCalculator.Edges(
+                LeaveHalfDaySession.SECOND_HALF.equals(start), LeaveHalfDaySession.FIRST_HALF.equals(end));
+        if (!edges.any()) return edges;
+        if (req.isHalfDay() || req.isQuarterDay() || req.getHours() != null) {
+            throw new IllegalArgumentException("Choose either a half day, quarter day or hours on one date, "
+                    + "or a range that starts or ends with a half day, not both.");
+        }
+        if (req.getEndDate() == null || req.getStartDate() == null || !req.getEndDate().isAfter(req.getStartDate())) {
+            throw new IllegalArgumentException("Starting or ending with a half day needs a request of more than one date. "
+                    + "For one date, choose Half day.");
+        }
+        return edges;
+    }
+
+    private static String blankToNull(String s) {
+        return s == null || s.isBlank() ? null : s.trim();
+    }
+
+    /** "starts second half, ends first half", or "" (for the audit trail). */
+    static String edgesLabel(LeaveRequest r) {
+        List<String> parts = new ArrayList<>();
+        if (LeaveHalfDaySession.SECOND_HALF.equals(r.getStartSession())) parts.add("starts second half");
+        if (LeaveHalfDaySession.FIRST_HALF.equals(r.getEndSession())) parts.add("ends first half");
+        return String.join(", ", parts);
+    }
+
+    /**
      * The days of a single-date request: 0.5 for a half day, 0.25 for a quarter day, hours / the employee's shift
      * length that day for hourly leave; null = full days.
      */
@@ -569,14 +668,16 @@ public class LeaveService {
         LocalDate today = LocalDate.now(ZoneId.of(attendanceProperties.getZone()));
         UUID excludeId = editing == null ? null : editing.getId();
         LeaveDayCalculator.Result count;
+        LeaveDayCalculator.Edges edges;
         try {
             if (req.getEndDate().isBefore(req.getStartDate())) throw new IllegalArgumentException("End date cannot be before start date");
             if ((req.isHalfDay() || req.getHours() != null || req.isQuarterDay()) && !req.getEndDate().isEqual(req.getStartDate())) {
                 throw new IllegalArgumentException("A half-day, quarter-day or hourly request must use the same start and end date");
             }
             requireValidHours(req, actor.getId());
+            edges = edgesOf(req);
             count = dayCalculator.calculate(actor.getId(), type, req.getStartDate(), req.getEndDate(), fractionOf(req, actor.getId()),
-                    excludeId, editing == null ? null : editing.getCreatedAt());
+                    edges, excludeId, editing == null ? null : editing.getCreatedAt());
         } catch (IllegalArgumentException e) {
             return LeavePreviewResponse.refused(e.getMessage());
         }
@@ -584,7 +685,11 @@ public class LeaveService {
         try {
             LocalDate appliedOn = editing == null || editing.getCreatedAt() == null ? today : editing.getCreatedAt().toLocalDate();
             requireWithinBackdateWindow(actor.getId(), type, req.getStartDate(), appliedOn.isBefore(today) ? appliedOn : today);
-            requireAvailable(actor.getId(), type, req.getStartDate(), editing == null || !editing.getLeaveType().getId().equals(type.getId()));
+            if (type.isOptionalHoliday()) {
+                requireWholeSingleDay(req);
+            } else {
+                requireAvailable(actor.getId(), type, req.getStartDate(), editing == null || !editing.getLeaveType().getId().equals(type.getId()));
+            }
             boolean overlaps = excludeId == null
                     ? leaveRequestRepository.existsByEmployeeUserIdAndStatusInAndStartDateLessThanEqualAndEndDateGreaterThanEqual(
                             actor.getId(), OVERLAP_BLOCKING_STATUSES, req.getEndDate(), req.getStartDate())
@@ -592,7 +697,7 @@ public class LeaveService {
                             actor.getId(), OVERLAP_BLOCKING_STATUSES, req.getEndDate(), req.getStartDate(), excludeId);
             if (overlaps) throw new IllegalArgumentException("You already have a pending or approved leave request that overlaps these dates.");
             ruleValidator.validate(new LeaveRuleValidator.Candidate(actor.getId(), type, req.getStartDate(), req.getEndDate(),
-                    count.total(), req.isHalfDay(), partialHours(req, actor.getId()), true, excludeId), today, false);
+                    count.total(), req.isHalfDay() || edges.any(), partialHours(req, actor.getId()), true, excludeId), today, false);
             validateEntitlement(actor.getId(), type, req.getStartDate(), req.getEndDate(), count.total(), excludeId, count.counts());
         } catch (IllegalArgumentException | IllegalStateException e) {
             problem = e.getMessage();
@@ -738,6 +843,11 @@ public class LeaveService {
      */
     private void validateEntitlement(UUID employeeUserId, LeaveType type, LocalDate start, LocalDate end,
                                      BigDecimal totalDays, UUID excludeRequestId, LeaveDayCounts counts) {
+        if (type.isOptionalHoliday()) {
+            // LV-14: one of the location's optional holidays, within the year's allowance; no leave balance.
+            optionalHolidays.requireTakeable(employeeUserId, start, null, excludeRequestId);
+            return;
+        }
         if (CompOffService.isCompOffType(type)) {
             // Comp-Off draws from earned credits in the comp-off ledger, not from a leave balance.
             boolean halfDay = totalDays.remainder(BigDecimal.ONE).signum() != 0;
@@ -1007,15 +1117,20 @@ public class LeaveService {
             throw new IllegalStateException(LeavePayrollLocks.describe(lockedCycles) + ", so HR must approve this leave.");
         }
 
-        // LV-06: tenure / probation on the leave's start date (the employee's dates may have changed since).
-        requireAvailable(request.getEmployeeUserId(), request.getLeaveType(), request.getStartDate(), false);
-        // LV-02: the plan's rules are checked again (everything except notice) — they may have changed,
-        // or another request may since have been approved next to this one.
-        ruleValidator.validate(new LeaveRuleValidator.Candidate(request.getEmployeeUserId(), request.getLeaveType(),
-                request.getStartDate(), request.getEndDate(), request.getTotalDays(), request.isHalfDay(),
-                hoursOf(request),
-                attachmentRepository.existsByLeaveRequestId(request.getId()), request.getId()),
-                LocalDate.now(ZoneId.of(attendanceProperties.getZone())), true);
+        if (request.getLeaveType().isOptionalHoliday()) {
+            // LV-14: still one of the location's optional holidays (HR may have changed it) and within the allowance.
+            optionalHolidays.requireTakeable(request.getEmployeeUserId(), request.getStartDate(), request.getHolidayId(), request.getId());
+        } else {
+            // LV-06: tenure / probation on the leave's start date (the employee's dates may have changed since).
+            requireAvailable(request.getEmployeeUserId(), request.getLeaveType(), request.getStartDate(), false);
+            // LV-02: the plan's rules are checked again (everything except notice) — they may have changed,
+            // or another request may since have been approved next to this one.
+            ruleValidator.validate(new LeaveRuleValidator.Candidate(request.getEmployeeUserId(), request.getLeaveType(),
+                    request.getStartDate(), request.getEndDate(), request.getTotalDays(), request.isHalfDay(),
+                    hoursOf(request),
+                    attachmentRepository.existsByLeaveRequestId(request.getId()), request.getId()),
+                    LocalDate.now(ZoneId.of(attendanceProperties.getZone())), true);
+        }
 
         // Paid leave deducts from the type's OWN balance (split across leave years, carried-forward
         // days used in the type's configured priority) or, for Maternity-style types, from the
@@ -1456,6 +1571,11 @@ public class LeaveService {
         return LeaveBalanceService.daysByYear(r.getStartDate(), r.getEndDate(), r.getTotalDays());
     }
 
+    /** LV-14: the optional holiday an Optional Holiday request is for. */
+    private String holidayNameOf(LeaveRequest r) {
+        return r.getHolidayId() == null ? null : optionalHolidays.names(List.of(r.getHolidayId())).get(r.getHolidayId());
+    }
+
     LeaveRequestResponse toRequestResponse(LeaveRequest r) {
         LeaveRequestResponse out = toRequestResponseOnly(r);
         return r.getId() == null ? out : withCancellations(new ArrayList<>(List.of(out))).get(0);
@@ -1475,10 +1595,13 @@ public class LeaveService {
                 .endDate(r.getEndDate())
                 .halfDay(r.isHalfDay())
                 .halfDaySession(r.getHalfDaySession())
+                .startSession(r.getStartSession())
+                .endSession(r.getEndSession())
                 .totalDays(r.getTotalDays())
                 .sandwichedDays(sandwichedOf(r))
                 .durationType(r.getDurationType())
                 .hours(hoursOf(r))
+                .holidayName(holidayNameOf(r))
                 .attachmentName(r.getId() == null ? null
                         : attachmentRepository.findNamesByRequestIds(List.of(r.getId())).stream()
                                 .map(row -> (String) row[1]).findFirst().orElse(null))
@@ -1517,10 +1640,13 @@ public class LeaveService {
                 .endDate(r.getEndDate())
                 .halfDay(r.isHalfDay())
                 .halfDaySession(r.getHalfDaySession())
+                .startSession(r.getStartSession())
+                .endSession(r.getEndSession())
                 .totalDays(r.getTotalDays())
                 .sandwichedDays(sandwichedOf(r))
                 .durationType(r.getDurationType())
                 .hours(hoursOf(r))
+                .holidayName(holidayNameOf(r))
                 .daysByYear(yearBreakdown(r))
                 .status(r.getStatus())
                 .displayStatus(r.getStatus())

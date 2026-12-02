@@ -293,6 +293,9 @@ public class LeaveCancellationService {
             }
             r.setStartDate(kept.working().firstKey().isBefore(originalStart) ? originalStart : kept.working().firstKey());
             r.setEndDate(kept.working().lastKey().isAfter(originalEnd) ? originalEnd : kept.working().lastKey());
+            // A half-day first / last date that was cancelled no longer bounds the leave.
+            if (!r.getStartDate().equals(originalStart)) r.setStartSession(null);
+            if (!r.getEndDate().equals(originalEnd)) r.setEndSession(null);
             r.setTotalDays(kept.total());
             r.setDayCounts(kept.toJson());
         }

@@ -102,6 +102,15 @@ public class LeaveExitService {
         return settle(employeeUserId).stream().map(LeaveExitSettlement::getEncashableDays).reduce(ZERO, BigDecimal::add);
     }
 
+    /**
+     * LV-15: days of leave taken beyond the entitlement (a negative balance, advance leave included) to recover in the
+     * final settlement; 0 when there is no last working day. Payroll's Joiners &amp; Exits flags it.
+     */
+    @Transactional
+    public BigDecimal recoveryDays(UUID employeeUserId) {
+        return settle(employeeUserId).stream().map(LeaveExitSettlement::getRecoveryDays).reduce(ZERO, BigDecimal::add);
+    }
+
     /** Stored settlements of these employees (no recompute) — for read-only screens. */
     @Transactional(readOnly = true)
     public Map<UUID, List<LeaveExitSettlement>> stored(java.util.Collection<UUID> employeeUserIds) {
