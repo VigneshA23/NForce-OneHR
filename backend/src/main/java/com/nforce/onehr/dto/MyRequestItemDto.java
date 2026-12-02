@@ -42,6 +42,8 @@ public class MyRequestItemDto {
     private String leaveReason;
     /** LV-08: cancellations of this leave, oldest first (empty when none). */
     private java.util.List<LeaveCancellationDto> leaveCancellations;
+    /** LV-12: the levels of a multi-level leave request (empty for a single-level one). */
+    private java.util.List<LeaveApprovalStepDto> leaveApprovalSteps;
 
     // ── Attendance Regularization / WFH / Partial Day / Overtime (shared fields — see
     //    ApprovalItemDto's equivalent comment for the same reuse across these types) ──

@@ -82,6 +82,10 @@ public class LeaveRequest {
     @Column(name = "decided_at")
     private LocalDateTime decidedAt;
 
+    /** LV-12: the Workflow Studio LEAVE rule that routed this request through levels; null = single-level routing. */
+    @Column(name = "approval_rule_id")
+    private UUID approvalRuleId;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

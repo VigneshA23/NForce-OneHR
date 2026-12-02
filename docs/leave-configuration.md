@@ -1,4 +1,4 @@
-# Leave configuration (V310, V314, V321, V322, V323, V324, V325, V326, V327, V329, V330, V331)
+# Leave configuration (V310, V314, V321, V322, V323, V324, V325, V326, V327, V329, V330, V331, V332)
 
 Leave types, leave plans (each type's days, crediting, carry-forward and who it applies to), who is on which
 plan, balances and year-end live in **Organization Masters / Organization Structure → Leave** (the
@@ -313,6 +313,53 @@ before.
 **Not built:** every movement as a unified ledger entry (LV-11). The run lines, transfers and encashments
 are the record.
 
+## Multi-level approval, escalation and delegation (V332, LV-12)
+
+Leave approval chains are Workflow Studio rules (`approval_rules`) with request type **LEAVE**, managed by whoever
+holds `approval_rules` permissions (seeded: Super Admin only; grant them to a role such as HR Admin under Roles &
+Permissions if HR should manage chains).
+
+- **A LEAVE rule** matches on the number of days (condition `DAYS`, e.g. `> 5`) and optionally one leave type. It has
+  1 to 5 **levels**, each one of:
+  - the reporting manager;
+  - the skip-level manager (the reporting manager's manager);
+  - HR (anyone holding `leave:APPROVE:ALL`);
+  - a named user, who must hold `leave:APPROVE:TEAM`.
+
+  Each level may have an **SLA** in hours (1 to 720).
+- **Several LEAVE rules can be active together.** The first that matches a request, lowest priority first (default
+  100), routes it. Other request types keep one active rule each.
+- **No matching rule, nothing changes.** The request is approved by the reporting manager alone, as before. A Super
+  Admin's own leave always keeps its own routing.
+- **The chain is copied onto the request** (`leave_request_approvals`) when it is submitted, with the people resolved
+  then. Later rule edits or manager changes don't change a request in flight. Editing a pending request routes it
+  again from level 1.
+- **Approving.**
+  - Approving a level moves the request to the next level and tells the employee and the next approver.
+  - Only the last level approves the leave: balance, ledger and payroll lock (LV-09) are checked then.
+  - A rejection at any level rejects the request.
+  - Holders of `leave:APPROVE:ALL` can still act at any level. Their approval counts for that level only (and for a
+    later HR level, which is then approved automatically).
+- **Levels approved or skipped automatically.**
+  - A level whose approver already approved an earlier level is approved automatically.
+  - A level nobody can take is skipped, with the reason. That covers: no reporting or skip-level manager, the
+    requester themselves, an inactive user, or someone without `leave:APPROVE:TEAM`.
+  - If every level was skipped, HR decides.
+- **SLA escalation.** Every 15 minutes (`app.leave.approval-escalation.cron`), a level past its SLA is marked
+  Escalated and the next level takes over. After the last level, HR takes over. Escalation never approves leave by
+  itself. An HR level past its SLA stays with HR, and HR is reminded once.
+- **Delegation.**
+  - An approver can hand their leave approvals to someone who also approves leave, for a date range of up to 180
+    days. This is done from Approval Center > Delegate my leave approvals.
+  - The delegate decides the requests waiting for that approver: their direct reports' single-level requests,
+    chain levels naming them, and leave cancellations. Each decision records whose approval it was.
+  - One delegate at a time. One hop only. HR levels are not delegated.
+  - The delegator can revoke the delegation at any time.
+
+Shown to:
+- **The employee:** the levels on My Requests, and "Level 2 of 3 · with …" on their Leave page.
+- **Approvers:** the levels and SLA due time in the Approval Center.
+
 ## Leave ledger and HR adjustments (V331, LV-11)
 
 Every movement of a yearly paid-leave balance is a row in `leave_ledger_entries`: Opening, Accrual, Availed,
@@ -440,6 +487,14 @@ Drop `leave_plan_allocations`, `leave_plan_type_overrides`, `leave_plan_type_eli
 `assignment_rule_assignments` rows of domain `LEAVE_PLAN`. The app before LV-01 reads the old tables, which
 V321 left untouched.
 
+## Rollback (V332)
+
+1. Drop `approval_delegations`, `leave_request_approvals`, `approval_rule_levels` and `leave_requests.approval_rule_id`.
+2. Delete the `approval_rules` rows of request type LEAVE, then drop `leave_type_id` and `priority`.
+3. Recreate `idx_approval_rules_one_active_per_type` on `(request_type) WHERE active = true`.
+
+Pending requests then wait for their reporting manager (single level), as before.
+
 ## Rollback (V331)
 
 Drop `leave_ledger_entries`. Delete the `leave:ADJUST` role grants and permission, and restore
@@ -515,3 +570,8 @@ days given back and any payroll flag).
 
 Ledger (V331): `LEAVE_BALANCE_ADJUSTED` (manual credit / debit, bulk or single, with the reason; now also listed on
 the audit pages).
+
+Approval chains (V332): `LEAVE_APPROVAL_LEVEL_APPROVED` (a level approved, by whom and for whom),
+`LEAVE_APPROVAL_ESCALATED` (a level past its SLA; actor: system), `APPROVAL_DELEGATION_CREATED`,
+`APPROVAL_DELEGATION_REVOKED`. Notifications: `LEAVE_LEVEL_APPROVED` (to the employee), `LEAVE_APPROVAL_ESCALATED`,
+`LEAVE_APPROVAL_DELEGATED`.

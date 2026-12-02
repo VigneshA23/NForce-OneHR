@@ -167,6 +167,8 @@ public class ApprovalCenterService {
                 .leaveAttachmentName(r.getAttachmentName())
                 .leaveBackdated(r.isBackdated())
                 .leavePayrollLockNote(r.getPayrollLockNote())
+                .leaveApprovalSteps(r.getApprovalSteps())
+                .leaveApprovingFor(r.getApprovingForName())
                 .build();
     }
 
