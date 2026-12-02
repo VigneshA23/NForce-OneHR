@@ -16,6 +16,8 @@ public class ExitScheduler {
 
     private final ExitService exitService;
     private final ExitClearanceService clearanceService;
+    private final ExitReminderService reminderService;
+    private final ExitAccessService accessService;
 
     @Scheduled(cron = "${app.exit.escalation-cron:0 5 * * * *}")
     public void run() {
@@ -24,6 +26,28 @@ public class ExitScheduler {
             if (n > 0) log.info("Escalated {} overdue resignation(s)", n);
         } catch (Exception e) {
             log.error("Scheduled exit escalation failed", e);
+        }
+    }
+
+    /** LWD minus 7 and minus 1 reminders (each sent once per case). */
+    @Scheduled(cron = "${app.exit.lwd-reminder-cron:0 0 8 * * *}")
+    public void remindLwd() {
+        try {
+            int n = reminderService.remind(LocalDate.now());
+            if (n > 0) log.info("Sent {} last-working-day reminder(s)", n);
+        } catch (Exception e) {
+            log.error("Scheduled last-working-day reminder failed", e);
+        }
+    }
+
+    /** US-E13: at 23:59 everyone whose last working day has come becomes Exited and their sessions end. */
+    @Scheduled(cron = "${app.exit.access-cron:0 59 23 * * *}")
+    public void exitEmployees() {
+        try {
+            int n = accessService.processExits(LocalDate.now());
+            if (n > 0) log.info("Exited {} employee(s)", n);
+        } catch (Exception e) {
+            log.error("Scheduled employee exit failed", e);
         }
     }
 

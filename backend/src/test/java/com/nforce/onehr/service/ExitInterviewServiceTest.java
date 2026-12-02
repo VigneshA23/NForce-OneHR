@@ -107,18 +107,53 @@ class ExitInterviewServiceTest {
         assertThrows(IllegalArgumentException.class, () -> service.submit(req, "emp@x.com"));
     }
 
+    private List<ExitInterviewResponse> responses(int n) {
+        List<ExitInterviewResponse> out = new java.util.ArrayList<>();
+        for (int i = 0; i < n; i++) out.add(ExitInterviewResponse.builder().id(UUID.randomUUID()).caseId(UUID.randomUUID()).build());
+        return out;
+    }
+
     @Test
-    void summary_hasNoNamesOrCaseIds() {
-        ExitInterviewResponse r = ExitInterviewResponse.builder().id(UUID.randomUUID()).caseId(exit.getId()).build();
-        when(responseRepository.findAll()).thenReturn(List.of(r));
+    void summary_isHiddenBelowThreeResponsesSoNoOneCanBeIdentified() {
+        when(responseRepository.findAll()).thenReturn(responses(2));
+        InterviewSummary s = service.summary();
+        assertTrue(s.hidden());
+        assertEquals(2, s.responses());
+        assertTrue(s.questions().isEmpty());
+    }
+
+    @Test
+    void summary_aggregatesFromThreeResponsesWithNoNamesOrCaseIds() {
+        List<ExitInterviewResponse> rs = responses(3);
+        when(responseRepository.findAll()).thenReturn(rs);
+        when(questionRepository.findAllByOrderByPositionAsc()).thenReturn(List.of(rating, text));
+        List<ExitInterviewAnswer> answers = new java.util.ArrayList<>();
+        int[] scores = {5, 4, 3};
+        for (int i = 0; i < 3; i++) {
+            answers.add(ExitInterviewAnswer.builder().responseId(rs.get(i).getId()).questionId(rating.getId()).rating(scores[i]).build());
+            answers.add(ExitInterviewAnswer.builder().responseId(rs.get(i).getId()).questionId(text.getId()).answerText("Growth " + i).build());
+        }
+        when(answerRepository.findByResponseIdIn(anyCollection())).thenReturn(answers);
+        InterviewSummary s = service.summary();
+        assertFalse(s.hidden());
+        assertEquals(3, s.responses());
+        assertEquals(4.0, s.questions().get(0).average());
+        assertEquals(3, s.questions().get(1).comments().size());
+        rs.forEach(r -> assertFalse(s.toString().contains(r.getCaseId().toString())));
+    }
+
+    @Test
+    void summary_hidesAnOptionalQuestionAnsweredByFewerThanThree() {
+        List<ExitInterviewResponse> rs = responses(3);
+        when(responseRepository.findAll()).thenReturn(rs);
         when(questionRepository.findAllByOrderByPositionAsc()).thenReturn(List.of(rating, text));
         when(answerRepository.findByResponseIdIn(anyCollection())).thenReturn(List.of(
-                ExitInterviewAnswer.builder().responseId(r.getId()).questionId(rating.getId()).rating(4).build(),
-                ExitInterviewAnswer.builder().responseId(r.getId()).questionId(text.getId()).answerText("Growth").build()));
+                ExitInterviewAnswer.builder().responseId(rs.get(0).getId()).questionId(rating.getId()).rating(5).build(),
+                ExitInterviewAnswer.builder().responseId(rs.get(1).getId()).questionId(rating.getId()).rating(5).build(),
+                ExitInterviewAnswer.builder().responseId(rs.get(2).getId()).questionId(rating.getId()).rating(5).build(),
+                ExitInterviewAnswer.builder().responseId(rs.get(0).getId()).questionId(text.getId()).answerText("Only one says this").build()));
         InterviewSummary s = service.summary();
-        assertEquals(1, s.responses());
-        assertEquals(4.0, s.questions().get(0).average());
-        assertEquals(List.of("Growth"), s.questions().get(1).comments());
-        assertFalse(s.toString().contains(exit.getId().toString()));
+        assertTrue(s.questions().get(1).comments().isEmpty());
+        assertEquals(1, s.questions().get(1).answered());
     }
 }

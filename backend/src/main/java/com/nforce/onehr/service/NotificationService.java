@@ -102,7 +102,13 @@ public class NotificationService {
      * Create a notification. Always silent — exceptions are caught so a notification
      * failure never aborts the calling transaction.
      */
+    /** US-E15: set by Spring when the exit module is present; keeps NotificationService's constructor unchanged. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ExitNotificationHook exitHook;
+
     public void send(UUID userId, String type, String title, String message, String linkPath) {
+        boolean exit = exitHook != null && ExitNotificationHook.applies(type);
+        if (exit && !exitHook.allow(userId)) return; // an absconding employee is told nothing
         try {
             String priority = PRIORITY_BY_TYPE.getOrDefault(type, "MEDIUM");
             notificationRepository.save(Notification.builder()
@@ -116,6 +122,7 @@ public class NotificationService {
         } catch (Exception e) {
             log.warn("Failed to persist notification for user {}: {}", userId, e.getMessage());
         }
+        if (exit) exitHook.email(userId, title, message);
     }
 
     @Transactional(readOnly = true)

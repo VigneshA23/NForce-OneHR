@@ -271,6 +271,8 @@ ExitController#markAsset | SERVICE - permission / eligibility enforced in the se
 ExitController#myClearance | SELF - own data only (identity from the token)
 ExitController#updateClearance | SERVICE - permission / eligibility enforced in the service
 ExitController#myInterview | SELF - own data only (identity from the token)
+ExitController#myDocuments | SELF - own data only (identity from the token)
+ExitController#downloadDocument | SERVICE - permission / eligibility enforced in the service
 ExitController#submitInterview | SELF - acts only on the caller's own exit (identity from the token)
 ExitController#decide | SERVICE - permission / eligibility enforced in the service
 ExitController#decideWithdrawal | SERVICE - permission / eligibility enforced in the service

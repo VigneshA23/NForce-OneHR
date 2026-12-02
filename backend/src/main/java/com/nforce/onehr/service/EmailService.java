@@ -198,6 +198,50 @@ public class EmailService {
         sendAsync(toEmail, "Heads-up: attendance penalty ahead", html);
     }
 
+    /** US-E15: an exit notification (approval, reminder, F&amp;F finalized ...). {@code rows} are label/value pairs. */
+    public void sendExitEmail(String toEmail, String fullName, String subject, String heading, String message, String... rows) {
+        String[] escaped = new String[rows.length];
+        for (int i = 0; i < rows.length; i++) escaped[i] = esc(rows[i]);
+        String html = layout(esc(heading), "Hi " + esc(fullName) + ", " + esc(message), details(escaped), null, null,
+                "You are receiving this because of your exit process in OneHR.");
+        sendAsync(toEmail, subject, html);
+    }
+
+    /** US-E12: relieving / experience letters and the F&amp;F statement, attached as PDFs to the employee's personal email. */
+    public CompletableFuture<Boolean> sendExitDocumentsEmail(String toEmail, String fullName, java.util.Map<String, byte[]> files) {
+        String subject = "Your exit documents";
+        String html = layout("Your exit documents are ready",
+                "Hi " + esc(fullName) + ", your exit documents are attached to this email as PDFs. You can also download them any time by signing in to OneHR and opening Exit → Documents.",
+                "", null, null, "Keep these documents safe - you will need them for your next employer.");
+        StringBuilder attachments = new StringBuilder();
+        for (java.util.Map.Entry<String, byte[]> f : files.entrySet()) {
+            if (attachments.length() > 0) attachments.append(',');
+            attachments.append("{\"filename\": ").append(jsonString(f.getKey())).append(", \"content\": \"")
+                    .append(Base64.getEncoder().encodeToString(f.getValue())).append("\"}");
+        }
+        String body = "{\"from\": \"" + fromAddress + "\", \"to\": [\"" + toEmail + "\"], \"subject\": " + jsonString(subject)
+                + ", \"html\": " + jsonString(html) + ", \"attachments\": [" + attachments + "]}";
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(resendUrl))
+                .header("Authorization", "Bearer " + apiKey)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body))
+                .timeout(Duration.ofSeconds(30))
+                .build();
+        return httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString())
+                .thenApply(res -> {
+                    if (res.statusCode() >= 200 && res.statusCode() < 300) return true;
+                    log.error("Resend API error sending exit documents to {}: status={} body={}", toEmail, res.statusCode(), res.body());
+                    return false;
+                })
+                .exceptionally(ex -> {
+                    log.error("Failed to email exit documents to {}: {}", toEmail, ex.getMessage());
+                    return false;
+                });
+    }
+
+
+
     /** Admin-triggered "Email Payslip" action — attaches the already-rendered PDF (password
      * protection, if any, was already baked in by PayslipPdfService before this is called) rather
      * than linking back into the app, since payslips are routinely shared outside it (personal

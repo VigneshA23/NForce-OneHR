@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { MyDocumentsCard } from './FnfViews';
 import { MyInterviewCard } from './InterviewViews';
 import { exitApi, type ExitCase, type MyExit, type ReasonCategory, type ResignPreview } from '../../api/exit';
 import { useAuthStore } from '../../store/authStore';
@@ -199,6 +200,8 @@ export default function MyExitView() {
           <Timeline detail={active} />
         </>
       )}
+
+      <MyDocumentsCard />
 
       {data.history.length > 0 && (
         <div style={card}>

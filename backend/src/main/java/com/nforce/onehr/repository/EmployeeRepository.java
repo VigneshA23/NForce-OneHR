@@ -265,4 +265,12 @@ public interface EmployeeRepository extends JpaRepository<Employee, UUID>, JpaSp
 
     @Query(LEAVE_PROFILE_SELECT + "WHERE e.userId = :userId")
     Optional<com.nforce.onehr.dto.LeaveEmployeeProfile> findLeaveProfile(@Param("userId") UUID userId);
+
+    /** When the employee exited (US-E13); null for a current employee or an unknown id. Called on every request of an ex-employee check. */
+    @Query("SELECT e.exitedAt FROM Employee e WHERE e.userId = :userId")
+    java.time.LocalDateTime findExitedAt(@Param("userId") UUID userId);
+
+    /** Ex-employees sign in with their personal email (US-E13). */
+    @Query("SELECT e FROM Employee e JOIN FETCH e.user WHERE lower(e.personalEmail) = lower(:email) AND e.exitedAt IS NOT NULL")
+    List<Employee> findExitedByPersonalEmail(@Param("email") String email);
 }

@@ -76,7 +76,7 @@ export interface InterviewState { state: 'UNAVAILABLE' | 'NOT_OPEN' | 'OPEN' | '
 export interface InterviewAnswerInput { questionId: string; rating?: number | null; text?: string | null }
 export interface InterviewResponse { submittedAt: string; answers: { prompt: string; kind: 'RATING' | 'TEXT'; category: string | null; rating: number | null; text: string | null }[] }
 export interface InterviewSummary {
-  responses: number;
+  responses: number; hidden: boolean; minGroup: number;
   questions: { prompt: string; kind: 'RATING' | 'TEXT'; category: string | null; answered: number; average: number | null; distribution: Record<string, number>; comments: string[] }[];
 }
 export interface LeaveBalance { leaveType: string; total: number; used: number; remaining: number }
@@ -85,7 +85,10 @@ export interface MyExit { active: ExitCaseDetail | null; history: ExitCase[]; ca
 
 export interface ExitSettings {
   noticeDaysConfirmed: number; noticeDaysProbation: number; managerSlaDays: number; buyoutBasis: 'BASIC' | 'GROSS';
-  allowLeaveAdjustment: boolean; leaveAdjustTypeId: string | null; retirementAge: number; interviewWindowDays: number; updatedAt: string;
+  allowLeaveAdjustment: boolean; leaveAdjustTypeId: string | null; retirementAge: number; interviewWindowDays: number;
+  encashBasis: 'BASIC' | 'BASIC_DA'; encashDivisor: number; encashMaxDays: number | null;
+  gratuityEnabled: boolean; gratuityMinYears: number; gratuityRoundUpDays: number; gratuityDivisor: number; gratuityDays: number; gratuityCap: number;
+  fnfPaymentDays: number; exAccessDays: number; reasonCodes: string[]; updatedAt: string;
 }
 export interface ExitDashboard {
   active: number; pendingManager: number; underDiscussion: number; pendingHr: number; serving: number;
@@ -107,6 +110,48 @@ export interface InitiateInput {
   employeeUserId: string; exitType: ExitType; reasonDetail: string; reasonCode?: string; lwd?: string | null; noticeDate?: string | null;
   immediateEffect?: boolean; absentSince?: string | null; noticesSentDates?: string[];
   shortfallDecision?: ShortfallDecision | null; confirmPastLwd?: boolean;
+}
+
+// ---- US-E11 F&F
+export interface FnfLine { id: string; lineType: string; direction: 'EARNING' | 'DEDUCTION'; description: string; amount: number; manual: boolean }
+export interface FnfSheet {
+  caseId: string; employeeName: string | null; employeeCode: string | null; lastWorkingDay: string | null;
+  status: 'NOT_STARTED' | 'DRAFT' | 'FINALIZED'; calculated: boolean; earnings: FnfLine[]; deductions: FnfLine[];
+  totalEarnings: number; totalDeductions: number; netAmount: number; recoverable: boolean; netLabel: string;
+  paymentDate: string | null; calculatedAt: string | null; finalizedAt: string | null; reopenCount: number; reopenReason: string | null;
+  onHold: boolean; canFinalize: boolean; warnings: string[];
+}
+// ---- US-E12 documents
+export interface ExitDocument { id: string; docType: 'RELIEVING' | 'EXPERIENCE' | 'FNF_STATEMENT'; fileName: string; generatedAt: string; emailedAt: string | null; override: boolean }
+export interface DocumentsState { documents: ExitDocument[]; canGenerate: boolean; experienceNeedsOverride: boolean; blockedReason: string | null }
+// ---- US-E16 dashboard
+export type ExitTile = 'ACTIVE' | 'PENDING_APPROVAL' | 'SERVING_NOTICE' | 'CLEARANCE_PENDING' | 'FNF_PENDING' | 'EXITED_THIS_MONTH';
+export interface ReportTiles { active: number; pendingApproval: number; servingNotice: number; clearancePending: number; fnfPending: number; exitedThisMonth: number }
+export interface ReportRow {
+  id: string; employeeName: string; employeeCode: string | null; department: string | null; location: string | null; exitType: ExitType;
+  status: ExitStatus; reason: string | null; resignationDate: string; lastWorkingDay: string | null; fnfStatus: string; clearanceTotal: number; clearanceCleared: number;
+}
+export interface ExitReport { tiles: ReportTiles; rows: ReportRow[] }
+export interface ReportFilter { department?: string; location?: string; exitType?: string; status?: string; from?: string; to?: string; tile?: string }
+export interface ExitAnalytics {
+  year: number; byMonth: { month: string; exits: number; averageHeadcount: number; attritionPercent: number }[];
+  byDepartment: { label: string; count: number }[]; byReason: { label: string; count: number }[]; byType: { label: string; count: number }[];
+}
+const query = (f: ReportFilter) => {
+  const p = new URLSearchParams();
+  Object.entries(f).forEach(([k, v]) => { if (v) p.set(k, v); });
+  const qs = p.toString();
+  return qs ? `?${qs}` : '';
+};
+async function download(token: string, path: string, fallbackName: string) {
+  const res = await fetch(`${BASE}${path}`, { headers: { Authorization: `Bearer ${token}` } });
+  if (!res.ok) throw new Error(`Could not download the file (${res.status})`);
+  const cd = res.headers.get('Content-Disposition') ?? '';
+  const name = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(cd)?.[1];
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement('a');
+  a.href = url; a.download = name ? decodeURIComponent(name) : fallbackName; a.click();
+  URL.revokeObjectURL(url);
 }
 
 export const exitApi = {
@@ -180,6 +225,30 @@ export const exitApi = {
     send<ExitCaseDetail>('PUT', `/org/cases/${id}/shortfall`, token, input),
   settings: (token: string) => get<ExitSettings>('/org/settings', token),
   updateSettings: (token: string, input: Omit<ExitSettings, 'updatedAt'>) => send<ExitSettings>('PUT', '/org/settings', token, input),
+
+  // F&F (US-E11)
+  fnf: (token: string, id: string) => get<FnfSheet>(`/org/cases/${id}/fnf`, token),
+  calculateFnf: (token: string, id: string) => send<FnfSheet>('POST', `/org/cases/${id}/fnf/calculate`, token),
+  addFnfLine: (token: string, id: string, input: { kind: 'BONUS' | 'TDS' | 'MANUAL_EARNING' | 'MANUAL_DEDUCTION'; description: string; amount: number }) =>
+    send<FnfSheet>('POST', `/org/cases/${id}/fnf/lines`, token, input),
+  removeFnfLine: (token: string, id: string, lineId: string) => send<FnfSheet>('DELETE', `/org/cases/${id}/fnf/lines/${lineId}`, token),
+  finalizeFnf: (token: string, id: string) => send<FnfSheet>('POST', `/org/cases/${id}/fnf/finalize`, token),
+  reopenFnf: (token: string, id: string, reason: string) => send<FnfSheet>('POST', `/org/cases/${id}/fnf/reopen`, token, { reason }),
+
+  // documents (US-E12)
+  documents: (token: string, id: string) => get<DocumentsState>(`/org/cases/${id}/documents`, token),
+  generateDocuments: (token: string, id: string, input: { includeExperience: boolean; overrideReason?: string }) =>
+    send<DocumentsState>('POST', `/org/cases/${id}/documents`, token, input),
+  myDocuments: (token: string) => get<ExitDocument[]>('/me/documents', token),
+  downloadDocument: (token: string, doc: ExitDocument) => download(token, `/documents/${doc.id}/download`, doc.fileName),
+
+  // reportees to reassign (US-E13)
+  reportees: (token: string, id: string) => get<{ userId: string; name: string; code: string | null }[]>(`/org/cases/${id}/reportees`, token),
+
+  // dashboard (US-E16)
+  report: (token: string, f: ReportFilter) => get<ExitReport>(`/org/report${query(f)}`, token),
+  exportReport: (token: string, f: ReportFilter) => download(token, `/org/report/export${query(f)}`, 'exits.xlsx'),
+  analytics: (token: string, year?: number) => get<ExitAnalytics>(`/org/analytics${year ? `?year=${year}` : ''}`, token),
 
   /** Downloads the resignation letter (needs the bearer token, so not a plain link). */
   downloadLetter: async (token: string, id: string, name: string) => {

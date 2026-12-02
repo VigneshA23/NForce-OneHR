@@ -109,6 +109,7 @@ export function InterviewAnalytics() {
   const [s, setS] = useState<InterviewSummary | null>(null);
   useEffect(() => { exitApi.interviewSummary(token).then(setS).catch(() => setS(null)); }, [token]);
   if (!s) return <div style={{ color: 'var(--txt-mut)' }}>Loading…</div>;
+  if (s.hidden) return <div style={{ ...card, fontSize: 13, color: 'var(--txt-mut)' }}>Insights appear once at least {s.minGroup} exit interviews are submitted, so no one can be identified ({s.responses} so far).</div>;
   if (s.responses === 0) return <div style={{ ...card, fontSize: 13, color: 'var(--txt-mut)' }}>No exit interviews have been submitted yet.</div>;
   return (
     <div style={{ display: 'grid', gap: 12 }}>
@@ -116,7 +117,9 @@ export function InterviewAnalytics() {
       {s.questions.map((q, i) => (
         <div key={i} style={card}>
           <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--txt)' }}>{q.prompt}{q.category ? <span style={{ color: 'var(--txt-mut)', fontWeight: 400 }}> · {q.category.toLowerCase()}</span> : null}</div>
-          {q.kind === 'RATING' ? (
+          {q.answered < s.minGroup ? (
+            <div style={{ marginTop: 6, fontSize: 12, color: 'var(--txt-mut)' }}>Not enough responses to show ({q.answered}).</div>
+          ) : q.kind === 'RATING' ? (
             <div style={{ marginTop: 8 }}>
               <div style={{ fontSize: 22, fontWeight: 700 }}>{q.average ?? '—'}<span style={{ fontSize: 12, color: 'var(--txt-mut)', fontWeight: 400 }}> / 5 · {q.answered} answer{q.answered === 1 ? '' : 's'}</span></div>
               {[5, 4, 3, 2, 1].map((n) => {

@@ -7,6 +7,7 @@ import { useAuthStore } from '../../store/authStore';
 import { useToast } from '../../context/ToastContext';
 import { useCan } from '../../lib/access';
 import { ClearancePanel } from './ClearanceViews';
+import { DocumentsCard, FnfCard, ReporteesCard } from './FnfViews';
 import { CaseInterviewCard } from './InterviewViews';
 import { NoticeCard, NoticeRows, useNoticePreview } from './NoticeCard';
 import {
@@ -270,7 +271,10 @@ export default function CaseDetailView({ mode }: { mode: Mode }) {
 
       <CaseSummary detail={detail} hideClearance={mode === 'org'} />
       {mode === 'org' && <NoticeCard detail={detail} editable={canApprove && c.status === 'APPROVED'} onDone={setDetail} />}
+      {mode === 'org' && <ReporteesCard detail={detail} />}
       {mode === 'org' && <ClearancePanel detail={detail} onChanged={load} />}
+      {mode === 'org' && ['APPROVED', 'CLEARANCE_COMPLETED', 'COMPLETED'].includes(c.status) && <FnfCard caseId={c.id} onChanged={load} />}
+      {mode === 'org' && ['CLEARANCE_COMPLETED', 'COMPLETED'].includes(c.status) && <DocumentsCard caseId={c.id} refreshKey={detail.timeline.length} />}
       {mode === 'org' && ['APPROVED', 'CLEARANCE_COMPLETED', 'COMPLETED'].includes(c.status) && <CaseInterviewCard caseId={c.id} />}
       {mode === 'org' && (
         <div style={card}>

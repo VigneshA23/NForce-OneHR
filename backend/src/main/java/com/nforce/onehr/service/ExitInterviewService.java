@@ -51,6 +51,8 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class ExitInterviewService {
 
+    /** Aggregated results need at least this many responses (US-E16). */
+    static final int MIN_GROUP = 3;
     private static final List<String> LIVE = List.of(ExitCase.APPROVED, ExitCase.CLEARANCE_COMPLETED);
 
     private final ExitCaseRepository caseRepository;
@@ -144,6 +146,8 @@ public class ExitInterviewService {
     @Transactional(readOnly = true)
     public InterviewSummary summary() {
         List<ExitInterviewResponse> responses = responseRepository.findAll();
+        // Privacy: with fewer than MIN_GROUP interviews any answer could be traced to one person, so none is shown.
+        if (responses.size() < MIN_GROUP) return new InterviewSummary(responses.size(), true, MIN_GROUP, List.of());
         Set<UUID> ids = responses.stream().map(ExitInterviewResponse::getId).collect(Collectors.toSet());
         List<ExitInterviewAnswer> answers = ids.isEmpty() ? List.of() : answerRepository.findByResponseIdIn(ids);
         Map<UUID, List<ExitInterviewAnswer>> byQuestion = answers.stream().collect(Collectors.groupingBy(ExitInterviewAnswer::getQuestionId));
@@ -157,15 +161,18 @@ public class ExitInterviewService {
                 list.stream().filter(a -> a.getRating() != null).forEach(a -> dist.merge(a.getRating(), 1L, Long::sum));
                 long n = dist.values().stream().mapToLong(Long::longValue).sum();
                 Double avg = n == 0 ? null : Math.round(dist.entrySet().stream().mapToDouble(e -> e.getKey() * e.getValue()).sum() / n * 100.0) / 100.0;
+                if (n < MIN_GROUP) { out.add(new QuestionSummary(q.getPrompt(), q.getKind(), q.getCategory(), n, null, Map.of(), List.of())); continue; }
                 out.add(new QuestionSummary(q.getPrompt(), q.getKind(), q.getCategory(), n, avg, dist, List.of()));
             } else {
                 List<String> comments = list.stream().map(ExitInterviewAnswer::getAnswerText).filter(t -> t != null && !t.isBlank())
                         .collect(Collectors.toCollection(ArrayList::new));
                 Collections.shuffle(comments); // no ordering that could line a comment up with a submission time
-                out.add(new QuestionSummary(q.getPrompt(), q.getKind(), q.getCategory(), comments.size(), null, Map.of(), comments));
+                int answered = comments.size();
+                if (answered < MIN_GROUP) comments.clear(); // a lone free-text comment is identifying
+                out.add(new QuestionSummary(q.getPrompt(), q.getKind(), q.getCategory(), answered, null, Map.of(), comments));
             }
         }
-        return new InterviewSummary(responses.size(), out);
+        return new InterviewSummary(responses.size(), false, MIN_GROUP, out);
     }
 
     // ================================================================== configuration

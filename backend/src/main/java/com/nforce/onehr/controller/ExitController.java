@@ -1,7 +1,11 @@
 package com.nforce.onehr.controller;
 
 import com.nforce.onehr.dto.exit.ExitDtos.*;
+import com.nforce.onehr.service.ExitAccessService;
 import com.nforce.onehr.service.ExitClearanceService;
+import com.nforce.onehr.service.ExitDocumentService;
+import com.nforce.onehr.service.ExitFnfService;
+import com.nforce.onehr.service.ExitReportService;
 import com.nforce.onehr.service.ExitInterviewService;
 import com.nforce.onehr.service.ExitService;
 import jakarta.validation.Valid;
@@ -41,6 +45,10 @@ public class ExitController {
     private final ExitService exitService;
     private final ExitClearanceService clearanceService;
     private final ExitInterviewService interviewService;
+    private final ExitFnfService fnfService;
+    private final ExitDocumentService documentService;
+    private final ExitAccessService accessService;
+    private final ExitReportService reportService;
 
     // ---- every signed-in user
     @GetMapping("/access")
@@ -256,6 +264,109 @@ public class ExitController {
     @PreAuthorize(CONFIGURE)
     public List<QuestionDto> saveInterviewQuestions(@RequestBody List<@Valid QuestionInput> items, Principal principal) {
         return interviewService.saveQuestions(items, principal.getName());
+    }
+
+    // ---- US-E11: Full & Final settlement
+    @GetMapping("/org/cases/{id}/fnf")
+    @PreAuthorize(VIEW)
+    public FnfSheetDto fnf(@PathVariable UUID id) {
+        return fnfService.sheet(id);
+    }
+
+    @PostMapping("/org/cases/{id}/fnf/calculate")
+    @PreAuthorize(APPROVE)
+    public FnfSheetDto calculateFnf(@PathVariable UUID id, Principal principal) {
+        return fnfService.calculate(id, principal.getName());
+    }
+
+    @PostMapping("/org/cases/{id}/fnf/lines")
+    @PreAuthorize(APPROVE)
+    public FnfSheetDto addFnfLine(@PathVariable UUID id, @Valid @RequestBody ManualLineRequest req, Principal principal) {
+        return fnfService.addLine(id, req, principal.getName());
+    }
+
+    @DeleteMapping("/org/cases/{id}/fnf/lines/{lineId}")
+    @PreAuthorize(APPROVE)
+    public FnfSheetDto removeFnfLine(@PathVariable UUID id, @PathVariable UUID lineId, Principal principal) {
+        return fnfService.removeLine(id, lineId, principal.getName());
+    }
+
+    @PostMapping("/org/cases/{id}/fnf/finalize")
+    @PreAuthorize(APPROVE)
+    public FnfSheetDto finalizeFnf(@PathVariable UUID id, Principal principal) {
+        FnfSheetDto sheet = fnfService.finalizeSheet(id, principal.getName());
+        documentService.refreshFnfStatement(id, principal.getName());
+        return sheet;
+    }
+
+    @PostMapping("/org/cases/{id}/fnf/reopen")
+    @PreAuthorize(APPROVE)
+    public FnfSheetDto reopenFnf(@PathVariable UUID id, @Valid @RequestBody ReopenRequest req, Principal principal) {
+        FnfSheetDto sheet = fnfService.reopen(id, req.reason(), principal.getName());
+        documentService.refreshFnfStatement(id, principal.getName());
+        return sheet;
+    }
+
+    // ---- US-E12: exit documents. Downloads are checked in the service (own documents, or exit_management).
+    @GetMapping("/org/cases/{id}/documents")
+    @PreAuthorize(VIEW)
+    public DocumentsState documents(@PathVariable UUID id) {
+        return documentService.state(id);
+    }
+
+    @PostMapping("/org/cases/{id}/documents")
+    @PreAuthorize(APPROVE)
+    public DocumentsState generateDocuments(@PathVariable UUID id, @Valid @RequestBody GenerateLettersRequest req, Principal principal) {
+        return documentService.generate(id, req, principal.getName());
+    }
+
+    @GetMapping("/me/documents")
+    public List<ExitDocumentDto> myDocuments(Principal principal) {
+        return documentService.mine(principal.getName());
+    }
+
+    @GetMapping("/documents/{documentId}/download")
+    public ResponseEntity<byte[]> downloadDocument(@PathVariable UUID documentId, Principal principal) {
+        ExitDocumentService.File f = documentService.download(documentId, principal.getName());
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_PDF)
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(f.name(), StandardCharsets.UTF_8).build().toString())
+                .body(f.content());
+    }
+
+    // ---- US-E13: reportees HR must reassign before the last working day
+    @GetMapping("/org/cases/{id}/reportees")
+    @PreAuthorize(VIEW)
+    public List<ReporteeDto> reportees(@PathVariable UUID id) {
+        return accessService.reportees(id);
+    }
+
+    // ---- US-E16: dashboard table, Excel export and attrition analytics
+    @GetMapping("/org/report")
+    @PreAuthorize(VIEW)
+    public ExitReport report(@RequestParam(required = false) String department, @RequestParam(required = false) String location,
+                             @RequestParam(required = false) String exitType, @RequestParam(required = false) String status,
+                             @RequestParam(required = false) LocalDate from, @RequestParam(required = false) LocalDate to,
+                             @RequestParam(required = false) String tile) {
+        return reportService.report(new ExitReportService.Filter(department, location, exitType, status, from, to, tile));
+    }
+
+    @GetMapping("/org/report/export")
+    @PreAuthorize(VIEW)
+    public ResponseEntity<byte[]> exportReport(@RequestParam(required = false) String department, @RequestParam(required = false) String location,
+                                               @RequestParam(required = false) String exitType, @RequestParam(required = false) String status,
+                                               @RequestParam(required = false) LocalDate from, @RequestParam(required = false) LocalDate to,
+                                               @RequestParam(required = false) String tile) {
+        byte[] xlsx = reportService.export(new ExitReportService.Filter(department, location, exitType, status, from, to, tile));
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename("exits.xlsx").build().toString())
+                .body(xlsx);
+    }
+
+    @GetMapping("/org/analytics")
+    @PreAuthorize(VIEW)
+    public ExitAnalytics analytics(@RequestParam(required = false) Integer year) {
+        return reportService.analytics(year != null ? year : LocalDate.now().getYear());
     }
 
     @GetMapping("/org/settings")

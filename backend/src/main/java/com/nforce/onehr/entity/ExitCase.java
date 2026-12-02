@@ -233,6 +233,9 @@ public class ExitCase {
     @Column(name = "closed_at")
     private LocalDateTime closedAt;
 
+    @Column(name = "exited_at")
+    private LocalDateTime exitedAt;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
