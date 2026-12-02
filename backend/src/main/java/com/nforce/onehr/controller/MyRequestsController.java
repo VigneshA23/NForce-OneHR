@@ -104,12 +104,15 @@ public class MyRequestsController {
                 .createdAt(r.getCreatedAt() != null
                         ? r.getCreatedAt().atZone(ZoneId.of("UTC")).toInstant() : null)
                 .status(r.getStatus())
-                .decisionReason(r.getReviewComment())
-                .decidedByName(r.getReviewedByName())
-                .decidedAt(r.getReviewedAt() != null
-                        ? r.getReviewedAt().atZone(ZoneId.of("UTC")).toInstant() : null)
+                // WFH-04: a withdrawn or cancelled request shows who took it back, when and why where a decision would be.
+                .decisionReason(r.getCancelledAt() != null ? r.getCancelReason() : r.getReviewComment())
+                .decidedByName(r.getCancelledAt() != null ? r.getCancelledByName() : r.getReviewedByName())
+                .decidedAt(r.getCancelledAt() != null ? r.getCancelledAt().atZone(ZoneId.of("UTC")).toInstant()
+                        : r.getReviewedAt() != null ? r.getReviewedAt().atZone(ZoneId.of("UTC")).toInstant() : null)
                 .attendanceDate(r.getRequestDate())
                 .partialDayHours(r.getPartialDayHours())
+                .cancelAction(r.getCancelAction())
+                .statusBeforeCancel(r.getStatusBeforeCancel())
                 .regularizationReason(r.getReason())
                 .build();
     }

@@ -13,7 +13,7 @@ import type { CSSProperties, ReactNode } from 'react';
  */
 export interface DashTileProps {
   icon: ReactNode;
-  label: string;
+  label: React.ReactNode;
   value?: string;
   sub?: string;
   /** Any CSS color — pass `var(--brand)` for tiles that should follow the chosen theme color. */

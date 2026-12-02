@@ -66,6 +66,33 @@ public class AttendanceRequest {
     @Column(name = "review_comment", columnDefinition = "TEXT")
     private String reviewComment;
 
+    // WFH-04: set when the request is withdrawn (was pending) or cancelled (was approved).
+    @Column(name = "cancelled_by")
+    private UUID cancelledBy;
+
+    @Column(name = "cancelled_at")
+    private LocalDateTime cancelledAt;
+
+    @Column(name = "cancel_reason", columnDefinition = "TEXT")
+    private String cancelReason;
+
+    @Column(name = "status_before_cancel")
+    private String statusBeforeCancel;
+
+    // WFH-03: the days of one multi-day WFH submission share this id (null for a single request and for Partial Day).
+    @Column(name = "request_group_id")
+    private UUID requestGroupId;
+
+    // WFH-01: the policy decision recorded at submission.
+    @Column(name = "wfh_over_limit", nullable = false)
+    private boolean wfhOverLimit;
+
+    @Column(name = "wfh_over_limit_justification", columnDefinition = "TEXT")
+    private String wfhOverLimitJustification;
+
+    @Column(name = "auto_approved", nullable = false)
+    private boolean autoApproved;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

@@ -51,6 +51,17 @@ public class ApprovalItemDto {
 
     // ── WFH / Partial Day (PARTIAL_DAY only; null for WFH) ──
     private BigDecimal partialDayHours;
+    // WFH-01 (WFH only): the requested duration, and an over-limit request's flag and reason for HR.
+    private String wfhDayMode;
+    private Boolean wfhOverLimit;
+    private String wfhOverLimitJustification;
+    // WFH-03: the days of one multi-day request. When set, {@code id} is the group id and the manager
+    // decides the days together or one by one (POST /attendance/requests/wfh-range/{id}/decide).
+    private String wfhGroupId;
+    private java.util.List<WfhDayItem> wfhDays;
+
+    /** One day of a multi-day Work From Home request: {@code id} is that day's own request id. */
+    public record WfhDayItem(String id, LocalDate date, String mode, BigDecimal fraction) {}
 
     // ── Expense ───────────────────────────────────────────
     private String expenseCategoryName;

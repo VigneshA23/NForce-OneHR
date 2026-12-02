@@ -53,6 +53,13 @@ export interface ApprovalItem {
   regularizationReason?: string;
   /** PARTIAL_DAY only. */
   partialDayHours?: number;
+  /** WFH only (WFH-01): the requested duration, and an over-limit request's flag and reason, flagged to HR. */
+  wfhDayMode?: string | null;
+  wfhOverLimit?: boolean | null;
+  wfhOverLimitJustification?: string | null;
+  /** WFH-03: a multi-day request. {@code id} is then the group id and {@code wfhDays} are its days, each with its own request id. */
+  wfhGroupId?: string | null;
+  wfhDays?: { id: string; date: string; mode: string | null; fraction: number | null }[] | null;
 
   // Expense
   expenseCategoryName?: string;

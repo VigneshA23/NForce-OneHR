@@ -35,4 +35,8 @@ public class CreateAttendanceRequest {
     // Optional — a specific colleague to alert about this request (purely informational, not an
     // approver).
     private UUID notifyUserId;
+
+    /** WFH-01: required when the request goes over a limit and the policy allows that with a justification. */
+    @jakarta.validation.constraints.Size(max = 1000, message = "Justification is too long")
+    private String overLimitJustification;
 }

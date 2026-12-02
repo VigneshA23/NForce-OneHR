@@ -33,6 +33,14 @@ public interface AttendanceRequestRepository extends JpaRepository<AttendanceReq
     List<AttendanceRequest> findByEmployeeUserIdAndRequestTypeAndRequestDate(
             UUID employeeUserId, String requestType, LocalDate requestDate);
 
+    // WFH-04: the Approval Center's withdrawn / cancelled list, and the approved requests HR can still cancel.
+    List<AttendanceRequest> findByStatusAndCancelledAtAfter(String status, java.time.LocalDateTime since);
+
+    List<AttendanceRequest> findByRequestDateGreaterThanEqualAndStatus(LocalDate from, String status);
+
+    // WFH-03: every day of one multi-day request.
+    List<AttendanceRequest> findByRequestGroupId(java.util.UUID requestGroupId);
+
     // Backs the "Partial Day Requests" / "Working Remotely (WFH/OD) Requests" report cards
     // (ONEHR-109) — a manager's team, one request type, over a date range.
     List<AttendanceRequest> findByEmployeeUserIdInAndRequestTypeAndRequestDateBetween(

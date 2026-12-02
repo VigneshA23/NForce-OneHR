@@ -50,4 +50,8 @@ public class MyRequestItemDto {
 
     // ── WFH / Partial Day (PARTIAL_DAY only; null for WFH) ──
     private BigDecimal partialDayHours;
+
+    // ── WFH-04: WFH / Partial Day only. WITHDRAW | CANCEL | HR_ONLY | null (see AttendanceRequestResponse) ──
+    private String cancelAction;
+    private String statusBeforeCancel;
 }

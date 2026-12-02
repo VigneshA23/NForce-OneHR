@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import { myRequestsApi, type MyRequestItem, type RequestType } from '../api/myRequests';
+import { attendanceRequestApi } from '../api/attendanceRequests';
 import { formatDurationMinutes } from '../context/TimeFormatContext';
 import { subscribeToNewNotifications } from '../lib/notificationEvents';
 import { TabBar } from '../components/TabBar';
@@ -25,7 +26,7 @@ import './RequestsPage.css';
 const REQUEST_DECISION_NOTIFICATION_TYPES = new Set([
   'LEAVE_APPROVED', 'LEAVE_REJECTED',
   'REGULARIZATION_APPROVED', 'REGULARIZATION_PARTIALLY_APPROVED', 'REGULARIZATION_REJECTED',
-  'ATTENDANCE_REQUEST_APPROVED', 'ATTENDANCE_REQUEST_REJECTED',
+  'ATTENDANCE_REQUEST_APPROVED', 'ATTENDANCE_REQUEST_REJECTED', 'ATTENDANCE_REQUEST_CANCELLED',
   'OVERTIME_APPROVED', 'OVERTIME_REJECTED',
 ]);
 
@@ -99,6 +100,9 @@ const STATUS_TONES: Record<string, string> = {
   PARTIALLY_APPROVED: 'tone-info',
   APPROVED: 'tone-ok',
   REJECTED: 'tone-risk',
+  // WFH / Partial Day: taken back by the employee (pending) or cancelled (approved), by them or by HR.
+  WITHDRAWN: 'tone-mute',
+  CANCELLED: 'tone-mute',
   // Leave-only: a read-only row for leave debited by an attendance penalty (LeaveService#penaltyDeductionRows).
   PENALIZED: 'tone-risk',
 };
@@ -217,14 +221,14 @@ const RING_ICON: Record<string, React.ReactNode> = {
 };
 
 // Same tile as the Home dashboard (components/DashTile). Still a button: picking one filters the table below.
-export function StatRing({ value, total, pct, label, caption, tone, active, onClick }: {
-  value: number; total: number; pct: number; label: string; caption: string; tone: string;
+export function StatRing({ value, total, pct, label, short, caption, tone, active, onClick }: {
+  value: number; total: number; pct: number; label: string; short?: string; caption: string; tone: string;
   active: boolean; onClick: () => void;
 }) {
   return (
     <DashTile
       icon={RING_ICON[tone] ?? <ClipboardList size={20} />} accent={RING_ACCENT[tone] ?? 'var(--brand)'}
-      label={label} value={String(value)} sub={`${caption} · ${pct}%`}
+      label={<><span className="nf-rq-lbl-full">{label}</span><span className="nf-rq-lbl-short">{short ?? label}</span></>} value={String(value)} sub={`${caption} · ${pct}%`}
       active={active} onClick={onClick}
       title={`${label}: ${value} of ${total} request${total !== 1 ? 's' : ''} (${pct}%)`}
     />
@@ -249,14 +253,14 @@ function RequestOverviewCard({ items, statusFilter, onFilter }: {
           <div className="nf-rq-panel-meta">Track your requests at a glance - click a stat to filter</div>
         </div>
       </div>
-      <div className="nf-rq-panel-body nf-rq-ring-row">
-        <StatRing value={total} total={total} pct={100} label="Total Requests" caption="All time" tone="tone-indigo"
+      <div className="nf-rq-panel-body nf-rq-ring-row nf-rq-ring-row--one">
+        <StatRing value={total} total={total} pct={100} label="Total Requests" short="Total" caption="All time" tone="tone-indigo"
           active={statusFilter === 'ALL'} onClick={() => onFilter('ALL')} />
-        <StatRing value={pending} total={total} pct={pct(pending)} label="Pending" caption="Awaiting action" tone="tone-warn"
+        <StatRing value={pending} total={total} pct={pct(pending)} label="Pending" short="Pending" caption="Awaiting action" tone="tone-warn"
           active={statusFilter === 'PENDING'} onClick={() => toggle('PENDING')} />
-        <StatRing value={approved} total={total} pct={pct(approved)} label="Approved" caption="Granted" tone="tone-ok"
+        <StatRing value={approved} total={total} pct={pct(approved)} label="Approved" short="Granted" caption="Granted" tone="tone-ok"
           active={statusFilter === 'APPROVED'} onClick={() => toggle('APPROVED')} />
-        <StatRing value={needsAction} total={total} pct={pct(needsAction)} label="Needs Action" caption="Requires your attention" tone="tone-risk"
+        <StatRing value={needsAction} total={total} pct={pct(needsAction)} label="Needs Action" short="Action" caption="Requires your attention" tone="tone-risk"
           active={statusFilter === 'REJECTED'} onClick={() => toggle('REJECTED')} />
       </div>
     </div>
@@ -493,10 +497,13 @@ function RequestDetailModal({ item, onClose }: { item: MyRequestItem; onClose: (
   // Same per-type field set as before; Reason is pulled out into its own quoted block below.
   const reason = item.requestType === 'LEAVE' ? item.leaveReason : item.regularizationReason;
   const facts = requestFacts(item);
-  const decided = item.status === 'APPROVED' || item.status === 'REJECTED' || item.status === 'PENALIZED';
+  const takenBack = item.status === 'WITHDRAWN' || item.status === 'CANCELLED';
+  const decided = item.status === 'APPROVED' || item.status === 'REJECTED' || item.status === 'PENALIZED' || takenBack;
   const tone = STATUS_TONES[item.status] ?? 'tone-mute';
-  const StepIcon = item.status === 'APPROVED' ? CheckCircle2 : item.status === 'REJECTED' || item.status === 'PENALIZED' ? XCircle : Hourglass;
+  const StepIcon = item.status === 'APPROVED' ? CheckCircle2 : item.status === 'REJECTED' || item.status === 'PENALIZED' || takenBack ? XCircle : Hourglass;
   const stepTitle = item.status === 'APPROVED' ? 'Approved'
+    : item.status === 'WITHDRAWN' ? 'Withdrawn'
+    : item.status === 'CANCELLED' ? (item.statusBeforeCancel === 'APPROVED' ? 'Cancelled after approval' : 'Cancelled')
     : item.status === 'REJECTED' ? 'Rejected'
     : item.status === 'PENALIZED' ? 'Leave deducted by attendance penalty'
     : item.status === 'PARTIALLY_APPROVED' ? 'Manager approved, awaiting final approval'
@@ -556,7 +563,7 @@ function RequestDetailModal({ item, onClose }: { item: MyRequestItem; onClose: (
                   )}
                   {item.decisionReason && (
                     <div className={`nf-rq-md-decision ${tone}`}>
-                      <div className="nf-rq-field-label">Decision reason</div>
+                      <div className="nf-rq-field-label">{takenBack ? 'Reason' : 'Decision reason'}</div>
                       <div className="nf-rq-field-value">{item.decisionReason}</div>
                     </div>
                   )}
@@ -568,6 +575,67 @@ function RequestDetailModal({ item, onClose }: { item: MyRequestItem; onClose: (
 
         <div className="nf-rq-modal-foot">
           <button onClick={onClose} className="nf-rq-btn nf-rq-btn--ghost">Close</button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+// WFH-04: withdraw a pending request or cancel an approved one. A past date is HR's to cancel, so the
+// employee is told that instead of being offered a button that would fail.
+function cancelLabel(item: MyRequestItem): string | null {
+  if (item.requestType !== 'WFH' && item.requestType !== 'PARTIAL_DAY') return null;
+  if (item.cancelAction === 'WITHDRAW') return 'Withdraw';
+  if (item.cancelAction === 'CANCEL') return 'Cancel';
+  return null;
+}
+
+function CancelRequestModal({ item, token, onClose, onDone }: {
+  item: MyRequestItem; token: string; onClose: () => void; onDone: (message: string) => void;
+}) {
+  const withdrawing = item.cancelAction === 'WITHDRAW';
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const noun = TYPE_LABELS[item.requestType];
+
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await attendanceRequestApi.cancel(item.id, reason.trim() || undefined, token);
+      onDone(withdrawing ? `${noun} request withdrawn. Your quota is restored.` : `${noun} request cancelled. Your quota is restored.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not complete this. Please try again.');
+      setBusy(false);
+    }
+  };
+
+  return createPortal(
+    <div className="nf-rq-overlay">
+      <div className="nf-rq-modal" role="dialog" aria-modal="true" aria-labelledby="nf-rq-cancel-title" style={{ maxWidth: 480 }}>
+        <div className="nf-rq-modal-head">
+          <h2 id="nf-rq-cancel-title" className="nf-rq-modal-title">{withdrawing ? 'Withdraw request' : 'Cancel request'}</h2>
+          <button onClick={onClose} className="nf-rq-close" aria-label="Close"><X size={16} /></button>
+        </div>
+        <div className="nf-rq-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div>
+            {noun} on <strong>{fmtDate(item.attendanceDate)}</strong>.{' '}
+            {withdrawing
+              ? 'It has not been reviewed yet, so it is withdrawn at once and your approver is told.'
+              : 'It was approved. Cancelling restores your quota and tells your manager.'}
+          </div>
+          <label className="nf-rq-field-label" htmlFor="nf-rq-cancel-reason">Reason (optional)</label>
+          <textarea id="nf-rq-cancel-reason" className="nf-rq-input" rows={3} value={reason} onChange={e => setReason(e.target.value)}
+            placeholder="Why are you taking this back?" style={{ width: '100%', resize: 'vertical', fontFamily: 'inherit', fontSize: 13, boxSizing: 'border-box' }} />
+          {error && <div role="alert" data-testid="cancel-error" style={{ color: 'var(--risk, #e5484d)', fontSize: 13 }}>{error}</div>}
+        </div>
+        <div className="nf-rq-modal-foot">
+          <button onClick={onClose} className="nf-rq-btn nf-rq-btn--ghost" disabled={busy}>Keep request</button>
+          <button onClick={submit} className="nf-rq-btn nf-rq-btn--outline" disabled={busy} data-testid="cancel-confirm">
+            {busy ? 'Working…' : withdrawing ? 'Withdraw request' : 'Cancel request'}
+          </button>
         </div>
       </div>
     </div>,
@@ -594,6 +662,8 @@ export default function MyRequestsPage() {
   const [sortOrder, setSortOrder] = useState<SortOrder>('latest');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [viewing, setViewing] = useState<MyRequestItem | null>(null);
+  const [cancelling, setCancelling] = useState<MyRequestItem | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     myRequestsApi.list(token)
@@ -679,18 +749,19 @@ export default function MyRequestsPage() {
 
       <div className="nf-rq-split">
         <div className="nf-rq-card">
-          {/* Type filter bar */}
-          <TabBar
-            ariaLabel="Filter by request type"
-            className="nf-tabs-card"
-          style={{ margin: '14px 14px 6px' }}
-            active={typeFilter}
-            onChange={setTypeFilter}
-            tabs={(['ALL', ...ALL_TYPES] as const).map(t => {
-              const Icon = t === 'ALL' ? Layers : TYPE_ICONS[t];
-              return { key: t, label: t === 'ALL' ? 'All' : TYPE_LABELS[t], icon: <Icon size={14} />, count: counts[t] };
-            })}
-          />
+          {/* Type filter bar: one line at any width, the tab names shrink away before the tabs wrap */}
+          <div className="nf-rq-tabs-box">
+            <TabBar
+              ariaLabel="Filter by request type"
+              className="nf-tabs-card nf-rq-tabs"
+              active={typeFilter}
+              onChange={setTypeFilter}
+              tabs={(['ALL', ...ALL_TYPES] as const).map(t => {
+                const Icon = t === 'ALL' ? Layers : TYPE_ICONS[t];
+                return { key: t, label: <span className="nf-rq-tab-label">{t === 'ALL' ? 'All' : TYPE_LABELS[t]}</span>, icon: <Icon size={14} />, count: counts[t] };
+              })}
+            />
+          </div>
 
           <div className="nf-rq-filters">
             <div className="nf-rq-search">
@@ -758,13 +829,25 @@ export default function MyRequestsPage() {
                         <div className="nf-rq-sub">{fmtTime(item.createdAt)}</div>
                       </td>
                       <td className="nf-rq-td-actions">
-                        <button
-                          type="button"
-                          className="nf-rq-btn nf-rq-btn--outline nf-rq-btn--sm nf-rq-view-btn"
-                          onClick={() => setViewing(item)}
-                        >
-                          <Eye size={14} /> <span className="nf-rq-view-btn-label">View Details</span><span className="nf-rq-view-btn-short">View</span>
-                        </button>
+                        <div className="nf-rq-actions-col">
+                          <button
+                            type="button"
+                            className="nf-rq-btn nf-rq-btn--outline nf-rq-btn--sm nf-rq-view-btn"
+                            onClick={() => setViewing(item)}
+                            style={{ justifyContent: 'center' }}
+                          >
+                            <Eye size={14} /> <span className="nf-rq-view-btn-label">View Details</span><span className="nf-rq-view-btn-short">View</span>
+                          </button>
+                          {cancelLabel(item) && (
+                            <button type="button" className="nf-rq-btn nf-rq-btn--ghost nf-rq-btn--sm" data-testid="cancel-request"
+                              onClick={() => setCancelling(item)} style={{ justifyContent: 'center', border: '1px solid var(--line2)' }}>
+                              {cancelLabel(item)}
+                            </button>
+                          )}
+                          {item.cancelAction === 'HR_ONLY' && (
+                            <span className="nf-rq-sub" data-testid="hr-only-note" style={{ textAlign: 'center', fontSize: 11.5 }}>Only HR can cancel</span>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -781,6 +864,16 @@ export default function MyRequestsPage() {
         </div>
       </div>
 
+      {notice && (
+        <div role="status" data-testid="cancel-notice" style={{ position: 'fixed', bottom: 20, left: '50%', transform: 'translateX(-50%)', zIndex: 1000,
+          background: 'var(--raised, #1f2937)', color: 'var(--txt, #fff)', border: '1px solid var(--line2, #334155)', borderRadius: 10, padding: '10px 16px', fontSize: 13, maxWidth: 'calc(100vw - 32px)' }}>
+          {notice}
+        </div>
+      )}
+      {cancelling && (
+        <CancelRequestModal item={cancelling} token={token} onClose={() => setCancelling(null)}
+          onDone={(m) => { setCancelling(null); setNotice(m); refreshItems(); window.setTimeout(() => setNotice(null), 4000); }} />
+      )}
       {viewing && (
         <RequestDetailModal item={viewing} onClose={() => setViewing(null)} />
       )}

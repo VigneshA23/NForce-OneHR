@@ -217,6 +217,34 @@ class ApprovalCenterServiceTest {
         verifyNoInteractions(assetService, helpContentService);
     }
 
+    // WFH-03: the days of one multi-day request arrive as one approval item the manager can decide day by day.
+    private static com.nforce.onehr.dto.attendance.AttendanceRequestResponse wfhRow(UUID group, java.time.LocalDate date, String mode) {
+        return com.nforce.onehr.dto.attendance.AttendanceRequestResponse.builder().id(UUID.randomUUID()).employeeUserId(UUID.randomUUID())
+                .employeeName("Asha Rao").requestType("WFH").requestDate(date).partialDayMode(mode).wfhDayFraction(new java.math.BigDecimal("1.00"))
+                .reason("Offsite").status("PENDING").requestGroupId(group).build();
+    }
+
+    @Test
+    void aMultiDayWfhRequest_isOneApprovalItemListingItsDays() {
+        actorWith("EMPLOYEE", "MANAGER");
+        UUID group = UUID.randomUUID();
+        java.time.LocalDate mon = java.time.LocalDate.of(2026, 12, 7);
+        var single = com.nforce.onehr.dto.attendance.AttendanceRequestResponse.builder().id(UUID.randomUUID()).employeeUserId(UUID.randomUUID())
+                .employeeName("Ravi").requestType("WFH").requestDate(mon).reason("x").status("PENDING").build();
+        when(attendanceRequestService.listPendingForApprover(EMAIL)).thenReturn(new java.util.ArrayList<>(List.of(
+                wfhRow(group, mon.plusDays(2), "FULL_DAY"), single, wfhRow(group, mon, "FULL_DAY"), wfhRow(group, mon.plusDays(1), "FIRST_HALF"))));
+
+        var items = service.pendingApprovals(EMAIL).stream().filter(i -> "WFH".equals(i.getRequestType())).toList();
+
+        assertEquals(2, items.size(), "three days of one request plus one separate single day");
+        var grouped = items.stream().filter(i -> i.getWfhGroupId() != null).findFirst().orElseThrow();
+        assertEquals(group.toString(), grouped.getId());
+        assertEquals(List.of(mon, mon.plusDays(1), mon.plusDays(2)), grouped.getWfhDays().stream().map(d -> d.date()).toList(), "days in date order");
+        assertEquals("FIRST_HALF", grouped.getWfhDays().get(1).mode());
+        assertEquals(mon, grouped.getAttendanceDate());
+        assertNull(items.stream().filter(i -> i.getWfhGroupId() == null).findFirst().orElseThrow().getWfhDays(), "a plain request has no day list");
+    }
+
     private static AssetRequestResponse asset(Long id, String status) {
         return AssetRequestResponse.builder().id(id).status(status).createdAt(Instant.now()).build();
     }

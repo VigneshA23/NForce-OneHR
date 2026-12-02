@@ -43,6 +43,9 @@ export interface MyRequestItem {
   regularizationReason?: string;
   /** PARTIAL_DAY only. */
   partialDayHours?: number;
+  /** WFH-04: WFH / Partial Day only. WITHDRAW (pending), CANCEL (approved, date not passed), HR_ONLY (date passed), or absent. */
+  cancelAction?: 'WITHDRAW' | 'CANCEL' | 'HR_ONLY' | null;
+  statusBeforeCancel?: 'PENDING' | 'APPROVED' | null;
 }
 
 export const myRequestsApi = {
