@@ -57,6 +57,8 @@ export interface ApprovalItem {
   leaveBackdated?: boolean | null;
   /** LV-09: its days are in a payroll cycle already processed — only HR can approve it. */
   leavePayrollLockNote?: string | null;
+  /** LV-13: FULL_DAY / HALF_DAY / HOURLY / QUARTER_DAY. */
+  leaveDurationType?: string | null;
   /** LV-12: the levels of a multi-level leave request (empty for a single-level one). */
   leaveApprovalSteps?: LeaveApprovalStep[] | null;
   /** LV-12: whose approval the viewer gives here as their delegate (null = their own). */
@@ -69,6 +71,13 @@ export interface ApprovalItem {
   regularizationReason?: string;
   /** PARTIAL_DAY only. */
   partialDayHours?: number;
+  /** WFH only (WFH-01): the requested duration, and an over-limit request's flag and reason, flagged to HR. */
+  wfhDayMode?: string | null;
+  wfhOverLimit?: boolean | null;
+  wfhOverLimitJustification?: string | null;
+  /** WFH-03: a multi-day request. {@code id} is then the group id and {@code wfhDays} are its days, each with its own request id. */
+  wfhGroupId?: string | null;
+  wfhDays?: { id: string; date: string; mode: string | null; fraction: number | null }[] | null;
 
   // Expense
   expenseCategoryName?: string;

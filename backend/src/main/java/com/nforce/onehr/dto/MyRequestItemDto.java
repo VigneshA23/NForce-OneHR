@@ -42,6 +42,9 @@ public class MyRequestItemDto {
     private String leaveReason;
     /** LV-08: cancellations of this leave, oldest first (empty when none). */
     private java.util.List<LeaveCancellationDto> leaveCancellations;
+    /** LV-13: hours of an hourly or quarter-day request (leaveTotalDays is the day equivalent), and the duration type. */
+    private java.math.BigDecimal leaveHours;
+    private String leaveDurationType;
     /** LV-12: the levels of a multi-level leave request (empty for a single-level one). */
     private java.util.List<LeaveApprovalStepDto> leaveApprovalSteps;
 
@@ -54,4 +57,8 @@ public class MyRequestItemDto {
 
     // ── WFH / Partial Day (PARTIAL_DAY only; null for WFH) ──
     private BigDecimal partialDayHours;
+
+    // ── WFH-04: WFH / Partial Day only. WITHDRAW | CANCEL | HR_ONLY | null (see AttendanceRequestResponse) ──
+    private String cancelAction;
+    private String statusBeforeCancel;
 }

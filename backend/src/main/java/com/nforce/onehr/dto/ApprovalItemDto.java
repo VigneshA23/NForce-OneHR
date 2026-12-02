@@ -36,6 +36,8 @@ public class ApprovalItemDto {
     private String leaveReason;
     /** LV-02: hours of an hourly leave request; null otherwise. */
     private BigDecimal leaveHours;
+    /** LV-13: FULL_DAY / HALF_DAY / HOURLY / QUARTER_DAY. */
+    private String leaveDurationType;
     /** LV-02: the leave request's attachment (download at /api/leave/requests/{id}/attachment); null = none. */
     private String leaveAttachmentName;
     /**
@@ -69,6 +71,17 @@ public class ApprovalItemDto {
 
     // ── WFH / Partial Day (PARTIAL_DAY only; null for WFH) ──
     private BigDecimal partialDayHours;
+    // WFH-01 (WFH only): the requested duration, and an over-limit request's flag and reason for HR.
+    private String wfhDayMode;
+    private Boolean wfhOverLimit;
+    private String wfhOverLimitJustification;
+    // WFH-03: the days of one multi-day request. When set, {@code id} is the group id and the manager
+    // decides the days together or one by one (POST /attendance/requests/wfh-range/{id}/decide).
+    private String wfhGroupId;
+    private java.util.List<WfhDayItem> wfhDays;
+
+    /** One day of a multi-day Work From Home request: {@code id} is that day's own request id. */
+    public record WfhDayItem(String id, LocalDate date, String mode, BigDecimal fraction) {}
 
     // ── Expense ───────────────────────────────────────────
     private String expenseCategoryName;

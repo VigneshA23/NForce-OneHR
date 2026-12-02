@@ -82,6 +82,9 @@ import PayrollReviewDisputePreview from './pages/payroll/PayrollReviewDisputePre
 import EarlyWarningPreview from './pages/penalization/EarlyWarningPreview';
 import EarlyGoingBreakPreview from './pages/penalization/EarlyGoingBreakPreview';
 import PenaltyAnalyticsPreview from './pages/my-team/PenaltyAnalyticsPreview';
+import WfhPolicyPreview from './pages/wfh/WfhPolicyPreview';
+import WfhRangePreview from './pages/wfh/WfhRangePreview';
+import WfhCancelPreview from './pages/wfh/WfhCancelPreview';
 // Design-review mock only (PN-04) - auto-assignment rules, resolve explanations and history.
 import AssignmentRulesPreview from './pages/penalization/AssignmentRulesPreview';
 import { hasPermission } from './lib/permissions';
@@ -195,6 +198,9 @@ export default function App() {
         <Route path="/early-warning-preview" element={<EarlyWarningPreview />} />
         <Route path="/early-going-break-preview" element={<EarlyGoingBreakPreview />} />
         <Route path="/penalty-analytics-preview" element={<PenaltyAnalyticsPreview />} />
+        <Route path="/wfh-policy-preview" element={<WfhPolicyPreview />} />
+        <Route path="/wfh-range-preview" element={<WfhRangePreview />} />
+        <Route path="/wfh-cancel-preview" element={<WfhCancelPreview />} />
         <Route path="/assignment-rules-preview" element={<AssignmentRulesPreview />} />
 
         {/* Auth required, password-change gate */}

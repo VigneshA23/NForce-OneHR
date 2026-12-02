@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { roundDays, daysByYear, viewableBalanceYears, yearlyQuota, yearBreakdownLabel, backdateEarliest } from './leaveDays';
+import { roundDays, daysByYear, viewableBalanceYears, yearlyQuota, yearBreakdownLabel, backdateEarliest, partialDayLabel, quarterDayHours, daysAsHours } from './leaveDays';
 
 describe('roundDays', () => {
   it('strips IEEE-754 noise from a subtraction of two exact 2-decimal values', () => {
@@ -66,5 +66,20 @@ describe('backdateEarliest (LV-09)', () => {
   it('goes back the window, across month and year ends', () => {
     expect(backdateEarliest('2026-12-01', 7)).toBe('2026-11-24');
     expect(backdateEarliest('2027-01-03', 7)).toBe('2026-12-27');
+  });
+});
+
+describe('hours and day equivalents (LV-13)', () => {
+  it('labels hourly and quarter-day requests with both', () => {
+    expect(partialDayLabel('HOURLY', 3, 0.38)).toBe('3 h = 0.38 days');
+    expect(partialDayLabel('QUARTER_DAY', 2.25, 0.25)).toBe('Quarter day: 2.25 h = 0.25 days');
+    expect(partialDayLabel('FULL_DAY', null, 1)).toBeNull();
+    expect(partialDayLabel('HALF_DAY', null, 0.5)).toBeNull();
+  });
+
+  it('works out a quarter of the shift and a balance in hours', () => {
+    expect(quarterDayHours(9)).toBe(2.25);
+    expect(quarterDayHours(8)).toBe(2);
+    expect(daysAsHours(12.5, 9)).toBe(112.5);
   });
 });

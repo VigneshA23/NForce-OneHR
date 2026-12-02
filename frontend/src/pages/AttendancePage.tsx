@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, forwardRef } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, forwardRef, useId, cloneElement, isValidElement } from 'react';
 import PageTitleBlock from '../components/PageTitleBlock';
 import { PersonCell, PersonCellById } from '../components/PersonCell';
 import { createPortal } from 'react-dom';
@@ -29,7 +29,8 @@ import {
   type AttendanceRequestStatus,
   type PartialDayMode,
   type WfhDayMode,
-  type WfhBalance,
+  type WfhPolicyForEmployee,
+  type WfhRangePreview,
   type SubmitAttendanceRequestPayload,
 } from '../api/attendanceRequests';
 import { overtimeRequestApi, type OvertimeRequestRecord } from '../api/overtimeRequests';
@@ -222,7 +223,7 @@ function expandDateRange(startIso: string, endIso: string): string[] {
 
 /** Regularization timestamps come back with an offset, so a plain slice is safe here. */
 function fmtDateTime(dt: string | null) {
-  if (!dt) return '–';
+  if (!dt) return '-';
   return dt.replace('T', ' ').slice(0, 16);
 }
 
@@ -632,8 +633,21 @@ function SectionHeading({ title, hint }: { title: string; hint?: string }) {
 }
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return <div><label style={labelStyle}>{label}</label>{children}</div>;
+  const id = useId();
+  const boxRef = useRef<HTMLDivElement>(null);
+  const only = isValidElement(children) ? (children as React.ReactElement<{ id?: string }>) : null;
+  const native = !!only && typeof only.type === 'string' && ['input', 'select', 'textarea'].includes(only.type);
+  return (
+    <div ref={boxRef}>
+      <label htmlFor={native ? (only!.props.id ?? id) : undefined} style={{ ...labelStyle, cursor: 'pointer' }}
+        onClick={native ? undefined : () => boxRef.current?.querySelector<HTMLElement>('input,select,textarea')?.focus()}>{label}</label>
+      {native ? cloneElement(only!, { id: only!.props.id ?? id }) : children}
+    </div>
+  );
 }
+
+/** A date field opens its calendar wherever it is clicked, not only on the small icon. */
+const openPicker = (e: React.MouseEvent<HTMLInputElement>) => { try { e.currentTarget.showPicker?.(); } catch { /* not allowed here: the field still takes typing */ } };
 
 /** Picks a header icon from the dialog title — presentation only. */
 function modalIconFor(title: string): LucideIcon {
@@ -1070,7 +1084,7 @@ function RequestModal({ onClose, onSaved, token, editing, approvedDates, isSuper
                 balance.unlimited
                   ? <>Remaining balance: <strong style={{ color: 'var(--txt)' }}>Unlimited</strong></>
                   : <>Remaining balance: <strong style={{ color: 'var(--txt)' }}>{balance.remainingCount} request{balance.remainingCount === 1 ? '' : 's'}</strong></>
-              ) : 'Remaining balance: –'}
+              ) : 'Remaining balance: -'}
               {balance && !balance.unlimited && (
                 <button type="button" onClick={() => setShowBalanceDetails((s) => !s)}
                   style={{ background: 'none', border: 'none', color: 'var(--brand)', fontSize: 12, fontWeight: 600, cursor: 'pointer', padding: 0 }}>
@@ -1483,7 +1497,7 @@ function RosterTable({ rows, loading, emptyMessage, emails }: {
           {totalPages > 1 && (
             <div style={{ padding: '12px 14px', borderTop: '1px solid var(--line)', display: 'flex', alignItems: 'center', gap: 10, justifyContent: 'space-between', flexWrap: 'wrap' }}>
               <span style={{ fontSize: 11.5, color: 'var(--txt-mut)' }}>
-                Showing {page * ROSTER_PAGE_SIZE + 1}–{Math.min((page + 1) * ROSTER_PAGE_SIZE, rows.length)} of {rows.length}
+                Showing {page * ROSTER_PAGE_SIZE + 1} to {Math.min((page + 1) * ROSTER_PAGE_SIZE, rows.length)} of {rows.length}
               </span>
               <div style={{ display: 'flex', gap: 4 }}>
                 <button
@@ -1619,7 +1633,7 @@ function KpiDetailModal({ kind, monthLabel, monthRecords, leaveHolidayEntries, c
             <div>
               <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--txt)' }}>{formatDay(r.workDate)}</div>
               <div style={{ fontSize: 11, color: 'var(--txt-dim)', marginTop: 2 }}>
-                {formatTime(r.checkInAt) ?? dash} – {formatTime(r.checkOutAt) ?? dash}
+                {formatTime(r.checkInAt) ?? dash} to {formatTime(r.checkOutAt) ?? dash}
               </div>
             </div>
             <div style={{ textAlign: 'right' }}>
@@ -1728,7 +1742,7 @@ function dayCellIndicator(info: DayInfo, fmt: { time: (iso: string | null) => st
   }
   if (rec?.status && STATUS_LABELS[rec.status]) details.push(STATUS_LABELS[rec.status]);
   if (rec?.checkInAt) {
-    const inOut = `${fmt.time(rec.checkInAt) ?? 'No check-in'} – ${fmt.time(rec.checkOutAt) ?? 'no check-out'}`;
+    const inOut = `${fmt.time(rec.checkInAt) ?? 'No check-in'} to ${fmt.time(rec.checkOutAt) ?? 'no check-out'}`;
     const worked = rec.workedMinutes != null ? ` · ${fmt.duration(rec.workedMinutes)}` : '';
     details.push(`${inOut}${worked}`);
   }
@@ -1972,16 +1986,11 @@ function MonthCalendar({
 // used for an early, single-request client-side check before hitting the network.
 const PARTIAL_DAY_MONTHLY_LIMIT_HOURS = 2;
 
-// Mirrors AttendanceRequestService.WFH_MONTHLY_LIMIT_DAYS — unlike Partial Day's advisory cap
-// above, the backend enforces this one as a hard limit; this constant is only used for an early
-// client-side check (and for capping the date-range width itself) before hitting the network.
-const WFH_MONTHLY_LIMIT_DAYS = 2;
-
-// Mirrors AttendanceRequestService.WFH_PRIOR_NOTICE_DAYS — matches the policy text ("requires 2
-// day(s) of prior notice") and Keka's own reference behavior. The date picker itself is never
-// disabled for these dates (see Keka's calendar UX) — this only drives the reactive inline
-// notice and the submit-time block, exactly like the backend's own hard check.
-const WFH_PRIOR_NOTICE_DAYS = 2;
+// WFH-01 / WFH-03: Work From Home limits, notice, durations, restricted days and approval are the policy HR
+// configures (fetched with the request form), not constants here. The server enforces them and answers a
+// preview of the chosen dates; this form shows what it says. The date picker itself is never disabled (see Keka's
+// calendar UX): a problem date is flagged when the employee tries to submit.
+const trimDays = (n: number) => String(Math.round(n * 100) / 100);
 
 const WFH_SINGLE_DAY_MODE_OPTIONS: { value: WfhDayMode; label: string }[] = [
   { value: 'FULL_DAY', label: 'Full Day' },
@@ -2121,12 +2130,17 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
   // WFH day-type: a single day picks Full Day/First Half/Second Half directly; a 2-day range
   // picks Full Days (every day counts as a full day) or Custom (the from-day and to-day are each
   // independently Full Day/First Half/Second Half — there's no "day in between" since the range
-  // is capped at 2 days, see WFH_MONTHLY_LIMIT_DAYS).
+  // is expected to be short; any days between are full days).
   const [wfhSingleMode, setWfhSingleMode] = useState<WfhDayMode>('FULL_DAY');
-  const [wfhRangeMode, setWfhRangeMode] = useState<WfhRangeMode>('FULL_DAYS');
+  const [wfhRangeModeTab, setWfhRangeMode] = useState<WfhRangeMode>('FULL_DAYS');
   const [wfhCustomFromMode, setWfhCustomFromMode] = useState<WfhDayMode>('FIRST_HALF');
   const [wfhCustomToMode, setWfhCustomToMode] = useState<WfhDayMode>('SECOND_HALF');
-  const [wfhBalance, setWfhBalance] = useState<WfhBalance | null>(null);
+  const [wfhPolicyView, setWfhPolicyView] = useState<WfhPolicyForEmployee | null>(null);
+  const [wfhJustification, setWfhJustification] = useState('');
+  // WFH-03: what the server says this range would do (working days, skipped dates, any rule it breaks).
+  const [wfhPreview, setWfhPreview] = useState<WfhRangePreview | null>(null);
+  // The server's reason is shown once the dates are changed (or Submit is pressed), not the moment the form opens.
+  const [wfhDatesTouched, setWfhDatesTouched] = useState(false);
   const [showWfhBalance, setShowWfhBalance] = useState(false);
   const wfhBalanceRef = useRef<HTMLDivElement>(null);
   useCloseOnOutsideClick(wfhBalanceRef, () => setShowWfhBalance(false));
@@ -2155,18 +2169,9 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
   // per date is enforced, unlike Partial Day, which allows several same-day requests as long as
   // their combined minutes stay within the monthly cap (see the backend's mirrored check in
   // AttendanceRequestService.submit, the actual boundary — this is purely early UX feedback).
-  const [existingWfhDates, setExistingWfhDates] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     attendanceApi.config(token).then(setConfig).catch(() => setConfig(null));
-  }, [token]);
-
-  useEffect(() => {
-    attendanceRequestApi.mine(token)
-      .then(rows => setExistingWfhDates(new Set(
-        rows.filter(r => r.requestType === 'WFH' && r.status !== 'REJECTED').map(r => r.requestDate),
-      )))
-      .catch(() => setExistingWfhDates(new Set()));
   }, [token]);
 
   useEffect(() => {
@@ -2175,8 +2180,8 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
   }, [requestType, fromDate, token]);
 
   useEffect(() => {
-    if (requestType !== 'WFH' || !fromDate) { setWfhBalance(null); return; }
-    attendanceRequestApi.wfhBalance(fromDate, token).then(setWfhBalance).catch(() => setWfhBalance(null));
+    if (requestType !== 'WFH' || !fromDate) { setWfhPolicyView(null); return; }
+    attendanceRequestApi.wfhPolicy(fromDate, token).then(setWfhPolicyView).catch(() => setWfhPolicyView(null));
   }, [requestType, fromDate, token]);
 
   // Keka-style day count for the WFH From/To range — empty (not just zero) when To precedes
@@ -2191,14 +2196,51 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
   /** Which WFH day-type applies to the Nth date in dateList, per the single/range mode above. */
   const wfhModeForIndex = useCallback((index: number): WfhDayMode => {
     if (dateList.length <= 1) return wfhSingleMode;
-    if (wfhRangeMode === 'FULL_DAYS') return 'FULL_DAY';
-    return index === 0 ? wfhCustomFromMode : wfhCustomToMode;
-  }, [dateList.length, wfhSingleMode, wfhRangeMode, wfhCustomFromMode, wfhCustomToMode]);
+    if (wfhRangeModeTab === 'FULL_DAYS') return 'FULL_DAY';
+    if (index === 0) return wfhCustomFromMode;
+    return index === dateList.length - 1 ? wfhCustomToMode : 'FULL_DAY';
+  }, [dateList.length, wfhSingleMode, wfhRangeModeTab, wfhCustomFromMode, wfhCustomToMode]);
+
+  // The policy decides which durations are offered. Until it loads, offer all of them and let the server decide.
+  const wfhPolicy = wfhPolicyView?.policy ?? null;
+  const wfhAllowedModes: WfhDayMode[] = wfhPolicy?.allowedModes ?? ['FULL_DAY', 'FIRST_HALF', 'SECOND_HALF'];
+  const wfhModeOptions = WFH_SINGLE_DAY_MODE_OPTIONS.filter((o) => wfhAllowedModes.includes(o.value));
+  const wfhFullDayAllowed = wfhAllowedModes.includes('FULL_DAY');
+  const wfhRangeOptions = wfhFullDayAllowed ? WFH_RANGE_MODE_OPTIONS : WFH_RANGE_MODE_OPTIONS.filter((o) => o.value === 'CUSTOM');
+  const wfhAllowedKey = wfhAllowedModes.join(',');
+  useEffect(() => {
+    const first = wfhAllowedModes[0];
+    if (!first) return;
+    if (!wfhAllowedModes.includes(wfhSingleMode)) setWfhSingleMode(first);
+    if (!wfhAllowedModes.includes(wfhCustomFromMode)) setWfhCustomFromMode(first);
+    if (!wfhAllowedModes.includes(wfhCustomToMode)) setWfhCustomToMode(wfhAllowedModes[wfhAllowedModes.length - 1]);
+    if (!wfhAllowedModes.includes('FULL_DAY')) setWfhRangeMode('CUSTOM');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wfhAllowedKey]);
 
   const wfhDayFraction = (mode: WfhDayMode) => mode === 'FULL_DAY' ? 1 : 0.5;
-  const totalWfhDays = requestType === 'WFH'
-    ? dateList.reduce((sum, _d, i) => sum + wfhDayFraction(wfhModeForIndex(i)), 0)
-    : 0;
+
+  // One request for the range: a single day uses the chosen duration, a range is full days or a half day at either end.
+  const wfhRangeMode: WfhDayMode = dateList.length <= 1 ? wfhSingleMode : 'FULL_DAY';
+  const wfhFirstMode: WfhDayMode | undefined = dateList.length > 1 && wfhRangeMode === 'FULL_DAY' && wfhRangeModeTab === 'CUSTOM' ? wfhCustomFromMode : undefined;
+  const wfhLastMode: WfhDayMode | undefined = dateList.length > 1 && wfhRangeModeTab === 'CUSTOM' ? wfhCustomToMode : undefined;
+
+  useEffect(() => {
+    if (requestType !== 'WFH' || !fromDate || !toDate || toDate < fromDate) { setWfhPreview(null); return; }
+    let live = true;
+    const timer = window.setTimeout(() => {
+      attendanceRequestApi.previewWfhRange({
+        fromDate, toDate, mode: wfhRangeMode, firstDayMode: wfhFirstMode, lastDayMode: wfhLastMode, reason: reason.trim() || 'preview',
+      }, token).then((p) => { if (live) setWfhPreview(p); }).catch(() => { if (live) setWfhPreview(null); });
+    }, 300);
+    return () => { live = false; window.clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requestType, fromDate, toDate, wfhRangeMode, wfhFirstMode, wfhLastMode, token]);
+
+  const wfhPreviewOk = requestType === 'WFH' && !!wfhPreview && !wfhPreview.error;
+  const totalWfhDays = requestType !== 'WFH' ? 0
+    : wfhPreviewOk ? (wfhPreview as WfhRangePreview).totalDays
+    : dateList.reduce((sum, _d, i) => sum + wfhDayFraction(wfhModeForIndex(i)), 0);
 
   // wfhPriorNoticeViolation mirrors the backend's own hard check in
   // AttendanceRequestService.submit — it's independent of submitAttempted so handleSubmit can
@@ -2207,11 +2249,22 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
   // gated version: the date field itself is never disabled, but an invalid pick isn't flagged
   // until Submit is actually clicked. After that first attempt, it does stay live: fixing the
   // date clears it, picking another invalid one re-shows it immediately.
-  const wfhPriorNoticeFloor = isoDaysAfter(todayIsoDate(), WFH_PRIOR_NOTICE_DAYS);
-  const wfhPriorNoticeViolation = requestType === 'WFH' && dateList.some(d => d < wfhPriorNoticeFloor);
-  const wfhPriorNoticeMessage = submitAttempted && wfhPriorNoticeViolation
-    ? `WFH request requires ${WFH_PRIOR_NOTICE_DAYS} day(s) of prior notice.`
-    : null;
+  // WFH-03: the server decides, because only it knows which dates in the range are week-offs or holidays (and
+  // those are skipped, so a rule that only bites on one of them must not block the request).
+  const wfhDateProblemText = requestType === 'WFH' ? (wfhPreview?.error ?? null) : null;
+  const wfhPriorNoticeViolation = !!wfhDateProblemText;
+  const wfhPriorNoticeMessage = wfhDateProblemText && (submitAttempted || wfhDatesTouched) ? wfhDateProblemText : null;
+
+  // Limits: the tightest of week, month and year decides what is left. A blank limit is unlimited.
+  const wfhLimitRows = wfhPolicyView ? [
+    { label: 'This week', limit: wfhPolicyView.policy.limitPerWeek, used: wfhPolicyView.usedThisWeek, left: wfhPolicyView.remainingThisWeek, word: 'week' },
+    { label: 'This month', limit: wfhPolicyView.policy.limitPerMonth, used: wfhPolicyView.usedThisMonth, left: wfhPolicyView.remainingThisMonth, word: 'month' },
+    { label: 'This year', limit: wfhPolicyView.policy.limitPerYear, used: wfhPolicyView.usedThisYear, left: wfhPolicyView.remainingThisYear, word: 'year' },
+  ] : [];
+  const wfhTightestLeft = wfhLimitRows.reduce<number | null>((m, r) => r.left == null ? m : (m == null ? r.left : Math.min(m, r.left)), null);
+  // Over a limit across the whole range, as the server counts it; allowed only with a justification.
+  const wfhOverLimitReasons = wfhPreviewOk ? (wfhPreview as WfhRangePreview).overLimitReasons : [];
+  const wfhNeedsJustification = wfhPreviewOk && (wfhPreview as WfhRangePreview).requiresJustification;
 
   // Reset mode-specific fields on switch so a stale value from one mode (e.g. a free-typed
   // number) never leaks into another mode's different widget (e.g. the fixed-option dropdown).
@@ -2253,6 +2306,22 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
       // One request per day in the range — Partial Day's dateList is always exactly [fromDate].
       // Submitted sequentially (not Promise.all) so WFH's hard monthly-balance check on the
       // backend sees each prior day's row already committed before checking the next.
+      if (requestType === 'WFH') {
+        // WFH-03: one request for the whole range. The server skips week-offs and holidays, checks the policy across
+        // every day and saves them together, so a range is never left half made.
+        const result = await attendanceRequestApi.submitWfhRange({
+          fromDate, toDate, mode: wfhRangeMode, firstDayMode: wfhFirstMode, lastDayMode: wfhLastMode, reason: reason.trim(),
+          notifyUserId: notifyEntry?.userId || undefined,
+          overLimitJustification: wfhNeedsJustification ? wfhJustification.trim() : undefined,
+        }, token);
+        const n = result.requests.length;
+        const outcome = result.autoApproved ? 'approved automatically' : 'submitted for approval';
+        const skippedNote = result.skipped.length > 0 ? ` (${result.skipped.length} non-working day${result.skipped.length === 1 ? '' : 's'} skipped)` : '';
+        showToast('success', n > 1 ? `Work From Home request for ${n} days ${outcome}${skippedNote}` : `Work From Home request ${outcome}`);
+        result.requests.forEach(onSaved);
+        onClose();
+        return;
+      }
       const created: AttendanceRequestRecord[] = [];
       for (let i = 0; i < dateList.length; i++) {
         const date = dateList[i];
@@ -2260,15 +2329,16 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
           requestType,
           requestDate: date,
           reason: reason.trim(),
-          partialDayHours: requestType === 'PARTIAL_DAY' ? partialDayHours : undefined,
-          partialDayMode: requestType === 'PARTIAL_DAY' ? partialDayMode
-            : requestType === 'WFH' ? wfhModeForIndex(i) : undefined,
+          partialDayHours,
+          partialDayMode,
           notifyUserId: notifyEntry?.userId || undefined,
         };
         created.push(await attendanceRequestApi.submit(payload, token));
       }
-      const typeLabel = requestType === 'WFH' ? 'Work From Home' : 'Partial Day';
-      showToast('success', created.length > 1 ? `${created.length} ${typeLabel} requests submitted for approval` : `${typeLabel} request submitted for approval`);
+      const typeLabel = 'Partial Day';
+      const approvedByPolicy = created.length > 0 && created.every((r) => r.autoApproved);
+      const outcome = approvedByPolicy ? 'approved automatically' : 'submitted for approval';
+      showToast('success', created.length > 1 ? `${created.length} ${typeLabel} requests ${outcome}` : `${typeLabel} request ${outcome}`);
       created.forEach(onSaved);
       onClose();
     } catch (err) {
@@ -2289,7 +2359,8 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
       setError('To date must be on or after From date');
       return;
     }
-    if (fromDate < todayIsoDate()) {
+    // WFH may be back-dated when the policy allows it; that is checked below against the policy.
+    if (requestType !== 'WFH' && fromDate < todayIsoDate()) {
       setError('Cannot request for past dates');
       return;
     }
@@ -2299,20 +2370,12 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
     // surfaces this to the employee; block the network call here without duplicating the text
     // into the dismissible submit-error banner too.
     if (wfhPriorNoticeViolation) return;
-    if (requestType === 'WFH' && dateList.length > WFH_MONTHLY_LIMIT_DAYS) {
-      setError(`Work From Home requests can span at most ${WFH_MONTHLY_LIMIT_DAYS} days.`);
-      return;
-    }
-    // One WFH request per date (full or half day alike) — mirrors the backend's hard check in
-    // AttendanceRequestService.submit, the actual boundary.
-    const duplicateWfhDate = requestType === 'WFH' ? dateList.find(d => existingWfhDates.has(d)) : undefined;
-    if (duplicateWfhDate) {
-      setError(`You already have a Work From Home request for ${formatShortDay(duplicateWfhDate)}.`);
-      return;
-    }
-    if (requestType === 'WFH' && wfhBalance && totalWfhDays > wfhBalance.remainingDays) {
-      setError(`This request exceeds your remaining Work From Home balance of ${wfhBalance.remainingDays} day(s) for this month.`);
-      return;
+    if (requestType === 'WFH' && wfhOverLimitReasons.length > 0) {
+      if (!wfhNeedsJustification) { setError(wfhOverLimitReasons[0]); return; }
+      if (!wfhJustification.trim()) {
+        setError('This request is over your Work From Home limit. Add a justification: HR will be notified.');
+        return;
+      }
     }
     if (requestType === 'PARTIAL_DAY' && (!partialDayMinutes || Number(partialDayMinutes) <= 0)) {
       setError('Duration must be greater than zero');
@@ -2376,23 +2439,23 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
           )}
           {requestType === 'WFH' ? (
             <>
-              <div style={{ display: 'flex', gap: 12, alignItems: 'flex-end' }}>
-                <div style={{ flex: 1 }}>
+              <div style={{ display: 'flex', gap: 12, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+                <div style={{ flex: '1 1 130px', minWidth: 0 }}>
                   <Field label="From">
-                    <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} style={inputStyle} />
+                    <input type="date" value={fromDate} onClick={openPicker} onChange={(e) => { setWfhDatesTouched(true); setFromDate(e.target.value); }} style={{ ...inputStyle, cursor: 'pointer' }} />
                   </Field>
                 </div>
-                <div style={{ fontSize: 11, color: 'var(--txt-dim)', paddingBottom: 10, whiteSpace: 'nowrap' }}>
-                  {dateList.length > 0 ? `${dateList.length} day${dateList.length > 1 ? 's' : ''}` : '–'}
+                <div style={{ fontSize: 12, color: 'var(--txt-dim)', paddingBottom: 10, whiteSpace: 'nowrap' }}>
+                  {wfhPreviewOk ? `${(wfhPreview as WfhRangePreview).days.length} working day${(wfhPreview as WfhRangePreview).days.length === 1 ? '' : 's'}` : dateList.length > 0 ? `${dateList.length} day${dateList.length > 1 ? 's' : ''}` : '-'}
                 </div>
-                <div style={{ flex: 1 }}>
+                <div style={{ flex: '1 1 130px', minWidth: 0 }}>
                   <Field label="To">
                     {/* No min/max — same reasoning as From above: any date stays pickable, and
                         toDate < fromDate / range-length / prior-notice are all validated
                         reactively (see wfhPriorNoticeMessage and handleSubmit) instead of
                         disabling calendar dates. */}
-                    <input type="date" value={toDate}
-                      onChange={(e) => setToDate(e.target.value)} style={inputStyle} />
+                    <input type="date" value={toDate} onClick={openPicker}
+                      onChange={(e) => { setWfhDatesTouched(true); setToDate(e.target.value); }} style={{ ...inputStyle, cursor: 'pointer' }} />
                   </Field>
                 </div>
               </div>
@@ -2407,25 +2470,25 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
                 </div>
               )}
 
-              {dateList.length === 1 && (
-                <FilterTabs value={wfhSingleMode} onChange={setWfhSingleMode} options={WFH_SINGLE_DAY_MODE_OPTIONS} />
+              {dateList.length === 1 && wfhModeOptions.length > 1 && (
+                <FilterTabs value={wfhSingleMode} onChange={setWfhSingleMode} options={wfhModeOptions} />
               )}
               {dateList.length > 1 && (
                 <>
-                  <FilterTabs value={wfhRangeMode} onChange={setWfhRangeMode} options={WFH_RANGE_MODE_OPTIONS} />
-                  {wfhRangeMode === 'CUSTOM' && (
+                  {wfhRangeOptions.length > 1 && <FilterTabs value={wfhRangeModeTab} onChange={setWfhRangeMode} options={wfhRangeOptions} />}
+                  {wfhRangeModeTab === 'CUSTOM' && (
                     <div style={{ display: 'flex', gap: 12 }}>
                       <div style={{ flex: 1 }}>
                         <Field label={`From ${formatShortDay(dateList[0])}`}>
                           <select value={wfhCustomFromMode} onChange={(e) => setWfhCustomFromMode(e.target.value as WfhDayMode)} style={inputStyle}>
-                            {WFH_SINGLE_DAY_MODE_OPTIONS.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+                            {wfhModeOptions.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
                           </select>
                         </Field>
                       </div>
                       <div style={{ flex: 1 }}>
                         <Field label={`To ${formatShortDay(dateList[dateList.length - 1])}`}>
                           <select value={wfhCustomToMode} onChange={(e) => setWfhCustomToMode(e.target.value as WfhDayMode)} style={inputStyle}>
-                            {WFH_SINGLE_DAY_MODE_OPTIONS.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+                            {wfhModeOptions.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
                           </select>
                         </Field>
                       </div>
@@ -2436,13 +2499,18 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
 
               {dateList.length > 0 && (
                 <div style={{ fontSize: 12, color: 'var(--txt-mut)' }}>
-                  You are requesting for <strong style={{ color: 'var(--txt)' }}>{totalWfhDays}</strong> day{totalWfhDays === 1 ? '' : 's'} of work from home
+                  You are requesting for <strong style={{ color: 'var(--txt)' }}>{trimDays(totalWfhDays)}</strong> day{totalWfhDays === 1 ? '' : 's'} of work from home
+                </div>
+              )}
+              {wfhPreviewOk && (wfhPreview as WfhRangePreview).skipped.length > 0 && (
+                <div data-testid="wfh-skipped" style={{ fontSize: 12, color: 'var(--txt-mut)', lineHeight: 1.5 }}>
+                  Skipped automatically: {(wfhPreview as WfhRangePreview).skipped.map((k) => `${formatShortDay(k.date)} (${k.reason === 'HOLIDAY' ? 'holiday' : 'week-off'})`).join(', ')}
                 </div>
               )}
               <div ref={wfhBalanceRef} style={{ position: 'relative' }}>
                 <div className="nf-am-balance" style={{ fontSize: 12, color: 'var(--txt-mut)', display: 'flex', alignItems: 'center', gap: 6 }}>
                   <Info size={13} />
-                  Remaining balance: <strong style={{ color: 'var(--txt)' }}>{wfhBalance ? wfhBalance.remainingDays : '–'}</strong> days
+                  Remaining balance: <strong style={{ color: 'var(--txt)' }}>{!wfhPolicyView ? '-' : wfhTightestLeft == null ? 'Unlimited' : trimDays(wfhTightestLeft)}</strong>{wfhTightestLeft != null && ' days'}
                   <button type="button" onClick={() => setShowWfhBalance((v) => !v)}
                     style={{ display: 'flex', alignItems: 'center', background: 'none', border: 'none', color: 'var(--brand)', fontSize: 12, fontWeight: 600, cursor: 'pointer', padding: 0 }}>
                     View Details
@@ -2450,10 +2518,10 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
                 </div>
                 {showWfhBalance && (
                   <div style={{ position: 'absolute', top: '100%', left: 0, marginTop: 6, zIndex: 30, background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 9, boxShadow: '0 8px 24px rgba(0,0,0,.35)', minWidth: 260, overflow: 'hidden' }}>
-                    {!wfhBalance ? (
-                      <div style={{ padding: 12, fontSize: 11.5, color: 'var(--txt-mut)' }}>Loading balance…</div>
+                    {!wfhPolicyView ? (
+                      <div style={{ padding: 12, fontSize: 12, color: 'var(--txt-mut)' }}>Loading balance…</div>
                     ) : (
-                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11.5 }}>
+                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
                         <thead>
                           <tr>
                             <th style={{ textAlign: 'left', padding: '8px 12px', color: 'var(--txt-dim)', fontWeight: 600, borderBottom: '1px solid var(--line)' }}>Period</th>
@@ -2461,35 +2529,63 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
                           </tr>
                         </thead>
                         <tbody>
-                          <tr>
-                            <td style={{ padding: '8px 12px', color: 'var(--txt)' }}>
-                              {formatShortDay(monthStartIso(fromDate))} - {formatShortDay(monthEndIso(fromDate))}
-                            </td>
-                            <td style={{ padding: '8px 12px', color: 'var(--txt)', textAlign: 'right' }}>
-                              {wfhBalance.remainingDays}/{wfhBalance.limitDays} days
-                            </td>
-                          </tr>
+                          {wfhLimitRows.map((r) => (
+                            <tr key={r.label}>
+                              <td style={{ padding: '8px 12px', color: 'var(--txt)' }}>{r.label}</td>
+                              <td style={{ padding: '8px 12px', color: 'var(--txt)', textAlign: 'right' }}>
+                                {r.limit == null ? 'Unlimited' : `${trimDays(r.left ?? 0)}/${trimDays(r.limit)} days`}
+                              </td>
+                            </tr>
+                          ))}
                         </tbody>
                       </table>
                     )}
                   </div>
                 )}
               </div>
-              <div style={{ fontSize: 11, color: 'var(--txt-mut)' }}>
+              {wfhNeedsJustification && (
+                <div data-testid="wfh-over-limit" style={{ display: 'flex', flexDirection: 'column', gap: 8, background: 'color-mix(in srgb, var(--warn) 10%, var(--panel))', border: '1px solid color-mix(in srgb, var(--warn) 35%, var(--line))', borderRadius: 8, padding: '10px 12px' }}>
+                  <div style={{ fontSize: 12, color: 'var(--txt)', lineHeight: 1.5 }}>
+                    {wfhOverLimitReasons[0]} You can still submit it with a justification. HR will be notified.
+                  </div>
+                  <Field label="Justification (required)">
+                    <textarea
+                      style={{ ...inputStyle, minHeight: 64, resize: 'vertical', fontFamily: 'inherit' }}
+                      value={wfhJustification}
+                      onChange={(e) => setWfhJustification(e.target.value)}
+                      placeholder="Why is this request needed over your limit?"
+                    />
+                  </Field>
+                </div>
+              )}
+              {wfhPolicy && (
+                <div data-testid="wfh-your-policy" style={{ fontSize: 12, color: 'var(--txt-mut)' }}>
+                  Your Work From Home policy: <strong style={{ color: 'var(--txt)' }}>{wfhPolicy.name}</strong>
+                  {wfhPolicyView?.source === 'ALLOCATION' ? ' (assigned to you)' : wfhPolicyView?.source === 'RULE' ? ` (by rule${wfhPolicyView.ruleName ? `: ${wfhPolicyView.ruleName}` : ''})` : ''}
+                </div>
+              )}
+              {wfhPolicy && wfhPolicy.approvalMode !== 'MANAGER_APPROVAL' && (
+                <div style={{ fontSize: 12, color: 'var(--txt-mut)' }}>
+                  {wfhPolicy.approvalMode === 'AUTO_APPROVE'
+                    ? 'Work From Home is approved automatically under your policy.'
+                    : 'Work From Home is approved automatically when it is within your limits; otherwise your manager reviews it.'}
+                </div>
+              )}
+              <div style={{ fontSize: 12, color: 'var(--txt-mut)' }}>
                 Clock in is necessary on WFH days to avoid being marked absent.
               </div>
             </>
           ) : (
             <Field label="Select Date">
-              <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} style={inputStyle} />
+              <input type="date" value={fromDate} onClick={openPicker} onChange={(e) => setFromDate(e.target.value)} style={{ ...inputStyle, cursor: 'pointer' }} />
             </Field>
           )}
           {requestType === 'PARTIAL_DAY' && (
             <>
               {config?.shiftStart && (
-                <div style={{ fontSize: 11, color: 'var(--txt-mut)' }}>
+                <div style={{ fontSize: 12, color: 'var(--txt-mut)' }}>
                   Shift timing: {formatTime(`${todayIsoDate()}T${config.shiftStart}`)}
-                  {config.shiftEnd && <> – {formatTime(`${todayIsoDate()}T${config.shiftEnd}`)}</>}
+                  {config.shiftEnd && <> to {formatTime(`${todayIsoDate()}T${config.shiftEnd}`)}</>}
                 </div>
               )}
               <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
@@ -2547,23 +2643,23 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
                 </Field>
               )}
               {computedMessage && (
-                <div style={{ background: 'var(--raised)', border: '1px solid var(--line2)', borderRadius: 7, padding: '8px 10px', fontSize: 11.5, color: 'var(--txt)' }}>
+                <div style={{ background: 'var(--raised)', border: '1px solid var(--line2)', borderRadius: 7, padding: '8px 10px', fontSize: 12, color: 'var(--txt)' }}>
                   {computedMessage}
                 </div>
               )}
               <div ref={partialBalanceRef} style={{ position: 'relative' }}>
                 <button
                   onClick={() => setShowBalance((v) => !v)}
-                  style={{ display: 'flex', alignItems: 'center', gap: 5, background: 'none', border: 'none', color: 'var(--brand)', fontSize: 11.5, fontWeight: 600, cursor: 'pointer', padding: 0 }}
+                  style={{ display: 'flex', alignItems: 'center', gap: 5, background: 'none', border: 'none', color: 'var(--brand)', fontSize: 12, fontWeight: 600, cursor: 'pointer', padding: 0 }}
                 >
                   <Info size={13} /> View Available Balance
                 </button>
                 {showBalance && (
                   <div style={{ position: 'absolute', top: '100%', left: 0, marginTop: 6, zIndex: 30, background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 9, boxShadow: '0 8px 24px rgba(0,0,0,.35)', minWidth: 260, overflow: 'hidden' }}>
                     {!balance ? (
-                      <div style={{ padding: 12, fontSize: 11.5, color: 'var(--txt-mut)' }}>Loading balance…</div>
+                      <div style={{ padding: 12, fontSize: 12, color: 'var(--txt-mut)' }}>Loading balance…</div>
                     ) : (
-                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11.5 }}>
+                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
                         <thead>
                           <tr>
                             <th style={{ textAlign: 'left', padding: '8px 12px', color: 'var(--txt-dim)', fontWeight: 600, borderBottom: '1px solid var(--line)' }}>Period</th>
@@ -2587,7 +2683,7 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
               </div>
             </>
           )}
-          <Field label="Reason *">
+          <Field label="Reason (required)">
             <textarea
               style={{ ...inputStyle, minHeight: 70, resize: 'vertical', fontFamily: 'inherit' }}
               value={reason}
@@ -2796,7 +2892,7 @@ function TodaysTimingsPanel({ today, config, workedMinutesToday }: {
       {config?.shiftStart && (
         <div style={{ fontSize: 11, color: 'var(--txt-dim)' }}>
           {config.shiftEnd
-            ? <>Shift {formatTime(`${todayIsoDate()}T${config.shiftStart}`)} – {formatTime(`${todayIsoDate()}T${config.shiftEnd}`)} · grace {config.lateGraceMinutes}m</>
+            ? <>Shift {formatTime(`${todayIsoDate()}T${config.shiftStart}`)} to {formatTime(`${todayIsoDate()}T${config.shiftEnd}`)} · grace {config.lateGraceMinutes}m</>
             : <>Shift starts {formatTime(`${todayIsoDate()}T${config.shiftStart}`)} · grace {config.lateGraceMinutes}m</>}
         </div>
       )}
@@ -2878,7 +2974,7 @@ function TodaysTimingsPanel({ today, config, workedMinutesToday }: {
               <div style={{ fontSize: 12, color: 'var(--txt-mut)', paddingTop: 10, borderTop: '1px solid var(--line)' }}>
                 {config.shiftName && <div style={{ fontWeight: 600, color: 'var(--txt)', marginBottom: 3 }}>{config.shiftName}</div>}
                 {config.shiftEnd
-                  ? <>Shift {formatTime(`${todayIsoDate()}T${config.shiftStart}`)} – {formatTime(`${todayIsoDate()}T${config.shiftEnd}`)} · grace {config.lateGraceMinutes}m</>
+                  ? <>Shift {formatTime(`${todayIsoDate()}T${config.shiftStart}`)} to {formatTime(`${todayIsoDate()}T${config.shiftEnd}`)} · grace {config.lateGraceMinutes}m</>
                   : <>Shift starts {formatTime(`${todayIsoDate()}T${config.shiftStart}`)} · grace {config.lateGraceMinutes}m</>}
               </div>
             )}
@@ -3112,7 +3208,7 @@ function WebCheckInAction({ token, actionStyle, today, loading, onSubmitted }: {
         style={{ ...actionStyle, opacity: checkingOut ? 0.6 : 1, cursor: checkingOut ? 'default' : 'pointer' }}
       >
         <LogOut size={14} style={{ color: 'var(--brand)' }} />
-        {checkingOut ? 'Web clocking out…' : `Web Clock-Out (since ${formatTime(openWeb.requestedCheckIn) ?? '–'})`}
+        {checkingOut ? 'Web clocking out…' : `Web Clock-Out (since ${formatTime(openWeb.requestedCheckIn) ?? '-'})`}
       </button>
     );
   }
@@ -3303,7 +3399,7 @@ function TimelineBar({ checkInAt, checkOutAt, leftPct, widthPct }: {
     setCoords(null);
   }
 
-  const label = `Logged in ${formatTime(checkInAt) ?? '–'} - ${checkOutAt ? formatTime(checkOutAt) : 'now'}`;
+  const label = `Logged in ${formatTime(checkInAt) ?? '-'} - ${checkOutAt ? formatTime(checkOutAt) : 'now'}`;
 
   return (
     <>
@@ -3363,7 +3459,7 @@ function BreakTimelineMarker({ breakStart, breakEnd, leftPct, widthPct }: {
     setCoords(null);
   }
 
-  const label = `Break ${formatTime(breakStart) ?? '–'} - ${formatTime(breakEnd) ?? '–'}`;
+  const label = `Break ${formatTime(breakStart) ?? '-'} - ${formatTime(breakEnd) ?? '-'}`;
 
   // Fluid width (fills whatever the cell/card gives it) instead of a fixed 140–220px — the
   // table/card layouts below size this column themselves, and a fixed min-width was exactly
@@ -3569,8 +3665,8 @@ export function AttendanceTimeline({ info, punches, punchesLoading, centered = f
           actually scheduled. Never redraws or replaces the bar itself. */}
       {markers && (
         <>
-          <ShiftBoundaryMarker label={`Shift start ${formatTime(record.shiftStartAt!) ?? '–'}`} leftPct={markers.startPct} />
-          <ShiftBoundaryMarker label={`Shift end ${formatTime(record.shiftEndAt!) ?? '–'}`} leftPct={markers.endPct} />
+          <ShiftBoundaryMarker label={`Shift start ${formatTime(record.shiftStartAt!) ?? '-'}`} leftPct={markers.startPct} />
+          <ShiftBoundaryMarker label={`Shift end ${formatTime(record.shiftEndAt!) ?? '-'}`} leftPct={markers.endPct} />
         </>
       )}
     </div>
@@ -3829,7 +3925,7 @@ function DayDetailsBody({ info, config, punches, workedMinutesToday, businessTod
                 <LogOut size={11} /> Check Out
               </div>
               {/* Latest of the normal session's own checkOutAt and any Web Clock-Out(s) this day
-                  — see checkOutDisplay's own comment above. */}
+                  - see checkOutDisplay's own comment above. */}
               <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--txt)' }}>{formatTime(checkOutDisplay) ?? missingPunch}</div>
             </div>
           </div>
@@ -3986,7 +4082,7 @@ function DayDetailsDrawerBody({ info, config, punches, workedMinutesToday, busin
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', borderTop: '1px solid var(--line)', containerType: 'inline-size' }}>
               <DrawerStat first icon={LogIn} label="Check In" value={formatTime(info.record.checkInAt) ?? 'Missing'} accent="var(--ok)" />
               <DrawerStat icon={LogOut} label="Check Out" value={formatTime(checkOutDisplay) ?? 'Missing'} accent="var(--info)" />
-              <DrawerStat icon={Clock} label="Worked" value={formatDuration(metrics?.effectiveMinutes ?? null) ?? '–'} accent="var(--brand)" />
+              <DrawerStat icon={Clock} label="Worked" value={formatDuration(metrics?.effectiveMinutes ?? null) ?? '-'} accent="var(--brand)" />
             </div>
 
             {(info.holidayName || info.isWeekend) && (
@@ -4230,8 +4326,8 @@ function ShiftPolicyPanel({ config, holidays }: { config: AttendanceConfig | nul
   const chips: { icon: LucideIcon; label: string; value: string }[] = config ? [
     { icon: Turtle, label: 'Grace', value: `${config.lateGraceMinutes} min` },
     { icon: Hourglass, label: 'Half day below', value: `${config.halfDayMaxHours} hrs` },
-    { icon: Target, label: 'Shift length', value: shiftHours != null ? `${Number.isInteger(shiftHours) ? shiftHours : shiftHours.toFixed(1)} hrs` : '–' },
-    { icon: Moon, label: 'Weekly off', value: config.weeklyOffDays.map(dow).join(', ') || '–' },
+    { icon: Target, label: 'Shift length', value: shiftHours != null ? `${Number.isInteger(shiftHours) ? shiftHours : shiftHours.toFixed(1)} hrs` : '-' },
+    { icon: Moon, label: 'Weekly off', value: config.weeklyOffDays.map(dow).join(', ') || '-' },
   ] : [];
 
   return (
@@ -4246,7 +4342,7 @@ function ShiftPolicyPanel({ config, holidays }: { config: AttendanceConfig | nul
         {hasShift ? (
           <>
             <div style={{ marginTop: 10, fontFamily: '"Space Grotesk", sans-serif', fontSize: 21, fontWeight: 700, color: 'var(--txt)', letterSpacing: '-.01em' }}>
-              {formatTime(shiftClockTime(config!.shiftStart!, 0))} <span style={{ color: 'var(--txt-dim)', fontWeight: 500 }}>–</span> {formatTime(shiftClockTime(config!.shiftEnd!, 0))}
+              {formatTime(shiftClockTime(config!.shiftStart!, 0))} <span style={{ color: 'var(--txt-dim)', fontWeight: 500 }}>to</span> {formatTime(shiftClockTime(config!.shiftEnd!, 0))}
             </div>
             <div style={{ position: 'relative', height: 10, marginTop: 14, borderRadius: 5, background: 'var(--raised2)' }} aria-hidden="true">
               {segs.map(([a, b], i) => (
@@ -5219,19 +5315,19 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
         <div className="nf-kpi-row">
           <div className="nf-kpi-scroll nf-kpi-stats">
           <MonthStatTile
-            label="Days Present" value={monthLoading ? '–' : String(presentDaysCount)} hint={calendarMonthLabel(viewYear, viewMonth)}
+            label="Days Present" value={monthLoading ? '-' : String(presentDaysCount)} hint={calendarMonthLabel(viewYear, viewMonth)}
             icon={CheckCircle2} accent="var(--ok)" onClick={() => setKpiModal('PRESENT')}
           />
           <MonthStatTile
-            label="Worked Hours" value={monthLoading ? '–' : (formatDuration(workedMinutesTotal) ?? '0m')} hint={calendarMonthLabel(viewYear, viewMonth)}
+            label="Worked Hours" value={monthLoading ? '-' : (formatDuration(workedMinutesTotal) ?? '0m')} hint={calendarMonthLabel(viewYear, viewMonth)}
             icon={Clock} accent="var(--brand)" onClick={() => setKpiModal('WORKED_HOURS')}
           />
           <MonthStatTile
-            label="Late Arrivals" value={monthLoading ? '–' : String(lateCount)} hint={calendarMonthLabel(viewYear, viewMonth)}
+            label="Late Arrivals" value={monthLoading ? '-' : String(lateCount)} hint={calendarMonthLabel(viewYear, viewMonth)}
             icon={Turtle} accent="var(--warn)" onClick={() => setKpiModal('LATE')}
           />
           <MonthStatTile
-            label="Absent Days" value={monthLoading ? '–' : String(absentCount)} hint={calendarMonthLabel(viewYear, viewMonth)}
+            label="Absent Days" value={monthLoading ? '-' : String(absentCount)} hint={calendarMonthLabel(viewYear, viewMonth)}
             icon={X} accent="var(--risk)" onClick={() => setKpiModal('ABSENT')}
           />
           <MonthStatTile
@@ -5554,7 +5650,7 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
                           <LogCellButton onClick={openDetail} ariaLabel={`View check-in and check-out for ${dayLabel}`}>
                             <div style={{ fontSize: 9.5, color: 'var(--txt-dim)', textTransform: 'uppercase', letterSpacing: '.05em' }}>Check-in / out</div>
                             <div style={{ fontSize: 12, color: 'var(--txt)', fontWeight: 600, marginTop: 2 }}>
-                              {formatTime(info.record?.checkInAt ?? null) ?? dash} – {formatTime(info.record?.checkOutAt ?? null) ?? dash}
+                              {formatTime(info.record?.checkInAt ?? null) ?? dash} to {formatTime(info.record?.checkOutAt ?? null) ?? dash}
                             </div>
                           </LogCellButton>
                           <LogCellButton onClick={openDetail} ariaLabel={`View arrival status for ${dayLabel}`}>
@@ -5580,7 +5676,7 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
               {logTotalPages > 1 && (
                 <div style={{ padding: '12px 14px', borderTop: '1px solid var(--line)', display: 'flex', alignItems: 'center', gap: 10, justifyContent: 'space-between', flexWrap: 'wrap' }}>
                   <span style={{ fontSize: 11.5, color: 'var(--txt-mut)' }}>
-                    Showing {logPage * LOG_PAGE_SIZE + 1}–{Math.min((logPage + 1) * LOG_PAGE_SIZE, logRows.length)} of {logRows.length}
+                    Showing {logPage * LOG_PAGE_SIZE + 1} to {Math.min((logPage + 1) * LOG_PAGE_SIZE, logRows.length)} of {logRows.length}
                   </span>
                   <div style={{ display: 'flex', gap: 4 }}>
                     <button
@@ -6277,7 +6373,7 @@ function AttendanceRequestsSection({ token, canApprove, isPreview = false }: { t
   /** "25 Jun – 26 Jun • 2 Days" for a batch, "28 Aug • 1 Day" for a single date. */
   function formatWfhRange(group: AttendanceRequestRecord[]): string {
     const days = group.length;
-    const span = days > 1 ? `${formatShortDay(group[0].requestDate)} – ${formatShortDay(group[days - 1].requestDate)}` : formatShortDay(group[0].requestDate);
+    const span = days > 1 ? `${formatShortDay(group[0].requestDate)} to ${formatShortDay(group[days - 1].requestDate)}` : formatShortDay(group[0].requestDate);
     return `${span} • ${days} Day${days > 1 ? 's' : ''}`;
   }
 
@@ -7111,7 +7207,7 @@ function OvertimeRequestModal({ onClose, onSaved, token, existingRequests }: {
               </Field>
             </div>
             <div style={{ fontSize: 11, color: 'var(--txt-dim)', paddingBottom: 10, whiteSpace: 'nowrap' }}>
-              {dateList.length > 0 ? `${dateList.length} day${dateList.length > 1 ? 's' : ''}` : '–'}
+              {dateList.length > 0 ? `${dateList.length} day${dateList.length > 1 ? 's' : ''}` : '-'}
             </div>
             <div style={{ flex: 1 }}>
               <Field label="To">
@@ -7208,8 +7304,8 @@ function CompOffRequestModal({ onClose, token }: { onClose: () => void; token: s
     try {
       const res = await compOffApi.requestForDate(token, workDate);
       showToast('success', res.autoCredited > 0
-        ? 'Comp-Off requested — it will be credited once approved (see My Comp-Off)'
-        : 'Comp-Off request created — choose Comp-Off in My Comp-Off to claim it');
+        ? 'Comp-Off requested - it will be credited once approved (see My Comp-Off)'
+        : 'Comp-Off request created - choose Comp-Off in My Comp-Off to claim it');
       onClose();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to submit Comp-Off request';

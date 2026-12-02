@@ -108,6 +108,7 @@ class LeaveServiceTest {
     @Mock private com.nforce.onehr.repository.LeaveCancellationRepository cancellationRepository;
     @Mock private LeavePayrollLocks payrollLocks;
     @Mock private LeaveApprovalChainService approvalChain;
+    @Mock private LeaveShiftHours shiftHours;
     @Mock private ApprovalDelegationService delegationService;
     @InjectMocks private LeaveService leaveService;
 
@@ -129,6 +130,8 @@ class LeaveServiceTest {
 
     @BeforeEach
     void setUp() {
+        // LV-13: an 8-hour day unless a test gives the employee another shift length.
+        lenient().when(shiftHours.hoursPerDay(any(), any())).thenReturn(new BigDecimal("8.00"));
         employeeUser = User.builder().id(employeeId).email(employeeEmail).build();
         // A real Manager: holds the seeded MANAGER role, hence leave:APPROVE:TEAM. A reporting line alone
         // grants nothing - see the approve_* denial tests below for managers WITHOUT the permission.
@@ -2927,5 +2930,64 @@ class LeaveServiceTest {
         assertEquals(1, queue.size());
         assertEquals(forDelegator.getId(), queue.get(0).getId());
         assertEquals("Ravi Kumar", queue.get(0).getApprovingForName());
+    }
+
+    // ── LV-13: hours at the employee's shift length, and quarter days ──
+
+    private CreateLeaveRequestRequest lv13Request(BigDecimal hours, boolean quarter) {
+        when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
+        lenient().when(leaveBalanceRepository.findByEmployeeUserIdAndLeaveTypeIdAndYear(eq(employeeId), eq(annual.getId()), any()))
+                .thenReturn(Optional.of(balanceOf(new BigDecimal("20"), BigDecimal.ZERO)));
+        lenient().when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
+        LocalDate day = LocalDate.now().plusDays(10).with(TemporalAdjusters.nextOrSame(DayOfWeek.WEDNESDAY));
+        lenient().when(shiftHours.hoursPerDay(employeeId, day)).thenReturn(new BigDecimal("9.00"));
+        CreateLeaveRequestRequest req = request(day, day, false, "Appointment");
+        req.setHours(hours);
+        req.setQuarterDay(quarter);
+        return req;
+    }
+
+    @Test
+    void lv13_hours_convertAtTheEmployeesShiftLengthThatDay() {
+        LeaveRequestResponse resp = leaveService.submitRequest(lv13Request(new BigDecimal("3"), false), employeeEmail);
+
+        assertEquals(new BigDecimal("0.33"), resp.getTotalDays());   // 3 of a 9-hour shift
+        assertEquals(new BigDecimal("3"), resp.getHours());
+    }
+
+    @Test
+    void lv13_hours_mustBeLessThanTheShift() {
+        CreateLeaveRequestRequest req = lv13Request(new BigDecimal("9"), false);
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> leaveService.submitRequest(req, employeeEmail));
+        assertTrue(e.getMessage().contains("less than 9 hours"), e.getMessage());
+    }
+
+    @Test
+    void lv13_aQuarterDay_isAQuarterOfADay_andAQuarterOfTheShiftInHours() {
+        CreateLeaveRequestRequest req = lv13Request(null, true);
+
+        LeaveRequestResponse resp = leaveService.submitRequest(req, employeeEmail);
+
+        assertEquals(new BigDecimal("0.25"), resp.getTotalDays());
+        assertEquals(LeaveDurationType.QUARTER_DAY, resp.getDurationType());
+        assertEquals(new BigDecimal("2.25"), resp.getHours());
+        ArgumentCaptor<LeaveRuleValidator.Candidate> c = ArgumentCaptor.forClass(LeaveRuleValidator.Candidate.class);
+        verify(ruleValidator).validate(c.capture(), any(), eq(false));
+        assertEquals(new BigDecimal("2.25"), c.getValue().hours(), "checked against the type's hourly switch and minimum hours");
+    }
+
+    @Test
+    void lv13_aQuarterDay_isOneDate_andNotAlsoAHalfDayOrHours() {
+        CreateLeaveRequestRequest withHours = lv13Request(new BigDecimal("2"), true);
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> leaveService.submitRequest(withHours, employeeEmail))
+                .getMessage().contains("quarter day or by the hour"));
+        CreateLeaveRequestRequest half = lv13Request(null, true);
+        half.setHalfDay(true);
+        half.setHalfDaySession(LeaveHalfDaySession.FIRST_HALF);
+        assertThrows(IllegalArgumentException.class, () -> leaveService.submitRequest(half, employeeEmail));
+        CreateLeaveRequestRequest twoDays = lv13Request(null, true);
+        twoDays.setEndDate(twoDays.getStartDate().plusDays(1));
+        assertEquals("A quarter day must use the same start and end date",
+                assertThrows(IllegalArgumentException.class, () -> leaveService.submitRequest(twoDays, employeeEmail)).getMessage());
     }
 }

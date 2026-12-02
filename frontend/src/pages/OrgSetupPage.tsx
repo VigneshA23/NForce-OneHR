@@ -18,6 +18,7 @@ import { useAuthStore } from '../store/authStore';
 import { hasPermission } from '../lib/permissions';
 import { useCan } from '../lib/access';
 import { useToast } from '../context/ToastContext';
+import WfhPoliciesArea from './wfh/WfhPoliciesArea';
 import {
   orgApi, type BusinessUnitRow, type DepartmentRow, type DesignationRow, type LocationRow,
   type ShiftRow, type ShiftEmployeeRow, type ShiftVersionRow, type WeeklyOffPolicyRow,
@@ -1845,7 +1846,10 @@ export default function OrgSetupPage() {
             )}
           </div>
         ) : activeTab === 'attendance' ? (
-          <AttendanceRulesSection token={token} />
+          <>
+            <AttendanceRulesSection token={token} />
+            <div style={{ borderTop: '1px solid var(--line)' }}><WfhPoliciesArea token={token} canConfigure={hasPermission(permissions, 'organization_shifts', 'CONFIGURE', 'ALL')} /></div>
+          </>
         ) : activeTab === 'ai-assistant' ? (
           <AiRateLimitSettingsSection token={token} />
         ) : activeTab === 'leavetypes' ? (

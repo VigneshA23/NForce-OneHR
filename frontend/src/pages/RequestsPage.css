@@ -961,3 +961,43 @@
 @container (max-width: 980px) {
   .nf-rq-table .nf-rq-nowrap, .nf-rq-table .nf-rq-ticket-no, .nf-rq-table .nf-rq-type-label, .nf-rq-table .nf-rq-type-sub { white-space: normal; }
 }
+
+/* ── My Requests: the four overview stats and the type tabs each stay on ONE line at any width or zoom ──
+   Both shrink with the width of their own card (container queries), so zooming in or out changes the
+   sizes, never the arrangement: four across, one row of tabs. */
+/* Each tile already scales its number and icon to its own width (DashTile), so four in a row hold at any zoom. */
+.nf-rq-ring-row--one { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; container-type: inline-size; container-name: rqstats; }
+.nf-rq-lbl-short { display: none; }
+/* Narrow (small screens or a high browser zoom): the four tiles stay in one row, so each becomes compact:
+   short name and the number, no icon or caption, tighter padding. Nothing wraps or crosses a tile's edge. */
+@container rqstats (max-width: 560px) {
+  .nf-rq-ring-row--one .nf-dash-tile { padding: 10px 8px 9px 10px !important; border-left-width: 4px !important; border-radius: 14px !important; gap: 4px !important; }
+  .nf-rq-ring-row--one .nf-dash-icon { display: none !important; }
+  .nf-rq-ring-row--one .nf-dash-tile > div:last-child:not(.nf-dash-value) { display: none; }
+  .nf-rq-ring-row--one .nf-rq-lbl-full { display: none; }
+  .nf-rq-ring-row--one .nf-rq-lbl-short { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; letter-spacing: .03em; font-size: 10.5px; }
+}
+@container rqstats (max-width: 300px) {
+  .nf-rq-ring-row--one { gap: 6px; }
+  .nf-rq-ring-row--one .nf-dash-tile { padding: 9px 3px 8px 6px !important; }
+  .nf-rq-ring-row--one .nf-rq-lbl-short { font-size: 10px; letter-spacing: -.01em; text-transform: none; font-weight: 700; }
+}
+
+.nf-rq-tabs-box { container-type: inline-size; margin: 14px 14px 6px; }
+.nf-tabs.nf-tabs-card.nf-rq-tabs { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; gap: 2px; padding: 6px 8px; }
+.nf-tabs.nf-tabs-card.nf-rq-tabs::-webkit-scrollbar { display: none; }
+.nf-tabs.nf-tabs-card.nf-rq-tabs .nf-tab { flex: 1 1 auto; min-width: 0; white-space: nowrap; gap: 6px; padding: 9px clamp(8px, 2cqi, 16px); font-size: clamp(11.5px, 1.7cqi, 13px); }
+@container (max-width: 640px) {
+  /* narrow: only the selected tab keeps its name; the others show their icon and count */
+  .nf-tabs.nf-tabs-card.nf-rq-tabs .nf-tab[aria-selected="false"] .nf-rq-tab-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .nf-tabs.nf-tabs-card.nf-rq-tabs .nf-tab[aria-selected="false"] { flex: 0 1 auto; padding: 9px 10px; }
+}
+
+/* The row's actions (View, Withdraw or Cancel) sit in one even column; on the stacked small-screen cards the column is
+   pinned top right, so the type name leaves room for it instead of running underneath. */
+.nf-rq-actions-col { display: flex; flex-direction: column; gap: 6px; align-items: stretch; min-width: 118px; }
+@media (max-width: 767px) {
+  .nf-rq-actions-col { min-width: 0; width: 104px; }
+  .nf-rq-table td.nf-rq-td-lead { padding-right: 124px; min-height: 96px; }
+  .nf-rq-actions-col .nf-rq-btn { padding-left: 8px; padding-right: 8px; }
+}

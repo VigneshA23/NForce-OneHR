@@ -6,6 +6,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
+import WfhCancelActivityCard from './wfh/WfhCancelActivityCard';
 import { EmployeeAvatar } from '../components/EmployeeAvatar';
 import { useEmployeeCodes } from '../lib/useEmployeeCodes';
 import { useCan } from '../lib/access';
@@ -15,7 +16,7 @@ import { helpContentApprovalApi, type ApprovalDiff } from '../api/helpContentApp
 import { AttachmentViewerModal } from '../components/helpContent/AttachmentViewerModal';
 import { ReceiptViewerModal } from '../components/expenses/ReceiptViewerModal';
 import { leaveApi } from '../api/leave';
-import { yearBreakdownLabel } from '../utils/leaveDays';
+import { partialDayLabel, yearBreakdownLabel } from '../utils/leaveDays';
 import { approvalProgressLine, currentStep } from '../utils/leaveApprovalChain';
 import { ApprovalSteps } from '../components/leave/ApprovalSteps';
 import { DelegationDialog } from '../components/leave/DelegationDialog';
@@ -117,6 +118,8 @@ function approveItem(item: ApprovalItem, token: string) {
       : expensesApi.finalApprove(item.id, token);
   }
   if (item.requestType === 'ASSET_REQUEST') return assetsApi.approveRequest(Number(item.id), token);
+  // WFH-03: a multi-day request is approved as one, every day together (day by day is in the review window).
+  if (item.requestType === 'WFH' && item.wfhGroupId && item.wfhDays) return attendanceRequestApi.decideWfhRange(item.wfhGroupId, item.wfhDays.map((d) => d.id), undefined, token);
   if (item.requestType === 'WFH' || item.requestType === 'PARTIAL_DAY') return attendanceRequestApi.approve(item.id, token);
   if (item.requestType === 'OVERTIME') return overtimeRequestApi.approve(item.id, token);
   if (item.requestType === 'PROFILE_CHANGE') return profileChangeRequestApi.approve(item.id, token);
@@ -135,6 +138,7 @@ function rejectItem(item: ApprovalItem, reason: string, token: string) {
       : expensesApi.finalReject(item.id, reason, token);
   }
   if (item.requestType === 'ASSET_REQUEST') return assetsApi.rejectRequest(Number(item.id), reason, token);
+  if (item.requestType === 'WFH' && item.wfhGroupId && item.wfhDays) return attendanceRequestApi.decideWfhRange(item.wfhGroupId, [], reason, token);
   if (item.requestType === 'WFH' || item.requestType === 'PARTIAL_DAY') return attendanceRequestApi.reject(item.id, reason, token);
   if (item.requestType === 'OVERTIME') return overtimeRequestApi.reject(item.id, reason, token);
   if (item.requestType === 'PROFILE_CHANGE') return profileChangeRequestApi.reject(item.id, reason, token);
@@ -181,6 +185,9 @@ function getRequestedDates(item: ApprovalItem) {
     }
     if (!item.leaveStartDate) return EMPTY_VALUE;
     return `${item.leaveStartDate}${item.leaveEndDate && item.leaveStartDate !== item.leaveEndDate ? ` to ${item.leaveEndDate}` : ''}${item.leaveHalfDay ? ' (half day)' : ''}`;
+  }
+  if (item.requestType === 'WFH' && item.wfhDays && item.wfhDays.length > 1) {
+    return `${item.wfhDays[0].date} to ${item.wfhDays[item.wfhDays.length - 1].date} (${item.wfhDays.length} days)`;
   }
   if (item.requestType === 'REGULARIZATION' || item.requestType === 'WFH' || item.requestType === 'PARTIAL_DAY' || item.requestType === 'OVERTIME') {
     return item.attendanceDate ?? EMPTY_VALUE;
@@ -348,7 +355,7 @@ function HelpContentReviewSection({ item, token }: { item: ApprovalItem; token: 
   );
 }
 
-function ReviewModal({ item, mode, onClose, onApproved, onRejected, token }: {
+export function ReviewModal({ item, mode, onClose, onApproved, onRejected, token }: {
   item: ApprovalItem;
   mode: ReviewModalMode;
   onClose: () => void;
@@ -360,6 +367,11 @@ function ReviewModal({ item, mode, onClose, onApproved, onRejected, token }: {
   const [rejectReason, setRejectReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [viewingReceipt, setViewingReceipt] = useState(false);
+  // WFH-03: the days of a multi-day request, each ticked (to approve) or not. Unticked days are rejected, with a reason.
+  const wfhDays = item.requestType === 'WFH' && item.wfhGroupId && item.wfhDays && item.wfhDays.length > 1 ? item.wfhDays : null;
+  const [approvedDays, setApprovedDays] = useState<Set<string>>(() => new Set((item.wfhDays ?? []).map((d) => d.id)));
+  const [partialReason, setPartialReason] = useState('');
+  const partial = !!wfhDays && approvedDays.size > 0 && approvedDays.size < wfhDays.length;
   // Only a row click ('review') can step into the reject reason from inside the modal; the
   // row's own Approve/Reject icons still open straight into their single decision as before.
   const [activeMode, setActiveMode] = useState<ReviewModalMode>(mode);
@@ -382,6 +394,13 @@ function ReviewModal({ item, mode, onClose, onApproved, onRejected, token }: {
   async function handleApprove() {
     setSubmitting(true);
     try {
+      if (wfhDays && item.wfhGroupId) {
+        const r = await attendanceRequestApi.decideWfhRange(item.wfhGroupId, [...approvedDays], partial ? partialReason.trim() : undefined, token);
+        showToast('success', r.rejected > 0 ? `Approved ${r.approved} of ${r.approved + r.rejected} days of ${item.employeeName}'s request` : `Approved ${item.employeeName}'s request`);
+        onApproved();
+        onClose();
+        return;
+      }
       const result = await approveItem(item, token);
       // LV-12: approving one level of a multi-level leave request moves it on to the next level.
       const movedOn = item.requestType === 'LEAVE' && !item.leaveCancellation
@@ -411,9 +430,12 @@ function ReviewModal({ item, mode, onClose, onApproved, onRejected, token }: {
     }
   }
 
+  const noDayTicked = !!wfhDays && approvedDays.size === 0;
+  const needsReason = partial && !partialReason.trim();
+  const approveLabel = partial ? `Approve ${approvedDays.size} of ${wfhDays?.length} days` : 'Approve';
   const approveButton = (
-    <button className="apv-btn" onClick={handleApprove} disabled={submitting} style={{ background: submitting ? 'var(--raised2)' : 'rgba(47,182,124,.15)', border: '1px solid rgba(47,182,124,.3)', color: '#2FB67C' }}>
-      <Check size={14} /> {submitting ? 'Approving…' : 'Approve'}
+    <button className="apv-btn" onClick={handleApprove} disabled={submitting || noDayTicked || needsReason} style={{ background: submitting || noDayTicked || needsReason ? 'var(--raised2)' : 'rgba(47,182,124,.15)', border: '1px solid rgba(47,182,124,.3)', color: '#2FB67C' }}>
+      <Check size={14} /> {submitting ? 'Approving…' : approveLabel}
     </button>
   );
 
@@ -477,7 +499,7 @@ function ReviewModal({ item, mode, onClose, onApproved, onRejected, token }: {
               )}
               <Row label="Type" value={item.leaveTypeName} />
               <Row label="Days" value={`${item.leaveTotalDays}${yearBreakdownLabel(item.leaveStartDate, item.leaveEndDate, item.leaveHalfDay) ? ` (${yearBreakdownLabel(item.leaveStartDate, item.leaveEndDate, item.leaveHalfDay)})` : ''}`} />
-              <Row label="Dates" value={`${item.leaveStartDate}${item.leaveStartDate !== item.leaveEndDate ? ` to ${item.leaveEndDate}` : ''}${item.leaveHalfDay ? ' (half day)' : ''}${item.leaveHours != null ? ` (${item.leaveHours} hours)` : ''}`} span />
+              <Row label="Dates" value={`${item.leaveStartDate}${item.leaveStartDate !== item.leaveEndDate ? ` to ${item.leaveEndDate}` : ''}${item.leaveHalfDay ? ' (half day)' : ''}${partialDayLabel(item.leaveDurationType ?? 'HOURLY', item.leaveHours, item.leaveTotalDays) ? ` (${partialDayLabel(item.leaveDurationType ?? 'HOURLY', item.leaveHours, item.leaveTotalDays)})` : ''}`} span />
               <Row label={item.leaveCancellation ? 'Approved leave' : 'Reason'} value={item.leaveCancellation ? `${item.leaveReason ?? ''}` : item.leaveReason} span />
               {item.leaveAttachmentName && (
                 <div style={{ gridColumn: '1 / -1' }}>
@@ -529,12 +551,50 @@ function ReviewModal({ item, mode, onClose, onApproved, onRejected, token }: {
 
           {(item.requestType === 'WFH' || item.requestType === 'PARTIAL_DAY') && (
             <div className="apv-detail-grid">
-              <Row label="Date" value={item.attendanceDate} />
+              <Row label={wfhDays ? 'Dates' : 'Date'} value={wfhDays ? getRequestedDates(item) : item.attendanceDate} span={!!wfhDays} />
               {/* partialDayHours is stored as a decimal (e.g. 3.33 for 3h 20m) — round-trip
                   through minutes so the modal shows a precise "3h 20m" instead of that raw
                   fraction, matching the duration format used everywhere else in the app. */}
+              {item.requestType === 'WFH' && item.wfhDayMode && (
+                <Row label="Duration" value={item.wfhDayMode === 'FIRST_HALF' ? 'First half' : item.wfhDayMode === 'SECOND_HALF' ? 'Second half' : 'Full day'} />
+              )}
+              {item.requestType === 'WFH' && item.wfhOverLimit && (
+                <>
+                  <Row label="Over limit" value="Yes, flagged to HR" />
+                  <Row label="Justification" value={item.wfhOverLimitJustification ?? undefined} span />
+                </>
+              )}
               {item.requestType === 'PARTIAL_DAY' && <Row label="Duration" value={item.partialDayHours != null ? (formatDurationMinutes(Math.round(item.partialDayHours * 60)) ?? undefined) : undefined} />}
               <Row label="Reason" value={item.regularizationReason} span />
+            </div>
+          )}
+
+          {wfhDays && (
+            <div data-testid="wfh-days" style={{ marginTop: 14 }}>
+              <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--txt-mut)', marginBottom: 8 }}>
+                Days ({wfhDays.length}). Untick any day you do not approve.
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {wfhDays.map((d) => {
+                  const on = approvedDays.has(d.id);
+                  return (
+                    <label key={d.id} data-testid="wfh-day" style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', borderRadius: 8, cursor: 'pointer', fontSize: 13,
+                      background: on ? 'rgba(47,182,124,.08)' : 'var(--raised)', border: '1px solid ' + (on ? 'rgba(47,182,124,.3)' : 'var(--line2)') }}>
+                      <input type="checkbox" style={{ accentColor: 'var(--brand)', width: 16, height: 16 }} checked={on} disabled={submitting} onChange={() => setApprovedDays((prev) => { const next = new Set(prev); if (next.has(d.id)) next.delete(d.id); else next.add(d.id); return next; })} />
+                      <span style={{ color: 'var(--txt)', fontWeight: 600 }}>{new Date(d.date + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}</span>
+                      <span style={{ color: 'var(--txt-mut)' }}>{d.mode === 'FIRST_HALF' ? 'First half' : d.mode === 'SECOND_HALF' ? 'Second half' : 'Full day'}</span>
+                    </label>
+                  );
+                })}
+              </div>
+              {noDayTicked && <div style={{ fontSize: 12, color: 'var(--txt-dim)', marginTop: 8 }}>Tick at least one day to approve, or use Reject for the whole request.</div>}
+              {partial && (
+                <div style={{ marginTop: 12 }}>
+                  <label style={labelStyle}>Reason for the days not approved (required)</label>
+                  <textarea style={{ ...inputStyle, minHeight: 64, resize: 'vertical', fontFamily: 'inherit' }} value={partialReason} onChange={(e) => setPartialReason(e.target.value)}
+                    placeholder="The employee sees this reason against the days you left out" />
+                </div>
+              )}
             </div>
           )}
 
@@ -1125,6 +1185,8 @@ export default function ApprovalsPage() {
           />
         )}
       </div>
+
+      <WfhCancelActivityCard token={token} />
 
       {reviewing && (
         <ReviewModal

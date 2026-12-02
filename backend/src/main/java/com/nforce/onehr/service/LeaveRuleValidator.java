@@ -73,9 +73,10 @@ public class LeaveRuleValidator {
 
         if (c.halfDay() && !l.allowHalfDay()) return Optional.of("Half-day " + name + " is not allowed.");
         if (c.hours() != null) {
-            if (!l.allowHourly()) return Optional.of(name + " can't be taken by the hour.");
+            // LV-13: a quarter day is leave in hours too (a quarter of the shift), under the same switch and minimum.
+            if (!l.allowHourly()) return Optional.of(name + " can't be taken by the hour or as a quarter day.");
             if (l.minHours() != null && c.hours().compareTo(l.minHours()) < 0) {
-                return Optional.of(name + " by the hour must be at least " + fmt(l.minHours()) + " hour(s).");
+                return Optional.of(name + " in hours (or a quarter day) must be at least " + fmt(l.minHours()) + " hour(s).");
             }
         }
         if (l.minDaysPerRequest() != null && requested.compareTo(l.minDaysPerRequest()) < 0) {
