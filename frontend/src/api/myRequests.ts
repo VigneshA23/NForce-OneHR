@@ -34,6 +34,8 @@ export interface MyRequestItem {
   leaveStartDate?: string;
   leaveEndDate?: string;
   leaveTotalDays?: number;
+  /** Days charged per leave year for a cross-year request (they add up to leaveTotalDays); null for a single-year one. */
+  leaveDaysByYear?: Record<string, number> | null;
   leaveHalfDay?: boolean;
   leaveReason?: string;
   /** LV-08: cancellations of this leave, oldest first; status is CANCEL_REQUESTED while one waits for the manager. */

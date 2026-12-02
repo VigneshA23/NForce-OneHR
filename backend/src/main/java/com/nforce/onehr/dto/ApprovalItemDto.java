@@ -32,6 +32,11 @@ public class ApprovalItemDto {
     private LocalDate leaveStartDate;
     private LocalDate leaveEndDate;
     private BigDecimal leaveTotalDays;
+    /**
+     * Days charged to each leave year when the request spans two (the working / sandwiched days actually charged,
+     * not the calendar days in the range, so the parts sum to {@code leaveTotalDays}); null for a single-year request.
+     */
+    private java.util.Map<Integer, BigDecimal> leaveDaysByYear;
     private Boolean leaveHalfDay;
     private String leaveReason;
     /** LV-02: hours of an hourly leave request; null otherwise. */

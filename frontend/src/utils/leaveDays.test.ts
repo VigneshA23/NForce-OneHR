@@ -50,12 +50,20 @@ describe('yearlyQuota of an expected (not yet started) year', () => {
 });
 
 describe('yearBreakdownLabel', () => {
-  it('labels each year of a cross-year request', () => {
-    expect(yearBreakdownLabel('2026-12-29', '2027-01-01', false)).toBe('2026: 3d · 2027: 1d');
+  it('labels each year of a cross-year request from the days actually charged', () => {
+    expect(yearBreakdownLabel({ '2026': 3, '2027': 1 })).toBe('2026: 3d · 2027: 1d');
   });
-  it('is null for a single-year request', () => {
-    expect(yearBreakdownLabel('2026-12-01', '2026-12-04', false)).toBeNull();
-    expect(yearBreakdownLabel(null, null, false)).toBeNull();
+  it('shows working days, not calendar days, when weekly offs fall in the range', () => {
+    // 24-Dec-2026 .. 02-Jan-2027: 8 + 2 calendar days, but Dec 26-27 and Jan 2 are weekly offs -> 6 + 1 = 7 charged
+    expect(yearBreakdownLabel({ '2026': 6, '2027': 1 })).toBe('2026: 6d · 2027: 1d');
+  });
+  it('orders the years ascending and keeps quarter days', () => {
+    expect(yearBreakdownLabel({ '2027': 1.5, '2026': 2.25 })).toBe('2026: 2.25d · 2027: 1.5d');
+  });
+  it('is null for a single-year request or no split', () => {
+    expect(yearBreakdownLabel({ '2026': 4 })).toBeNull();
+    expect(yearBreakdownLabel(null)).toBeNull();
+    expect(yearBreakdownLabel(undefined)).toBeNull();
   });
 });
 

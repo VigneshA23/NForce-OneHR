@@ -1,5 +1,7 @@
 package com.nforce.onehr.service;
 
+import com.nforce.onehr.dto.ApprovalItemDto;
+import com.nforce.onehr.dto.LeaveRequestResponse;
 import com.nforce.onehr.dto.asset.AssetRequestResponse;
 import com.nforce.onehr.entity.Role;
 import com.nforce.onehr.entity.User;
@@ -13,7 +15,10 @@ import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.util.TreeMap;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -72,6 +77,26 @@ class ApprovalCenterServiceTest {
         verify(regularizationService, times(regularization ? 1 : 0)).listPendingForApprover(EMAIL);
         verify(attendanceRequestService, times(wfh ? 1 : 0)).listPendingForApprover(EMAIL);
         verify(overtimeRequestService, times(overtime ? 1 : 0)).listPendingForApprover(EMAIL);
+    }
+
+    @Test
+    void leaveItem_carriesThePerYearDaysActuallyCharged_soTheScreenNeverRecomputesThemFromTheDateRange() {
+        actorWith("EMPLOYEE", "MANAGER");
+        when(leaveService.listPendingApprovals(EMAIL)).thenReturn(List.of(LeaveRequestResponse.builder()
+                .id(UUID.randomUUID()).employeeUserId(UUID.randomUUID()).employeeName("Emp")
+                .leaveTypeName("Paid Leave").startDate(LocalDate.of(2026, 12, 24)).endDate(LocalDate.of(2027, 1, 2))
+                .totalDays(new BigDecimal("7"))
+                .daysByYear(new TreeMap<>(Map.of(2026, new BigDecimal("6"), 2027, BigDecimal.ONE))).build(),
+                LeaveRequestResponse.builder().id(UUID.randomUUID()).employeeUserId(UUID.randomUUID()).employeeName("Emp")
+                        .leaveTypeName("Paid Leave").startDate(LocalDate.of(2026, 12, 1)).endDate(LocalDate.of(2026, 12, 3))
+                        .totalDays(new BigDecimal("3")).build()));
+
+        List<ApprovalItemDto> leave = service.pendingApprovals(EMAIL).stream()
+                .filter(i -> "LEAVE".equals(i.getRequestType())).toList();
+
+        assertEquals(2, leave.size());
+        assertEquals(Map.of(2026, new BigDecimal("6"), 2027, BigDecimal.ONE), leave.get(0).getLeaveDaysByYear());
+        assertNull(leave.get(1).getLeaveDaysByYear(), "a single-year request has no breakdown");
     }
 
     @Test

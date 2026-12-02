@@ -473,7 +473,7 @@ function requestFacts(item: MyRequestItem): Fact[] {
     const range = `${fmtDate(item.leaveStartDate)}${item.leaveStartDate !== item.leaveEndDate ? ` to ${fmtDate(item.leaveEndDate)}` : ''}${item.leaveHalfDay ? ' (half day)' : ''}${partial ? ` (${partial})` : ''}`;
     return [
       { icon: Layers, label: 'Leave type', value: item.leaveTypeName ? leaveTypeLabel(item.leaveTypeName, item.leaveHolidayName) : '-' },
-      { icon: Sun, label: 'Days', value: `${item.leaveTotalDays ?? '-'}${yearBreakdownLabel(item.leaveStartDate, item.leaveEndDate, item.leaveHalfDay) ? ` (${yearBreakdownLabel(item.leaveStartDate, item.leaveEndDate, item.leaveHalfDay)})` : ''}` },
+      { icon: Sun, label: 'Days', value: `${item.leaveTotalDays ?? '-'}${yearBreakdownLabel(item.leaveDaysByYear) ? ` (${yearBreakdownLabel(item.leaveDaysByYear)})` : ''}` },
       { icon: CalendarDays, label: 'Dates', value: range, wide: true },
     ];
   }

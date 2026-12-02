@@ -477,7 +477,7 @@ function ReviewModal({ item, mode, onClose, onApproved, onRejected, token }: {
                 </div>
               )}
               <Row label="Type" value={item.leaveTypeName ? leaveTypeLabel(item.leaveTypeName, item.leaveHolidayName) : item.leaveTypeName} />
-              <Row label="Days" value={`${item.leaveTotalDays}${yearBreakdownLabel(item.leaveStartDate, item.leaveEndDate, item.leaveHalfDay) ? ` (${yearBreakdownLabel(item.leaveStartDate, item.leaveEndDate, item.leaveHalfDay)})` : ''}`} />
+              <Row label="Days" value={`${item.leaveTotalDays}${yearBreakdownLabel(item.leaveDaysByYear) ? ` (${yearBreakdownLabel(item.leaveDaysByYear)})` : ''}`} />
               <Row label="Dates" value={`${item.leaveStartDate}${item.leaveStartDate !== item.leaveEndDate ? ` to ${item.leaveEndDate}` : ''}${item.leaveHalfDay ? ' (half day)' : ''}${partialDayLabel(item.leaveDurationType ?? 'HOURLY', item.leaveHours, item.leaveTotalDays) ? ` (${partialDayLabel(item.leaveDurationType ?? 'HOURLY', item.leaveHours, item.leaveTotalDays)})` : ''}`} span />
               <Row label={item.leaveCancellation ? 'Approved leave' : 'Reason'} value={item.leaveCancellation ? `${item.leaveReason ?? ''}` : item.leaveReason} span />
               {item.leaveAttachmentName && (

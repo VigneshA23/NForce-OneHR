@@ -689,6 +689,28 @@ class LeaveServiceTest {
                 .endDate(LocalDate.of(2026, 12, 3)).totalDays(new BigDecimal("3")).build()));
     }
 
+    /**
+     * 24-Dec-2026 .. 02-Jan-2027 with weekly offs on 26/27 Dec and 2 Jan: 8 + 2 calendar days in the range, but only
+     * 6 + 1 = 7 are charged. The per-year split must follow the charged days so it adds up to the request's total.
+     */
+    @Test
+    void requestResponse_perYearBreakdown_isTheDaysActuallyCharged_notTheCalendarDaysOfTheRange() {
+        java.util.NavigableMap<LocalDate, BigDecimal> working = new java.util.TreeMap<>();
+        for (LocalDate d : List.of(LocalDate.of(2026, 12, 24), LocalDate.of(2026, 12, 25), LocalDate.of(2026, 12, 28),
+                LocalDate.of(2026, 12, 29), LocalDate.of(2026, 12, 30), LocalDate.of(2026, 12, 31), LocalDate.of(2027, 1, 1))) {
+            working.put(d, BigDecimal.ONE);
+        }
+        LeaveRequest crossYear = LeaveRequest.builder().startDate(LocalDate.of(2026, 12, 24)).endDate(LocalDate.of(2027, 1, 2))
+                .totalDays(new BigDecimal("7"))
+                .dayCounts(new LeaveDayCounts(working, new java.util.TreeMap<>()).toJson()).build();
+
+        Map<Integer, BigDecimal> split = LeaveService.yearBreakdown(crossYear);
+
+        assertEquals(0, new BigDecimal("6").compareTo(split.get(2026)));
+        assertEquals(0, BigDecimal.ONE.compareTo(split.get(2027)));
+        assertEquals(0, crossYear.getTotalDays().compareTo(split.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add)));
+    }
+
     @Test
     void submitRequest_halfDayAcrossMultipleDates_isRejected() {
         when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));

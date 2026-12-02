@@ -76,6 +76,7 @@ public class MyRequestsController {
                 .leaveStartDate(r.getStartDate())
                 .leaveEndDate(r.getEndDate())
                 .leaveTotalDays(r.getTotalDays())
+                .leaveDaysByYear(r.getDaysByYear())
                 .leaveHalfDay(r.isHalfDay())
                 .leaveReason(r.getEmployeeReason())
                 .build();

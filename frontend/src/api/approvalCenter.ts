@@ -40,6 +40,8 @@ export interface ApprovalItem {
   leaveStartDate?: string;
   leaveEndDate?: string;
   leaveTotalDays?: number;
+  /** Days charged per leave year for a cross-year request (they add up to leaveTotalDays); null for a single-year one. */
+  leaveDaysByYear?: Record<string, number> | null;
   leaveHalfDay?: boolean;
   leaveReason?: string;
   /** LV-02: hours of an hourly leave request. */

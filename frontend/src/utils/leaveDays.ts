@@ -70,14 +70,19 @@ export function daysByYear(startIso: string, endIso: string, halfDay: boolean): 
 }
 
 /**
- * "2026: 2d · 2027: 2d" for a request spanning two leave years (each portion is charged to its own
+ * "2026: 6d · 2027: 1d" for a request spanning two leave years (each portion is charged to its own
  * year's balance — YE-03), or null for the usual single-year request.
+ *
+ * Takes the backend's own split (`daysByYear` on a leave request, `leaveDaysByYear` on a My Requests /
+ * Approval Center item), which counts the days actually charged — weekly offs and holidays inside the
+ * range are not, unless the sandwich rule charges them — so the parts always add up to the request's
+ * total. Do NOT rebuild it from the date range with `daysByYear` above: that counts calendar days.
  */
-export function yearBreakdownLabel(startIso?: string | null, endIso?: string | null, halfDay?: boolean | null): string | null {
-  if (!startIso || !endIso || startIso.slice(0, 4) === endIso.slice(0, 4)) return null;
-  const parts = daysByYear(startIso, endIso, !!halfDay);
-  if (parts.size < 2) return null;
-  return [...parts.entries()].map(([y, d]) => `${y}: ${roundDays(d)}d`).join(' · ');
+export function yearBreakdownLabel(byYear?: Record<string, number> | null): string | null {
+  if (!byYear) return null;
+  const parts = Object.entries(byYear).map(([y, d]) => [Number(y), Number(d)] as const).sort((a, b) => a[0] - b[0]);
+  if (parts.length < 2) return null;
+  return parts.map(([y, d]) => `${y}: ${roundDays(d)}d`).join(' · ');
 }
 
 /** LV-09: the yyyy-mm-dd date `days` before `todayIso` — the earliest start of a back-dated request (`todayIso` when 0). */

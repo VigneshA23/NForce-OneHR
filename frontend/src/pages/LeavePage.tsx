@@ -1015,9 +1015,9 @@ export default function LeavePage({ optionalHolidayId, onOptionalHolidayHandled 
                       {r.sandwichedDays ? (
                         <div style={{ fontSize: 11, color: 'var(--txt-dim)', marginTop: 3, whiteSpace: 'nowrap' }}>incl. {r.sandwichedDays} sandwiched</div>
                       ) : null}
-                      {yearBreakdownLabel(r.startDate, r.endDate, r.halfDay) && (
+                      {yearBreakdownLabel(r.daysByYear) && (
                         <div style={{ fontSize: 11, color: 'var(--txt-dim)', marginTop: 3, whiteSpace: 'nowrap' }} title="Each part is charged to that year's balance">
-                          {yearBreakdownLabel(r.startDate, r.endDate, r.halfDay)}
+                          {yearBreakdownLabel(r.daysByYear)}
                         </div>
                       )}
                     </td>
