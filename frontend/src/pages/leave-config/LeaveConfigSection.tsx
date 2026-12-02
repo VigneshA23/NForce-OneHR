@@ -10,8 +10,11 @@ import {
   type AccrualCredit, type AccrualPreview, type DirectoryEmployee,
   type LeaveBalance, type LeaveType, type LeaveTypeClassification,
   type LeaveJobRun, type OpeningBalanceUploadRow, type OpeningBalanceValidation, type LeaveRequestRecord,
+  type LedgerMismatch, type LedgerUploadRow, type LedgerUploadValidation,
 } from '../../api/leave';
 import { CancelLeaveDialog } from '../../components/leave/CancelLeaveDialog';
+import { LedgerDialog } from '../../components/leave/LedgerDialog';
+import { ADJUSTMENT_HEADERS, ADJUSTMENT_INSTRUCTIONS, ADJUSTMENT_SHEET, parseAdjustmentRows, signedDays } from '../../utils/leaveLedger';
 import { cancellationLine, hrCanCancel, shownStatus } from '../../utils/leaveCancel';
 import { orgApi } from '../../api/org';
 import * as XLSX from 'xlsx';
@@ -257,25 +260,28 @@ function LeaveTypesArea({ types, token, canConfigure, reload }: {
   );
 }
 
-function AdjustDialog({ balance, employeeName, token, onClose, onSaved }: {
-  balance: LeaveBalance; employeeName: string; token: string; onClose(): void; onSaved(): void;
+/** LV-11: HR credits or debits one balance (leave:ADJUST), with a reason that shows in the employee's ledger. */
+function AdjustDialog({ balance, employeeUserId, employeeName, token, onClose, onSaved }: {
+  balance: LeaveBalance; employeeUserId: string; employeeName: string; token: string; onClose(): void; onSaved(): void;
 }) {
-  const [entitlement, setEntitlement] = useState(String(balance.totalDays ?? 0));
-  const [carried, setCarried] = useState(String(balance.carriedForwardDays ?? 0));
+  const [direction, setDirection] = useState<'CREDIT' | 'DEBIT'>('CREDIT');
+  const [amount, setAmount] = useState('');
+  const [bucket, setBucket] = useState<'CURRENT' | 'CARRIED_FORWARD'>('CURRENT');
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    const ent = Number(entitlement), cf = Number(carried);
-    if (entitlement.trim() === '' || isNaN(ent) || ent < 0) { setError('Credited days must be zero or more'); return; }
-    if (carried.trim() === '' || isNaN(cf) || cf < 0) { setError('Carried-forward days must be zero or more'); return; }
-    if (!reason.trim()) { setError('A reason is required — it is recorded in the audit log'); return; }
+    const n = Number(amount);
+    if (amount.trim() === '' || isNaN(n) || n <= 0 || n > 366) { setError('Enter the days: more than 0, at most 366'); return; }
+    if (Math.round(n * 2) !== n * 2) { setError('Days go in steps of 0.5'); return; }
+    if (!reason.trim()) { setError('A reason is required: it shows in the employee\'s ledger and the audit log'); return; }
     setBusy(true);
     setError('');
     try {
-      await leaveConfigApi.adjustBalance(balance.balanceId!, { entitlementDays: ent, carriedForwardDays: cf, reason: reason.trim() }, token);
+      await leaveConfigApi.adjust({ employeeUserId, leaveTypeId: balance.leaveTypeId!, year: balance.year,
+        days: direction === 'CREDIT' ? n : -n, bucket, reason: reason.trim() }, token);
       onSaved();
       onClose();
     } catch (err) {
@@ -285,20 +291,32 @@ function AdjustDialog({ balance, employeeName, token, onClose, onSaved }: {
   }
 
   return (
-    <Dialog title={`Adjust ${balance.leaveTypeName} — ${balance.year}`} width={460} onClose={onClose}>
+    <Dialog title={`Credit or debit ${balance.leaveTypeName} — ${balance.year}`} width={460} onClose={onClose}>
       <form onSubmit={submit}>
         <p style={hintS}>
-          {employeeName}. Used so far: {days(balance.usedDays)} day(s). Credited days can be set below what is used (the employee then owes
-          days). Monthly credits still to come are added on top. The previous and new values, your reason and your name are recorded in the audit log.
+          {employeeName}. Balance {days(balance.remainingDays)} day(s){(balance.carriedForwardDays ?? 0) > 0
+            ? `, of which ${days(balance.carriedForwardRemainingDays)} carried forward` : ''}. The change is a ledger entry
+          ("Manual adjustment") with your reason and name, and is recorded in the audit log.
         </p>
+        <div style={{ display: 'flex', gap: 16, marginBottom: 12, fontSize: 13 }}>
+          <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <input type="radio" checked={direction === 'CREDIT'} onChange={() => setDirection('CREDIT')} /> Credit (add days)
+          </label>
+          <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <input type="radio" checked={direction === 'DEBIT'} onChange={() => setDirection('DEBIT')} /> Debit (remove days)
+          </label>
+        </div>
         <div style={{ display: 'flex', gap: 12, marginBottom: 14, flexWrap: 'wrap' }}>
-          <div style={{ flex: '1 1 140px' }}>
-            <label style={labelS} htmlFor="adj-ent">Credited this year (days)</label>
-            <input id="adj-ent" type="number" min={0} max={999} step={0.25} style={inputS} value={entitlement} onChange={e => setEntitlement(e.target.value)} />
+          <div style={{ flex: '1 1 120px' }}>
+            <label style={labelS} htmlFor="adj-days">Days</label>
+            <input id="adj-days" type="number" min={0.5} max={366} step={0.5} style={inputS} value={amount} onChange={e => setAmount(e.target.value)} />
           </div>
-          <div style={{ flex: '1 1 140px' }}>
-            <label style={labelS} htmlFor="adj-cf">Carried forward (days)</label>
-            <input id="adj-cf" type="number" min={0} max={999} step={0.25} style={inputS} value={carried} onChange={e => setCarried(e.target.value)} />
+          <div style={{ flex: '1 1 160px' }}>
+            <label style={labelS} htmlFor="adj-bucket">From / to</label>
+            <select id="adj-bucket" style={inputS} value={bucket} onChange={e => setBucket(e.target.value as 'CURRENT' | 'CARRIED_FORWARD')}>
+              <option value="CURRENT">This year's credit</option>
+              <option value="CARRIED_FORWARD">Carried forward</option>
+            </select>
           </div>
         </div>
         <div style={{ marginBottom: 16 }}>
@@ -306,7 +324,7 @@ function AdjustDialog({ balance, employeeName, token, onClose, onSaved }: {
           <textarea id="adj-reason" style={{ ...inputS, minHeight: 70, resize: 'vertical' }} maxLength={500} value={reason} onChange={e => setReason(e.target.value)} />
         </div>
         <FormError error={error} />
-        <DialogActions busy={busy} label="Save Adjustment" onCancel={onClose} />
+        <DialogActions busy={busy} label={direction === 'CREDIT' ? 'Credit days' : 'Debit days'} onCancel={onClose} />
       </form>
     </Dialog>
   );
@@ -355,7 +373,7 @@ function CreditHistoryDialog({ balance, employeeName, token, onClose }: {
   );
 }
 
-function EmployeeBalances({ token, canEdit }: { token: string; canEdit: boolean }) {
+function EmployeeBalances({ token, canAdjust }: { token: string; canAdjust: boolean }) {
   const { showToast } = useToast();
   const [employees, setEmployees] = useState<DirectoryEmployee[]>([]);
   const [query, setQuery] = useState('');
@@ -370,6 +388,9 @@ function EmployeeBalances({ token, canEdit }: { token: string; canEdit: boolean 
   const canCancel = can('leave', 'APPROVE', 'ALL');
   const [requests, setRequests] = useState<LeaveRequestRecord[] | null>(null);
   const [cancelling, setCancelling] = useState<LeaveRequestRecord | null>(null);
+  // LV-11: the selected employee's ledger.
+  const [showLedger, setShowLedger] = useState(false);
+  const loadLedger = useCallback((y: number) => leaveConfigApi.employeeLedger(selected!.userId, y, token), [selected, token]);
 
   useEffect(() => {
     leaveConfigApi.employees(token).then(setEmployees).catch(e => setError(errMsg(e)));
@@ -415,6 +436,11 @@ function EmployeeBalances({ token, canEdit }: { token: string; canEdit: boolean 
         </div>
       </div>
       <FormError error={error} />
+      {selected && rows && (
+        <div style={{ marginBottom: 8 }}>
+          <button style={secondaryBtn} onClick={() => setShowLedger(true)}>Leave ledger</button>
+        </div>
+      )}
       {selected && rows && (
         <Table head={['Leave Type', 'Credited', 'Carried forward', 'Used', 'Pending', 'Balance', 'Can still apply', '']}
           empty={rows.length === 0 && 'No leave types apply.'}>
@@ -464,8 +490,10 @@ function EmployeeBalances({ token, canEdit }: { token: string; canEdit: boolean 
                 </>
               )}
               <td style={{ ...tdS, textAlign: 'right', whiteSpace: 'nowrap' }}>
-                {b.balanceId && <button style={{ ...secondaryBtn, marginRight: canEdit ? 6 : 0 }} onClick={() => setCredits(b)}>Credits</button>}
-                {canEdit && b.balanceId && <button style={secondaryBtn} onClick={() => setAdjusting(b)}>Adjust</button>}
+                {b.balanceId && <button style={{ ...secondaryBtn, marginRight: canAdjust ? 6 : 0 }} onClick={() => setCredits(b)}>Credits</button>}
+                {canAdjust && b.balanceId && b.entitlementBasis === 'ANNUAL' && !b.unlimited && (
+                  <button style={secondaryBtn} onClick={() => setAdjusting(b)}>Credit / debit</button>
+                )}
               </td>
             </tr>
           ))}
@@ -502,13 +530,18 @@ function EmployeeBalances({ token, canEdit }: { token: string; canEdit: boolean 
           </Table>
         </div>
       )}
+      {showLedger && selected && (
+        <LedgerDialog title={`Leave ledger — ${label(selected)}`} years={[CURRENT_YEAR - 2, CURRENT_YEAR - 1, CURRENT_YEAR, CURRENT_YEAR + 1]}
+          initialYear={year} load={loadLedger} fileStem={`leave-ledger-${selected.employeeCode ?? selected.userId}`}
+          onClose={() => setShowLedger(false)} />
+      )}
       {cancelling && selected && (
         <CancelLeaveDialog request={cancelling} asHr employeeName={label(selected)} token={token} onClose={() => setCancelling(null)}
           onDone={() => { showToast('success', 'Leave cancelled; the days are back in the balance'); void load(); }} />
       )}
       {adjusting && selected && (
-        <AdjustDialog balance={adjusting} employeeName={label(selected)} token={token} onClose={() => setAdjusting(null)}
-          onSaved={() => { showToast('success', 'Balance adjusted'); void load(); }} />
+        <AdjustDialog balance={adjusting} employeeUserId={selected.userId} employeeName={label(selected)} token={token}
+          onClose={() => setAdjusting(null)} onSaved={() => { showToast('success', 'Balance adjusted'); void load(); }} />
       )}
       {credits && selected && (
         <CreditHistoryDialog balance={credits} employeeName={label(selected)} token={token} onClose={() => setCredits(null)} />
@@ -517,9 +550,158 @@ function EmployeeBalances({ token, canEdit }: { token: string; canEdit: boolean 
   );
 }
 
+// ── LV-11: bulk adjustments and the ledger check ─────────────────────────────────
+
+function BulkAdjustmentUpload({ token }: { token: string }) {
+  const { showToast } = useToast();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [fileName, setFileName] = useState('');
+  const [upload, setUpload] = useState<LedgerUploadRow[] | null>(null);
+  const [check, setCheck] = useState<LedgerUploadValidation | null>(null);
+
+  function reset() { setUpload(null); setCheck(null); setFileName(''); setError(''); }
+
+  function downloadTemplate() {
+    downloadSheet('leave-adjustments.xlsx', ADJUSTMENT_SHEET,
+      [{ 'Employee Code': 'E001', 'Leave Type': 'Paid Leave', Year: CURRENT_YEAR, Days: 1, Bucket: 'Current', Reason: 'Example: worked on a holiday' }],
+      [...ADJUSTMENT_HEADERS], ADJUSTMENT_INSTRUCTIONS);
+  }
+
+  async function onFile(file: File | undefined) {
+    if (!file) return;
+    reset();
+    setFileName(file.name);
+    if (!file.name.toLowerCase().endsWith('.xlsx')) { setError('Upload the .xlsx template.'); return; }
+    setBusy(true);
+    try {
+      const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+      const ws = wb.Sheets[ADJUSTMENT_SHEET] ?? wb.Sheets[wb.SheetNames[0]];
+      const rows = parseAdjustmentRows(XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: '' }));
+      if (rows === null) { setError('The columns don\'t match the template. Download the template again and fill it in.'); return; }
+      if (rows.length === 0) { setError('The file has no rows.'); return; }
+      setUpload(rows);
+      setCheck(await leaveConfigApi.validateAdjustments(rows, token));
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirm() {
+    if (!upload) return;
+    setBusy(true); setError('');
+    try {
+      const r = await leaveConfigApi.applyAdjustments(upload, token);
+      showToast('success', `${r.applied} adjustment(s) applied`);
+      reset();
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const paged = usePaged(check?.results ?? [], [check]);
+  return (
+    <div style={{ marginTop: 28 }}>
+      <h2 style={{ margin: '0 0 4px', fontSize: 15, fontWeight: 700 }}>Bulk adjustments</h2>
+      <p style={{ ...hintS, maxWidth: 760 }}>
+        Credit or debit many balances at once. Fill in the template (positive days credit, negative days debit) with a reason
+        per row and upload it. Every row is checked first; nothing is saved until the whole file is clean. Each row becomes a
+        "Manual adjustment" in the employee's ledger and is recorded in the audit log.
+      </p>
+      <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', marginBottom: 12 }}>
+        <button style={secondaryBtn} disabled={busy} onClick={downloadTemplate}>Download template</button>
+        <label style={{ ...primaryBtn(busy), display: 'inline-block' }}>
+          Upload adjustments
+          <input type="file" accept=".xlsx" style={{ display: 'none' }} disabled={busy}
+            onChange={e => { void onFile(e.target.files?.[0]); e.target.value = ''; }} />
+        </label>
+        {fileName && <span style={{ fontSize: 12, color: 'var(--txt-dim)' }}>{fileName}</span>}
+      </div>
+      <FormError error={error} />
+      {check && (
+        <>
+          <p style={{ fontSize: 13, margin: '0 0 8px' }}>
+            {check.rows} row(s): {check.errorRows === 0 ? 'all clean.' : <span style={{ color: 'var(--risk)' }}>{check.errorRows} with errors — fix them and upload again.</span>}
+          </p>
+          <Table head={['Row', 'Employee', 'Leave Type', 'Year', 'Days', 'Balance', 'Problems']} empty={false}>
+            {paged.pageRows.map(r => (
+              <tr key={r.rowNumber}>
+                <td style={tdS}>{r.rowNumber}</td>
+                <td style={tdS}>{r.employeeName ?? r.employeeCode}</td>
+                <td style={tdS}>{r.leaveType}{r.bucket === 'CARRIED_FORWARD' ? ' (carried forward)' : ''}</td>
+                <td style={tdS}>{r.year ?? '–'}</td>
+                <td style={tdS}>{r.days != null ? signedDays(r.days) : '–'}</td>
+                <td style={tdS}>{r.balanceBefore != null ? `${days(r.balanceBefore)} → ${days(r.balanceAfter)}` : '–'}</td>
+                <td style={{ ...tdS, color: r.errors.length ? 'var(--risk)' : 'var(--ok)' }}>{r.errors.length ? r.errors.join('; ') : 'OK'}</td>
+              </tr>
+            ))}
+          </Table>
+          <TablePagination {...paged.pagerProps} />
+          <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+            <button style={primaryBtn(busy || check.errorRows > 0)} disabled={busy || check.errorRows > 0} onClick={confirm}>
+              Apply {check.rows} adjustment(s)
+            </button>
+            <button style={secondaryBtn} disabled={busy} onClick={reset}>Discard</button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** LV-11: lists balances whose ledger doesn't add up to them (there should be none). */
+function LedgerCheck({ token }: { token: string }) {
+  const [year, setYear] = useState(CURRENT_YEAR);
+  const [result, setResult] = useState<LedgerMismatch[] | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function run() {
+    setBusy(true); setError('');
+    try { setResult(await leaveConfigApi.reconciliation(year, token)); } catch (e) { setError(errMsg(e)); } finally { setBusy(false); }
+  }
+
+  return (
+    <div style={{ marginTop: 28 }}>
+      <h2 style={{ margin: '0 0 4px', fontSize: 15, fontWeight: 700 }}>Ledger check</h2>
+      <p style={hintS}>Every balance should equal the sum of its ledger entries. This lists any that don't.</p>
+      <div style={{ display: 'flex', gap: 12, alignItems: 'flex-end', marginBottom: 10 }}>
+        <div style={{ width: 120 }}>
+          <label style={labelS} htmlFor="lc-year">Leave year</label>
+          <select id="lc-year" style={inputS} value={year} onChange={e => { setYear(Number(e.target.value)); setResult(null); }}>
+            {[CURRENT_YEAR - 2, CURRENT_YEAR - 1, CURRENT_YEAR, CURRENT_YEAR + 1].map(y => <option key={y} value={y}>{y}</option>)}
+          </select>
+        </div>
+        <button style={secondaryBtn} disabled={busy} onClick={run}>{busy ? 'Checking…' : 'Check'}</button>
+      </div>
+      <FormError error={error} />
+      {result && result.length === 0 && <p style={{ fontSize: 13, color: 'var(--ok)' }}>Every {year} balance matches its ledger.</p>}
+      {result && result.length > 0 && (
+        <Table head={['Employee', 'Leave Type', 'Ledger', 'Balance', 'Difference']} empty={false}>
+          {result.map(m => (
+            <tr key={`${m.employeeUserId}-${m.leaveTypeName}`}>
+              <td style={tdS}>{m.employeeName ?? m.employeeUserId}{m.employeeCode ? ` (${m.employeeCode})` : ''}</td>
+              <td style={tdS}>{m.leaveTypeName}</td>
+              <td style={tdS}>{days(m.ledgerTotal)}</td>
+              <td style={tdS}>{days(m.balanceTotal)}</td>
+              <td style={{ ...tdS, color: 'var(--risk)' }}>{signedDays(m.difference)}</td>
+            </tr>
+          ))}
+        </Table>
+      )}
+    </div>
+  );
+}
+
 // ── Balances ───────────────────────────────────────────────────────────────────
 
 function BalancesArea({ token, canConfigure, canEdit }: { token: string; canConfigure: boolean; canEdit: boolean }) {
+  // LV-11: manual credits / debits need leave:ADJUST, a permission of its own.
+  const canAdjust = useCan()('leave', 'ADJUST', 'ALL');
   return (
     <div>
       <p style={hintS}>
@@ -528,7 +710,9 @@ function BalancesArea({ token, canConfigure, canEdit }: { token: string; canConf
         Per-occurrence leave such as Maternity is granted once per eligible occurrence; unpaid leave is unlimited.
       </p>
       <CreditingRun token={token} canConfigure={canConfigure} />
-      <EmployeeBalances token={token} canEdit={canEdit} />
+      <EmployeeBalances token={token} canAdjust={canAdjust} />
+      {canAdjust && <BulkAdjustmentUpload token={token} />}
+      <LedgerCheck token={token} />
       {canEdit && <OpeningBalanceUpload token={token} />}
     </div>
   );

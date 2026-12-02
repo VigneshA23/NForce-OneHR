@@ -298,7 +298,7 @@ public class LeaveCancellationService {
         if (CompOffService.isCompOffType(r.getLeaveType())) {
             compOffService.releaseForCancelledLeave(r, given, actor.getId());
         } else {
-            leaveBalanceService.release(r.getEmployeeUserId(), r.getLeaveType(), originalStart, back);
+            leaveBalanceService.release(r.getEmployeeUserId(), r.getLeaveType(), originalStart, back, r.getId(), actor.getId());
         }
         leaveYearEndService.refreshTransfers(r.getEmployeeUserId(), r.getLeaveType(), c.getCancelFrom(), c.getCancelTo());
         // Penalties exist only for past days; the re-check sees the leave as it now stands.

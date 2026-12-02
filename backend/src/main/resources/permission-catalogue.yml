@@ -77,8 +77,8 @@ modules:
     children:
       - code: leave
         name: Leave Administration
-        description: Team/organisation leave and approvals.
-        actions: { VIEW: TEAM..ALL, APPROVE: TEAM..ALL }
+        description: Team/organisation leave and approvals; ADJUST credits or debits leave balances by hand.
+        actions: { VIEW: TEAM..ALL, APPROVE: TEAM..ALL, ADJUST: ALL }
       - code: holidays
         name: Holidays
         description: The holiday calendar.

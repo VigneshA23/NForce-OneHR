@@ -194,7 +194,7 @@ public class LeaveOpeningBalanceService {
             LeaveBalance b = leaveBalanceService.ensureBalance(userId, type, v.year());
             leaveTypeService.adjustBalance(b.getId(),
                     new BalanceAdjustmentRequest(res.newCredited(), res.newCarriedForward(), "Opening balance upload: " + r.reason().trim()),
-                    actorEmail);
+                    actorEmail, com.nforce.onehr.entity.LeaveLedgerEntry.OPENING);
             changes++;
         }
         return new ApplyResult(v.year(), changes);

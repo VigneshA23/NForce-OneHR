@@ -62,7 +62,7 @@ class LeaveAccrualServiceTest {
     @BeforeEach
     void setUp() {
         service = new LeaveAccrualService(typeRepo, balanceRepo, creditRepo, employeeRepo, plans.service(),
-                new AttendanceProperties(), txManager, jobMonitor, pauseFacts);
+                new AttendanceProperties(), txManager, jobMonitor, pauseFacts, org.mockito.Mockito.mock(LeaveLedger.class));
         lenient().when(pauseFacts.of(any())).thenReturn(LeaveAccrualPauseFacts.Facts.NONE);
         lenient().when(creditRepo.insertPausedIfAbsent(any(), any(), any(), anyInt(), anyInt())).thenAnswer(inv -> {
             int year = inv.getArgument(3), month = inv.getArgument(4);

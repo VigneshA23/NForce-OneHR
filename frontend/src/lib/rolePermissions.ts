@@ -7,7 +7,7 @@ export type GrantMap = Record<string, string>;
 
 export const ACTION_LABEL: Record<string, string> = {
   VIEW: 'View', CREATE: 'Create', EDIT: 'Edit', DELETE: 'Delete',
-  APPROVE: 'Approve', REVERT: 'Revert', EXPORT: 'Export', CONFIGURE: 'Configure',
+  APPROVE: 'Approve', REVERT: 'Revert', EXPORT: 'Export', CONFIGURE: 'Configure', ADJUST: 'Adjust',
 };
 
 export const SCOPE_LABEL: Record<string, string> = {

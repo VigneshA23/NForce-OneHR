@@ -264,6 +264,41 @@ export interface CancelLeavePayload {
   reason: string;
 }
 
+/** LV-11: one movement of a yearly paid-leave balance. `days` is signed; `balanceAfter` is the running total. */
+export type LedgerEntryType = 'OPENING' | 'ACCRUAL' | 'AVAILED' | 'CANCELLED' | 'PENALTY' | 'CARRY_FORWARD' | 'LAPSE'
+  | 'ENCASHMENT' | 'ADJUSTMENT';
+
+export interface LedgerEntry {
+  id: string;
+  date: string;
+  type: LedgerEntryType;
+  bucket: 'CURRENT' | 'CARRIED_FORWARD';
+  days: number;
+  balanceAfter: number;
+  note: string | null;
+  byName: string;
+  recordedAt: string;
+}
+
+/** One leave type's ledger for a year; `reconciled` = the entries add up to the balance. */
+export interface TypeLedger {
+  leaveTypeId: string;
+  leaveTypeName: string;
+  balanceId: string | null;
+  entries: LedgerEntry[];
+  ledgerTotal: number;
+  balanceTotal: number;
+  reconciled: boolean;
+}
+
+export interface LedgerView {
+  employeeUserId: string;
+  employeeName: string | null;
+  employeeCode: string | null;
+  year: number;
+  types: TypeLedger[];
+}
+
 export interface SubmitLeaveRequestPayload {
   leaveTypeCode: string;
   startDate: string;
@@ -328,6 +363,10 @@ export const leaveApi = {
 
   listMine: (token: string) =>
     fetch(`${BASE}/requests/mine`, { headers: authHeaders(token) }).then(handle<LeaveRequestRecord[]>),
+
+  /** LV-11: the caller's own leave ledger for a year (default: current). */
+  myLedger: (token: string, year?: number) =>
+    fetch(`${BASE}/ledger${year != null ? `?year=${year}` : ''}`, { headers: authHeaders(token) }).then(handle<LedgerView>),
 
   /** LV-08: withdraw the caller's own pending request. */
   withdraw: (id: string, token: string) =>
@@ -786,6 +825,18 @@ export const leaveConfigApi = {
   employees: (token: string) => send<DirectoryEmployee[]>('GET', `${CONFIG}/employees`, token),
   employeeBalances: (userId: string, year: number, token: string) =>
     send<LeaveBalance[]>('GET', `${CONFIG}/employees/${userId}/balances?year=${year}`, token),
+  /** LV-11: one employee's leave ledger for a year. */
+  employeeLedger: (userId: string, year: number, token: string) =>
+    send<LedgerView>('GET', `${CONFIG}/employees/${userId}/ledger?year=${year}`, token),
+  /** LV-11: a manual credit (positive days) or debit (negative), with a reason — needs leave:ADJUST. */
+  adjust: (payload: LedgerAdjustment, token: string) => send<LedgerView>('POST', `${CONFIG}/adjustments`, token, payload),
+  validateAdjustments: (rows: LedgerUploadRow[], token: string) =>
+    send<LedgerUploadValidation>('POST', `${CONFIG}/adjustments/upload/validate`, token, rows),
+  applyAdjustments: (rows: LedgerUploadRow[], token: string) =>
+    send<{ applied: number }>('POST', `${CONFIG}/adjustments/upload/apply`, token, rows),
+  /** LV-11: balances whose ledger doesn't add up to them (empty = all reconcile). */
+  reconciliation: (year: number, token: string) =>
+    send<LedgerMismatch[]>('GET', `${CONFIG}/ledger/reconciliation?year=${year}`, token),
   /** LV-08: one employee's leave requests touching a leave year, with their cancellations (HR cancels past leave here). */
   employeeRequests: (userId: string, year: number, token: string) =>
     send<LeaveRequestRecord[]>('GET', `${CONFIG}/employees/${userId}/requests?year=${year}`, token),
@@ -828,3 +879,56 @@ export const leaveConfigApi = {
   checkPlanConflicts: (payload: { employeeUserIds: string[]; effectiveFrom: string; effectiveTo?: string | null }, token: string) =>
     send<Record<string, PlanAllocation>>('POST', `${CONFIG}/plan-allocations/check-conflicts`, token, payload),
 };
+
+// ── LV-11: HR adjustments ──
+
+export interface LedgerAdjustment {
+  employeeUserId: string;
+  leaveTypeId: string;
+  year: number;
+  /** Positive credits, negative debits; steps of 0.5. */
+  days: number;
+  bucket: 'CURRENT' | 'CARRIED_FORWARD';
+  reason: string;
+}
+
+/** One row of a bulk adjustment file, as typed. */
+export interface LedgerUploadRow {
+  rowNumber: number;
+  employeeCode: string;
+  leaveType: string;
+  year: string;
+  days: string;
+  bucket: string;
+  reason: string;
+}
+
+export interface LedgerUploadResult {
+  rowNumber: number;
+  employeeCode: string;
+  employeeName: string | null;
+  leaveType: string;
+  year: number | null;
+  days: number | null;
+  bucket: string | null;
+  balanceBefore: number | null;
+  balanceAfter: number | null;
+  errors: string[];
+}
+
+export interface LedgerUploadValidation {
+  rows: number;
+  errorRows: number;
+  results: LedgerUploadResult[];
+}
+
+export interface LedgerMismatch {
+  employeeUserId: string;
+  employeeName: string | null;
+  employeeCode: string | null;
+  leaveTypeName: string;
+  year: number;
+  ledgerTotal: number;
+  balanceTotal: number;
+  difference: number;
+}

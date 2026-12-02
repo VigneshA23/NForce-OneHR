@@ -35,14 +35,14 @@ final class TestLeaveBalances {
         LeaveEntitlementPolicyRepository policies = mock(LeaveEntitlementPolicyRepository.class);
         return new LeaveBalanceService(types, balances, mock(LeaveRequestRepository.class), plansFromPolicies(policies, types),
                 mock(LeaveOccurrenceRepository.class), new AttendanceProperties(),
-                yearlyAccrual(balances, policies), everyoneEligible());
+                yearlyAccrual(balances, policies), everyoneEligible(), org.mockito.Mockito.mock(LeaveLedger.class));
     }
 
     static LeaveBalanceService over(LeaveTypeRepository types, LeaveBalanceRepository balances, LeaveRequestRepository requests,
                                     LeaveEntitlementPolicyRepository policies, LeaveOccurrenceRepository occurrences,
                                     AttendanceProperties attendance) {
         return new LeaveBalanceService(types, balances, requests, plansFromPolicies(policies, types), occurrences, attendance,
-                yearlyAccrual(balances, policies), everyoneEligible());
+                yearlyAccrual(balances, policies), everyoneEligible(), org.mockito.Mockito.mock(LeaveLedger.class));
     }
 
     /**

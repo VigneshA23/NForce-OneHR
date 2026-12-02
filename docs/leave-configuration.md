@@ -1,4 +1,4 @@
-# Leave configuration (V310, V314, V321, V322, V323, V324, V325, V326, V327, V329, V330)
+# Leave configuration (V310, V314, V321, V322, V323, V324, V325, V326, V327, V329, V330, V331)
 
 Leave types, leave plans (each type's days, crediting, carry-forward and who it applies to), who is on which
 plan, balances and year-end live in **Organization Masters / Organization Structure → Leave** (the
@@ -313,6 +313,42 @@ before.
 **Not built:** every movement as a unified ledger entry (LV-11). The run lines, transfers and encashments
 are the record.
 
+## Leave ledger and HR adjustments (V331, LV-11)
+
+Every movement of a yearly paid-leave balance is a row in `leave_ledger_entries`: Opening, Accrual, Availed,
+Cancelled (reversal), Penalty deduction, Carry-forward, Lapse, Encashment, Manual adjustment. Each row has a signed
+number of days, a bucket (this year's credit or carried forward), what caused it and who.
+
+- **The balance rows stay.** The app still computes with `leave_balances`. Every place that changes one also writes
+  the ledger in the same transaction:
+  - accrual credits and re-credits;
+  - leave approval, and cancellation (LV-08);
+  - attendance-penalty deductions and their reversals, and late-arrival penalties;
+  - year-end close-out (carried out, encashed, lapsed) and its rollback, carry-forward top-ups and expiries;
+  - opening-balance uploads (as Opening) and manual adjustments.
+- **Reconciliation.** The entries of a balance add up to (credited − used) + (carried forward − used − expired),
+  less what left the year at year end once it is closed. Leave configuration > Balances > Ledger check lists any
+  balance that doesn't (`GET /api/leave-config/ledger/reconciliation?year=`). A mismatch means a balance was changed
+  outside the app, e.g. by SQL.
+- **Backfill (migration).** V331 writes the history it can find:
+  - accrual credits;
+  - approved leave, by charged date (requests from before V323 in their start year);
+  - active penalty deductions;
+  - carry-forward in and out, expiries, encashments and lapses.
+  Then one Opening entry per balance covers whatever that history doesn't explain (manual changes before LV-11,
+  late-arrival penalties). Every balance reconciles from the start.
+- **Who sees it.** The employee sees their own (Leave page > Leave ledger). HR sees anyone's (Leave configuration >
+  Balances > pick an employee > Leave ledger). Both export to Excel through the shared column auto-size helper.
+- **Manual adjustment** needs the new permission `leave:ADJUST` (HR Admin and Super Admin), a reason, days in steps
+  of 0.5, and a bucket. A debit can't take more than is left in that bucket. It is audited as
+  `LEAVE_BALANCE_ADJUSTED` and shows in the ledger with the reason. Adjusting a closed year tops up its carry-forward.
+  This credit / debit replaces the old Adjust dialog, which overwrote the totals (that endpoint stays for the
+  opening-balance upload).
+- **Bulk adjustment.** An Excel template with Employee Code, Leave Type, Year, Days (signed), Bucket and Reason. Upload
+  checks every row, including debits that add up across rows. Nothing is saved until the whole file is clean, then
+  every row is applied in one transaction.
+- **Not covered:** per-occurrence types (Maternity) and Comp-Off, which keeps its own credit history.
+
 ## Back-dated leave (V330, LV-09)
 
 - **Window per type.** Each type in a plan has "Back-dated up to (days)", e.g. Sick 7, Annual blank. Blank or 0
@@ -404,6 +440,11 @@ Drop `leave_plan_allocations`, `leave_plan_type_overrides`, `leave_plan_type_eli
 `assignment_rule_assignments` rows of domain `LEAVE_PLAN`. The app before LV-01 reads the old tables, which
 V321 left untouched.
 
+## Rollback (V331)
+
+Drop `leave_ledger_entries`. Delete the `leave:ADJUST` role grants and permission, and restore
+`chk_permission_action` without `ADJUST`. Balances are untouched: the ledger never changed them.
+
 ## Rollback (V330)
 
 Drop `leave_plan_type_rules.backdate_window_days` (and its check). Back-dated requests already made stay.
@@ -471,3 +512,6 @@ notification.
 Withdraw / cancel (V329): `LEAVE_REQUEST_WITHDRAWN`, `LEAVE_CANCELLATION_REQUESTED`, `LEAVE_CANCELLATION_WITHDRAWN`,
 `LEAVE_CANCELLATION_APPROVED`, `LEAVE_CANCELLATION_REJECTED`, `LEAVE_REQUEST_CANCELLED` (the change applied, with the
 days given back and any payroll flag).
+
+Ledger (V331): `LEAVE_BALANCE_ADJUSTED` (manual credit / debit, bulk or single, with the reason; now also listed on
+the audit pages).

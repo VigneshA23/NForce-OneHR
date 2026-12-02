@@ -385,7 +385,7 @@ public class AttendancePenaltyService {
                 continue;
             }
             // V310: bucket-aware credit (carried-forward first, mirroring how the debit drew on it).
-            if (leaveBalanceService.credit(penalty.getEmployeeUserId(), type, year, entry.getValue())) {
+            if (leaveBalanceService.credit(penalty.getEmployeeUserId(), type, year, entry.getValue(), penalty.getId(), penalty.getCancelledBy())) {
                 restored.put(entry.getKey(), entry.getValue());
             }
         }
