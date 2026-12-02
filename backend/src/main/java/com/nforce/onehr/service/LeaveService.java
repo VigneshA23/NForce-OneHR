@@ -113,6 +113,9 @@ public class LeaveService {
     private final LeaveCancellationRepository cancellationRepository;
     // LV-09: a request whose days fall in a payroll run past draft needs HR to approve it.
     private final LeavePayrollLocks payrollLocks;
+    // LV-12: multi-level approval (Workflow Studio LEAVE rules) and approvers' delegations.
+    private final LeaveApprovalChainService approvalChain;
+    private final ApprovalDelegationService delegationService;
     /** LV-02: hourly leave is converted to days at this many hours a day. */
     @Value("${app.leave.hours-per-day:8}")
     private BigDecimal hoursPerDay = new BigDecimal("8");
@@ -338,7 +341,10 @@ public class LeaveService {
         if (hasFile) storeAttachment(request.getId(), attachment, actor.getId());
 
         auditService.log(actor.getId(), "LEAVE_REQUEST_SUBMITTED", request.getId());
-        notifySubmission(request, type, actor);
+        // LV-12: a matching Workflow Studio LEAVE rule routes the request through its levels (and notifies level 1);
+        // otherwise — and always for a Super Admin's own leave — the single-level routing below.
+        boolean chained = routing.isEmpty() && approvalChain.route(request, actor, false);
+        if (!chained) notifySubmission(request, type, actor);
         return toRequestResponse(request);
     }
 
@@ -449,6 +455,8 @@ public class LeaveService {
                 "totalDays", existing.getTotalDays(),
                 "reason", existing.getEmployeeReason()));
         auditService.log(actor.getId(), "LEAVE_REQUEST_UPDATED", existing.getId(), before, after);
+        // LV-12: the changed request is routed again from level 1 (the levels' approvals were for the old details).
+        if (superAdminRouting(actor.getId()).isEmpty()) approvalChain.route(existing, actor, true);
         return toRequestResponse(existing);
     }
 
@@ -603,7 +611,12 @@ public class LeaveService {
         LeaveRequest request = leaveRequestRepository.findById(requestId)
                 .orElseThrow(() -> new IllegalArgumentException("Leave request not found"));
         if (!request.getEmployeeUserId().equals(actor.getId())) {
-            requireAuthorizedApprover(actor, request.getEmployeeUserId());
+            // LV-12: on a multi-level request, anyone at one of its levels (or approving for the current one) too.
+            try {
+                requireAuthorizedApprover(actor, request.getEmployeeUserId());
+            } catch (AccessDeniedException e) {
+                if (!approvalChain.isParticipant(request.getId(), actor.getId())) throw e;
+            }
         }
         return attachmentRepository.findByLeaveRequestId(requestId)
                 .orElseThrow(() -> new IllegalArgumentException("This leave request has no attachment"));
@@ -644,7 +657,11 @@ public class LeaveService {
             if (c.getDecidedBy() != null) people.add(c.getDecidedBy());
         }));
         Map<UUID, String> names = namesByUserIds(people);
+        // LV-12: each multi-level request's levels.
+        Map<UUID, List<com.nforce.onehr.dto.LeaveApprovalStepDto>> steps = approvalChain.stepsFor(
+                rows.stream().map(LeaveRequestResponse::getId).toList());
         for (LeaveRequestResponse r : rows) {
+            if (steps != null) r.setApprovalSteps(steps.getOrDefault(r.getId(), List.of()));
             List<LeaveCancellation> list = byRequest.getOrDefault(r.getId(), List.of());
             r.setCancellations(list.stream().map(c -> toCancellationDto(c, names)).toList());
             if (r.getDisplayStatus() == null) r.setDisplayStatus(r.getStatus());
@@ -814,18 +831,62 @@ public class LeaveService {
                     .map(r -> toRequestResponse(r, namesById, codesById))
                     .collect(Collectors.toList())));
         }
-        List<UUID> reportIds = historyRepository.findByManagerUserIdAndEffectiveToIsNull(actor.getId()).stream()
-                .map(EmployeeManagerHistory::getEmployeeUserId)
-                .collect(Collectors.toList());
-        if (reportIds.isEmpty()) {
+        // LV-12: single-level requests of the caller's direct reports — and of the reports of anyone who handed the
+        // caller their approvals today — plus multi-level requests whose current level is the caller's (or that
+        // delegator's). A report's multi-level request waiting at another level isn't the caller's to decide.
+        LocalDate today = LocalDate.now(ZoneId.of(attendanceProperties.getZone()));
+        Set<UUID> delegators = delegationService.delegatorsFor(actor.getId(), today);
+        Map<UUID, UUID> managerOf = new HashMap<>();
+        for (UUID manager : concat(actor.getId(), delegators)) {
+            for (EmployeeManagerHistory h : historyRepository.findByManagerUserIdAndEffectiveToIsNull(manager)) {
+                if (manager.equals(actor.getId()) || !managerOf.containsKey(h.getEmployeeUserId())) {
+                    managerOf.put(h.getEmployeeUserId(), manager);
+                }
+            }
+        }
+        List<LeaveRequest> direct = managerOf.isEmpty() ? List.of()
+                : leaveRequestRepository.findByEmployeeUserIdInAndStatusOrderByCreatedAtAsc(new ArrayList<>(managerOf.keySet()), "PENDING");
+        Set<UUID> chained = approvalChain.chainedIds(direct.stream().map(LeaveRequest::getId).toList());
+        Map<UUID, UUID> approvingFor = new HashMap<>();
+        Map<UUID, LeaveRequest> byId = new java.util.LinkedHashMap<>();
+        for (LeaveRequest r : direct) {
+            if (chained.contains(r.getId()) || r.getEmployeeUserId().equals(actor.getId())) continue;
+            byId.put(r.getId(), r);
+            UUID manager = managerOf.get(r.getEmployeeUserId());
+            if (!manager.equals(actor.getId())) approvingFor.put(r.getId(), manager);
+        }
+        Map<UUID, Optional<UUID>> awaiting = approvalChain.awaiting(actor.getId(), today);
+        if (!awaiting.isEmpty()) {
+            for (LeaveRequest r : leaveRequestRepository.findAllById(awaiting.keySet())) {
+                if (!"PENDING".equals(r.getStatus()) || r.getEmployeeUserId().equals(actor.getId())) continue;
+                byId.put(r.getId(), r);
+                awaiting.get(r.getId()).ifPresent(d -> approvingFor.put(r.getId(), d));
+            }
+        }
+        if (byId.isEmpty()) {
             return List.of();
         }
-        List<LeaveRequest> requests = leaveRequestRepository.findByEmployeeUserIdInAndStatusOrderByCreatedAtAsc(reportIds, "PENDING");
+        List<LeaveRequest> requests = byId.values().stream()
+                .sorted(Comparator.comparing(LeaveRequest::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder())))
+                .toList();
         Map<UUID, String> namesById = namesByUserIds(collectNameIds(requests));
+        Map<UUID, String> delegatorNames = namesByUserIds(new HashSet<>(approvingFor.values()));
         Map<UUID, String> codesById = codesByUserIds(collectEmployeeIds(requests));
-        return withCancellations(withAttachmentNames(requests.stream()
+        List<LeaveRequestResponse> rows = withCancellations(withAttachmentNames(requests.stream()
                 .map(r -> toRequestResponse(r, namesById, codesById))
                 .collect(Collectors.toList())));
+        for (LeaveRequestResponse row : rows) {
+            UUID d = approvingFor.get(row.getId());
+            if (d != null) row.setApprovingForName(delegatorNames.get(d));
+        }
+        return rows;
+    }
+
+    private static List<UUID> concat(UUID first, Collection<UUID> rest) {
+        List<UUID> out = new ArrayList<>();
+        out.add(first);
+        out.addAll(rest);
+        return out;
     }
 
     /**
@@ -898,9 +959,14 @@ public class LeaveService {
         User actor = requireActor(actorEmail);
         LeaveRequest request = leaveRequestRepository.findById(requestId)
                 .orElseThrow(() -> new IllegalArgumentException("Leave request not found"));
-        requireAuthorizedApprover(actor, request.getEmployeeUserId());
+        LeaveApprovalChainService.Decider decider = requireDecider(actor, request);
         if (!"PENDING".equals(request.getStatus())) {
             throw new IllegalStateException("Leave request has already been decided");
+        }
+        // LV-12: in a multi-level chain this approves the current level; the leave itself is approved below only
+        // when no level is left.
+        if (decider != null && !approvalChain.approve(request, actor, decider)) {
+            return toRequestResponse(request);
         }
 
         // LV-09: days in a payroll run past draft — only HR may approve, so payroll can be corrected.
@@ -982,10 +1048,12 @@ public class LeaveService {
         User actor = requireActor(actorEmail);
         LeaveRequest request = leaveRequestRepository.findById(requestId)
                 .orElseThrow(() -> new IllegalArgumentException("Leave request not found"));
-        requireAuthorizedApprover(actor, request.getEmployeeUserId());
+        LeaveApprovalChainService.Decider decider = requireDecider(actor, request);
         if (!"PENDING".equals(request.getStatus())) {
             throw new IllegalStateException("Leave request has already been decided");
         }
+        // LV-12: a rejection at any level rejects the request; the levels still to come are closed.
+        if (decider != null) approvalChain.reject(request, actor, decider, reason.trim());
 
         String before = auditSnapshot.toJson(Map.of("status", "PENDING"));
         request.setStatus("REJECTED");
@@ -1090,12 +1158,32 @@ public class LeaveService {
         Optional<SuperAdminRouting> routing = superAdminRouting(employeeUserId);
         if (routing.isPresent()) {
             UUID routed = routing.get().approverId();
-            return routed != null ? List.of(routed) : otherActiveSuperAdminIds(employeeUserId);
+            return routed != null ? withDelegates(List.of(routed), employeeUserId) : otherActiveSuperAdminIds(employeeUserId);
         }
         return historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(employeeUserId)
                 .map(EmployeeManagerHistory::getManagerUserId)
-                .map(List::of)
+                .map(m -> withDelegates(List.of(m), employeeUserId))
                 .orElse(List.of());
+    }
+
+    /** LV-12: the approvers plus whoever approves for them today (never the employee themself). */
+    private List<UUID> withDelegates(List<UUID> approvers, UUID employeeUserId) {
+        LocalDate today = LocalDate.now(ZoneId.of(attendanceProperties.getZone()));
+        java.util.LinkedHashSet<UUID> out = new java.util.LinkedHashSet<>(approvers);
+        Map<UUID, UUID> delegates = delegationService.activeDelegates(approvers, today);
+        if (delegates != null) out.addAll(delegates.values());
+        out.remove(employeeUserId);
+        return List.copyOf(out);
+    }
+
+    /** LV-12: who a pending request waits for now — its current level (multi-level), else {@link #approverRecipients}. */
+    List<UUID> currentApproverRecipients(LeaveRequest r) {
+        return approvalChain.isChained(r.getId()) ? approvalChain.currentRecipients(r) : approverRecipients(r.getEmployeeUserId());
+    }
+
+    /** LV-12: a withdrawn request's open levels are closed. */
+    void closeApprovalChain(UUID requestId, String note) {
+        approvalChain.close(requestId, note);
     }
 
     /** "Paid Leave from 3 Dec 2026 to 5 Dec 2026 (3 days)" — the request as notifications describe it. */
@@ -1131,7 +1219,7 @@ public class LeaveService {
         if (routing.isPresent()) {
             UUID routed = routing.get().approverId();
             boolean allowed = routed != null
-                    ? routed.equals(actor.getId())
+                    ? routed.equals(actor.getId()) || isDelegateToday(routed, actor)
                     : employeeHasRole(actor, "SUPER_ADMIN") && hasOverrideRole(actor);
             if (!allowed) {
                 throw new AccessDeniedException("You are not authorized to decide on this leave request");
@@ -1154,9 +1242,36 @@ public class LeaveService {
         }
         EmployeeManagerHistory current = historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(employeeId)
                 .orElseThrow(() -> new AccessDeniedException("This employee has no assigned manager"));
-        if (!current.getManagerUserId().equals(actor.getId())) {
+        // LV-12: or the manager handed the caller their leave approvals for today.
+        if (!current.getManagerUserId().equals(actor.getId()) && !isDelegateToday(current.getManagerUserId(), actor)) {
             throw new AccessDeniedException("You are not the current manager of this employee");
         }
+    }
+
+    private boolean isDelegateToday(UUID approverId, User actor) {
+        return delegationService.isDelegate(approverId, actor.getId(), LocalDate.now(ZoneId.of(attendanceProperties.getZone())));
+    }
+
+    /**
+     * LV-12: the approve / reject gate. A multi-level request: whoever may act at its current level (see
+     * {@link LeaveApprovalChainService#requireDecider}) — returned; otherwise {@link #requireAuthorizedApprover}
+     * (returns null). Nobody decides their own request either way.
+     */
+    LeaveApprovalChainService.Decider requireDecider(User actor, LeaveRequest request) {
+        if (actor.getId().equals(request.getEmployeeUserId())) {
+            throw new AccessDeniedException("You cannot decide on your own leave request");
+        }
+        if (approvalChain.isChained(request.getId())) {
+            if (!"PENDING".equals(request.getStatus())) {
+                throw new IllegalStateException("Leave request has already been decided");
+            }
+            if (!hasOverrideRole(actor) && !effectivePermissionService.hasAuthority(actor, APPROVER_TEAM_AUTHORITY)) {
+                throw new AccessDeniedException("Missing " + APPROVER_TEAM_AUTHORITY);
+            }
+            return approvalChain.requireDecider(actor, request, hasOverrideRole(actor));
+        }
+        requireAuthorizedApprover(actor, request.getEmployeeUserId());
+        return null;
     }
 
     boolean hasOverrideRole(User actor) {

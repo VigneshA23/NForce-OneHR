@@ -55,6 +55,17 @@ public class ApprovalRule {
     @Builder.Default
     private boolean active = false;
 
+    /** LV-12 (LEAVE only): the leave type the rule is limited to; null = every type. */
+    @Column(name = "leave_type_id")
+    private UUID leaveTypeId;
+
+    /**
+     * LV-12 (LEAVE only): several LEAVE rules may be active together — the first that matches a request, lowest
+     * priority first (then oldest), routes it. Its levels are in {@link ApprovalRuleLevel}.
+     */
+    @Column(name = "priority")
+    private Integer priority;
+
     @Column(name = "created_by", nullable = false)
     private UUID createdBy;
 

@@ -130,11 +130,13 @@ class LeaveCancellationServiceTest {
     void withdrawingAPendingRequestMarksItWithdrawnAndTellsTheApprover() {
         LeaveRequest r = approved(paid, nextMonday(today), 2);
         r.setStatus("PENDING");
+        when(leaveService.currentApproverRecipients(r)).thenReturn(List.of(managerId));
 
         service.withdraw(r.getId(), "emp@test.com");
 
         assertEquals(LeaveService.WITHDRAWN, r.getStatus());
         verify(notificationService).send(eq(managerId), eq("LEAVE_WITHDRAWN"), any(), contains("withdrawn"), any());
+        verify(leaveService).closeApprovalChain(r.getId(), "Withdrawn by the employee");
         verify(auditService).log(eq(employeeId), eq("LEAVE_REQUEST_WITHDRAWN"), eq(r.getId()), any(), any());
         verify(leaveYearEndService).refreshTransfers(employeeId, paid, r.getStartDate(), r.getEndDate());
         verifyNoInteractions(leaveBalanceService);

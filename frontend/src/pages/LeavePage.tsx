@@ -9,6 +9,7 @@ import {
 import { CancelLeaveDialog } from '../components/leave/CancelLeaveDialog';
 import { LedgerDialog } from '../components/leave/LedgerDialog';
 import { cancellationLine, ownActions, pendingCancellation, shownStatus } from '../utils/leaveCancel';
+import { approvalProgressLine, stepStatusText, stepWho } from '../utils/leaveApprovalChain';
 import './leaveModal.css';
 import { ActionDock } from '../components/ActionDock';
 import { useAuthStore } from '../store/authStore';
@@ -942,6 +943,12 @@ export default function LeavePage() {
                     <td style={tdStyle}>
                       <StatusBadge status={shownStatus(r)} />
                       {r.backdated && <div style={{ fontSize: 11, color: 'var(--txt-dim)', marginTop: 4 }}>Back-dated</div>}
+                      {r.status === 'PENDING' && approvalProgressLine(r.approvalSteps) && (
+                        <div style={{ fontSize: 11, color: 'var(--txt-dim)', marginTop: 4, maxWidth: 220 }}
+                          title={(r.approvalSteps ?? []).map(s => `Level ${s.level}: ${stepWho(s)} · ${stepStatusText(s)}`).join('\n')}>
+                          {approvalProgressLine(r.approvalSteps)}
+                        </div>
+                      )}
                       {r.payrollLockNote && <div style={{ fontSize: 11, color: 'var(--warn)', marginTop: 4, maxWidth: 220 }}>{r.payrollLockNote}</div>}
                       {(r.cancellations ?? []).filter(c => c.status !== 'WITHDRAWN').map(c => (
                         <div key={c.id} style={{ fontSize: 11, color: 'var(--txt-dim)', marginTop: 4, maxWidth: 220 }} title={c.payrollNote ?? undefined}>

@@ -107,6 +107,8 @@ class LeaveServiceTest {
     @Mock private com.nforce.onehr.repository.LeaveRequestAttachmentRepository attachmentRepository;
     @Mock private com.nforce.onehr.repository.LeaveCancellationRepository cancellationRepository;
     @Mock private LeavePayrollLocks payrollLocks;
+    @Mock private LeaveApprovalChainService approvalChain;
+    @Mock private ApprovalDelegationService delegationService;
     @InjectMocks private LeaveService leaveService;
 
     private final UUID employeeId = UUID.randomUUID();
@@ -2834,5 +2836,96 @@ class LeaveServiceTest {
                 eq(ExceptionService.LEAVE_REEVALUATION_TYPES), eq(strangerId), any(), eq("ATTENDANCE_PENALTY_REVERSED"));
         verify(exceptionService).reevaluateAndReverseIfInvalid(eq(employeeId), eq(pending.getEndDate()),
                 eq(ExceptionService.LEAVE_REEVALUATION_TYPES), eq(strangerId), any(), eq("ATTENDANCE_PENALTY_REVERSED"));
+    }
+
+    // ── LV-12: multi-level approval and delegation ──
+
+    private LeaveRequest lv12Pending() {
+        return LeaveRequest.builder().id(UUID.randomUUID()).employeeUserId(employeeId)
+                .leaveType(annual).startDate(LocalDate.now().plusDays(7)).endDate(LocalDate.now().plusDays(8))
+                .totalDays(new BigDecimal("2")).status("PENDING").employeeReason("Trip").build();
+    }
+
+    @Test
+    void lv12_approvingAnIntermediateLevel_keepsTheRequestPendingAndDeductsNothing() {
+        User manager = userWithRole(managerId, "mgr@x.com", "MANAGER");
+        LeaveRequest pending = lv12Pending();
+        when(userRepository.findByEmail("mgr@x.com")).thenReturn(Optional.of(manager));
+        when(leaveRequestRepository.findById(pending.getId())).thenReturn(Optional.of(pending));
+        when(approvalChain.isChained(pending.getId())).thenReturn(true);
+        LeaveApprovalChainService.Decider decider = new LeaveApprovalChainService.Decider(
+                com.nforce.onehr.entity.LeaveRequestApproval.builder().id(UUID.randomUUID()).levelNo(1).build(), null);
+        when(approvalChain.requireDecider(manager, pending, false)).thenReturn(decider);
+        when(approvalChain.approve(pending, manager, decider)).thenReturn(false);
+
+        LeaveRequestResponse out = leaveService.approve(pending.getId(), "mgr@x.com");
+
+        assertEquals("PENDING", out.getStatus());
+        verify(leaveBalanceRepository, never()).save(any());
+        verify(auditService, never()).log(any(), eq("LEAVE_REQUEST_APPROVED"), any(), any(), any());
+    }
+
+    @Test
+    void lv12_approvingTheLastLevel_approvesTheLeaveAndUsesTheBalance() {
+        User hr = userWithRole(strangerId, strangerEmail, "HR_ADMIN");
+        LeaveRequest pending = lv12Pending();
+        LeaveBalance balance = balanceOf(new BigDecimal("20"), BigDecimal.ZERO);
+        when(userRepository.findByEmail(strangerEmail)).thenReturn(Optional.of(hr));
+        when(leaveRequestRepository.findById(pending.getId())).thenReturn(Optional.of(pending));
+        when(leaveBalanceRepository.findByEmployeeUserIdAndLeaveTypeIdAndYear(eq(employeeId), eq(annual.getId()), any()))
+                .thenReturn(Optional.of(balance));
+        when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(approvalChain.isChained(pending.getId())).thenReturn(true);
+        LeaveApprovalChainService.Decider decider = new LeaveApprovalChainService.Decider(
+                com.nforce.onehr.entity.LeaveRequestApproval.builder().id(UUID.randomUUID()).levelNo(2).build(), null);
+        when(approvalChain.requireDecider(hr, pending, true)).thenReturn(decider);
+        when(approvalChain.approve(pending, hr, decider)).thenReturn(true);
+
+        assertEquals("APPROVED", leaveService.approve(pending.getId(), strangerEmail).getStatus());
+        assertEquals(new BigDecimal("2"), balance.getUsedDays());
+        verify(auditService).log(eq(strangerId), eq("LEAVE_REQUEST_APPROVED"), eq(pending.getId()), any(), any());
+    }
+
+    @Test
+    void lv12_theManagersDelegate_mayDecideASingleLevelRequest() {
+        User delegate = userWithRole(strangerId, strangerEmail, "MANAGER");
+        LeaveRequest pending = lv12Pending();
+        LeaveBalance balance = balanceOf(new BigDecimal("20"), BigDecimal.ZERO);
+        when(userRepository.findByEmail(strangerEmail)).thenReturn(Optional.of(delegate));
+        when(leaveRequestRepository.findById(pending.getId())).thenReturn(Optional.of(pending));
+        when(historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(employeeId))
+                .thenReturn(Optional.of(EmployeeManagerHistory.builder().employeeUserId(employeeId).managerUserId(managerId).build()));
+        when(delegationService.isDelegate(eq(managerId), eq(strangerId), any())).thenReturn(true);
+        when(leaveBalanceRepository.findByEmployeeUserIdAndLeaveTypeIdAndYear(eq(employeeId), eq(annual.getId()), any()))
+                .thenReturn(Optional.of(balance));
+        when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        assertEquals("APPROVED", leaveService.approve(pending.getId(), strangerEmail).getStatus());
+        assertEquals(strangerId, pending.getDecidedBy());
+    }
+
+    @Test
+    void lv12_queue_showsTheDelegatorsChainLevelAndHidesAReportsRequestWaitingElsewhere() {
+        User manager = userWithRole(managerId, "mgr@x.com", "MANAGER");
+        LeaveRequest atHr = lv12Pending();                     // the manager's report, now at the HR level
+        LeaveRequest forDelegator = lv12Pending();             // someone else's, waiting for the delegator
+        forDelegator.setEmployeeUserId(UUID.randomUUID());
+        when(userRepository.findByEmail("mgr@x.com")).thenReturn(Optional.of(manager));
+        when(delegationService.delegatorsFor(eq(managerId), any())).thenReturn(Set.of(strangerId));
+        when(historyRepository.findByManagerUserIdAndEffectiveToIsNull(managerId))
+                .thenReturn(List.of(EmployeeManagerHistory.builder().employeeUserId(employeeId).managerUserId(managerId).build()));
+        when(leaveRequestRepository.findByEmployeeUserIdInAndStatusOrderByCreatedAtAsc(any(), eq("PENDING"))).thenReturn(List.of(atHr));
+        when(approvalChain.chainedIds(any())).thenReturn(Set.of(atHr.getId()));
+        when(approvalChain.awaiting(eq(managerId), any())).thenReturn(Map.of(forDelegator.getId(), Optional.of(strangerId)));
+        when(leaveRequestRepository.findAllById(any())).thenReturn(List.of(forDelegator));
+        List<Object[]> names = new java.util.ArrayList<>();
+        names.add(new Object[]{strangerId, "Ravi Kumar"});
+        when(employeeRepository.findNamesByUserIds(any())).thenReturn(names);
+
+        List<LeaveRequestResponse> queue = leaveService.listPendingApprovals("mgr@x.com");
+
+        assertEquals(1, queue.size());
+        assertEquals(forDelegator.getId(), queue.get(0).getId());
+        assertEquals("Ravi Kumar", queue.get(0).getApprovingForName());
     }
 }

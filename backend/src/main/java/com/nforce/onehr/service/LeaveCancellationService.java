@@ -95,6 +95,9 @@ public class LeaveCancellationService {
                     : "Only a pending request can be withdrawn.");
         }
         String before = auditSnapshot.toJson(Map.of("status", "PENDING"));
+        // LV-12: whoever it waits for now (its current level when multi-level); then its open levels are closed.
+        List<UUID> approvers = leaveService.currentApproverRecipients(r);
+        leaveService.closeApprovalChain(r.getId(), "Withdrawn by the employee");
         r.setStatus(LeaveService.WITHDRAWN);
         r.setDecidedAt(now());
         r = leaveRequestRepository.save(r);
@@ -104,7 +107,7 @@ public class LeaveCancellationService {
                 auditSnapshot.toJson(Map.of("status", LeaveService.WITHDRAWN)));
         leaveService.recountSandwichedNeighbours(r, actor);
         String who = leaveService.employeeName(actor.getId());
-        for (UUID approver : leaveService.approverRecipients(actor.getId())) {
+        for (UUID approver : approvers) {
             notificationService.send(approver, "LEAVE_WITHDRAWN", "Leave Request Withdrawn",
                     who + " has withdrawn their " + LeaveService.describe(r) + " request.", APPROVALS_LINK);
         }
