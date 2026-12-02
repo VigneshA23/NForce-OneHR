@@ -58,6 +58,8 @@ public class LeaveRequestResponse {
     private List<LeaveApprovalStepDto> approvalSteps;
     /** LV-12: in an approver's queue, whose approval the viewer gives as their delegate (null = their own). */
     private String approvingForName;
+    /** LV-14: the optional holiday an Optional Holiday request is for. */
+    private String holidayName;
     private String employeeReason;
     private String decisionReason;
     private String decidedByName;

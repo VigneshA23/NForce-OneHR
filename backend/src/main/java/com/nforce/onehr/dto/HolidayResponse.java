@@ -14,4 +14,6 @@ public class HolidayResponse {
     private String locationId;
     private String locationName;
     private boolean active;
+    /** LV-14: an optional holiday (a day off only for employees who take it). */
+    private boolean optional;
 }

@@ -76,6 +76,9 @@ public interface LeaveRequestRepository extends JpaRepository<LeaveRequest, UUID
             UUID employeeUserId, Collection<String> statuses, LocalDate startDateAtOrBefore, LocalDate endDateAtOrAfter,
             UUID excludedId);
 
+    /** LV-14: requests for one optional holiday in these statuses. */
+    long countByHolidayIdAndStatusIn(UUID holidayId, java.util.Collection<String> statuses);
+
     // LV-02 rule checks: the employee's PENDING/APPROVED requests (any type) overlapping [from, to] —
     // request counts per month/year, adjacent leave for clubbing and consecutive-day limits.
     @Query("SELECT r FROM LeaveRequest r JOIN FETCH r.leaveType WHERE r.employeeUserId = :employeeUserId "

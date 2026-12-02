@@ -66,6 +66,7 @@ public class MyRequestsController {
                 .leaveCancellations(r.getCancellations())
                 .leaveHours(r.getHours())
                 .leaveDurationType(r.getDurationType())
+                .leaveHolidayName(r.getHolidayName())
                 .leaveApprovalSteps(r.getApprovalSteps())
                 .decisionReason(r.getDecisionReason())
                 .decidedByName(r.getDecidedByName())

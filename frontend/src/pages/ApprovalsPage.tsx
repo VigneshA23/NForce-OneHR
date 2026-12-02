@@ -17,6 +17,7 @@ import { ReceiptViewerModal } from '../components/expenses/ReceiptViewerModal';
 import { leaveApi } from '../api/leave';
 import { partialDayLabel, yearBreakdownLabel } from '../utils/leaveDays';
 import { approvalProgressLine, currentStep } from '../utils/leaveApprovalChain';
+import { leaveTypeLabel } from '../utils/optionalHolidays';
 import { ApprovalSteps } from '../components/leave/ApprovalSteps';
 import { DelegationDialog } from '../components/leave/DelegationDialog';
 import { regularizationApi } from '../api/attendance';
@@ -475,7 +476,7 @@ function ReviewModal({ item, mode, onClose, onApproved, onRejected, token }: {
                   <ApprovalSteps steps={item.leaveApprovalSteps} />
                 </div>
               )}
-              <Row label="Type" value={item.leaveTypeName} />
+              <Row label="Type" value={item.leaveTypeName ? leaveTypeLabel(item.leaveTypeName, item.leaveHolidayName) : item.leaveTypeName} />
               <Row label="Days" value={`${item.leaveTotalDays}${yearBreakdownLabel(item.leaveStartDate, item.leaveEndDate, item.leaveHalfDay) ? ` (${yearBreakdownLabel(item.leaveStartDate, item.leaveEndDate, item.leaveHalfDay)})` : ''}`} />
               <Row label="Dates" value={`${item.leaveStartDate}${item.leaveStartDate !== item.leaveEndDate ? ` to ${item.leaveEndDate}` : ''}${item.leaveHalfDay ? ' (half day)' : ''}${partialDayLabel(item.leaveDurationType ?? 'HOURLY', item.leaveHours, item.leaveTotalDays) ? ` (${partialDayLabel(item.leaveDurationType ?? 'HOURLY', item.leaveHours, item.leaveTotalDays)})` : ''}`} span />
               <Row label={item.leaveCancellation ? 'Approved leave' : 'Reason'} value={item.leaveCancellation ? `${item.leaveReason ?? ''}` : item.leaveReason} span />

@@ -38,6 +38,8 @@ public class ApprovalItemDto {
     private BigDecimal leaveHours;
     /** LV-13: FULL_DAY / HALF_DAY / HOURLY / QUARTER_DAY. */
     private String leaveDurationType;
+    /** LV-14: the optional holiday an Optional Holiday request is for. */
+    private String leaveHolidayName;
     /** LV-02: the leave request's attachment (download at /api/leave/requests/{id}/attachment); null = none. */
     private String leaveAttachmentName;
     /**

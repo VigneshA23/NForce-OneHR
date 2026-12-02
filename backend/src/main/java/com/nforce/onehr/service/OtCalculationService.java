@@ -141,6 +141,7 @@ public class OtCalculationService {
         Map<UUID, Set<LocalDate>> holidaysByLocation = new HashMap<>();
         if (!locationIds.isEmpty()) {
             for (Holiday h : holidayRepository.findByLocation_IdInAndActiveTrue(locationIds)) {
+                if (h.isOptional()) continue; // LV-14: only a day off for those who took it (approved leave)
                 holidaysByLocation.computeIfAbsent(h.getLocation().getId(), k -> new HashSet<>()).add(h.getHolidayDate());
             }
         }

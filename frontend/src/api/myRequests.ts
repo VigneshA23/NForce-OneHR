@@ -41,6 +41,8 @@ export interface MyRequestItem {
   /** LV-13: hours of an hourly or quarter-day request (leaveTotalDays is the day equivalent), and its duration type. */
   leaveHours?: number | null;
   leaveDurationType?: string | null;
+  /** LV-14: the optional holiday an Optional Holiday request is for. */
+  leaveHolidayName?: string | null;
   /** LV-12: the levels of a multi-level leave request (empty for a single-level one). */
   leaveApprovalSteps?: LeaveApprovalStep[] | null;
 

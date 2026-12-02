@@ -59,6 +59,8 @@ export interface ApprovalItem {
   leavePayrollLockNote?: string | null;
   /** LV-13: FULL_DAY / HALF_DAY / HOURLY / QUARTER_DAY. */
   leaveDurationType?: string | null;
+  /** LV-14: the optional holiday an Optional Holiday request is for. */
+  leaveHolidayName?: string | null;
   /** LV-12: the levels of a multi-level leave request (empty for a single-level one). */
   leaveApprovalSteps?: LeaveApprovalStep[] | null;
   /** LV-12: whose approval the viewer gives here as their delegate (null = their own). */

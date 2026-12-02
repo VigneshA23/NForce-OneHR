@@ -16,6 +16,7 @@ import { useAuthStore } from '../store/authStore';
 import { leaveApi, type LeaveType, type LeaveBalance, type LeavePreview, type LeaveRequestRecord, type SubmitLeaveRequestPayload } from '../api/leave';
 import { useToast } from '../context/ToastContext';
 import { subscribeToNewNotifications } from '../lib/notificationEvents';
+import { allowanceLine, approvalNote, choiceLabel, firstAvailable, isOptionalHolidayType } from '../utils/optionalHolidays';
 import { backdateEarliest, daysAsHours, daysByYear, fmtHours, partialDayLabel, quarterDayHours, roundDays, viewableBalanceYears, yearBreakdownLabel } from '../utils/leaveDays';
 import { attachmentProblem, hourlyDays, previewNotes, ruleLines } from './leave-config/planRules';
 
@@ -283,6 +284,16 @@ function ExpectedBalanceCard({ balance, accent }: { balance: LeaveBalance; accen
   );
 }
 
+/** LV-14: the form opened on an optional holiday chosen on the Holidays tab. */
+function initialChoice(types: LeaveType[], holidayId: string | null | undefined): SubmitLeaveRequestPayload | null {
+  if (!holidayId) return null;
+  const type = types.find(t => isOptionalHolidayType(t.code));
+  const choice = type?.optionalHolidays?.holidays.find(h => h.holidayId === holidayId && h.status === 'AVAILABLE');
+  if (!type || !choice) return null;
+  return { leaveTypeCode: type.code, startDate: choice.date, endDate: choice.date, halfDay: false, halfDaySession: undefined,
+    hours: null, quarterDay: false, reason: '' };
+}
+
 /** Balance of one type in one leave year, for the request form's per-year check (YE-03/YE-04). */
 type YearCheck = {
   year: number; days: number; balance: LeaveBalance | null; loading: boolean;
@@ -296,8 +307,10 @@ function notEnoughMessage(c: YearCheck): string {
   return `Not enough ${c.year} ${c.balance?.leaveTypeName ?? 'leave'}: ${left} day${left === 1 ? '' : 's'} available, ${roundDays(c.days)} requested.`;
 }
 
-function RequestLeaveModal({ types, balances, currentYear, editingRequest, onClose, onSaved, token }: {
+function RequestLeaveModal({ types, balances, currentYear, editingRequest, initialHolidayId, onClose, onSaved, token }: {
   types: LeaveType[]; balances: LeaveBalance[]; currentYear: number; editingRequest?: LeaveRequestRecord | null;
+  /** LV-14: open on the Optional Holiday type with this holiday chosen (from the Holidays tab). */
+  initialHolidayId?: string | null;
   onClose: () => void; onSaved: (r: LeaveRequestRecord, wasEdit: boolean) => void; token: string;
 }) {
   const { showToast } = useToast();
@@ -316,7 +329,7 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, onClo
     hours: editingRequest.durationType === 'HOURLY' ? editingRequest.hours ?? null : null,
     quarterDay: editingRequest.durationType === 'QUARTER_DAY',
     reason: editingRequest.employeeReason,
-  } : { leaveTypeCode: types[0]?.code ?? '', startDate: today, endDate: today, halfDay: false, halfDaySession: undefined, hours: null, quarterDay: false, reason: '' });
+  } : initialChoice(types, initialHolidayId) ?? { leaveTypeCode: types[0]?.code ?? '', startDate: today, endDate: today, halfDay: false, halfDaySession: undefined, hours: null, quarterDay: false, reason: '' });
   const [file, setFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -329,6 +342,9 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, onClo
   useEffect(() => { setBalancesByYear(prev => ({ ...prev, [currentYear]: balances })); }, [balances, currentYear]);
   // LV-02: the selected type's rules from the employee's plan (null = no limits).
   const rules = types.find(t => t.code === form.leaveTypeCode)?.rules ?? null;
+  // LV-14: an optional holiday is chosen from the location's list (one whole day; no balance, no attachment).
+  const isOptionalHoliday = isOptionalHolidayType(form.leaveTypeCode);
+  const optionalHolidays = isOptionalHoliday ? (types.find(t => t.code === form.leaveTypeCode)?.optionalHolidays ?? null) : null;
   // LV-06: held back today by tenure / probation — leave can start from this date (null = not held back).
   const heldBack = types.find(t => t.code === form.leaveTypeCode);
   const availableFrom = heldBack?.availableFrom && heldBack.availableFrom > today ? heldBack.availableFrom : null;
@@ -473,7 +489,8 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, onClo
         ? await leaveApi.update(editingRequest.id, payload, token, file)
         : await leaveApi.submit(payload, token, file);
       onSaved(saved, isEdit);
-      showToast('success', isEdit ? 'Leave request updated' : 'Leave request submitted');
+      showToast('success', isEdit ? 'Leave request updated'
+        : isOptionalHoliday && saved.status === 'APPROVED' ? 'Optional holiday approved' : 'Leave request submitted');
       onClose();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Submit failed';
@@ -485,7 +502,7 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, onClo
   const dayCount = Number.isFinite(requestedDays) && requestedDays > 0 ? requestedDays : null;
   const ruleList = rules ? ruleLines(rules) : [];
   const attachmentNeeded = rules?.attachmentRequiredOverDays != null && dayCount != null && dayCount > rules.attachmentRequiredOverDays;
-  const halfDayAllowed = rules ? rules.allowHalfDay : true;
+  const halfDayAllowed = !isOptionalHoliday && (rules ? rules.allowHalfDay : true);
   const hourlyAllowed = rules?.allowHourly ?? false;
   // LV-13: a quarter day comes with hourly leave, when a quarter of the shift meets the type's minimum hours.
   const quarterDayAllowed = hourlyAllowed && (rules?.minHours == null || quarterDayHours(rules?.hoursPerDay ?? 8) >= rules.minHours);
@@ -509,7 +526,14 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, onClo
               <div className="nf-lv-sec-hd"><span className="nf-lv-sec-ico"><Wallet size={15} /></span><span className="nf-lv-sec-title">Leave type</span></div>
               <Field label="Leave Type *">
                 <select style={inputStyle} value={form.leaveTypeCode} onChange={e => {
-                  const next = types.find(t => t.code === e.target.value)?.rules ?? null;
+                  const nextType = types.find(t => t.code === e.target.value);
+                  if (isOptionalHolidayType(e.target.value)) { // LV-14: one whole day, the first holiday still open
+                    const first = firstAvailable(nextType?.optionalHolidays);
+                    setForm(f => ({ ...f, leaveTypeCode: e.target.value, halfDay: false, halfDaySession: undefined, hours: null,
+                      quarterDay: false, startDate: first?.date ?? f.startDate, endDate: first?.date ?? f.startDate }));
+                    return;
+                  }
+                  const next = nextType?.rules ?? null;
                   // Drop a half day / hours the newly chosen type doesn't allow.
                   setForm(f => ({
                     ...f, leaveTypeCode: e.target.value,
@@ -563,6 +587,23 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, onClo
                   </span>
                 )}
               </div>
+              {optionalHolidays ? (
+                <>
+                  <Field label="Optional holiday *">
+                    <select style={inputStyle} aria-label="Optional holiday" value={form.startDate}
+                      onChange={e => setForm(f => ({ ...f, startDate: e.target.value, endDate: e.target.value }))}>
+                      {!optionalHolidays.holidays.some(h => h.status === 'AVAILABLE' && h.date === form.startDate) && (
+                        <option value={form.startDate}>Choose a holiday…</option>
+                      )}
+                      {optionalHolidays.holidays.map(h => (
+                        <option key={h.holidayId} value={h.date} disabled={h.status !== 'AVAILABLE'}>{choiceLabel(h)}</option>
+                      ))}
+                    </select>
+                  </Field>
+                  <div className="nf-lv-bal" data-testid="optional-holiday-allowance" style={{ marginTop: 8 }}>{allowanceLine(optionalHolidays)}</div>
+                  <div className="nf-lv-bal" style={{ marginTop: 4 }}>{approvalNote(optionalHolidays)}</div>
+                </>
+              ) : (
               <div className="nf-lv-grid">
                 <Field label="Start Date *">
                   <input type="date" min={earliestStart} style={inputStyle} value={form.startDate} onChange={e => setForm(f => ({ ...f, startDate: e.target.value, endDate: f.halfDay || f.hours != null || f.quarterDay ? e.target.value : f.endDate }))} />
@@ -571,6 +612,7 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, onClo
                   <input type="date" style={inputStyle} value={singleDay ? form.startDate : form.endDate} disabled={singleDay} min={form.startDate} onChange={e => setForm(f => ({ ...f, endDate: e.target.value }))} />
                 </Field>
               </div>
+              )}
               {halfDayAllowed && (
                 <label htmlFor="halfDay" className={`nf-lv-half${form.halfDay ? ' on' : ''}`} style={{ marginTop: 12, marginBottom: 0 }}>
                   <input id="halfDay" type="checkbox" checked={form.halfDay} onChange={e => setForm(f => ({ ...f, halfDay: e.target.checked, hours: e.target.checked ? null : f.hours, quarterDay: e.target.checked ? false : f.quarterDay, halfDaySession: e.target.checked ? f.halfDaySession : undefined, endDate: e.target.checked ? f.startDate : f.endDate }))} />
@@ -621,7 +663,7 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, onClo
               )}
             </section>
 
-            <section className="nf-lv-sec">
+            {!isOptionalHoliday && <section className="nf-lv-sec">
               <div className="nf-lv-sec-hd"><span className="nf-lv-sec-ico"><Paperclip size={15} /></span><span className="nf-lv-sec-title">Attachment</span></div>
               <Field label={attachmentNeeded ? 'Attachment *' : 'Attachment (optional)'}>
                 <input type="file" style={inputStyle} aria-label="Attachment"
@@ -634,7 +676,7 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, onClo
                 {rules?.attachmentAllowedTypes.length ? `${rules.attachmentAllowedTypes.map(e => e.toUpperCase()).join(', ')}, ` : ''}
                 max {rules?.attachmentMaxMb ?? 10} MB.
               </div>
-            </section>
+            </section>}
 
             <section className="nf-lv-sec">
               <div className="nf-lv-sec-hd"><span className="nf-lv-sec-ico"><Pencil size={15} /></span><span className="nf-lv-sec-title">Reason</span></div>
@@ -667,7 +709,10 @@ function toISODate(year: number, month: number, day: number) {
   return `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
-export default function LeavePage() {
+export default function LeavePage({ optionalHolidayId, onOptionalHolidayHandled }: {
+  /** LV-14: open the request form on this optional holiday (chosen on the Holidays tab). */
+  optionalHolidayId?: string | null; onOptionalHolidayHandled?: () => void;
+} = {}) {
   const token = useAuthStore(s => s.token)!;
   const [types, setTypes] = useState<LeaveType[]>([]);
   const [balances, setBalances] = useState<LeaveBalance[]>([]);
@@ -949,6 +994,7 @@ export default function LeavePage() {
                         <span className="nf-opp-ico"><CalendarDays size={17} /></span>
                         <span>
                           {r.leaveTypeName}
+                          {r.holidayName && <span style={{ display: 'block', fontSize: 11.5, fontWeight: 600, color: 'var(--txt-mut)' }}>{r.holidayName}</span>}
                           {r.originalLeaveTypeName && r.originalLeaveTypeName !== r.leaveTypeName && (
                             <span style={{ display: 'block', fontSize: 11, color: 'var(--txt-dim)' }}>was {r.originalLeaveTypeName}</span>
                           )}
@@ -1023,8 +1069,9 @@ export default function LeavePage() {
                         {(() => {
                           const a = ownActions(r, todayIso);
                           const items = [
-                            ...(a.withdraw ? [{ label: 'Edit', icon: Pencil, onClick: () => setEditingRequest(r) },
-                              { label: 'Withdraw', icon: Undo2, onClick: () => withdrawRequest(r) }] : []),
+                            // LV-14: an optional holiday request isn't edited — it is withdrawn and chosen again.
+                            ...(a.withdraw && !isOptionalHolidayType(r.leaveTypeCode) ? [{ label: 'Edit', icon: Pencil, onClick: () => setEditingRequest(r) }] : []),
+                            ...(a.withdraw ? [{ label: 'Withdraw', icon: Undo2, onClick: () => withdrawRequest(r) }] : []),
                             ...(a.cancel ? [{ label: 'Cancel leave', icon: XCircle, onClick: () => setCancelling(r) }] : []),
                             ...(a.keep ? [{ label: 'Keep leave (take back cancellation)', icon: RotateCcw, onClick: () => keepLeave(r) }] : []),
                           ];
@@ -1052,8 +1099,10 @@ export default function LeavePage() {
         )}
       </div>
 
-      {showRequest && (
-        <RequestLeaveModal types={types} balances={balances} currentYear={currentYear} token={token} onClose={() => setShowRequest(false)} onSaved={handleSaved} />
+      {(showRequest || (optionalHolidayId && !loading && types.length > 0)) && (
+        <RequestLeaveModal types={types} balances={balances} currentYear={currentYear} token={token}
+          initialHolidayId={showRequest ? null : optionalHolidayId}
+          onClose={() => { setShowRequest(false); onOptionalHolidayHandled?.(); }} onSaved={handleSaved} />
       )}
       {editingRequest && (
         <RequestLeaveModal types={types} balances={balances} currentYear={currentYear} editingRequest={editingRequest} token={token} onClose={() => setEditingRequest(null)} onSaved={handleSaved} />

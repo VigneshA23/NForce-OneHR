@@ -45,6 +45,8 @@ public class MyRequestItemDto {
     /** LV-13: hours of an hourly or quarter-day request (leaveTotalDays is the day equivalent), and the duration type. */
     private java.math.BigDecimal leaveHours;
     private String leaveDurationType;
+    /** LV-14: the optional holiday an Optional Holiday request is for. */
+    private String leaveHolidayName;
     /** LV-12: the levels of a multi-level leave request (empty for a single-level one). */
     private java.util.List<LeaveApprovalStepDto> leaveApprovalSteps;
 

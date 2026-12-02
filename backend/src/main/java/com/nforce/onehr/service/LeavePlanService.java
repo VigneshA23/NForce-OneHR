@@ -380,6 +380,10 @@ public class LeavePlanService {
             }
             LeaveType type = leaveTypeRepository.findById(r.leaveTypeId())
                     .orElseThrow(() -> new NoSuchElementException("Leave type not found: " + r.leaveTypeId()));
+            if (type.isOptionalHoliday()) {
+                throw new IllegalArgumentException(type.getName() + " isn't part of a leave plan: each location's allowance "
+                        + "is set on the Holidays page.");
+            }
             types.put(type.getId(), type);
             RuleLimits l = limitsOf(r);
             String mode = modeOf(type, l);

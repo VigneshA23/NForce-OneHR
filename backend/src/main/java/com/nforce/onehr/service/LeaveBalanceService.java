@@ -275,7 +275,7 @@ public class LeaveBalanceService {
     @Transactional
     public void requireAvailable(UUID employeeUserId, LeaveType type, LocalDate start, LocalDate end,
                                  BigDecimal totalDays, UUID excludeRequestId, LeaveDayCounts counts) {
-        if (!type.isPaid() || unlimitedInPlan(employeeUserId, type, start)) return;
+        if (!type.isPaid() || type.isOptionalHoliday() || unlimitedInPlan(employeeUserId, type, start)) return;
         if (type.isPerOccurrence()) {
             OccurrencePosition p = occurrencePosition(employeeUserId, type, start, excludeRequestId);
             if (p.remaining().compareTo(totalDays) < 0) {
@@ -325,7 +325,7 @@ public class LeaveBalanceService {
     @Transactional
     public void consume(UUID employeeUserId, LeaveType type, LocalDate start, LocalDate end, BigDecimal totalDays,
                         LeaveDayCounts counts, UUID requestId, UUID actorId) {
-        if (!type.isPaid() || unlimitedInPlan(employeeUserId, type, start)) return;
+        if (!type.isPaid() || type.isOptionalHoliday() || unlimitedInPlan(employeeUserId, type, start)) return;
         if (type.isPerOccurrence()) {
             LeaveOccurrence o = occurrenceRepository.findCovering(employeeUserId, type.getId(), start)
                     .orElseGet(() -> openOccurrence(employeeUserId, type, start));
@@ -387,7 +387,7 @@ public class LeaveBalanceService {
     @Transactional
     public void release(UUID employeeUserId, LeaveType type, LocalDate start, Map<Integer, BigDecimal> perYear,
                         UUID requestId, UUID actorId) {
-        if (!type.isPaid() || unlimitedInPlan(employeeUserId, type, start)) return;
+        if (!type.isPaid() || type.isOptionalHoliday() || unlimitedInPlan(employeeUserId, type, start)) return;
         if (type.isPerOccurrence()) {
             BigDecimal total = perYear.values().stream().reduce(ZERO, BigDecimal::add);
             occurrenceRepository.findCovering(employeeUserId, type.getId(), start).ifPresent(o -> {

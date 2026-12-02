@@ -4,7 +4,8 @@
  * on the Assignment tab. Rule changes are saved as a version from a chosen date; earlier versions stay
  * as history. One plan is the organization default, used for anyone not assigned another plan.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { isOptionalHolidayType } from '../../utils/optionalHolidays';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { KebabMenu, type KebabItem } from '../../components/KebabMenu';
 import { useToast } from '../../context/ToastContext';
@@ -562,9 +563,11 @@ function CloneDialog({ plan, token, onClose, onSaved }: { plan: LeavePlanSummary
 
 // ── Area ───────────────────────────────────────────────────────────────────────
 
-export default function LeavePlansArea({ types, token, canConfigure, lookups }: {
+export default function LeavePlansArea({ types: allTypes, token, canConfigure, lookups }: {
   types: LeaveType[]; token: string; canConfigure: boolean; lookups: Lookups;
 }) {
+  // LV-14: Optional Holiday isn't part of a plan (each location's allowance is set on the Holidays page).
+  const types = useMemo(() => allTypes.filter(t => !isOptionalHolidayType(t.code)), [allTypes]);
   const { showToast } = useToast();
   const [plans, setPlans] = useState<LeavePlanSummary[] | null>(null);
   const [error, setError] = useState('');

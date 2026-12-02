@@ -1,4 +1,5 @@
 import { API_ORIGIN } from './config';
+import type { OptionalHolidayOptions } from './holidays';
 const BASE = `${API_ORIGIN}/api/leave`;
 
 function authHeaders(token: string) {
@@ -133,6 +134,8 @@ export interface LeaveType {
   availableFrom?: string | null;
   /** LV-06: why it is held back. */
   availabilityNote?: string | null;
+  /** LV-14: for the built-in Optional Holiday type, the employee's optional holidays and allowance. */
+  optionalHolidays?: OptionalHolidayOptions | null;
 }
 
 /** LV-02: QUOTA = the plan's days; UNLIMITED = paid, nothing deducted; EARNED_ONLY = only what HR credits. */
@@ -278,6 +281,8 @@ export interface LeaveRequestRecord {
   approvalSteps?: LeaveApprovalStep[] | null;
   /** LV-12: in an approver's queue — whose approval the viewer gives as their delegate. */
   approvingForName?: string | null;
+  /** LV-14: the optional holiday an Optional Holiday request is for. */
+  holidayName?: string | null;
   employeeReason: string;
   decisionReason: string | null;
   decidedByName: string | null;

@@ -86,6 +86,10 @@ public class LeaveRequest {
     @Column(name = "approval_rule_id")
     private UUID approvalRuleId;
 
+    /** LV-14: the optional holiday an Optional Holiday request takes; null for every other request. */
+    @Column(name = "holiday_id")
+    private UUID holidayId;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

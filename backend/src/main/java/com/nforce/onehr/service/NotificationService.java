@@ -92,6 +92,7 @@ public class NotificationService {
         m.put("LEAVE_LEVEL_APPROVED",             "LOW");  // LV-12: to the employee: one level approved, the next one is deciding
         m.put("LEAVE_APPROVAL_DELEGATED",         "MEDIUM");  // LV-12: to the delegate: approvals handed over (or taken back)
         m.put("LEAVE_APPROVAL_ESCALATED",         "HIGH");  // LV-12: an approval level's SLA passed: the next level must act
+        m.put("LEAVE_OPTIONAL_HOLIDAY_TAKEN",     "LOW");  // LV-14: to the manager: an optional holiday taken (no approval needed)
         m.put("WEB_CLOCK_IN_NOTICE",               "LOW");  // goes to manager: informational only, no action
         return java.util.Collections.unmodifiableMap(m);
     }

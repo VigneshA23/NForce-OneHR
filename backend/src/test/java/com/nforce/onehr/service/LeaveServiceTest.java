@@ -110,6 +110,7 @@ class LeaveServiceTest {
     @Mock private LeaveApprovalChainService approvalChain;
     @Mock private LeaveShiftHours shiftHours;
     @Mock private ApprovalDelegationService delegationService;
+    @Mock private OptionalHolidayService optionalHolidays;
     @InjectMocks private LeaveService leaveService;
 
     private final UUID employeeId = UUID.randomUUID();
@@ -2974,6 +2975,102 @@ class LeaveServiceTest {
         ArgumentCaptor<LeaveRuleValidator.Candidate> c = ArgumentCaptor.forClass(LeaveRuleValidator.Candidate.class);
         verify(ruleValidator).validate(c.capture(), any(), eq(false));
         assertEquals(new BigDecimal("2.25"), c.getValue().hours(), "checked against the type's hourly switch and minimum hours");
+    }
+
+    // ── LV-14: optional holidays through the leave flow ──
+
+    private final LeaveType optionalHoliday = LeaveType.builder().id(UUID.randomUUID())
+            .code(LeaveType.OPTIONAL_HOLIDAY_CODE).name("Optional Holiday").systemKey("OPT_HOL").build();
+    private final Holiday diwali = Holiday.builder().id(UUID.randomUUID()).holidayName("Diwali").optional(true).build();
+
+    private CreateLeaveRequestRequest lv14Request(boolean needsApproval) {
+        LocalDate day = LocalDate.now().plusDays(10).with(TemporalAdjusters.nextOrSame(DayOfWeek.WEDNESDAY));
+        diwali.setHolidayDate(day);
+        when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
+        when(leaveTypeRepository.findByCode(LeaveType.OPTIONAL_HOLIDAY_CODE)).thenReturn(Optional.of(optionalHoliday));
+        lenient().when(optionalHolidays.requireTakeable(eq(employeeId), eq(day), any(), any())).thenReturn(diwali);
+        lenient().when(optionalHolidays.needsApproval(employeeId)).thenReturn(needsApproval);
+        lenient().when(optionalHolidays.names(any())).thenReturn(Map.of(diwali.getId(), "Diwali"));
+        lenient().when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> {
+            LeaveRequest r = inv.getArgument(0);
+            if (r.getId() == null) r.setId(UUID.randomUUID());
+            return r;
+        });
+        lenient().when(historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(employeeId))
+                .thenReturn(Optional.of(EmployeeManagerHistory.builder().employeeUserId(employeeId).managerUserId(managerId).build()));
+        return request(LeaveType.OPTIONAL_HOLIDAY_CODE, day, day, false, "Festival");
+    }
+
+    @Test
+    void lv14_anOptionalHoliday_needingApproval_waitsForTheManager_withoutTouchingABalance() {
+        LeaveRequestResponse resp = leaveService.submitRequest(lv14Request(true), employeeEmail);
+
+        assertEquals("PENDING", resp.getStatus());
+        assertEquals("Diwali", resp.getHolidayName());
+        assertEquals(0, BigDecimal.ONE.compareTo(resp.getTotalDays()));
+        ArgumentCaptor<LeaveRequest> saved = ArgumentCaptor.forClass(LeaveRequest.class);
+        verify(leaveRequestRepository, atLeastOnce()).save(saved.capture());
+        assertEquals(diwali.getId(), saved.getValue().getHolidayId());
+        verify(leaveBalanceRepository, never()).save(any());
+        verify(notificationService).send(eq(managerId), eq("LEAVE_REQUEST_SUBMITTED"), any(), any(), any());
+    }
+
+    @Test
+    void lv14_whereNoApprovalIsNeeded_itIsApprovedOnSubmit_andTheManagerIsTold() {
+        LeaveRequestResponse resp = leaveService.submitRequest(lv14Request(false), employeeEmail);
+
+        assertEquals("APPROVED", resp.getStatus());
+        assertNull(resp.getDecidedByName(), "nobody decided it");
+        verify(auditService).log(isNull(), eq("LEAVE_REQUEST_APPROVED"), any(), any(), any());
+        verify(notificationService).send(eq(managerId), eq("LEAVE_OPTIONAL_HOLIDAY_TAKEN"), any(), contains("Diwali"), any());
+        verify(notificationService, never()).send(any(), eq("LEAVE_REQUEST_SUBMITTED"), any(), any(), any());
+        verify(approvalChain, never()).route(any(), any(), anyBoolean());
+    }
+
+    @Test
+    void lv14_anOptionalHoliday_isOneWholeDay_andAnUntakeableOneIsRefused() {
+        CreateLeaveRequestRequest half = lv14Request(true);
+        half.setHalfDay(true);
+        half.setHalfDaySession(LeaveHalfDaySession.FIRST_HALF);
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> leaveService.submitRequest(half, employeeEmail))
+                .getMessage().contains("one whole day"));
+
+        CreateLeaveRequestRequest full = lv14Request(true);
+        when(optionalHolidays.requireTakeable(eq(employeeId), any(), any(), any()))
+                .thenThrow(new IllegalArgumentException("You've already used your 2 optional holidays for 2027"));
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> leaveService.submitRequest(full, employeeEmail))
+                .getMessage().contains("already used"));
+        verify(leaveRequestRepository, never()).save(any());
+    }
+
+    @Test
+    void lv14_anOptionalHolidayRequest_cantBeEdited() {
+        CreateLeaveRequestRequest req = lv14Request(true);
+        LeaveRequest existing = LeaveRequest.builder().id(UUID.randomUUID()).employeeUserId(employeeId).leaveType(optionalHoliday)
+                .startDate(req.getStartDate()).endDate(req.getStartDate()).totalDays(BigDecimal.ONE).status("PENDING").build();
+        when(leaveRequestRepository.findById(existing.getId())).thenReturn(Optional.of(existing));
+
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> leaveService.update(existing.getId(), req, employeeEmail))
+                .getMessage().contains("can't be edited"));
+    }
+
+    @Test
+    void lv14_approval_rechecksTheHolidayAndAllowance_notPlanRules_andDeductsNothing() {
+        LocalDate day = LocalDate.now().plusDays(10);
+        LeaveRequest pending = LeaveRequest.builder().id(UUID.randomUUID()).employeeUserId(employeeId).leaveType(optionalHoliday)
+                .startDate(day).endDate(day).totalDays(BigDecimal.ONE).status("PENDING").employeeReason("Festival")
+                .holidayId(diwali.getId()).durationType(LeaveDurationType.FULL_DAY).build();
+        when(userRepository.findByEmail(managerEmail)).thenReturn(Optional.of(managerUser));
+        when(leaveRequestRepository.findById(pending.getId())).thenReturn(Optional.of(pending));
+        when(historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(employeeId))
+                .thenReturn(Optional.of(EmployeeManagerHistory.builder().employeeUserId(employeeId).managerUserId(managerId).build()));
+        when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        assertEquals("APPROVED", leaveService.approve(pending.getId(), managerEmail).getStatus());
+
+        verify(optionalHolidays).requireTakeable(employeeId, day, diwali.getId(), pending.getId());
+        verify(ruleValidator, never()).validate(any(), any(), anyBoolean());
+        verify(leaveBalanceRepository, never()).save(any());
     }
 
     @Test

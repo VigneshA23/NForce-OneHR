@@ -1,4 +1,4 @@
-# Leave configuration (V310, V314, V321, V322, V323, V324, V325, V326, V327, V329, V330, V331, V332)
+# Leave configuration (V310, V314, V321, V322, V323, V324, V325, V326, V327, V329, V330, V331, V332, V340)
 
 Leave types, leave plans (each type's days, crediting, carry-forward and who it applies to), who is on which
 plan, balances and year-end live in **Organization Masters / Organization Structure → Leave** (the
@@ -313,6 +313,32 @@ before.
 **Not built:** every movement as a unified ledger entry (LV-11). The run lines, transfers and encashments
 are the record.
 
+## Optional (restricted) holidays (V340, LV-14)
+
+HR marks a holiday **optional** when adding or editing it (Leave & Holidays > Holidays). An optional holiday is not a
+day off for everyone at its location: it is a working day for attendance, penalization (no-attendance and the
+adjoining-holiday rule), overtime, comp-off and leave day counts, except for the employees who take it.
+
+- **Allowance per location.** The *Optional holiday allowance* panel on the Holidays page (holiday admins; editing
+  needs `holidays:EDIT:ALL`) sets, per location, how many optional holidays each employee there may take per calendar
+  year, and whether their **manager approves** them. A location never set up allows none (and would need approval).
+  Requests waiting for approval count against the allowance.
+- **Taking one** goes through the leave flow with the built-in **Optional Holiday** leave type (paid, no balance, not
+  part of any leave plan; it can be renamed but not deleted or deactivated). The Request Leave form offers it while the
+  employee's location has an optional holiday they can still take, and shows a list of those holidays instead of dates.
+  The Holidays tab lists the employee's optional holidays (available, requested, taken, on their weekly off, allowance
+  used, past) with a *Take* button. Rules: one whole day, on the holiday's date, not before today, at the employee's
+  current location, not on their weekly off, within that year's allowance.
+- **Approval.** With approval on, the request goes to the manager like any leave (Workflow Studio LEAVE rules apply
+  too). With it off, the request is approved as it is submitted (no approver recorded) and the manager is notified.
+  Approval checks again that it is still one of the location's optional holidays and within the allowance.
+- **Once approved** it is approved leave: attendance and penalization already treat the day as a day off, and payroll
+  pays it (the type is paid). It shows on the employee's calendar as a holiday and on the team calendar as
+  "Optional Holiday · <name>". Withdrawing or cancelling it frees the allowance.
+- An optional holiday request can't be edited (withdraw it and choose again). An optional holiday that employees have
+  requested or taken can be renamed, but its date, location or optional flag can't change and it can't be deleted
+  until those requests are withdrawn or cancelled.
+
 ## Multi-level approval, escalation and delegation (V332, LV-12)
 
 Leave approval chains are Workflow Studio rules (`approval_rules`) with request type **LEAVE**, managed by whoever
@@ -487,6 +513,13 @@ Drop `leave_plan_allocations`, `leave_plan_type_overrides`, `leave_plan_type_eli
 `assignment_rule_assignments` rows of domain `LEAVE_PLAN`. The app before LV-01 reads the old tables, which
 V321 left untouched.
 
+## Rollback (V340)
+
+1. Delete or reassign leave requests of the `OPTIONAL_HOLIDAY` type, then delete that leave type.
+2. Drop `leave_requests.holiday_id`, `location_optional_holiday_settings` and `holidays.is_optional`.
+
+Optional holidays then become ordinary holidays for everyone at their location.
+
 ## Rollback (V332)
 
 1. Drop `approval_delegations`, `leave_request_approvals`, `approval_rule_levels` and `leave_requests.approval_rule_id`.
@@ -575,3 +608,7 @@ Approval chains (V332): `LEAVE_APPROVAL_LEVEL_APPROVED` (a level approved, by wh
 `LEAVE_APPROVAL_ESCALATED` (a level past its SLA; actor: system), `APPROVAL_DELEGATION_CREATED`,
 `APPROVAL_DELEGATION_REVOKED`. Notifications: `LEAVE_LEVEL_APPROVED` (to the employee), `LEAVE_APPROVAL_ESCALATED`,
 `LEAVE_APPROVAL_DELEGATED`.
+
+Optional holidays (V340): `OPTIONAL_HOLIDAY_SETTINGS_UPDATED` (a location's allowance or approval switch changed). An
+optional holiday approved on submit is logged as `LEAVE_REQUEST_APPROVED` with no actor and `"automatic": true`.
+Notification: `LEAVE_OPTIONAL_HOLIDAY_TAKEN` (to the manager, when no approval is needed).
