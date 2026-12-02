@@ -164,6 +164,7 @@ public class ApprovalCenterService {
                 .leaveHalfDay(r.isHalfDay())
                 .leaveReason(r.getEmployeeReason())
                 .leaveHours(r.getHours())
+                .leaveDurationType(r.getDurationType())
                 .leaveAttachmentName(r.getAttachmentName())
                 .leaveBackdated(r.isBackdated())
                 .leavePayrollLockNote(r.getPayrollLockNote())

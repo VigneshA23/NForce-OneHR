@@ -57,6 +57,8 @@ export interface ApprovalItem {
   leaveBackdated?: boolean | null;
   /** LV-09: its days are in a payroll cycle already processed — only HR can approve it. */
   leavePayrollLockNote?: string | null;
+  /** LV-13: FULL_DAY / HALF_DAY / HOURLY / QUARTER_DAY. */
+  leaveDurationType?: string | null;
   /** LV-12: the levels of a multi-level leave request (empty for a single-level one). */
   leaveApprovalSteps?: LeaveApprovalStep[] | null;
   /** LV-12: whose approval the viewer gives here as their delegate (null = their own). */

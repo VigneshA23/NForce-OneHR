@@ -88,3 +88,29 @@ export function backdateEarliest(todayIso: string, days: number): string {
   const p = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
+
+/** LV-13: hours with up to 2 decimals and no trailing zeros ("2.25", "3"). */
+export function fmtHours(h: number): string {
+  return String(Math.round(h * 100) / 100);
+}
+
+/** LV-13: a quarter of the day's hours. */
+export function quarterDayHours(hoursPerDay: number): number {
+  return Math.round((hoursPerDay / 4) * 100) / 100;
+}
+
+/** LV-13: days as hours at the employee's shift length ("12 days" = 96 h at 8 h), 1 decimal. */
+export function daysAsHours(days: number, hoursPerDay: number): number {
+  return Math.round(days * hoursPerDay * 10) / 10;
+}
+
+/**
+ * LV-13: hours and day-equivalent of a partial-day request — "3 h = 0.38 day" (hourly), "Quarter day: 2.25 h =
+ * 0.25 day"; null for a full or half day.
+ */
+export function partialDayLabel(durationType: string | null | undefined, hours: number | null | undefined,
+  days: number | null | undefined): string | null {
+  if (hours == null || (durationType !== 'HOURLY' && durationType !== 'QUARTER_DAY')) return null;
+  const dayText = days == null ? '' : ` = ${roundDays(Number(days))} day${Number(days) === 1 ? '' : 's'}`;
+  return `${durationType === 'QUARTER_DAY' ? 'Quarter day: ' : ''}${fmtHours(Number(hours))} h${dayText}`;
+}

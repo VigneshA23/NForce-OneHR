@@ -15,7 +15,7 @@ import { helpContentApprovalApi, type ApprovalDiff } from '../api/helpContentApp
 import { AttachmentViewerModal } from '../components/helpContent/AttachmentViewerModal';
 import { ReceiptViewerModal } from '../components/expenses/ReceiptViewerModal';
 import { leaveApi } from '../api/leave';
-import { yearBreakdownLabel } from '../utils/leaveDays';
+import { partialDayLabel, yearBreakdownLabel } from '../utils/leaveDays';
 import { approvalProgressLine, currentStep } from '../utils/leaveApprovalChain';
 import { ApprovalSteps } from '../components/leave/ApprovalSteps';
 import { DelegationDialog } from '../components/leave/DelegationDialog';
@@ -477,7 +477,7 @@ function ReviewModal({ item, mode, onClose, onApproved, onRejected, token }: {
               )}
               <Row label="Type" value={item.leaveTypeName} />
               <Row label="Days" value={`${item.leaveTotalDays}${yearBreakdownLabel(item.leaveStartDate, item.leaveEndDate, item.leaveHalfDay) ? ` (${yearBreakdownLabel(item.leaveStartDate, item.leaveEndDate, item.leaveHalfDay)})` : ''}`} />
-              <Row label="Dates" value={`${item.leaveStartDate}${item.leaveStartDate !== item.leaveEndDate ? ` to ${item.leaveEndDate}` : ''}${item.leaveHalfDay ? ' (half day)' : ''}${item.leaveHours != null ? ` (${item.leaveHours} hours)` : ''}`} span />
+              <Row label="Dates" value={`${item.leaveStartDate}${item.leaveStartDate !== item.leaveEndDate ? ` to ${item.leaveEndDate}` : ''}${item.leaveHalfDay ? ' (half day)' : ''}${partialDayLabel(item.leaveDurationType ?? 'HOURLY', item.leaveHours, item.leaveTotalDays) ? ` (${partialDayLabel(item.leaveDurationType ?? 'HOURLY', item.leaveHours, item.leaveTotalDays)})` : ''}`} span />
               <Row label={item.leaveCancellation ? 'Approved leave' : 'Reason'} value={item.leaveCancellation ? `${item.leaveReason ?? ''}` : item.leaveReason} span />
               {item.leaveAttachmentName && (
                 <div style={{ gridColumn: '1 / -1' }}>

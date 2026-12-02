@@ -257,7 +257,7 @@ export interface LeaveRequestRecord {
   /** LV-07: weekly offs / holidays included in totalDays by the sandwich rule. */
   sandwichedDays?: number | null;
   durationType?: 'FULL_DAY' | 'HALF_DAY' | 'HOURLY' | 'QUARTER_DAY';
-  /** LV-02: hours of an hourly request. */
+  /** LV-02 / LV-13: hours of an hourly or quarter-day request (totalDays is the day equivalent). */
   hours?: number | null;
   /** LV-02: the attached file's name (download with leaveApi.downloadAttachment); null = none. */
   attachmentName?: string | null;
@@ -358,6 +358,8 @@ export interface SubmitLeaveRequestPayload {
   halfDaySession?: 'FIRST_HALF' | 'SECOND_HALF';
   /** LV-02: hours on a single day (hourly leave); omit for a full or half day. */
   hours?: number | null;
+  /** LV-13: a quarter of a day on a single date (offered where the type allows hourly leave). */
+  quarterDay?: boolean;
   reason: string;
 }
 

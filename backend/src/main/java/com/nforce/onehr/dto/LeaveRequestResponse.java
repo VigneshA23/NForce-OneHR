@@ -28,9 +28,9 @@ public class LeaveRequestResponse {
     private BigDecimal totalDays;
     /** LV-07: weekly offs / holidays included in totalDays by the sandwich rule (0 when none). */
     private BigDecimal sandwichedDays;
-    /** FULL_DAY / HALF_DAY / HOURLY. */
+    /** FULL_DAY / HALF_DAY / HOURLY / QUARTER_DAY. */
     private String durationType;
-    /** LV-02: hours of an hourly request; null otherwise. */
+    /** LV-02 / LV-13: hours of an hourly or quarter-day request (totalDays is their day equivalent); null otherwise. */
     private BigDecimal hours;
     /** LV-02: the attached file's name (download at /api/leave/requests/{id}/attachment); null = none. */
     private String attachmentName;

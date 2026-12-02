@@ -26,6 +26,9 @@ public class CreateLeaveRequestRequest {
     /** LV-02: hours of leave on a single day (hourly leave, when the plan allows it); null = a full or half day. */
     private BigDecimal hours;
 
+    /** LV-13: a quarter of a day on a single date (0.25 day; offered where the type allows hourly leave). */
+    private boolean quarterDay = false;
+
     @NotBlank
     private String reason;
 }
