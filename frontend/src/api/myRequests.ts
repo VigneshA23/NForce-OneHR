@@ -38,6 +38,9 @@ export interface MyRequestItem {
   leaveReason?: string;
   /** LV-08: cancellations of this leave, oldest first; status is CANCEL_REQUESTED while one waits for the manager. */
   leaveCancellations?: LeaveCancellation[] | null;
+  /** LV-13: hours of an hourly or quarter-day request (leaveTotalDays is the day equivalent), and its duration type. */
+  leaveHours?: number | null;
+  leaveDurationType?: string | null;
   /** LV-12: the levels of a multi-level leave request (empty for a single-level one). */
   leaveApprovalSteps?: LeaveApprovalStep[] | null;
 

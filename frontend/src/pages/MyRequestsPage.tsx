@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePaged } from '../components/usePaged';
 import { TablePagination } from '../components/TablePagination';
-import { yearBreakdownLabel } from '../utils/leaveDays';
+import { partialDayLabel, yearBreakdownLabel } from '../utils/leaveDays';
 import { cancellationLine } from '../utils/leaveCancel';
 import PageTitleBlock from '../components/PageTitleBlock';
 import DashTile from '../components/DashTile';
@@ -468,7 +468,8 @@ type Fact = { icon: LucideIcon; label: string; value: string; wide?: boolean };
 
 function requestFacts(item: MyRequestItem): Fact[] {
   if (item.requestType === 'LEAVE') {
-    const range = `${fmtDate(item.leaveStartDate)}${item.leaveStartDate !== item.leaveEndDate ? ` to ${fmtDate(item.leaveEndDate)}` : ''}${item.leaveHalfDay ? ' (half day)' : ''}`;
+    const partial = partialDayLabel(item.leaveDurationType, item.leaveHours, item.leaveTotalDays);
+    const range = `${fmtDate(item.leaveStartDate)}${item.leaveStartDate !== item.leaveEndDate ? ` to ${fmtDate(item.leaveEndDate)}` : ''}${item.leaveHalfDay ? ' (half day)' : ''}${partial ? ` (${partial})` : ''}`;
     return [
       { icon: Layers, label: 'Leave type', value: item.leaveTypeName ?? '-' },
       { icon: Sun, label: 'Days', value: `${item.leaveTotalDays ?? '-'}${yearBreakdownLabel(item.leaveStartDate, item.leaveEndDate, item.leaveHalfDay) ? ` (${yearBreakdownLabel(item.leaveStartDate, item.leaveEndDate, item.leaveHalfDay)})` : ''}` },

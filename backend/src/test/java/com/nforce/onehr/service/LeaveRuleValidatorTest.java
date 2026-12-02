@@ -92,8 +92,8 @@ class LeaveRuleValidatorTest {
     @Test
     void hourly_notAllowed_andMinimumHours() {
         var c = new LeaveRuleValidator.Candidate(EMP, sick, MON, MON, new BigDecimal("0.25"), false, new BigDecimal("2"), false, null);
-        assertEquals("Sick Leave can't be taken by the hour.", check(c, LeavePlanCatalog.Limits.NONE, List.of()).orElseThrow());
-        assertEquals("Sick Leave by the hour must be at least 3 hour(s).", check(c, limits(m -> {
+        assertEquals("Sick Leave can't be taken by the hour or as a quarter day.", check(c, LeavePlanCatalog.Limits.NONE, List.of()).orElseThrow());
+        assertEquals("Sick Leave in hours (or a quarter day) must be at least 3 hour(s).", check(c, limits(m -> {
             m.put("allowHourly", true);
             m.put("minHours", new BigDecimal("3"));
             return m;

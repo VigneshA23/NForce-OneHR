@@ -36,6 +36,8 @@ public class ApprovalItemDto {
     private String leaveReason;
     /** LV-02: hours of an hourly leave request; null otherwise. */
     private BigDecimal leaveHours;
+    /** LV-13: FULL_DAY / HALF_DAY / HOURLY / QUARTER_DAY. */
+    private String leaveDurationType;
     /** LV-02: the leave request's attachment (download at /api/leave/requests/{id}/attachment); null = none. */
     private String leaveAttachmentName;
     /**
