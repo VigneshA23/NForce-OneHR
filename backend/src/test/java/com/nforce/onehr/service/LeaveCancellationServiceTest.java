@@ -182,7 +182,7 @@ class LeaveCancellationServiceTest {
         assertEquals(LeaveCancellation.APPROVED, c.getStatus());
         assertTrue(c.isAutoApproved());
         verify(leaveBalanceService).release(eq(employeeId), eq(paid), eq(r.getStartDate()),
-                argThat(m -> m.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add).compareTo(new BigDecimal("3")) == 0));
+                argThat(m -> m.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add).compareTo(new BigDecimal("3")) == 0), eq(r.getId()), any());
         verify(notificationService).send(eq(managerId), eq("LEAVE_CANCELLED"), any(), contains("automatically"), any());
     }
 
@@ -234,7 +234,7 @@ class LeaveCancellationServiceTest {
         assertTrue(c.isByHr());
         assertEquals(0, new BigDecimal("2").compareTo(c.getDays()));
         verify(leaveBalanceService).release(eq(employeeId), eq(paid), eq(r.getStartDate()),
-                argThat(m -> m.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add).compareTo(new BigDecimal("2")) == 0));
+                argThat(m -> m.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add).compareTo(new BigDecimal("2")) == 0), eq(r.getId()), eq(hrId));
         verify(leaveService).reevaluatePenalties(employeeId, from, from.plusDays(1), "Leave cancelled for ", hr);
         verify(notificationService).send(eq(employeeId), eq("LEAVE_CANCELLED"), any(), contains("Came back to work"), any());
         verify(auditService).log(eq(hrId), eq("LEAVE_REQUEST_CANCELLED"), eq(r.getId()), any(), any());
@@ -298,7 +298,7 @@ class LeaveCancellationServiceTest {
         service.cancel(r.getId(), new CancelLeaveRequest(null, null, "Worked"), "hr@test.com");
 
         verify(compOffService).releaseForCancelledLeave(r, new BigDecimal("1"), hrId);
-        verify(leaveBalanceService, never()).release(any(), any(), any(), any());
+        verify(leaveBalanceService, never()).release(any(), any(), any(), any(), any(), any());
     }
 
     // ── manager decides ──

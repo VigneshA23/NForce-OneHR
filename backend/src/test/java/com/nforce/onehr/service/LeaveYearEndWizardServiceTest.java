@@ -89,7 +89,7 @@ class LeaveYearEndWizardServiceTest {
     @BeforeEach
     void setUp() {
         service = new LeaveYearEndWizardService(runRepo, lineRepo, transferRepo, encashmentRepo, balanceRepo, typeRepo, employeeRepo,
-                userRepo, yearEnd, balances, encashment, notifications, email, audit, new AuditSnapshotSerializer(new ObjectMapper()), 7, true);
+                userRepo, yearEnd, balances, encashment, notifications, email, audit, new AuditSnapshotSerializer(new ObjectMapper()), 7, true, org.mockito.Mockito.mock(LeaveLedger.class));
         lenient().when(userRepo.findByEmail("hr@test.com")).thenReturn(Optional.of(hr));
         lenient().when(balances.today()).thenReturn(LocalDate.of(FROM + 1, 1, 5));
         lenient().when(typeRepo.findAll()).thenReturn(List.of(paid));

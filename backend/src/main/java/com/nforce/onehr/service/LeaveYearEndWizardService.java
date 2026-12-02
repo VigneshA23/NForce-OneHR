@@ -84,6 +84,7 @@ public class LeaveYearEndWizardService {
     private final AuditSnapshotSerializer auditSnapshot;
     private final int rollbackDays;
     private final boolean emailEnabled;
+    private final LeaveLedger ledger;
 
     public LeaveYearEndWizardService(LeaveYearEndRunRepository runRepository, LeaveYearEndRunLineRepository lineRepository,
                                      LeaveCarryForwardTransferRepository transferRepository, LeaveEncashmentRepository encashmentRepository,
@@ -93,7 +94,7 @@ public class LeaveYearEndWizardService {
                                      LeaveEncashmentService encashmentService, NotificationService notificationService,
                                      EmailService emailService, AuditService auditService, AuditSnapshotSerializer auditSnapshot,
                                      @Value("${app.leave.year-end.rollback-days:7}") int rollbackDays,
-                                     @Value("${app.leave.notices.email:true}") boolean emailEnabled) {
+                                     @Value("${app.leave.notices.email:true}") boolean emailEnabled, LeaveLedger ledger) {
         this.runRepository = runRepository;
         this.lineRepository = lineRepository;
         this.transferRepository = transferRepository;
@@ -111,6 +112,7 @@ public class LeaveYearEndWizardService {
         this.auditSnapshot = auditSnapshot;
         this.rollbackDays = rollbackDays;
         this.emailEnabled = emailEnabled;
+        this.ledger = ledger;
     }
 
     // ── The split (pure) ────────────────────────────────────────────────────────────────────────
@@ -292,11 +294,14 @@ public class LeaveYearEndWizardService {
                 skipped++;
                 continue;
             }
-            transferRepository.save(LeaveCarryForwardTransfer.builder().employeeUserId(line.getEmployeeUserId()).leaveType(type)
+            LeaveCarryForwardTransfer transfer = transferRepository.save(LeaveCarryForwardTransfer.builder()
+                    .employeeUserId(line.getEmployeeUserId()).leaveType(type)
                     .fromYear(fromYear).unusedDays(line.getClosingDays()).carriedDays(line.getCarryDays())
                     .encashedDays(line.getEncashDays()).lapsedDays(line.getLapseDays())
                     .expiresOn(line.getCarryDays().signum() > 0 ? line.getExpiresOn() : null)
                     .runId(runId).adjusted(line.isAdjusted()).build());
+            ledger.yearEnd(line.getEmployeeUserId(), type, fromYear, line.getCarryDays(), line.getEncashDays(),
+                    line.getLapseDays(), transfer == null ? null : transfer.getId(), actor.getId(), false);
             // next year's row for everyone in the run, carrying something or not
             LeaveBalance next = balanceService.ensureBalance(line.getEmployeeUserId(), type, fromYear + 1);
             if (line.getCarryDays().signum() > 0) {
@@ -407,6 +412,8 @@ public class LeaveYearEndWizardService {
                     problems.subList(0, Math.min(3, problems.size()))) + (problems.size() > 3 ? " (and " + (problems.size() - 3) + " more)" : "") + ".");
         }
         for (LeaveCarryForwardTransfer t : transfers) {
+            ledger.yearEnd(t.getEmployeeUserId(), t.getLeaveType(), t.getFromYear(), t.getCarriedDays(), t.getEncashedDays(),
+                    t.getLapsedDays(), t.getId(), actor.getId(), true);
             LeaveBalance next = nextBalances.get(t.getId());
             if (next != null) {
                 BigDecimal left = next.getCarriedForwardDays().subtract(t.getCarriedDays()).max(ZERO);

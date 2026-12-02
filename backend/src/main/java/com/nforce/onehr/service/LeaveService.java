@@ -929,7 +929,7 @@ public class LeaveService {
         } else {
             leaveBalanceService.consume(request.getEmployeeUserId(), request.getLeaveType(),
                     request.getStartDate(), request.getEndDate(), request.getTotalDays(),
-                    LeaveDayCounts.parse(request.getDayCounts()));
+                    LeaveDayCounts.parse(request.getDayCounts()), request.getId(), actor.getId());
         }
 
         String before = auditSnapshot.toJson(Map.of("status", "PENDING"));

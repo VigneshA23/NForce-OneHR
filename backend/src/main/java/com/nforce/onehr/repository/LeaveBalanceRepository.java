@@ -28,6 +28,9 @@ public interface LeaveBalanceRepository extends JpaRepository<LeaveBalance, UUID
     /** Year-end job input: every balance of one type for one leave year. */
     List<LeaveBalance> findByLeaveTypeIdAndYear(UUID leaveTypeId, Integer year);
 
+    /** LV-11: every balance of a leave year (ledger reconciliation). */
+    List<LeaveBalance> findByYear(Integer year);
+
     /** LV-01 re-crediting after a plan change: every row from {@code year} on, optionally only some employees. */
     List<LeaveBalance> findByYearGreaterThanEqual(Integer year);
 

@@ -141,6 +141,7 @@ LeaveController#updateRequest | SELF - own data only (ownership checked in the s
 LeaveController#submitRequestWithAttachment | SELF - own data only (ownership checked in the service)
 LeaveController#updateRequestWithAttachment | SELF - own data only (ownership checked in the service)
 LeaveController#previewRequest | SELF - own data only (ownership checked in the service)
+LeaveLedgerController#myLedger | SELF - own data only (ownership checked in the service)
 LeaveController#withdraw | SELF - own data only (ownership checked in the service)
 LeaveController#withdrawCancellation | SELF - own data only (ownership checked in the service)
 LeaveController#cancel | SELF - own leave, or HR with leave:APPROVE:ALL (checked in the service)

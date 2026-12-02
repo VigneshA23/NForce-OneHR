@@ -7,6 +7,7 @@ import {
   Wallet, X, CalendarDays, ListChecks, Paperclip, Undo2, XCircle, RotateCcw
 } from 'lucide-react';
 import { CancelLeaveDialog } from '../components/leave/CancelLeaveDialog';
+import { LedgerDialog } from '../components/leave/LedgerDialog';
 import { cancellationLine, ownActions, pendingCancellation, shownStatus } from '../utils/leaveCancel';
 import './leaveModal.css';
 import { ActionDock } from '../components/ActionDock';
@@ -645,6 +646,9 @@ export default function LeavePage() {
   const [loading, setLoading] = useState(true);
   const [leaveError, setLeaveError] = useState('');
   const [showRequest, setShowRequest] = useState(false);
+  // LV-11: the employee's own leave ledger (every credit and debit, with the running balance).
+  const [showLedger, setShowLedger] = useState(false);
+  const loadMyLedger = useCallback((y: number) => leaveApi.myLedger(token, y), [token]);
   const [editingRequest, setEditingRequest] = useState<LeaveRequestRecord | null>(null);
   // YE-04: the balance cards can switch to next year's (read-only, expected) balances from 1 November.
   const balanceYears = useMemo(() => viewableBalanceYears(), []);
@@ -793,6 +797,9 @@ export default function LeavePage() {
             <h1 style={{ fontFamily: 'Inter, sans-serif', fontSize: 20, fontWeight: 700, color: 'var(--txt)', margin: 0 }}>Leave</h1>
             <p style={{ fontSize: 12.5, color: 'var(--txt-mut)', marginTop: 3 }}>View your balance, request leave, and track approvals.</p>
         </PageTitleBlock>
+        <button onClick={() => setShowLedger(true)} className="nf-act-btn" style={{ padding: '9px 14px', marginLeft: 'auto', marginRight: 10, display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+          <History size={14} /> Leave ledger
+        </button>
         <button onClick={() => setShowRequest(true)} disabled={types.length === 0} style={{ ...primaryButtonStyle, padding: '10px 18px', cursor: types.length === 0 ? 'not-allowed' : 'pointer', opacity: types.length === 0 ? 0.6 : 1, boxShadow: types.length === 0 ? 'none' : '0 2px 10px rgba(177,17,22,.25)' }}>
           <CalendarPlus size={14} /> Request Leave
         </button>
@@ -1011,6 +1018,10 @@ export default function LeavePage() {
       )}
       {editingRequest && (
         <RequestLeaveModal types={types} balances={balances} currentYear={currentYear} editingRequest={editingRequest} token={token} onClose={() => setEditingRequest(null)} onSaved={handleSaved} />
+      )}
+      {showLedger && (
+        <LedgerDialog title="My leave ledger" years={[new Date().getFullYear() - 1, new Date().getFullYear(), new Date().getFullYear() + 1]}
+          initialYear={new Date().getFullYear()} load={loadMyLedger} fileStem="my-leave-ledger" onClose={() => setShowLedger(false)} />
       )}
       {cancelling && (
         <CancelLeaveDialog request={cancelling} asHr={false} token={token} onClose={() => setCancelling(null)}

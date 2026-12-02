@@ -8,6 +8,7 @@ import com.nforce.onehr.dto.LeaveConfigDtos.AccrualRunResult;
 import com.nforce.onehr.dto.LeaveEmployeeProfile;
 import com.nforce.onehr.entity.LeaveAccrualCredit;
 import com.nforce.onehr.entity.LeaveBalance;
+import com.nforce.onehr.entity.LeaveLedgerEntry;
 import com.nforce.onehr.entity.LeaveEntitlementPolicy;
 import com.nforce.onehr.entity.LeavePlan;
 import com.nforce.onehr.entity.LeaveType;
@@ -90,6 +91,7 @@ public class LeaveAccrualService {
     private final PlatformTransactionManager transactionManager;
     private final LeaveJobMonitor jobMonitor;
     private final LeaveAccrualPauseFacts pauseFacts;
+    private final LeaveLedger ledger;
 
     // ── The schedule (pure) ─────────────────────────────────────────────────────────────────────
 
@@ -496,8 +498,11 @@ public class LeaveAccrualService {
         for (int m : sortedMonths(months)) {
             BigDecimal days = schedule.get(m);
             if (days == null || days.signum() == 0) continue;
-            if (creditRepository.insertIfAbsent(UUID.randomUUID(), employeeUserId, type.getId(), year, m, days) == 1) {
+            UUID creditId = UUID.randomUUID();
+            if (creditRepository.insertIfAbsent(creditId, employeeUserId, type.getId(), year, m, days) == 1) {
                 added = added.add(days);
+                ledger.record(employeeUserId, type, year, LocalDate.of(year, m, 1), LeaveLedgerEntry.ACCRUAL,
+                        LeaveLedgerEntry.CURRENT, days, "ACCRUAL_CREDIT", creditId, "Credited for " + monthLabel(year, m), null);
             }
         }
         if (added.signum() != 0) {
@@ -613,6 +618,9 @@ public class LeaveAccrualService {
                 }
                 creditRepository.saveAll(rows);
                 b.setTotalDays(newCredited);
+                ledger.record(b.getEmployeeUserId(), type, year, LeaveBalanceService.yearStart(year), LeaveLedgerEntry.ACCRUAL,
+                        LeaveLedgerEntry.CURRENT, newCredited.subtract(before), "ACCRUAL_CREDIT", null,
+                        "Re-credited month by month under the leave plan", null);
             } else {
                 BigDecimal delta = ZERO;
                 List<LeaveAccrualCredit> touched = new ArrayList<>();
@@ -623,6 +631,9 @@ public class LeaveAccrualService {
                     BigDecimal share = schedule.getOrDefault(r.getMonth(), ZERO);
                     if (share.compareTo(r.getDays()) == 0) continue;
                     delta = delta.add(share.subtract(r.getDays()));
+                    ledger.record(b.getEmployeeUserId(), type, year, LocalDate.of(year, r.getMonth(), 1), LeaveLedgerEntry.ACCRUAL,
+                            LeaveLedgerEntry.CURRENT, share.subtract(r.getDays()), "ACCRUAL_CREDIT", r.getId(),
+                            "Re-credited for " + monthLabel(year, r.getMonth()) + " (plan or dates changed)", null);
                     r.setDays(share);
                     touched.add(r);
                 }
@@ -748,5 +759,10 @@ public class LeaveAccrualService {
         List<Integer> out = new ArrayList<>(months);
         out.sort(Integer::compare);
         return out;
+    }
+
+    /** "Nov 2026". */
+    static String monthLabel(int year, int month) {
+        return java.time.YearMonth.of(year, month).format(java.time.format.DateTimeFormatter.ofPattern("MMM yyyy", java.util.Locale.ENGLISH));
     }
 }
