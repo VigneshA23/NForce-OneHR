@@ -61,7 +61,12 @@ public class MyRequestsController {
                 .employeeName(r.getEmployeeName())
                 .createdAt(r.getCreatedAt() != null
                         ? r.getCreatedAt().atZone(ZoneId.of("UTC")).toInstant() : null)
-                .status(r.getStatus())
+                // LV-08: CANCEL_REQUESTED while a cancellation of this approved leave waits for the manager.
+                .status(r.getDisplayStatus() != null ? r.getDisplayStatus() : r.getStatus())
+                .leaveCancellations(r.getCancellations())
+                .leaveHours(r.getHours())
+                .leaveDurationType(r.getDurationType())
+                .leaveApprovalSteps(r.getApprovalSteps())
                 .decisionReason(r.getDecisionReason())
                 .decidedByName(r.getDecidedByName())
                 .decidedAt(r.getDecidedAt() != null

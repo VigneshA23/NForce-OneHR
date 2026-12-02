@@ -92,8 +92,8 @@ class LeaveRuleValidatorTest {
     @Test
     void hourly_notAllowed_andMinimumHours() {
         var c = new LeaveRuleValidator.Candidate(EMP, sick, MON, MON, new BigDecimal("0.25"), false, new BigDecimal("2"), false, null);
-        assertEquals("Sick Leave can't be taken by the hour.", check(c, LeavePlanCatalog.Limits.NONE, List.of()).orElseThrow());
-        assertEquals("Sick Leave by the hour must be at least 3 hour(s).", check(c, limits(m -> {
+        assertEquals("Sick Leave can't be taken by the hour or as a quarter day.", check(c, LeavePlanCatalog.Limits.NONE, List.of()).orElseThrow());
+        assertEquals("Sick Leave in hours (or a quarter day) must be at least 3 hour(s).", check(c, limits(m -> {
             m.put("allowHourly", true);
             m.put("minHours", new BigDecimal("3"));
             return m;
@@ -119,6 +119,13 @@ class LeaveRuleValidatorTest {
                 + "Sat 30 Jan 2027.", msg);
         assertTrue(check(candidate(sick, MON, MON.plusDays(1), "2"), l, List.of()).isEmpty(), "2 days is not over the threshold");
         assertTrue(check(longOne, l, List.of(), true, Map.of()).isEmpty(), "approval doesn't re-check notice");
+    }
+
+    @Test
+    void notice_doesNotApplyToBackdatedLeave() {
+        var l = limits(m -> { m.put("notice", 30); return m; });
+        var backdated = candidate(sick, TODAY.minusDays(3), TODAY.minusDays(1), "3");
+        assertTrue(check(backdated, l, List.of()).isEmpty(), "LV-09: leave already started needs no notice");
     }
 
     @Test

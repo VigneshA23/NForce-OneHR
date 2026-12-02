@@ -9,6 +9,7 @@ import com.nforce.onehr.dto.LeaveConfigDtos.EligibilityPreview;
 import com.nforce.onehr.dto.LeaveTypeResponse;
 import com.nforce.onehr.dto.UpdateLeaveTypeRequest;
 import com.nforce.onehr.entity.LeaveBalance;
+import com.nforce.onehr.entity.LeaveLedgerEntry;
 import com.nforce.onehr.entity.LeaveType;
 import com.nforce.onehr.entity.LeaveTypeClassification;
 import com.nforce.onehr.entity.User;
@@ -50,6 +51,7 @@ public class LeaveTypeService {
     private final EmployeeRepository employeeRepository;
     private final AuditService auditService;
     private final AuditSnapshotSerializer auditSnapshot;
+    private final LeaveLedger ledger;
 
     // ── Leave types ─────────────────────────────────────────────────────────────────────────────
 
@@ -216,6 +218,12 @@ public class LeaveTypeService {
      */
     @Transactional
     public LeaveBalanceResponse adjustBalance(UUID balanceId, BalanceAdjustmentRequest req, String actorEmail) {
+        return adjustBalance(balanceId, req, actorEmail, LeaveLedgerEntry.ADJUSTMENT);
+    }
+
+    /** LV-11: {@code entryType} OPENING for an opening-balance upload, ADJUSTMENT otherwise (the ledger records the change). */
+    @Transactional
+    public LeaveBalanceResponse adjustBalance(UUID balanceId, BalanceAdjustmentRequest req, String actorEmail, String entryType) {
         User actor = requireActor(actorEmail);
         LeaveBalance b = leaveBalanceRepository.findById(balanceId)
                 .orElseThrow(() -> new NoSuchElementException("Leave balance not found"));
@@ -231,9 +239,16 @@ public class LeaveTypeService {
         before.put("entitlementDays", b.getTotalDays());
         before.put("carriedForwardDays", b.getCarriedForwardDays());
 
+        BigDecimal totalBefore = b.getTotalDays();
+        BigDecimal cfBefore = b.getCarriedForwardDays();
         b.setTotalDays(req.entitlementDays());
         b.setCarriedForwardDays(req.carriedForwardDays());
         b = leaveBalanceRepository.save(b);
+        String note = req.reason().trim();
+        ledger.record(b.getEmployeeUserId(), b.getLeaveType(), b.getYear(), leaveBalanceService.today(), entryType,
+                LeaveLedgerEntry.CURRENT, b.getTotalDays().subtract(totalBefore), "BALANCE", b.getId(), note, actor.getId());
+        ledger.record(b.getEmployeeUserId(), b.getLeaveType(), b.getYear(), leaveBalanceService.today(), entryType,
+                LeaveLedgerEntry.CARRIED, b.getCarriedForwardDays().subtract(cfBefore), "BALANCE", b.getId(), note, actor.getId());
 
         Map<String, Object> after = new LinkedHashMap<>(before);
         after.put("entitlementDays", b.getTotalDays());

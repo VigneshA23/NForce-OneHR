@@ -1,4 +1,5 @@
 import { API_ORIGIN } from './config';
+import type { LeaveApprovalStep, LeaveCancellation } from './leave';
 const BASE = `${API_ORIGIN}/api/my-requests`;
 
 function authHeaders(token: string) {
@@ -35,6 +36,13 @@ export interface MyRequestItem {
   leaveTotalDays?: number;
   leaveHalfDay?: boolean;
   leaveReason?: string;
+  /** LV-08: cancellations of this leave, oldest first; status is CANCEL_REQUESTED while one waits for the manager. */
+  leaveCancellations?: LeaveCancellation[] | null;
+  /** LV-13: hours of an hourly or quarter-day request (leaveTotalDays is the day equivalent), and its duration type. */
+  leaveHours?: number | null;
+  leaveDurationType?: string | null;
+  /** LV-12: the levels of a multi-level leave request (empty for a single-level one). */
+  leaveApprovalSteps?: LeaveApprovalStep[] | null;
 
   // Regularization / WFH / Partial Day / Overtime (shared — see backend MyRequestItemDto)
   attendanceDate?: string;

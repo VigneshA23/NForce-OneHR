@@ -30,6 +30,7 @@ public class NotificationService {
         // see the "same colour for every priority" bug report. Those routine submissions now
         // sit at MEDIUM below, so HIGH is reserved for things that actually warrant urgency.
         m.put("LEAVE_REJECTED",                   "HIGH");
+        m.put("LEAVE_CANCELLATION_REJECTED",      "HIGH");  // LV-08: the leave stands; the employee must turn up
         m.put("EXPENSE_MANAGER_REJECTED",         "HIGH");
         m.put("EXPENSE_FINAL_REJECTED",           "HIGH");
         m.put("ASSET_REQUEST_REJECTED",           "HIGH");
@@ -55,6 +56,8 @@ public class NotificationService {
         m.put("HELPDESK_TICKET_REOPENED",         "MEDIUM");  // goes to HR/assignee: action needed, routine
         m.put("SKILL_REQUEST_SUBMITTED",          "MEDIUM");  // goes to HR: action needed, routine
         m.put("LEAVE_APPROVED",                   "MEDIUM");
+        m.put("LEAVE_CANCELLATION_REQUESTED",     "MEDIUM");  // LV-08: to the approver
+        m.put("LEAVE_CANCELLED",                  "MEDIUM");  // LV-08: to the employee (and the approver when automatic)
         m.put("LEAVE_YEAR_END_REMINDER",          "MEDIUM");  // unused leave before the year ends (YE-05)
         m.put("LEAVE_NEW_YEAR_BALANCE",           "MEDIUM");  // the new leave year's opening balance (YE-05)
         m.put("LEAVE_TEAM_UNUSED_DIGEST",         "MEDIUM");  // to managers: reports with unused leave (YE-05)
@@ -85,6 +88,10 @@ public class NotificationService {
         m.put("BIRTHDAY",                         "LOW");  // to the birthday person themselves: celebratory, not actionable
         m.put("BIRTHDAY_TODAY_HR",                "LOW");  // to HR/Super Admin: awareness, not actionable
         m.put("SECURITY",                         "LOW");
+        m.put("LEAVE_WITHDRAWN",                  "LOW");  // LV-08: to the approver: a pending request was withdrawn
+        m.put("LEAVE_LEVEL_APPROVED",             "LOW");  // LV-12: to the employee: one level approved, the next one is deciding
+        m.put("LEAVE_APPROVAL_DELEGATED",         "MEDIUM");  // LV-12: to the delegate: approvals handed over (or taken back)
+        m.put("LEAVE_APPROVAL_ESCALATED",         "HIGH");  // LV-12: an approval level's SLA passed: the next level must act
         m.put("WEB_CLOCK_IN_NOTICE",               "LOW");  // goes to manager: informational only, no action
         return java.util.Collections.unmodifiableMap(m);
     }

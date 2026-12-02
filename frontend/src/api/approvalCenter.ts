@@ -1,4 +1,5 @@
 import { API_ORIGIN } from './config';
+import type { LeaveApprovalStep } from './leave';
 const BASE = `${API_ORIGIN}/api/approvals`;
 
 function authHeaders(token: string) {
@@ -45,6 +46,23 @@ export interface ApprovalItem {
   leaveHours?: number | null;
   /** LV-02: the leave request's attachment name; download with leaveApi.downloadAttachment. */
   leaveAttachmentName?: string | null;
+  /** LV-08: a request to cancel approved leave — `id` is the cancellation's; the leave fields show the leave as it stands. */
+  leaveCancellation?: boolean | null;
+  leaveRequestId?: string | null;
+  leaveCancelFrom?: string | null;
+  leaveCancelTo?: string | null;
+  leaveCancelDays?: number | null;
+  leaveCancelReason?: string | null;
+  /** LV-09: applied for after it started. */
+  leaveBackdated?: boolean | null;
+  /** LV-09: its days are in a payroll cycle already processed — only HR can approve it. */
+  leavePayrollLockNote?: string | null;
+  /** LV-13: FULL_DAY / HALF_DAY / HOURLY / QUARTER_DAY. */
+  leaveDurationType?: string | null;
+  /** LV-12: the levels of a multi-level leave request (empty for a single-level one). */
+  leaveApprovalSteps?: LeaveApprovalStep[] | null;
+  /** LV-12: whose approval the viewer gives here as their delegate (null = their own). */
+  leaveApprovingFor?: string | null;
 
   // Regularization / WFH / Partial Day / Overtime (shared — see backend ApprovalItemDto)
   attendanceDate?: string;

@@ -42,6 +42,7 @@ class LatePenaltyServiceTest {
     @Mock private AuditSnapshotSerializer auditSnapshot;
     @Mock private NotificationService notificationService;
     @Mock private PenalizationPolicyResolutionService penalizationPolicyResolutionService;
+    @Mock private LeaveLedger ledger;
 
     @InjectMocks private LatePenaltyService latePenaltyService;
 

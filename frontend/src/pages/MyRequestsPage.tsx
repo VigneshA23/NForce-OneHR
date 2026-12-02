@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePaged } from '../components/usePaged';
 import { TablePagination } from '../components/TablePagination';
-import { yearBreakdownLabel } from '../utils/leaveDays';
+import { partialDayLabel, yearBreakdownLabel } from '../utils/leaveDays';
+import { cancellationLine } from '../utils/leaveCancel';
 import PageTitleBlock from '../components/PageTitleBlock';
 import DashTile from '../components/DashTile';
 import { createPortal } from 'react-dom';
@@ -17,6 +18,7 @@ import { formatDurationMinutes } from '../context/TimeFormatContext';
 import { subscribeToNewNotifications } from '../lib/notificationEvents';
 import { TabBar } from '../components/TabBar';
 import './RequestsPage.css';
+import { ApprovalSteps } from '../components/leave/ApprovalSteps';
 
 // Every notification type the backend emits for a decision on one of this page's request types
 // (see NotificationService) — mirrors the LEAVE_APPROVED/LEAVE_REJECTED pattern LeavePage already
@@ -24,7 +26,7 @@ import './RequestsPage.css';
 // separate polling loop. WFH/PARTIAL_DAY are both decided through AttendanceRequestService, which
 // emits ATTENDANCE_REQUEST_APPROVED/REJECTED for either.
 const REQUEST_DECISION_NOTIFICATION_TYPES = new Set([
-  'LEAVE_APPROVED', 'LEAVE_REJECTED',
+  'LEAVE_APPROVED', 'LEAVE_REJECTED', 'LEAVE_CANCELLED', 'LEAVE_CANCELLATION_REJECTED',
   'REGULARIZATION_APPROVED', 'REGULARIZATION_PARTIALLY_APPROVED', 'REGULARIZATION_REJECTED',
   'ATTENDANCE_REQUEST_APPROVED', 'ATTENDANCE_REQUEST_REJECTED', 'ATTENDANCE_REQUEST_CANCELLED',
   'OVERTIME_APPROVED', 'OVERTIME_REJECTED',
@@ -105,6 +107,8 @@ const STATUS_TONES: Record<string, string> = {
   CANCELLED: 'tone-mute',
   // Leave-only: a read-only row for leave debited by an attendance penalty (LeaveService#penaltyDeductionRows).
   PENALIZED: 'tone-risk',
+  // LV-08 (leave): a cancellation waiting for the manager; withdrawn while pending; every day cancelled.
+  CANCEL_REQUESTED: 'tone-warn',
 };
 
 function StatusBadge({ status }: { status: string }) {
@@ -466,7 +470,8 @@ type Fact = { icon: LucideIcon; label: string; value: string; wide?: boolean };
 
 function requestFacts(item: MyRequestItem): Fact[] {
   if (item.requestType === 'LEAVE') {
-    const range = `${fmtDate(item.leaveStartDate)}${item.leaveStartDate !== item.leaveEndDate ? ` to ${fmtDate(item.leaveEndDate)}` : ''}${item.leaveHalfDay ? ' (half day)' : ''}`;
+    const partial = partialDayLabel(item.leaveDurationType, item.leaveHours, item.leaveTotalDays);
+    const range = `${fmtDate(item.leaveStartDate)}${item.leaveStartDate !== item.leaveEndDate ? ` to ${fmtDate(item.leaveEndDate)}` : ''}${item.leaveHalfDay ? ' (half day)' : ''}${partial ? ` (${partial})` : ''}`;
     return [
       { icon: Layers, label: 'Leave type', value: item.leaveTypeName ?? '-' },
       { icon: Sun, label: 'Days', value: `${item.leaveTotalDays ?? '-'}${yearBreakdownLabel(item.leaveStartDate, item.leaveEndDate, item.leaveHalfDay) ? ` (${yearBreakdownLabel(item.leaveStartDate, item.leaveEndDate, item.leaveHalfDay)})` : ''}` },
@@ -497,17 +502,22 @@ function RequestDetailModal({ item, onClose }: { item: MyRequestItem; onClose: (
   // Same per-type field set as before; Reason is pulled out into its own quoted block below.
   const reason = item.requestType === 'LEAVE' ? item.leaveReason : item.regularizationReason;
   const facts = requestFacts(item);
-  const takenBack = item.status === 'WITHDRAWN' || item.status === 'CANCELLED';
-  const decided = item.status === 'APPROVED' || item.status === 'REJECTED' || item.status === 'PENALIZED' || takenBack;
-  const tone = STATUS_TONES[item.status] ?? 'tone-mute';
-  const StepIcon = item.status === 'APPROVED' ? CheckCircle2 : item.status === 'REJECTED' || item.status === 'PENALIZED' || takenBack ? XCircle : Hourglass;
-  const stepTitle = item.status === 'APPROVED' ? 'Approved'
-    : item.status === 'WITHDRAWN' ? 'Withdrawn'
-    : item.status === 'CANCELLED' ? (item.statusBeforeCancel === 'APPROVED' ? 'Cancelled after approval' : 'Cancelled')
+  // LV-08: a cancelled (or cancel-requested) leave was approved first; its cancellations follow as further steps.
+  // WFH-04: a withdrawn or cancelled WFH / Partial Day request is shown as taken back.
+  const isLeave = item.requestType === 'LEAVE';
+  const wasApproved = item.status === 'APPROVED' || item.status === 'CANCEL_REQUESTED' || (item.status === 'CANCELLED' && isLeave);
+  const takenBack = item.status === 'CANCELLED' && !isLeave;
+  const decided = wasApproved || takenBack || item.status === 'REJECTED' || item.status === 'PENALIZED' || item.status === 'WITHDRAWN';
+  const tone = wasApproved ? 'tone-ok' : STATUS_TONES[item.status] ?? 'tone-mute';
+  const StepIcon = wasApproved ? CheckCircle2 : item.status === 'REJECTED' || item.status === 'PENALIZED' || takenBack || item.status === 'WITHDRAWN' ? XCircle : Hourglass;
+  const stepTitle = wasApproved ? 'Approved'
+    : takenBack ? (item.statusBeforeCancel === 'APPROVED' ? 'Cancelled after approval' : 'Cancelled')
     : item.status === 'REJECTED' ? 'Rejected'
+    : item.status === 'WITHDRAWN' ? 'Withdrawn by you'
     : item.status === 'PENALIZED' ? 'Leave deducted by attendance penalty'
     : item.status === 'PARTIALLY_APPROVED' ? 'Manager approved, awaiting final approval'
     : 'Awaiting decision';
+  const cancellations = (item.leaveCancellations ?? []).filter(c => c.status !== 'WITHDRAWN');
 
   return createPortal(
     <div className="nf-rq-overlay">
@@ -556,6 +566,9 @@ function RequestDetailModal({ item, onClose }: { item: MyRequestItem; onClose: (
                 <span className={`nf-rq-md-dot ${tone}`}><StepIcon size={13} /></span>
                 <div className="nf-rq-md-step-main">
                   <div className="nf-rq-md-step-t">{stepTitle}</div>
+                  {(item.leaveApprovalSteps?.length ?? 0) > 0 && (
+                    <div style={{ margin: '6px 0' }}><ApprovalSteps steps={item.leaveApprovalSteps} compact /></div>
+                  )}
                   {decided && (item.decidedByName || item.decidedAt) && (
                     <div className="nf-rq-md-step-s">
                       <UserCheck size={12} /> {item.decidedByName ?? 'System'}{item.decidedAt ? ` on ${fmtDate(item.decidedAt)}` : ''}
@@ -569,6 +582,18 @@ function RequestDetailModal({ item, onClose }: { item: MyRequestItem; onClose: (
                   )}
                 </div>
               </li>
+              {cancellations.map(c => (
+                <li key={c.id} className={`nf-rq-md-step ${c.status === 'PENDING' ? 'is-now' : 'is-done'}`}>
+                  <span className={`nf-rq-md-dot ${c.status === 'PENDING' ? 'tone-warn' : c.status === 'REJECTED' ? 'tone-risk' : 'tone-mute'}`}>
+                    {c.status === 'PENDING' ? <Hourglass size={13} /> : <XCircle size={13} />}
+                  </span>
+                  <div className="nf-rq-md-step-main">
+                    <div className="nf-rq-md-step-t">{c.status === 'PENDING' ? 'Cancellation requested' : c.status === 'REJECTED' ? 'Cancellation not approved' : 'Cancelled'}</div>
+                    <div className="nf-rq-md-step-s">{cancellationLine(c)}</div>
+                    <div className="nf-rq-md-step-s">Reason: {c.reason}</div>
+                  </div>
+                </li>
+              ))}
             </ol>
           </div>
         </div>

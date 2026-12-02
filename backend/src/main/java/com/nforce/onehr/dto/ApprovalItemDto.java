@@ -36,8 +36,28 @@ public class ApprovalItemDto {
     private String leaveReason;
     /** LV-02: hours of an hourly leave request; null otherwise. */
     private BigDecimal leaveHours;
+    /** LV-13: FULL_DAY / HALF_DAY / HOURLY / QUARTER_DAY. */
+    private String leaveDurationType;
     /** LV-02: the leave request's attachment (download at /api/leave/requests/{id}/attachment); null = none. */
     private String leaveAttachmentName;
+    /**
+     * LV-08: true = this LEAVE row is a request to cancel approved leave ({@code id} is the cancellation's; approve /
+     * reject at /api/leave/cancellations/{id}); the leave fields describe the approved leave as it stands.
+     */
+    private Boolean leaveCancellation;
+    private java.util.UUID leaveRequestId;
+    private LocalDate leaveCancelFrom;
+    private LocalDate leaveCancelTo;
+    private BigDecimal leaveCancelDays;
+    private String leaveCancelReason;
+    /** LV-09: applied for after it started. */
+    private Boolean leaveBackdated;
+    /** LV-09: its days are in a payroll cycle already processed — only HR can approve it; null otherwise. */
+    private String leavePayrollLockNote;
+    /** LV-12: the levels of a multi-level leave request (empty for a single-level one). */
+    private java.util.List<LeaveApprovalStepDto> leaveApprovalSteps;
+    /** LV-12: whose approval the viewer gives here as their delegate (null = their own). */
+    private String leaveApprovingFor;
 
     // ── Attendance Regularization / Web Clock-In / WFH / Partial Day / Overtime (shared
     //    fields — WEB_CLOCK_IN has no requestedCheckOut; WFH/PARTIAL_DAY have neither;

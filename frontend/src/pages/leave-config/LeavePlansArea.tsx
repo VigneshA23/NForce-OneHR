@@ -53,6 +53,7 @@ function RequestRules({ type, limits, onChange, allTypes, readOnly }: {
       <div style={row}>
         {field('noticeDays', 'Notice (days)', 'None', 1)}
         {field('noticeAppliesOverDays', 'Notice only over (days)', 'Always', 0.5, limits.noticeDays.trim() === '')}
+        {field('backdateWindowDays', 'Back-dated up to (days)', 'Not allowed', 1)}
         <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 13 }}>
           <input type="checkbox" checked={limits.allowHalfDay} disabled={readOnly} onChange={e => set({ allowHalfDay: e.target.checked })} />
           Half days allowed
@@ -387,6 +388,8 @@ function PlanEditor({ planId, types, token, canConfigure, lookups, onClose, onSa
   const [description, setDescription] = useState('');
   // LV-04: the plan's proration of part-year entitlements (joiners, leavers).
   const [proration, setProration] = useState<PlanProration>(DEFAULT_PRORATION);
+  // LV-08: employees' cancellations of future approved leave are approved straight away.
+  const [autoCancel, setAutoCancel] = useState(false);
   const [effectiveFrom, setEffectiveFrom] = useState(firstOfNextMonth(new Date()));
   const [recredit, setRecredit] = useState(false);
   const [error, setError] = useState('');
@@ -403,7 +406,7 @@ function PlanEditor({ planId, types, token, canConfigure, lookups, onClose, onSa
     Promise.all([leaveConfigApi.plan(planId, token), leaveConfigApi.currentPlanVersion(planId, token)])
       .then(([d, v]) => {
         setDetail(d); setName(d.plan.name); setDescription(d.plan.description ?? '');
-        setProration(d.plan.proration ?? DEFAULT_PRORATION); showVersion(v);
+        setProration(d.plan.proration ?? DEFAULT_PRORATION); setAutoCancel(!!d.plan.cancellationAutoApprove); showVersion(v);
       })
       .catch(e => setError(errMsg(e)));
   }, [creating, planId, token, showVersion]);
@@ -422,11 +425,12 @@ function PlanEditor({ planId, types, token, canConfigure, lookups, onClose, onSa
     try {
       let saved: LeavePlanDetail;
       if (creating) {
-        saved = await leaveConfigApi.createPlan({ name: name.trim(), description: description.trim() || undefined, rules, proration }, token);
+        saved = await leaveConfigApi.createPlan({ name: name.trim(), description: description.trim() || undefined, rules, proration, cancellationAutoApprove: autoCancel }, token);
       } else {
         const prorationChanged = detail != null && JSON.stringify(proration) !== JSON.stringify(detail.plan.proration ?? DEFAULT_PRORATION);
-        if (detail && (prorationChanged || name.trim() !== detail.plan.name || (description.trim() || null) !== (detail.plan.description ?? null))) {
-          await leaveConfigApi.updatePlan(planId!, { name: name.trim(), description: description.trim() || undefined, proration }, token);
+        const autoChanged = detail != null && autoCancel !== !!detail.plan.cancellationAutoApprove;
+        if (detail && (prorationChanged || autoChanged || name.trim() !== detail.plan.name || (description.trim() || null) !== (detail.plan.description ?? null))) {
+          await leaveConfigApi.updatePlan(planId!, { name: name.trim(), description: description.trim() || undefined, proration, cancellationAutoApprove: autoCancel }, token);
         }
         saved = await leaveConfigApi.savePlanVersion(planId!, { effectiveFrom, rules, recreditCredited: recredit }, token);
       }
@@ -460,6 +464,16 @@ function PlanEditor({ planId, types, token, canConfigure, lookups, onClose, onSa
         </div>
 
         <ProrationFields value={proration} onChange={setProration} readOnly={readOnly} />
+        <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 13, margin: '0 0 12px' }}>
+          <input type="checkbox" checked={autoCancel} disabled={readOnly} onChange={e => setAutoCancel(e.target.checked)} style={{ marginTop: 3 }} />
+          <span>
+            Approve leave cancellations automatically
+            <span style={{ display: 'block', fontSize: 11.5, color: 'var(--txt-dim)' }}>
+              When an employee cancels approved leave that hasn't started, the days go straight back instead of waiting for
+              their manager. Leave already started can only be cancelled by HR.
+            </span>
+          </span>
+        </label>
 
         {!creating && detail && (
           <div style={{ marginBottom: 14 }}>

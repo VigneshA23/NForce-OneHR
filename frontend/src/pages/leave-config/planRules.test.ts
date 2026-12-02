@@ -70,6 +70,10 @@ describe('request rules (LV-02)', () => {
     expect(limitsPayload(paid, { ...EMPTY_LIMITS, noticeAppliesOverDays: '2' }, 'QUOTA')).toMatch(/notice days/);
     expect(limitsPayload(paid, { ...EMPTY_LIMITS, maxRequestsPerMonth: '1.5' }, 'QUOTA')).toMatch(/whole number/);
     expect(limitsPayload(paid, { ...EMPTY_LIMITS, attachmentAllowedTypes: 'pdf, ../exe' }, 'QUOTA')).toMatch(/isn't a file extension/);
+    // LV-09: a back-dated window is whole days up to 365; 0 / blank means not back-dated.
+    expect(limitsPayload(paid, { ...EMPTY_LIMITS, backdateWindowDays: '400' }, 'QUOTA')).toMatch(/back-dated days/);
+    expect((limitsPayload(paid, { ...EMPTY_LIMITS, backdateWindowDays: '7' }, 'QUOTA') as { backdateWindowDays: number }).backdateWindowDays).toBe(7);
+    expect((limitsPayload(paid, { ...EMPTY_LIMITS, backdateWindowDays: '0' }, 'QUOTA') as { backdateWindowDays: number | null }).backdateWindowDays).toBeNull();
   });
 
   it('earned-only and unlimited paid leave need no days; unlimited leave cannot carry forward', () => {

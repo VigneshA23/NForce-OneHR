@@ -1,6 +1,8 @@
 package com.nforce.onehr.controller;
 
 import com.nforce.onehr.dto.exit.ExitDtos.*;
+import com.nforce.onehr.service.ExitClearanceService;
+import com.nforce.onehr.service.ExitInterviewService;
 import com.nforce.onehr.service.ExitService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -14,6 +16,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.nio.charset.StandardCharsets;
 import java.security.Principal;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
@@ -36,6 +39,8 @@ public class ExitController {
     private static final String CONFIGURE = "hasAuthority('exit_management:CONFIGURE:ALL')";
 
     private final ExitService exitService;
+    private final ExitClearanceService clearanceService;
+    private final ExitInterviewService interviewService;
 
     // ---- every signed-in user
     @GetMapping("/access")
@@ -140,10 +145,117 @@ public class ExitController {
         return exitService.hrWithdrawalDecision(id, req, principal.getName());
     }
 
-    @PostMapping("/org/initiate")
+    @PostMapping(value = "/org/initiate", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @PreAuthorize(APPROVE)
-    public ExitCaseDetail initiate(@Valid @RequestBody InitiateRequest req, Principal principal) {
-        return exitService.initiate(req, principal.getName());
+    public ExitCaseDetail initiate(@Valid @RequestPart("request") InitiateRequest req,
+                                   @RequestPart(value = "letter", required = false) MultipartFile letter, Principal principal) {
+        return exitService.initiate(req, letter, principal.getName());
+    }
+
+    @GetMapping("/org/retirement-date")
+    @PreAuthorize(VIEW)
+    public RetirementDate retirementDate(@RequestParam UUID employeeUserId) {
+        return exitService.retirementDate(employeeUserId);
+    }
+
+    @PostMapping("/org/cases/{id}/release-fnf")
+    @PreAuthorize(APPROVE)
+    public ExitCaseDetail releaseFnf(@PathVariable UUID id, @Valid @RequestBody FnfReleaseRequest req, Principal principal) {
+        return exitService.releaseFnf(id, req, principal.getName());
+    }
+
+    @GetMapping("/org/cases/{id}/notice")
+    @PreAuthorize(VIEW)
+    public NoticeSettlementDto notice(@PathVariable UUID id, @RequestParam(required = false) LocalDate lwd,
+                                      @RequestParam(required = false) String decision, @RequestParam(required = false) Boolean adjustLeave) {
+        return exitService.noticePreview(id, lwd, decision, adjustLeave);
+    }
+
+    @PutMapping("/org/cases/{id}/shortfall")
+    @PreAuthorize(APPROVE)
+    public ExitCaseDetail shortfall(@PathVariable UUID id, @Valid @RequestBody ShortfallRequest req, Principal principal) {
+        return exitService.updateShortfall(id, req, principal.getName());
+    }
+
+
+    // ---- US-E08 / US-E09: clearance and asset return. Ownership of each task is enforced in the service (403).
+    @GetMapping("/clearance/mine")
+    public List<MyClearanceTask> myClearance(Principal principal) {
+        return clearanceService.mine(principal.getName());
+    }
+
+    @PutMapping("/clearance/tasks/{taskId}")
+    public ClearanceTaskDto updateClearance(@PathVariable UUID taskId, @Valid @RequestBody ClearanceUpdateRequest req, Principal principal) {
+        return clearanceService.update(taskId, req, principal.getName());
+    }
+
+    @GetMapping("/cases/{caseId}/assets")
+    public List<AssetReturnDto> assets(@PathVariable UUID caseId, Principal principal) {
+        return clearanceService.assets(caseId, principal.getName());
+    }
+
+    @PutMapping("/assets/{returnId}")
+    public AssetReturnDto markAsset(@PathVariable UUID returnId, @Valid @RequestBody AssetReturnRequest req, Principal principal) {
+        return clearanceService.markAsset(returnId, req, principal.getName());
+    }
+
+    @GetMapping("/org/clearance/template")
+    @PreAuthorize(VIEW)
+    public List<ClearanceTemplateItem> clearanceTemplate() {
+        return clearanceService.template();
+    }
+
+    @PutMapping("/org/clearance/template")
+    @PreAuthorize(CONFIGURE)
+    public List<ClearanceTemplateItem> saveClearanceTemplate(@RequestBody List<@Valid ClearanceTemplateItem> items, Principal principal) {
+        return clearanceService.saveTemplate(items, principal.getName());
+    }
+
+    @GetMapping("/org/clearance/owners")
+    @PreAuthorize(VIEW)
+    public List<ClearanceOwnerDto> clearanceOwners() {
+        return clearanceService.owners();
+    }
+
+    @PutMapping("/org/clearance/owners")
+    @PreAuthorize(CONFIGURE)
+    public List<ClearanceOwnerDto> saveClearanceOwners(@RequestBody List<@Valid ClearanceOwnerInput> items, Principal principal) {
+        return clearanceService.saveOwners(items, principal.getName());
+    }
+
+    // ---- US-E10: exit interview. The employee fills it in; answers are readable by HR only (exit_management), never by managers.
+    @GetMapping("/me/interview")
+    public InterviewState myInterview(Principal principal) {
+        return interviewService.state(principal.getName());
+    }
+
+    @PostMapping("/me/interview")
+    public InterviewState submitInterview(@Valid @RequestBody SubmitInterviewRequest req, Principal principal) {
+        return interviewService.submit(req, principal.getName());
+    }
+
+    @GetMapping("/org/cases/{id}/interview")
+    @PreAuthorize(VIEW)
+    public InterviewResponseDto caseInterview(@PathVariable UUID id) {
+        return interviewService.forCase(id);
+    }
+
+    @GetMapping("/org/interview/summary")
+    @PreAuthorize(VIEW)
+    public InterviewSummary interviewSummary() {
+        return interviewService.summary();
+    }
+
+    @GetMapping("/org/interview/questions")
+    @PreAuthorize(VIEW)
+    public List<QuestionDto> interviewQuestions() {
+        return interviewService.questions();
+    }
+
+    @PutMapping("/org/interview/questions")
+    @PreAuthorize(CONFIGURE)
+    public List<QuestionDto> saveInterviewQuestions(@RequestBody List<@Valid QuestionInput> items, Principal principal) {
+        return interviewService.saveQuestions(items, principal.getName());
     }
 
     @GetMapping("/org/settings")

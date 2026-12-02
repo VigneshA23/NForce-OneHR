@@ -28,7 +28,7 @@ public final class LeavePlanDtos {
     public record PlanSummary(UUID id, String name, String description, int leaveYearStartMonth, String status,
                               boolean orgDefault, Integer currentVersion, LocalDate currentVersionFrom,
                               int leaveTypeCount, long employeeCount, LocalDateTime updatedAt,
-                              Proration proration) {}
+                              Proration proration, boolean cancellationAutoApprove) {}
 
     /**
      * LV-04: how the plan prorates a part-year entitlement. {@code method} MONTHS (whole months; with
@@ -97,6 +97,8 @@ public final class LeavePlanDtos {
      * LV-07 sandwich: {@code sandwichEnabled} counts weekly offs / holidays between leave days;
      * {@code sandwichAppliesTo} HOLIDAYS, WEEK_OFFS or BOTH; {@code sandwichMinDays} only when the leave covers at
      * least that many working days; {@code sandwichAcrossRequests} also between adjacent requests of the type.
+     * LV-09 {@code backdateWindowDays}: leave may start up to this many days before it is applied for (null / 0 = not
+     * back-dated).
      */
     public record RuleLimits(
             @Pattern(regexp = "QUOTA|UNLIMITED|EARNED_ONLY") String entitlementMode,
@@ -117,7 +119,8 @@ public final class LeavePlanDtos {
             boolean sandwichEnabled,
             @Pattern(regexp = "HOLIDAYS|WEEK_OFFS|BOTH") String sandwichAppliesTo,
             @DecimalMin("0.5") @DecimalMax("366") BigDecimal sandwichMinDays,
-            boolean sandwichAcrossRequests) {
+            boolean sandwichAcrossRequests,
+            @Min(0) @Max(365) Integer backdateWindowDays) {
 
         /** No limits: quota, half days allowed, no sandwich, nothing else. */
         public static final RuleLimits DEFAULTS = new RuleLimits("QUOTA", null, null, null, null, null, null, null,
@@ -132,7 +135,20 @@ public final class LeavePlanDtos {
             this(entitlementMode, minDaysPerRequest, maxDaysPerRequest, maxRequestsPerMonth, maxRequestsPerYear,
                     maxConsecutiveDays, noticeDays, noticeAppliesOverDays, allowHalfDay, allowHourly, minHours,
                     attachmentRequiredOverDays, attachmentAllowedTypes, attachmentMaxMb, notNextToTypeIds,
-                    false, "BOTH", null, false);
+                    false, "BOTH", null, false, null);
+        }
+
+        /** Without a back-dated window (LV-07 shape). */
+        public RuleLimits(String entitlementMode, BigDecimal minDaysPerRequest, BigDecimal maxDaysPerRequest,
+                          Integer maxRequestsPerMonth, Integer maxRequestsPerYear, BigDecimal maxConsecutiveDays,
+                          Integer noticeDays, BigDecimal noticeAppliesOverDays, Boolean allowHalfDay, boolean allowHourly,
+                          BigDecimal minHours, BigDecimal attachmentRequiredOverDays, String attachmentAllowedTypes,
+                          Integer attachmentMaxMb, List<UUID> notNextToTypeIds, boolean sandwichEnabled,
+                          String sandwichAppliesTo, BigDecimal sandwichMinDays, boolean sandwichAcrossRequests) {
+            this(entitlementMode, minDaysPerRequest, maxDaysPerRequest, maxRequestsPerMonth, maxRequestsPerYear,
+                    maxConsecutiveDays, noticeDays, noticeAppliesOverDays, allowHalfDay, allowHourly, minHours,
+                    attachmentRequiredOverDays, attachmentAllowedTypes, attachmentMaxMb, notNextToTypeIds,
+                    sandwichEnabled, sandwichAppliesTo, sandwichMinDays, sandwichAcrossRequests, null);
         }
     }
 
@@ -182,22 +198,36 @@ public final class LeavePlanDtos {
             @Size(max = 500) String description,
             @Min(1) @Max(12) Integer leaveYearStartMonth,
             @NotNull @Size(max = 100) @Valid List<TypeRuleRequest> rules,
-            @Valid Proration proration) {
+            @Valid Proration proration,
+            Boolean cancellationAutoApprove) {
 
         public CreatePlanRequest(String name, String description, Integer leaveYearStartMonth, List<TypeRuleRequest> rules) {
-            this(name, description, leaveYearStartMonth, rules, null);
+            this(name, description, leaveYearStartMonth, rules, null, null);
+        }
+
+        public CreatePlanRequest(String name, String description, Integer leaveYearStartMonth, List<TypeRuleRequest> rules,
+                                 Proration proration) {
+            this(name, description, leaveYearStartMonth, rules, proration, null);
         }
     }
 
-    /** {@code proration} null = leave it as it is. */
+    /**
+     * {@code proration} null = leave it as it is. LV-08 {@code cancellationAutoApprove}: employees' cancellations of
+     * future approved leave are approved at once instead of going to the manager; null = leave it as it is.
+     */
     public record UpdatePlanRequest(
             @NotBlank @Size(max = 100) String name,
             @Size(max = 500) String description,
             @Min(1) @Max(12) Integer leaveYearStartMonth,
-            @Valid Proration proration) {
+            @Valid Proration proration,
+            Boolean cancellationAutoApprove) {
 
         public UpdatePlanRequest(String name, String description, Integer leaveYearStartMonth) {
-            this(name, description, leaveYearStartMonth, null);
+            this(name, description, leaveYearStartMonth, null, null);
+        }
+
+        public UpdatePlanRequest(String name, String description, Integer leaveYearStartMonth, Proration proration) {
+            this(name, description, leaveYearStartMonth, proration, null);
         }
     }
 

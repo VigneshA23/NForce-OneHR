@@ -81,7 +81,7 @@ public class AttendanceRequestService {
     private static final int PARTIAL_DAY_MONTHLY_LIMIT_MINUTES = 120;
 
     // WFH-01: WFH's limits, notice, durations, approval and restricted days are no longer fixed here.
-    // They are the Work From Home policy HR configures (WfhPolicy), and the seeded default (V329)
+    // They are the Work From Home policy HR configures (WfhPolicy), and the seeded default (V335)
     // carries what used to be WFH_MONTHLY_LIMIT_DAYS = 2 and WFH_PRIOR_NOTICE_DAYS = 2.
 
     private final AttendanceRequestRepository requestRepository;

@@ -73,9 +73,10 @@ public class LeaveRuleValidator {
 
         if (c.halfDay() && !l.allowHalfDay()) return Optional.of("Half-day " + name + " is not allowed.");
         if (c.hours() != null) {
-            if (!l.allowHourly()) return Optional.of(name + " can't be taken by the hour.");
+            // LV-13: a quarter day is leave in hours too (a quarter of the shift), under the same switch and minimum.
+            if (!l.allowHourly()) return Optional.of(name + " can't be taken by the hour or as a quarter day.");
             if (l.minHours() != null && c.hours().compareTo(l.minHours()) < 0) {
-                return Optional.of(name + " by the hour must be at least " + fmt(l.minHours()) + " hour(s).");
+                return Optional.of(name + " in hours (or a quarter day) must be at least " + fmt(l.minHours()) + " hour(s).");
             }
         }
         if (l.minDaysPerRequest() != null && requested.compareTo(l.minDaysPerRequest()) < 0) {
@@ -85,7 +86,8 @@ public class LeaveRuleValidator {
             return Optional.of(name + " requests can be at most " + daysText(l.maxDaysPerRequest()) + " (this one is "
                     + daysText(requested) + ").");
         }
-        if (!atApproval && l.noticeDays() != null && l.noticeDays() > 0
+        // LV-09: notice is about planning ahead; it doesn't apply to back-dated leave (e.g. sick days already taken).
+        if (!atApproval && !c.start().isBefore(today) && l.noticeDays() != null && l.noticeDays() > 0
                 && (l.noticeAppliesOverDays() == null || requested.compareTo(l.noticeAppliesOverDays()) > 0)) {
             LocalDate applyBy = c.start().minusDays(l.noticeDays());
             if (today.isAfter(applyBy)) {

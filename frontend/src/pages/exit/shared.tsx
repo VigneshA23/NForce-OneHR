@@ -16,12 +16,13 @@ export const STATUS_LABEL: Record<ExitStatus, string> = {
   UNDER_DISCUSSION: 'Under Discussion',
   PENDING_HR: 'Pending HR Approval',
   APPROVED: 'Approved – Serving Notice',
+  CLEARANCE_COMPLETED: 'Clearance Completed',
   REJECTED: 'Rejected',
   WITHDRAWN: 'Withdrawn',
   COMPLETED: 'Completed',
 };
 const STATUS_COLOR: Record<ExitStatus, string> = {
-  PENDING_MANAGER: '#E0A93B', UNDER_DISCUSSION: '#5B8DEF', PENDING_HR: '#E0A93B', APPROVED: '#3FB27F',
+  PENDING_MANAGER: '#E0A93B', UNDER_DISCUSSION: '#5B8DEF', PENDING_HR: '#E0A93B', APPROVED: '#3FB27F', CLEARANCE_COMPLETED: '#3FB27F',
   REJECTED: '#E5534B', WITHDRAWN: '#8A8F98', COMPLETED: '#8A8F98',
 };
 export const REASON_LABEL: Record<ReasonCategory, string> = {
@@ -40,6 +41,11 @@ const EVENT_LABEL: Record<string, string> = {
   ESCALATED: 'Escalated to skip-level manager and HR', WITHDRAWN: 'Withdrawn', WITHDRAWAL_REQUESTED: 'Withdrawal requested',
   WITHDRAWAL_MANAGER_APPROVED: 'Withdrawal approved by manager', WITHDRAWAL_MANAGER_REJECTED: 'Withdrawal rejected by manager',
   WITHDRAWAL_APPROVED: 'Withdrawal approved by HR', WITHDRAWAL_HR_REJECTED: 'Withdrawal rejected by HR', INITIATED: 'Exit initiated by HR',
+  NOTICE_CALCULATED: 'Notice calculated', SHORTFALL_WAIVED: 'Notice shortfall waived',
+  FNF_HOLD: 'F&F put on hold', FNF_RELEASED: 'F&F released', ACCESS_REVOKE_SCHEDULED: 'System access revocation scheduled',
+  CLEARANCE_CLEARED: 'Clearance task cleared', CLEARANCE_DUES_FOUND: 'Dues found', CLEARANCE_REOPENED: 'Clearance task re-opened',
+  CLEARANCE_COMPLETED: 'Clearance completed', ASSET_RETURNED: 'Asset returned', ASSET_LOST: 'Asset lost', ASSET_DAMAGED: 'Asset damaged',
+  INTERVIEW_SUBMITTED: 'Exit interview submitted',
 };
 
 export const today = () => new Date().toISOString().slice(0, 10);
@@ -48,10 +54,14 @@ export const fmt = (d: string | null | undefined) =>
 export const fmtTime = (d: string) => new Date(d).toLocaleString(undefined, { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 export const effectiveLwd = (c: ExitCase) => c.finalLwd ?? c.managerLwd ?? c.requestedLwd ?? c.calculatedLwd;
 
-export function StatusBadge({ status }: { status: ExitStatus }) {
+export function StatusBadge({ status, immediate }: { status: ExitStatus; immediate?: boolean }) {
   const c = STATUS_COLOR[status] ?? 'var(--txt-mut)';
-  return <span style={{ color: c, border: `1px solid ${c}`, borderRadius: 10, padding: '2px 8px', fontSize: 11, fontWeight: 600, whiteSpace: 'nowrap' }}>{STATUS_LABEL[status] ?? status}</span>;
+  const label = status === 'APPROVED' && immediate ? 'Approved – Immediate' : STATUS_LABEL[status] ?? status;
+  return <span style={{ color: c, border: `1px solid ${c}`, borderRadius: 10, padding: '2px 8px', fontSize: 11, fontWeight: 600, whiteSpace: 'nowrap' }}>{label}</span>;
 }
+
+export const CLEARANCE_LABEL: Record<string, string> = { PENDING: 'Pending', CLEARED: '✓ Cleared', DUES_FOUND: 'Dues found', CANCELLED: 'Cancelled' };
+export const DEPARTMENT_LABEL = (d: string) => ({ LINE_MANAGER: 'Manager', IT: 'IT', ADMIN: 'Admin', FINANCE: 'Finance', HR: 'HR' } as Record<string, string>)[d] ?? d.replace(/_/g, ' ');
 
 export function WithdrawalNote({ c }: { c: ExitCase }) {
   const text = c.withdrawalStatus === 'PENDING_MANAGER' ? 'Withdrawal requested – awaiting manager approval'
@@ -93,12 +103,12 @@ export function ClearanceProgress({ cleared, total }: { cleared: number; total: 
 }
 
 /** The facts, manager decision and clearance progress of one case, shared by all three views. */
-export function CaseSummary({ detail }: { detail: ExitCaseDetail }) {
+export function CaseSummary({ detail, hideClearance }: { detail: ExitCaseDetail; hideClearance?: boolean }) {
   const c = detail.exitCase;
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       <div style={{ ...card, display: 'flex', flexWrap: 'wrap', gap: 20 }}>
-        <Fact label="Status" value={<StatusBadge status={c.status} />} />
+        <Fact label="Status" value={<StatusBadge status={c.status} immediate={c.immediate} />} />
         <Fact label="Exit type" value={EXIT_TYPE_LABEL[c.exitType]} />
         <Fact label="Resignation date" value={fmt(c.resignationDate)} />
         <Fact label={`Notice period${c.probation ? ' (probation)' : ''}`} value={`${c.noticeDays} days`} />
@@ -106,6 +116,9 @@ export function CaseSummary({ detail }: { detail: ExitCaseDetail }) {
         {c.requestedLwd && <Fact label="Requested LWD" value={fmt(c.requestedLwd)} />}
         {c.managerLwd && <Fact label="Manager-approved LWD" value={fmt(c.managerLwd)} />}
         <Fact label="Last working day" value={c.finalLwd ? <strong>{fmt(c.finalLwd)}{c.lwdLocked ? ' 🔒' : ''}</strong> : 'Not confirmed yet'} />
+        {c.absentSince && <Fact label="Absent since" value={fmt(c.absentSince)} />}
+        {c.noticesSentDates.length > 0 && <Fact label="Notices sent" value={c.noticesSentDates.map(fmt).join(', ')} />}
+        {c.accessRevokeOn && <Fact label="System access revoked on" value={fmt(c.accessRevokeOn)} />}
       </div>
       {c.shortfallDays > 0 && (
         <div style={{ ...card, fontSize: 13 }}>
@@ -131,15 +144,23 @@ export function CaseSummary({ detail }: { detail: ExitCaseDetail }) {
           {c.hrComment && <div style={{ fontSize: 13, marginTop: c.managerDecision ? 8 : 0 }}><strong>HR:</strong> {c.hrComment}</div>}
         </div>
       )}
+      {c.fnfHold && (
+        <div style={{ ...card, borderColor: c.fnfReleasedAt ? '#3FB27F' : '#E0A93B', fontSize: 13 }}>
+          {c.fnfReleasedAt
+            ? <>F&amp;F was released on {fmt(c.fnfReleasedAt)}{c.fnfReleaseComment ? ` – ${c.fnfReleaseComment}` : ''}.</>
+            : <>F&amp;F is on hold{c.fnfHoldReason ? ` – ${c.fnfHoldReason}` : ''} until HR releases it.</>}
+        </div>
+      )}
       <WithdrawalNote c={c} />
-      {c.clearanceTotal > 0 && (
+      {c.clearanceTotal > 0 && !hideClearance && (
         <div style={card}>
           <div style={labelStyle}>Clearance</div>
           <ClearanceProgress cleared={c.clearanceCleared} total={c.clearanceTotal} />
           <ul style={{ margin: '10px 0 0', padding: 0, listStyle: 'none', fontSize: 13 }}>
             {detail.clearance.map((t) => (
               <li key={t.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0', color: t.status === 'CANCELLED' ? 'var(--txt-mut)' : 'var(--txt)', textDecoration: t.status === 'CANCELLED' ? 'line-through' : 'none' }}>
-                <span>{t.department.replace('_', ' ')} · {t.title}</span><span>{t.status === 'CLEARED' ? '✓ Cleared' : t.status === 'CANCELLED' ? 'Cancelled' : 'Pending'}</span>
+                <span>{DEPARTMENT_LABEL(t.department)} · {t.title}{t.dueDate && t.status !== 'CLEARED' && t.status !== 'CANCELLED' ? ` (due ${fmt(t.dueDate)})` : ''}</span>
+                <span style={{ color: t.overdue ? '#E5534B' : undefined, fontWeight: t.overdue ? 600 : undefined }}>{t.overdue ? 'Overdue · ' : ''}{CLEARANCE_LABEL[t.status] ?? t.status}</span>
               </li>
             ))}
           </ul>

@@ -9,7 +9,7 @@ import java.util.UUID;
 
 public interface WfhPolicyRepository extends JpaRepository<WfhPolicy, UUID> {
 
-    /** The one policy flagged as the default (V329 guarantees exactly one). */
+    /** The one policy flagged as the default (V335 guarantees exactly one). */
     Optional<WfhPolicy> findByDefaultPolicyTrue();
 
     /** The default first, then by name. */

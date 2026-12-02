@@ -1,6 +1,6 @@
--- NForce OneHR - Flyway Migration V330
+-- NForce OneHR - Flyway Migration V336
 -- WFH-02: more than one Work From Home policy, assigned to employee groups.
---  * wfh_policies (V329) can now hold several policies; exactly one is the org default.
+--  * wfh_policies (V335) can now hold several policies; exactly one is the org default.
 --  * wfh_policy_allocations: an explicit, effective-dated assignment of one employee to one policy.
 --    Same shape and rules as penalization allocations and leave plan allocations (LV-01): never
 --    overlapping per employee (database exclusion constraint), history never edited, and an

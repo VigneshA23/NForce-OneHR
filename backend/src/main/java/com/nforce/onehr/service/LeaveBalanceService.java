@@ -3,6 +3,7 @@ package com.nforce.onehr.service;
 import com.nforce.onehr.config.AttendanceProperties;
 import com.nforce.onehr.dto.LeaveBalanceResponse;
 import com.nforce.onehr.entity.LeaveBalance;
+import com.nforce.onehr.entity.LeaveLedgerEntry;
 import com.nforce.onehr.entity.LeaveOccurrence;
 import com.nforce.onehr.entity.LeaveRequest;
 import com.nforce.onehr.entity.LeaveType;
@@ -66,6 +67,8 @@ public class LeaveBalanceService {
     private final AttendanceProperties attendanceProperties;
     private final LeaveAccrualService accrualService;
     private final LeaveEligibilityService eligibilityService;
+    // LV-11: every change to a balance row is also a ledger entry.
+    private final LeaveLedger ledger;
 
     // ── Leave year ──────────────────────────────────────────────────────────────────────────────
     // January–December: there is no organisation-level leave-year setting. Every leave-year
@@ -315,6 +318,13 @@ public class LeaveBalanceService {
     @Transactional
     public void consume(UUID employeeUserId, LeaveType type, LocalDate start, LocalDate end, BigDecimal totalDays,
                         LeaveDayCounts counts) {
+        consume(employeeUserId, type, start, end, totalDays, counts, null, null);
+    }
+
+    /** LV-11: as above, with the approved request and the approver for its AVAILED ledger entries. */
+    @Transactional
+    public void consume(UUID employeeUserId, LeaveType type, LocalDate start, LocalDate end, BigDecimal totalDays,
+                        LeaveDayCounts counts, UUID requestId, UUID actorId) {
         if (!type.isPaid() || unlimitedInPlan(employeeUserId, type, start)) return;
         if (type.isPerOccurrence()) {
             LeaveOccurrence o = occurrenceRepository.findCovering(employeeUserId, type.getId(), start)
@@ -353,7 +363,45 @@ public class LeaveBalanceService {
             b.setCarriedForwardUsedDays(b.getCarriedForwardUsedDays().add(fromCf));
             b.setUsedDays(b.getUsedDays().add(fromCurrent));
             leaveBalanceRepository.save(b);
+            String note = "Leave " + start + (end.equals(start) ? "" : " to " + end);
+            LocalDate date = start.isAfter(yearStart(seg.getKey())) ? start : yearStart(seg.getKey());
+            ledger.record(employeeUserId, type, seg.getKey(), date, LeaveLedgerEntry.AVAILED, LeaveLedgerEntry.CARRIED,
+                    fromCf.negate(), "LEAVE_REQUEST", requestId, note, actorId);
+            ledger.record(employeeUserId, type, seg.getKey(), date, LeaveLedgerEntry.AVAILED, LeaveLedgerEntry.CURRENT,
+                    fromCurrent.negate(), "LEAVE_REQUEST", requestId, note, actorId);
         }
+    }
+
+    /**
+     * LV-08: gives back days a cancelled (or partly cancelled) approved request had deducted — {@code perYear}
+     * leave year -> days. {@code start}: the request's original start, which decided the plan rule at approval.
+     * Annual types get the days back via {@link #credit} (carried-forward first, then the current year);
+     * per-occurrence types reduce the occurrence's used days. Unpaid and unlimited types deducted nothing.
+     */
+    @Transactional
+    public void release(UUID employeeUserId, LeaveType type, LocalDate start, Map<Integer, BigDecimal> perYear) {
+        release(employeeUserId, type, start, perYear, null, null);
+    }
+
+    /** LV-11: as above, with the cancelled request and the actor for its CANCELLED ledger entries. */
+    @Transactional
+    public void release(UUID employeeUserId, LeaveType type, LocalDate start, Map<Integer, BigDecimal> perYear,
+                        UUID requestId, UUID actorId) {
+        if (!type.isPaid() || unlimitedInPlan(employeeUserId, type, start)) return;
+        if (type.isPerOccurrence()) {
+            BigDecimal total = perYear.values().stream().reduce(ZERO, BigDecimal::add);
+            occurrenceRepository.findCovering(employeeUserId, type.getId(), start).ifPresent(o -> {
+                o.setUsedDays(o.getUsedDays().subtract(total).max(ZERO));
+                occurrenceRepository.save(o);
+            });
+            return;
+        }
+        perYear.forEach((year, days) -> {
+            if (days.signum() > 0) {
+                creditBack(employeeUserId, type, year, days, LeaveLedgerEntry.CANCELLED, "LEAVE_REQUEST", requestId,
+                        "Leave cancelled, days given back", actorId);
+            }
+        });
     }
 
     /** LV-02: the employee's plan gives this paid type without limit — nothing is checked or deducted. */
@@ -396,6 +444,12 @@ public class LeaveBalanceService {
      */
     @Transactional
     public BigDecimal debitUpTo(UUID employeeUserId, LeaveType type, LocalDate date, BigDecimal max) {
+        return debitUpTo(employeeUserId, type, date, max, null);
+    }
+
+    /** LV-11: as above, with the penalty for its PENALTY ledger entries. */
+    @Transactional
+    public BigDecimal debitUpTo(UUID employeeUserId, LeaveType type, LocalDate date, BigDecimal max, UUID penaltyId) {
         if (!type.isAnnualBalance() || max == null || max.signum() <= 0) return ZERO;
         if (!eligibilityService.isEligible(employeeUserId, type)) return ZERO; // falls through to the next type or LOP
         LeaveBalance b = ensureBalance(employeeUserId, type, leaveYearOf(date));
@@ -407,6 +461,11 @@ public class LeaveBalanceService {
         b.setCarriedForwardUsedDays(b.getCarriedForwardUsedDays().add(fromCf));
         b.setUsedDays(b.getUsedDays().add(fromCurrent));
         leaveBalanceRepository.save(b);
+        String note = "Attendance penalty on " + date;
+        ledger.record(employeeUserId, type, leaveYearOf(date), date, LeaveLedgerEntry.PENALTY, LeaveLedgerEntry.CARRIED,
+                fromCf.negate(), "PENALTY", penaltyId, note, null);
+        ledger.record(employeeUserId, type, leaveYearOf(date), date, LeaveLedgerEntry.PENALTY, LeaveLedgerEntry.CURRENT,
+                fromCurrent.negate(), "PENALTY", penaltyId, note, null);
         return fromCf.add(fromCurrent);
     }
 
@@ -418,12 +477,30 @@ public class LeaveBalanceService {
     // which bucket gets the credit back; the total is always exact. Store the split if expiry disputes arise.
     @Transactional
     public boolean credit(UUID employeeUserId, LeaveType type, int year, BigDecimal days) {
+        return credit(employeeUserId, type, year, days, null, null);
+    }
+
+    /** LV-11: a penalty reversal with the penalty and actor for its PENALTY (positive) ledger entries. */
+    @Transactional
+    public boolean credit(UUID employeeUserId, LeaveType type, int year, BigDecimal days, UUID penaltyId, UUID actorId) {
+        return creditBack(employeeUserId, type, year, days, LeaveLedgerEntry.PENALTY, "PENALTY", penaltyId,
+                "Attendance penalty reversed", actorId);
+    }
+
+    /** Puts days back, carried-forward first, then the current year, and records them (see {@link #credit}). */
+    private boolean creditBack(UUID employeeUserId, LeaveType type, int year, BigDecimal days, String entryType,
+                               String sourceType, UUID sourceId, String note, UUID actorId) {
         Optional<LeaveBalance> row = leaveBalanceRepository.findByEmployeeUserIdAndLeaveTypeIdAndYear(employeeUserId, type.getId(), year);
         row.ifPresent(b -> {
             BigDecimal toCf = b.getCarriedForwardUsedDays().min(days);
+            BigDecimal usedBefore = b.getUsedDays();
             b.setCarriedForwardUsedDays(b.getCarriedForwardUsedDays().subtract(toCf));
             b.setUsedDays(b.getUsedDays().subtract(days.subtract(toCf)).max(ZERO));
             leaveBalanceRepository.save(b);
+            LocalDate date = today();
+            ledger.record(employeeUserId, type, year, date, entryType, LeaveLedgerEntry.CARRIED, toCf, sourceType, sourceId, note, actorId);
+            ledger.record(employeeUserId, type, year, date, entryType, LeaveLedgerEntry.CURRENT,
+                    usedBefore.subtract(b.getUsedDays()), sourceType, sourceId, note, actorId);
         });
         return row.isPresent();
     }

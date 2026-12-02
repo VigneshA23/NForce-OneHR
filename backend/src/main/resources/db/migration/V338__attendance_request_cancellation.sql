@@ -1,4 +1,4 @@
--- NForce OneHR - Flyway Migration V332
+-- NForce OneHR - Flyway Migration V338
 -- WFH-04: an employee can withdraw a pending WFH / Partial Day request, or cancel an approved one that is
 -- still ahead of them; HR can cancel one whose date has passed. Two new statuses, neither of which counts
 -- against the quota (the usage totals only skip REJECTED, WITHDRAWN and CANCELLED), and who/when/why.

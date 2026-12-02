@@ -165,7 +165,8 @@ public class LeaveDayCalculator {
         if (date == null) return Optional.empty();
         return neighbours.stream()
                 .filter(r -> !date.isBefore(r.getStartDate()) && !date.isAfter(r.getEndDate()))
-                .filter(r -> !r.isHalfDay() && !LeaveDurationType.HOURLY.equals(r.getDurationType()))
+                .filter(r -> !r.isHalfDay() && !LeaveDurationType.HOURLY.equals(r.getDurationType())
+                        && !LeaveDurationType.QUARTER_DAY.equals(r.getDurationType()))
                 .filter(r -> createdAt == null || r.getCreatedAt() == null || r.getCreatedAt().isBefore(createdAt))
                 .min(Comparator.comparing(LeaveRequest::getStartDate));
     }

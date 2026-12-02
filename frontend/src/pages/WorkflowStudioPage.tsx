@@ -12,6 +12,10 @@ import { AccessDenied } from '../components/AccessDenied';
 import {
   workflowRulesApi, type ApprovalRule, type ApprovalRuleMetadata, type ApprovalRulePreview,
 } from '../api/workflowRules';
+import {
+  EMPTY_LEAVE_RULE, levelsFromForm, levelsSummary, validateLeaveRule, type LeaveRuleFormValues,
+} from '../utils/leaveApprovalChain';
+import { LeaveRuleLevels, LeaveRuleScope } from './workflow/LeaveRuleFields';
 
 const card: React.CSSProperties = { background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 14, boxShadow: '0 6px 22px rgba(16, 24, 40, .07)', overflow: 'hidden' };
 // Percentage widths for every column so headers and cells stay
@@ -137,8 +141,11 @@ function ConfirmModal({ title, message, confirmLabel, danger, onConfirm, onCance
   );
 }
 
+/** LV-12: a LEAVE rule is edited through its own fields (leave type, days, levels); the rest of the form is shared. */
+const isLeave = (requestType: string) => requestType === 'LEAVE';
+
 function RuleFormModal({ initial, metadata, onClose, onSaved }: {
-  initial: { id: string; values: RuleFormValues } | null;
+  initial: { id: string; values: RuleFormValues; leave?: LeaveRuleFormValues } | null;
   metadata: ApprovalRuleMetadata;
   onClose: () => void;
   onSaved: () => void;
@@ -146,6 +153,8 @@ function RuleFormModal({ initial, metadata, onClose, onSaved }: {
   const token = useAuthStore(s => s.token)!;
   const { showToast } = useToast();
   const [values, setValues] = useState<RuleFormValues>(initial?.values ?? EMPTY_FORM);
+  const [leave, setLeave] = useState<LeaveRuleFormValues>(initial?.leave ?? EMPTY_LEAVE_RULE);
+  const [sampleLeaveTypeId, setSampleLeaveTypeId] = useState('');
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
   const [sampleValue, setSampleValue] = useState(values.conditionValue || '500');
@@ -164,7 +173,46 @@ function RuleFormModal({ initial, metadata, onClose, onSaved }: {
     }));
   }
 
+  const leaveRule = isLeave(values.requestType);
+
+  function leavePayload() {
+    const levels = levelsFromForm(leave);
+    return {
+      ruleName: values.ruleName.trim(),
+      requestType: 'LEAVE',
+      conditionField: 'DAYS',
+      operator: leave.operator,
+      conditionValue: leave.days.trim(),
+      approvalStages: levels.map(l => l.approverType),
+      leaveTypeId: leave.leaveTypeId || null,
+      priority: leave.priority.trim() ? Number(leave.priority) : null,
+      levels,
+    };
+  }
+
+  function formErrorsNow() {
+    return leaveRule ? validateLeaveRule({ ...leave, ruleName: values.ruleName }) : validateRuleForm(values, metadata);
+  }
+
   async function handlePreview() {
+    if (leaveRule) {
+      const errs = formErrorsNow().filter(e => e !== 'Rule name is required');
+      if (errs.length > 0) { setErrors(errs); return; }
+      setErrors([]);
+      setPreviewing(true);
+      try {
+        setPreview(await workflowRulesApi.preview({
+          ...leavePayload(), ruleName: values.ruleName || '(preview)',
+          sampleValue: sampleValue.trim() ? Number(sampleValue) : undefined,
+          sampleLeaveTypeId: sampleLeaveTypeId || null,
+        }, token));
+      } catch (e) {
+        showToast('error', e instanceof Error ? e.message : 'Preview failed');
+      } finally {
+        setPreviewing(false);
+      }
+      return;
+    }
     const formErrors = validateRuleForm(values, metadata);
     if (formErrors.length > 0) { setErrors(formErrors); return; }
     setErrors([]);
@@ -188,12 +236,12 @@ function RuleFormModal({ initial, metadata, onClose, onSaved }: {
   }
 
   async function handleSave() {
-    const formErrors = validateRuleForm(values, metadata);
+    const formErrors = formErrorsNow();
     if (formErrors.length > 0) { setErrors(formErrors); return; }
     setErrors([]);
     setSaving(true);
     try {
-      const payload = {
+      const payload = leaveRule ? leavePayload() : {
         ruleName: values.ruleName.trim(),
         requestType: values.requestType,
         conditionField: values.conditionField,
@@ -269,21 +317,25 @@ function RuleFormModal({ initial, metadata, onClose, onSaved }: {
                   {metadata.requestTypes.map(t => <option key={t} value={t}>{t}</option>)}
                 </select>
               </div>
-              <div>
-                <label style={labelStyle} className="nf-wf-lbl">Condition Field</label>
-                <select
-                  style={inputStyle}
-                  value={values.conditionField}
-                  onChange={e => setValues(v => ({ ...v, conditionField: e.target.value }))}
-                >
-                  {conditionFields.map(f => <option key={f} value={f}>{f}</option>)}
-                </select>
-              </div>
+              {!leaveRule && (
+                <div>
+                  <label style={labelStyle} className="nf-wf-lbl">Condition Field</label>
+                  <select
+                    style={inputStyle}
+                    value={values.conditionField}
+                    onChange={e => setValues(v => ({ ...v, conditionField: e.target.value }))}
+                  >
+                    {conditionFields.map(f => <option key={f} value={f}>{f}</option>)}
+                  </select>
+                </div>
+              )}
+              {leaveRule && <LeaveRuleScope values={leave} metadata={metadata} onChange={setLeave} />}
             </div>
           </section>
 
           <section className="nf-wf-sec">
             <div className="nf-wf-sec-hd"><span className="nf-wf-step">3</span><span className="nf-wf-sec-title">Condition &amp; approvals</span></div>
+            {leaveRule ? <LeaveRuleLevels values={leave} metadata={metadata} onChange={setLeave} /> : <>
             <div className="nf-wf-if">
               <span className="nf-wf-tag">If</span>
               <span className="nf-wf-field">{values.conditionField || 'Field'}</span>
@@ -325,18 +377,26 @@ function RuleFormModal({ initial, metadata, onClose, onSaved }: {
             <div className="nf-wf-note">
               Applies only when the condition above is TRUE. When FALSE, Manager approval alone is required.
             </div>
+            </>}
           </section>
 
           <section className="nf-wf-sec">
             <div className="nf-wf-sec-hd"><span className="nf-wf-step">4</span><span className="nf-wf-sec-title">Preview</span></div>
             <div className="nf-wf-prev">
-              <label style={labelStyle} className="nf-wf-lbl">Preview with sample amount</label>
+              <label style={labelStyle} className="nf-wf-lbl">{leaveRule ? 'Preview with sample days' : 'Preview with sample amount'}</label>
               <input
                 style={{ ...inputStyle, width: 120 }}
                 value={sampleValue}
                 onChange={e => setSampleValue(e.target.value)}
                 inputMode="decimal"
               />
+              {leaveRule && (
+                <select style={{ ...inputStyle, width: 170 }} value={sampleLeaveTypeId} aria-label="Sample leave type"
+                  onChange={e => setSampleLeaveTypeId(e.target.value)}>
+                  <option value="">The rule&apos;s leave type</option>
+                  {(metadata.leaveTypes ?? []).map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
+                </select>
+              )}
               <button onClick={handlePreview} disabled={previewing} style={btnStyle}>
                 {previewing ? 'Evaluating…' : 'Preview Rule'}
               </button>
@@ -372,7 +432,7 @@ export default function WorkflowStudioPage() {
   const [metadata, setMetadata] = useState<ApprovalRuleMetadata | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
-  const [formTarget, setFormTarget] = useState<{ id: string; values: RuleFormValues } | 'new' | null>(null);
+  const [formTarget, setFormTarget] = useState<{ id: string; values: RuleFormValues; leave?: LeaveRuleFormValues } | 'new' | null>(null);
   const [confirmTarget, setConfirmTarget] = useState<{ rule: ApprovalRule; action: 'activate' | 'deactivate' | 'delete' } | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
 
@@ -418,6 +478,23 @@ export default function WorkflowStudioPage() {
   }
 
   function openEdit(rule: ApprovalRule) {
+    if (isLeave(rule.requestType)) {
+      setFormTarget({
+        id: rule.id,
+        values: { ...EMPTY_FORM, ruleName: rule.ruleName, requestType: 'LEAVE', conditionField: 'DAYS' },
+        leave: {
+          ruleName: rule.ruleName,
+          leaveTypeId: rule.leaveTypeId ?? '',
+          operator: rule.operator,
+          days: rule.conditionValue,
+          priority: rule.priority != null ? String(rule.priority) : '',
+          levels: (rule.levels ?? []).map(l => ({
+            approverType: l.approverType, approverUserId: l.approverUserId ?? '', slaHours: l.slaHours != null ? String(l.slaHours) : '',
+          })),
+        },
+      });
+      return;
+    }
     setFormTarget({
       id: rule.id,
       values: {
@@ -460,7 +537,9 @@ export default function WorkflowStudioPage() {
           }}>
             <ShieldAlert size={16} style={{ color: 'var(--info)', flexShrink: 0, marginTop: 1 }} />
             <span style={{ fontSize: 12.5, color: 'var(--txt)', lineHeight: 1.5 }}>
-              No active rule for <b>{rt}</b> – new {rt.toLowerCase()} requests default to <b>Manager → HR Admin</b> approval until a rule is activated.
+              {isLeave(rt)
+                ? <>No active rule for <b>LEAVE</b> – leave requests are approved by the <b>reporting manager</b> alone until a leave rule is activated.</>
+                : <>No active rule for <b>{rt}</b> – new {rt.toLowerCase()} requests default to <b>Manager → HR Admin</b> approval until a rule is activated.</>}
             </span>
           </div>
         ))}
@@ -498,10 +577,17 @@ export default function WorkflowStudioPage() {
                   <td style={tdS}><span className="nf-aud-chip">{rule.requestType}</span></td>
                   <td style={tdS}>
                     <span className="nf-rep-code" style={{ whiteSpace: 'nowrap', color: 'var(--txt-mut)', fontWeight: 500 }}>{rule.conditionField} {rule.operator} {rule.conditionValue}</span>
+                    {isLeave(rule.requestType) && (
+                      <div style={{ fontSize: 11.5, color: 'var(--txt-dim)', marginTop: 4 }}>
+                        {rule.leaveTypeName ?? 'Any leave type'} · priority {rule.priority ?? 100}
+                      </div>
+                    )}
                   </td>
                   <td style={tdS}>
-                    <div className="nf-stage-flow">
-                      {rule.approvalStages.map((st, i) => (
+                    <div className="nf-stage-flow" title={isLeave(rule.requestType) ? levelsSummary(rule.levels) : undefined}>
+                      {(isLeave(rule.requestType)
+                        ? levelsSummary(rule.levels).split(' → ')
+                        : rule.approvalStages).map((st, i) => (
                         <span key={`${st}-${i}`} className="nf-stage-step">
                           {i > 0 && <ChevronRight size={11} className="nf-stage-arrow" />}
                           <span className="nf-stage-pill">{st}</span>
@@ -547,9 +633,13 @@ export default function WorkflowStudioPage() {
           }
           message={
             confirmTarget.action === 'activate'
-              ? `"${confirmTarget.rule.ruleName}" will start governing new ${confirmTarget.rule.requestType} requests immediately. Any other active rule for ${confirmTarget.rule.requestType} will be automatically deactivated. Requests already in flight are not affected.`
+              ? (isLeave(confirmTarget.rule.requestType)
+                ? `"${confirmTarget.rule.ruleName}" will route new matching leave requests immediately. Other active leave rules stay active; when several match, the lowest priority wins. Requests already in flight are not affected.`
+                : `"${confirmTarget.rule.ruleName}" will start governing new ${confirmTarget.rule.requestType} requests immediately. Any other active rule for ${confirmTarget.rule.requestType} will be automatically deactivated. Requests already in flight are not affected.`)
               : confirmTarget.action === 'deactivate'
-                ? `New ${confirmTarget.rule.requestType} requests will fall back to the default routing (both Manager and HR approval required) until another rule is activated. Requests already in flight are not affected.`
+                ? (isLeave(confirmTarget.rule.requestType)
+                  ? 'New leave requests this rule would have routed go to the next matching leave rule, or to the reporting manager alone. Requests already in flight are not affected.'
+                  : `New ${confirmTarget.rule.requestType} requests will fall back to the default routing (both Manager and HR approval required) until another rule is activated. Requests already in flight are not affected.`)
                 : 'This cannot be undone. Only inactive rules can be deleted.'
           }
           confirmLabel={confirmTarget.action === 'activate' ? 'Activate' : confirmTarget.action === 'deactivate' ? 'Deactivate' : 'Delete'}

@@ -37,6 +37,7 @@ class ApprovalCenterServiceTest {
     private static final String EMAIL = "actor@test.com";
 
     @Mock private LeaveService leaveService;
+    @Mock private LeaveCancellationService leaveCancellationService;
     @Mock private RegularizationService regularizationService;
     @Mock private ExpenseService expenseService;
     @Mock private AssetService assetService;

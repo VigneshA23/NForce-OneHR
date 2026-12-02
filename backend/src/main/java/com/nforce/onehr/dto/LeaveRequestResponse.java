@@ -6,6 +6,7 @@ import lombok.Data;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -27,9 +28,9 @@ public class LeaveRequestResponse {
     private BigDecimal totalDays;
     /** LV-07: weekly offs / holidays included in totalDays by the sandwich rule (0 when none). */
     private BigDecimal sandwichedDays;
-    /** FULL_DAY / HALF_DAY / HOURLY. */
+    /** FULL_DAY / HALF_DAY / HOURLY / QUARTER_DAY. */
     private String durationType;
-    /** LV-02: hours of an hourly request; null otherwise. */
+    /** LV-02 / LV-13: hours of an hourly or quarter-day request (totalDays is their day equivalent); null otherwise. */
     private BigDecimal hours;
     /** LV-02: the attached file's name (download at /api/leave/requests/{id}/attachment); null = none. */
     private String attachmentName;
@@ -39,6 +40,24 @@ public class LeaveRequestResponse {
      */
     private Map<Integer, BigDecimal> daysByYear;
     private String status;
+    /**
+     * LV-08: what to show: {@code status}, or CANCEL_REQUESTED while a cancellation of this approved request waits
+     * for the manager (the request itself stays APPROVED — it still counts as leave until then).
+     */
+    private String displayStatus;
+    /** LV-08: this request's cancellations, oldest first (empty when none; null on team / organization lists). */
+    private List<LeaveCancellationDto> cancellations;
+    /** LV-09: the request was made after its start date. */
+    private boolean backdated;
+    /** LV-09: a pending request in a payroll cycle already processed — only HR can approve it; null otherwise. */
+    private String payrollLockNote;
+    /**
+     * LV-12: the levels of a multi-level request (Workflow Studio LEAVE rule), in order; empty for a single-level
+     * request (null on team / organization lists).
+     */
+    private List<LeaveApprovalStepDto> approvalSteps;
+    /** LV-12: in an approver's queue, whose approval the viewer gives as their delegate (null = their own). */
+    private String approvingForName;
     private String employeeReason;
     private String decisionReason;
     private String decidedByName;

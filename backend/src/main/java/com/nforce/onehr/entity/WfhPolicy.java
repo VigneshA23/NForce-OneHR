@@ -15,7 +15,7 @@ import java.util.stream.Collectors;
 
 /**
  * WFH-01: a Work From Home policy. HR edits it in Organization Masters; AttendanceRequestService
- * enforces it on every WFH request. The seeded default (V329) reproduces the rules that used to be
+ * enforces it on every WFH request. The seeded default (V335) reproduces the rules that used to be
  * Java constants, so a fresh database behaves exactly as before.
  */
 @Entity
@@ -125,7 +125,7 @@ public class WfhPolicy {
         return modes;
     }
 
-    /** What the Java constants used to say; the seeded default (V329) is the same, and tests use this. */
+    /** What the Java constants used to say; the seeded default (V335) is the same, and tests use this. */
     public static WfhPolicy legacyDefault() {
         return WfhPolicy.builder().name("Default WFH policy").defaultPolicy(true)
                 .limitPerMonth(new BigDecimal("2")).noticeDays(2).noticeDayType(NOTICE_CALENDAR).backDatedDays(0).build();

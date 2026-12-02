@@ -5,6 +5,10 @@ import {
 } from '../../api/exit';
 import { useAuthStore } from '../../store/authStore';
 import { useToast } from '../../context/ToastContext';
+import { useCan } from '../../lib/access';
+import { ClearancePanel } from './ClearanceViews';
+import { CaseInterviewCard } from './InterviewViews';
+import { NoticeCard, NoticeRows, useNoticePreview } from './NoticeCard';
 import {
   btn, btnDanger, btnGhost, card, CaseSummary, EXIT_TYPE_LABEL, Field, fmt, input, labelStyle, SHORTFALL_LABEL, Timeline, today,
   effectiveLwd,
@@ -109,7 +113,31 @@ function WithdrawalPanel({ detail, who, onDone }: { detail: ExitCaseDetail; who:
   );
 }
 
-function HrPanel({ detail, onDone }: { detail: ExitCaseDetail; onDone: (d: ExitCaseDetail) => void }) {
+function FnfPanel({ detail, onDone }: { detail: ExitCaseDetail; onDone: (d: ExitCaseDetail) => void }) {
+  const token = useAuthStore((s) => s.token)!;
+  const c = detail.exitCase;
+  const { busy, run } = useAct(onDone);
+  const [comment, setComment] = useState('');
+  const [error, setError] = useState('');
+  const release = () => {
+    if (!comment.trim()) { setError('A comment is required to release F&F'); return; }
+    setError('');
+    void run(() => exitApi.releaseFnf(token, c.id, comment.trim()), 'F&F released');
+  };
+  return (
+    <div style={{ ...card, display: 'grid', gap: 12, borderColor: '#E0A93B' }}>
+      <div style={labelStyle}>F&amp;F on hold</div>
+      <div style={{ fontSize: 13 }}>{c.fnfHoldReason ?? 'F&F is on hold.'} It stays on hold until you release it.</div>
+      <Field label="Release comment" error={error}>
+        <textarea style={{ ...input, minHeight: 60 }} maxLength={4000} value={comment} onChange={(e) => { setComment(e.target.value); setError(''); }} />
+      </Field>
+      <div><button style={btn} disabled={busy} onClick={release}>Release F&amp;F</button></div>
+    </div>
+  );
+}
+
+function HrPanel(
+{ detail, onDone }: { detail: ExitCaseDetail; onDone: (d: ExitCaseDetail) => void }) {
   const token = useAuthStore((s) => s.token)!;
   const c = detail.exitCase;
   const { busy, run } = useAct(onDone);
@@ -118,6 +146,10 @@ function HrPanel({ detail, onDone }: { detail: ExitCaseDetail; onDone: (d: ExitC
   const [exitType, setExitType] = useState<ExitType>(c.exitType);
   const [reasonCode, setReasonCode] = useState(c.reasonCode ?? '');
   const [shortfall, setShortfall] = useState<ShortfallDecision | ''>(c.shortfallRecommendation ?? '');
+  const [waiverReason, setWaiverReason] = useState('');
+  const [adjustLeave, setAdjustLeave] = useState(true);
+  const preview = useNoticePreview(c.id, lwd, shortfall, adjustLeave);
+  const waiving = shortfall === 'WAIVE' && (preview?.shortfallDays ?? 0) > 0;
   const [comment, setComment] = useState('');
   const [error, setError] = useState('');
 
@@ -125,12 +157,14 @@ function HrPanel({ detail, onDone }: { detail: ExitCaseDetail; onDone: (d: ExitC
   const past = lwd < today();
 
   const approve = () => {
+    if (waiving && !waiverReason.trim()) { setError('A waiver reason is required to waive the notice shortfall'); return; }
     if (changed && !comment.trim()) { setError('A comment is required when the last working day differs from the manager-approved date'); return; }
     if (past && !window.confirm(`The last working day (${fmt(lwd)}) is in the past. Approve anyway? This will be logged.`)) return;
     setError('');
     void run(() => exitApi.approve(token, c.id, {
       finalLwd: lwd, exitType, reasonCode: reasonCode.trim() || undefined, shortfallDecision: shortfall || null,
       comment: comment.trim() || undefined, confirmPastLwd: past,
+      waiverReason: waiving ? waiverReason.trim() : undefined, adjustLeave,
     }), 'Exit approved – clearance checklist created');
   };
   const reject = () => {
@@ -163,6 +197,17 @@ function HrPanel({ detail, onDone }: { detail: ExitCaseDetail; onDone: (d: ExitC
       </div>
       {changed && <div style={{ fontSize: 12, color: '#E0A93B' }}>This differs from the manager-approved date ({fmt(baseline)}). A comment is required and the employee and manager will be notified.</div>}
       {past && <div style={{ fontSize: 12, color: '#E5534B' }}>This date is in the past. You will be asked to confirm.</div>}
+      {preview && <div style={{ border: '1px solid var(--line2)', borderRadius: 8, padding: 12 }}><div style={labelStyle}>Notice settlement (preview)</div><NoticeRows n={preview} /></div>}
+      {preview && preview.shortfallDays > 0 && !waiving && (
+        <label style={{ fontSize: 13, display: 'flex', gap: 8, alignItems: 'center' }}>
+          <input type="checkbox" checked={adjustLeave} onChange={(e) => setAdjustLeave(e.target.checked)} /> Use available leave first (when the policy allows)
+        </label>
+      )}
+      {waiving && (
+        <Field label="Waiver reason">
+          <input style={input} maxLength={1000} value={waiverReason} onChange={(e) => { setWaiverReason(e.target.value); setError(''); }} />
+        </Field>
+      )}
       <Field label="Comment" error={error}>
         <textarea style={{ ...input, minHeight: 70 }} maxLength={4000} value={comment} onChange={(e) => { setComment(e.target.value); setError(''); }} />
       </Field>
@@ -177,6 +222,7 @@ function HrPanel({ detail, onDone }: { detail: ExitCaseDetail; onDone: (d: ExitC
 export default function CaseDetailView({ mode }: { mode: Mode }) {
   const { caseId } = useParams<{ caseId: string }>();
   const token = useAuthStore((s) => s.token)!;
+  const can = useCan();
   const { showToast } = useToast();
   const navigate = useNavigate();
   const [detail, setDetail] = useState<ExitCaseDetail | null>(null);
@@ -195,6 +241,7 @@ export default function CaseDetailView({ mode }: { mode: Mode }) {
   if (!detail) return <div style={{ color: 'var(--txt-mut)' }}>Loading…</div>;
   const c = detail.exitCase;
   const has = (a: string) => c.actions.includes(a as never);
+  const canApprove = can('exit_management', 'APPROVE');
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
@@ -219,11 +266,16 @@ export default function CaseDetailView({ mode }: { mode: Mode }) {
       {mode === 'team' && has('MANAGER_WITHDRAWAL') && <WithdrawalPanel detail={detail} who="manager" onDone={setDetail} />}
       {mode === 'org' && has('HR_APPROVE') && <HrPanel detail={detail} onDone={setDetail} />}
       {mode === 'org' && has('HR_WITHDRAWAL') && <WithdrawalPanel detail={detail} who="hr" onDone={setDetail} />}
+      {mode === 'org' && has('RELEASE_FNF') && <FnfPanel detail={detail} onDone={setDetail} />}
 
-      <CaseSummary detail={detail} />
+      <CaseSummary detail={detail} hideClearance={mode === 'org'} />
+      {mode === 'org' && <NoticeCard detail={detail} editable={canApprove && c.status === 'APPROVED'} onDone={setDetail} />}
+      {mode === 'org' && <ClearancePanel detail={detail} onChanged={load} />}
+      {mode === 'org' && ['APPROVED', 'CLEARANCE_COMPLETED', 'COMPLETED'].includes(c.status) && <CaseInterviewCard caseId={c.id} />}
       {mode === 'org' && (
         <div style={card}>
-          <div style={labelStyle}>Leave balance ({new Date().getFullYear()})</div>
+          <div style={labelStyle}>Leave balance
+ ({new Date().getFullYear()})</div>
           {detail.leaveBalances.length === 0 ? <div style={{ fontSize: 13, color: 'var(--txt-mut)' }}>No leave balances.</div> : (
             <ul style={{ margin: 0, padding: 0, listStyle: 'none', fontSize: 13 }}>
               {detail.leaveBalances.map((b) => (

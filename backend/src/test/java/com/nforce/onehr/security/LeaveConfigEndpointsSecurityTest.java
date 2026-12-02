@@ -59,13 +59,18 @@ class LeaveConfigEndpointsSecurityTest {
             UserRepository users = mock(UserRepository.class);
             when(users.findByEmail(any())).thenReturn(Optional.of(User.builder().id(UUID.randomUUID()).email("user@test.com").build()));
             return new LeaveConfigController(mock(LeaveTypeService.class), mock(LeaveYearEndService.class), mock(com.nforce.onehr.service.LeaveAccrualService.class), users,
-                    mock(com.nforce.onehr.service.LeaveJobMonitor.class), mock(com.nforce.onehr.service.LeaveOpeningBalanceService.class));
+                    mock(com.nforce.onehr.service.LeaveJobMonitor.class), mock(com.nforce.onehr.service.LeaveOpeningBalanceService.class),
+                    mock(com.nforce.onehr.service.LeaveService.class));
         }
 
         @Bean com.nforce.onehr.controller.LeavePlanController leavePlanController() {
             return new com.nforce.onehr.controller.LeavePlanController(mock(com.nforce.onehr.service.LeavePlanService.class),
                     mock(com.nforce.onehr.service.LeavePlanAllocationService.class), mock(com.nforce.onehr.service.LeaveExitService.class),
                     mock(com.nforce.onehr.repository.EmployeeRepository.class), mock(com.nforce.onehr.repository.LeaveTypeRepository.class));
+        }
+
+        @Bean com.nforce.onehr.controller.LeaveLedgerController leaveLedgerController() {
+            return new com.nforce.onehr.controller.LeaveLedgerController(mock(com.nforce.onehr.service.LeaveLedgerService.class));
         }
 
         @Bean com.nforce.onehr.controller.LeaveYearEndController leaveYearEndController() {
@@ -75,6 +80,7 @@ class LeaveConfigEndpointsSecurityTest {
 
     @Autowired com.nforce.onehr.controller.LeaveYearEndController yearEndController;
     @Autowired LeaveConfigController controller;
+    @Autowired com.nforce.onehr.controller.LeaveLedgerController ledgerController;
     @Autowired com.nforce.onehr.controller.LeavePlanController planController;
 
     private static final String ID = "11111111-1111-1111-1111-111111111111";
@@ -127,6 +133,14 @@ class LeaveConfigEndpointsSecurityTest {
                 Arguments.of("POST", "/api/leave-config/opening-balances/apply?year=2027", "[]", EDIT),
                 Arguments.of("GET", "/api/leave-config/employees", null, VIEW),
                 Arguments.of("GET", "/api/leave-config/employees/" + ID + "/balances", null, VIEW),
+                Arguments.of("GET", "/api/leave-config/employees/" + ID + "/requests", null, VIEW),
+                // LV-11: the ledger is read with leave configuration VIEW; changing a balance needs leave:ADJUST.
+                Arguments.of("GET", "/api/leave-config/employees/" + ID + "/ledger", null, VIEW),
+                Arguments.of("GET", "/api/leave-config/ledger/reconciliation", null, VIEW),
+                Arguments.of("POST", "/api/leave-config/adjustments", "{\"employeeUserId\":\"" + ID + "\",\"leaveTypeId\":\"" + ID
+                        + "\",\"year\":2026,\"days\":1,\"reason\":\"Correction\"}", "leave:ADJUST:ALL"),
+                Arguments.of("POST", "/api/leave-config/adjustments/upload/validate", "[]", "leave:ADJUST:ALL"),
+                Arguments.of("POST", "/api/leave-config/adjustments/upload/apply", "[]", "leave:ADJUST:ALL"),
                 Arguments.of("PATCH", "/api/leave-config/balances/" + ID, "{\"entitlementDays\":15,\"carriedForwardDays\":0,\"reason\":\"Correction\"}", EDIT));
     }
 
@@ -189,7 +203,7 @@ class LeaveConfigEndpointsSecurityTest {
     private int call(String method, String path, String body, String... authorities) throws Exception {
         Authentication auth = new TestingAuthenticationToken("user@test.com", "n/a", authorities);
         SecurityContextHolder.getContext().setAuthentication(auth);
-        MockMvc mvc = MockMvcBuilders.standaloneSetup(controller, planController, yearEndController).setControllerAdvice(new GlobalExceptionHandler()).build();
+        MockMvc mvc = MockMvcBuilders.standaloneSetup(controller, planController, yearEndController, ledgerController).setControllerAdvice(new GlobalExceptionHandler()).build();
         MockHttpServletRequestBuilder req = switch (method) {
             case "GET" -> get(path);
             case "POST" -> post(path);
