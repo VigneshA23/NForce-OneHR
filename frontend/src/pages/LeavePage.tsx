@@ -17,7 +17,8 @@ import { leaveApi, type LeaveType, type LeaveBalance, type LeavePreview, type Le
 import { useToast } from '../context/ToastContext';
 import { subscribeToNewNotifications } from '../lib/notificationEvents';
 import { allowanceLine, approvalNote, choiceLabel, firstAvailable, isOptionalHolidayType } from '../utils/optionalHolidays';
-import { advanceImpact, backdateEarliest, daysAsHours, daysByYear, fmtHours, halfDayEdgesLabel, partialDayLabel, quarterDayHours, roundDays, viewableBalanceYears, withHalfDayEdges, yearBreakdownLabel } from '../utils/leaveDays';
+import { advanceImpact, backdateEarliest, daysAsHours, daysByYear, fmtHours, halfDayEdgesLabel, leaveYearLabel, leaveYearOf, partialDayLabel, quarterDayHours, roundDays, viewableBalanceYears, withHalfDayEdges, yearBreakdownLabel } from '../utils/leaveDays';
+import { useLeaveYear } from '../hooks/useLeaveYear';
 import { attachmentProblem, hourlyDays, previewNotes, ruleLines } from './leave-config/planRules';
 
 // Notification types that mean "this employee's own leave balance/status may have changed" —
@@ -306,7 +307,7 @@ type YearCheck = {
 /** Same wording as the backend's per-year check (LeaveBalanceService#requireAvailable). */
 function notEnoughMessage(c: YearCheck): string {
   const left = roundDays(Math.max(0, c.applyLimit));
-  return `Not enough ${c.year} ${c.balance?.leaveTypeName ?? 'leave'}: ${left} day${left === 1 ? '' : 's'} available, ${roundDays(c.days)} requested.`;
+  return `Not enough ${leaveYearLabel(c.year)} ${c.balance?.leaveTypeName ?? 'leave'}: ${left} day${left === 1 ? '' : 's'} available, ${roundDays(c.days)} requested.`;
 }
 
 function RequestLeaveModal({ types, balances, currentYear, editingRequest, initialHolidayId, onClose, onSaved, token }: {
@@ -399,7 +400,7 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
   const segments = useMemo(() => counted
     ? new Map(Object.entries(counted.daysByYear).map(([y, d]) => [Number(y), Number(d)] as [number, number]))
     : hoursDays != null
-      ? new Map([[Number(form.startDate.slice(0, 4)), hoursDays]])
+      ? new Map([[leaveYearOf(form.startDate), hoursDays]])
       : withHalfDayEdges(daysByYear(form.startDate, effectiveEndDate, form.halfDay), form.startDate, effectiveEndDate, startHalf, endHalf),
   [counted, form.startDate, effectiveEndDate, form.halfDay, hoursDays, startHalf, endHalf]);
   const segmentYearsKey = [...segments.keys()].join(',');
@@ -466,7 +467,7 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
 
   // Mirrors the backend's "use paid leave before unpaid" rule (LeaveService#validateEntitlement), which
   // looks at the paid balances of the leave year the request STARTS in.
-  const startYear = Number(form.startDate.slice(0, 4));
+  const startYear = form.startDate ? leaveYearOf(form.startDate) : currentYear;
   const startYearBalances = balancesByYear[startYear];
   const hasAnyPaidBalance = Array.isArray(startYearBalances)
     && startYearBalances.some(b => isRegularPaid(b) && Number(b.remainingDays) > 0);
@@ -573,7 +574,7 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
               </Field>
               {checked.map(c => (
                 <div key={c.year} className={`nf-lv-bal${c.exceeds ? ' over' : ''}`}>
-                  {c.year} {c.balance!.leaveTypeName}: {roundDays(Math.max(0, c.available))} day{roundDays(Math.max(0, c.available)) === 1 ? '' : 's'} {c.balance!.expected ? 'expected' : 'available'}
+                  {leaveYearLabel(c.year)} {c.balance!.leaveTypeName}: {roundDays(Math.max(0, c.available))} day{roundDays(Math.max(0, c.available)) === 1 ? '' : 's'} {c.balance!.expected ? 'expected' : 'available'}
                   {!c.balance!.expected && c.applyLimit > Math.max(0, c.available) && (
                     <> · up to {roundDays(c.applyLimit)} including credits still to come this year{c.negativeLimit > 0 ? ` and ${roundDays(c.negativeLimit)} below zero` : ''}</>
                   )}
@@ -784,9 +785,12 @@ export default function LeavePage({ optionalHolidayId, onOptionalHolidayHandled 
   const loadMyLedger = useCallback((y: number) => leaveApi.myLedger(token, y), [token]);
   const [editingRequest, setEditingRequest] = useState<LeaveRequestRecord | null>(null);
   // YE-04: the balance cards can switch to next year's (read-only, expected) balances from 1 November.
-  const balanceYears = useMemo(() => viewableBalanceYears(), []);
+  // YE-06: the server's leave years (the configured start month); the January rule until they arrive.
+  const leaveYear = useLeaveYear(token);
+  const balanceYears = useMemo(() => leaveYear ? leaveYear.viewable.map(y => y.year) : viewableBalanceYears(), [leaveYear]);
   const currentYear = balanceYears[0];
   const [balanceYear, setBalanceYear] = useState(currentYear);
+  useEffect(() => { setBalanceYear(currentYear); }, [currentYear]);
   const [otherYearBalances, setOtherYearBalances] = useState<Record<number, LeaveBalance[]>>({});
   const [otherYearError, setOtherYearError] = useState('');
   useEffect(() => {
@@ -967,7 +971,7 @@ export default function LeavePage({ optionalHolidayId, onOptionalHolidayHandled 
                   <button key={y} type="button" aria-pressed={balanceYear === y} onClick={() => setBalanceYear(y)} style={{
                     border: 'none', padding: '6px 14px', fontSize: 12.5, fontWeight: 700, cursor: 'pointer',
                     background: balanceYear === y ? 'var(--brand)' : 'var(--panel)', color: balanceYear === y ? '#fff' : 'var(--txt-mut)',
-                  }}>{y}</button>
+                  }}>{leaveYearLabel(y)}</button>
                 ))}
               </div>
             )}
@@ -977,7 +981,7 @@ export default function LeavePage({ optionalHolidayId, onOptionalHolidayHandled 
           )}
           {balanceYear !== currentYear && shownBalances.length > 0 && (
             <div style={{ fontSize: 12, color: 'var(--txt-mut)', marginBottom: 10 }}>
-              {balanceYear} hasn&apos;t started yet: these are the days you are expected to receive, less leave you have already requested for {balanceYear}. If your leave policy carries unused {currentYear} days forward, they are added on 1 January.
+              {leaveYearLabel(balanceYear)} hasn&apos;t started yet: these are the days you are expected to receive, less leave you have already requested for {leaveYearLabel(balanceYear)}. If your leave policy carries unused {leaveYearLabel(currentYear)} days forward, they are added when {leaveYearLabel(balanceYear)} starts{leaveYear?.viewable.find(y => y.year === balanceYear) ? ` on ${shortDate(leaveYear.viewable.find(y => y.year === balanceYear)!.start)}` : ''}.
             </div>
           )}
           {shownBalances.length === 0 ? (
@@ -1167,8 +1171,8 @@ export default function LeavePage({ optionalHolidayId, onOptionalHolidayHandled 
         <RequestLeaveModal types={types} balances={balances} currentYear={currentYear} editingRequest={editingRequest} token={token} onClose={() => setEditingRequest(null)} onSaved={handleSaved} />
       )}
       {showLedger && (
-        <LedgerDialog title="My leave ledger" years={[new Date().getFullYear() - 1, new Date().getFullYear(), new Date().getFullYear() + 1]}
-          initialYear={new Date().getFullYear()} load={loadMyLedger} fileStem="my-leave-ledger" onClose={() => setShowLedger(false)} />
+        <LedgerDialog title="My leave ledger" years={[currentYear - 1, currentYear, currentYear + 1]}
+          initialYear={currentYear} load={loadMyLedger} fileStem="my-leave-ledger" onClose={() => setShowLedger(false)} />
       )}
       {cancelling && (
         <CancelLeaveDialog request={cancelling} asHr={false} token={token} onClose={() => setCancelling(null)}

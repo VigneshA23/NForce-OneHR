@@ -71,19 +71,24 @@ public class LeaveBalanceService {
     private final LeaveLedger ledger;
 
     // ── Leave year ──────────────────────────────────────────────────────────────────────────────
-    // January–December: there is no organisation-level leave-year setting. Every leave-year
-    // calculation in the codebase goes through these, so changing the leave year is one place.
+    // YE-06: the leave year follows the organisation's start month (LeaveYear, FiscalYear.containing); January-December
+    // by default. A leave year is identified by its start year. Every leave-year calculation goes through these.
 
     public static int leaveYearOf(LocalDate date) {
-        return date.getYear();
+        return LeaveYear.of(date);
     }
 
     public static LocalDate yearStart(int year) {
-        return LocalDate.of(year, 1, 1);
+        return LeaveYear.start(year);
     }
 
     public static LocalDate yearEnd(int year) {
-        return LocalDate.of(year, 12, 31);
+        return LeaveYear.end(year);
+    }
+
+    /** "2026", or "FY 2026-27" for a leave year that doesn't start in January. */
+    public static String yearLabel(int year) {
+        return LeaveYear.label(year);
     }
 
     /** "Today" in the business timezone, not the JVM's. */
@@ -299,7 +304,7 @@ public class LeaveBalanceService {
             if (supply.compareTo(demand) < 0) {
                 // YE-03: name the leave year that is short — a cross-year request is checked per year.
                 BigDecimal left = supply.subtract(p.pendingDays()).max(ZERO);
-                throw new IllegalArgumentException("Not enough " + year + " " + type.getName() + ": " + formatDays(left)
+                throw new IllegalArgumentException("Not enough " + yearLabel(year) + " " + type.getName() + ": " + formatDays(left)
                         + (left.compareTo(BigDecimal.ONE) == 0 ? " day" : " days") + " available, "
                         + formatDays(seg.getValue()) + " requested.");
             }
@@ -630,6 +635,7 @@ public class LeaveBalanceService {
                 .classification(t.getClassification())
                 .entitlementBasis(LeaveType.BASIS_ANNUAL)
                 .year(b.getYear())
+                .yearLabel(yearLabel(b.getYear()))
                 .totalDays(b.getTotalDays())
                 .usedDays(b.getUsedDays().add(b.getCarriedForwardUsedDays()))
                 .pendingDays(p.pendingDays())
@@ -661,7 +667,7 @@ public class LeaveBalanceService {
                 .leaveTypeName(type.getName())
                 .classification(type.getClassification())
                 .entitlementBasis(LeaveType.BASIS_PER_OCCURRENCE)
-                .year(leaveYearOf(today))
+                .year(leaveYearOf(today)).yearLabel(yearLabel(leaveYearOf(today)))
                 .totalDays(p.entitlement())
                 .usedDays(p.used())
                 .pendingDays(p.pending())
@@ -679,7 +685,7 @@ public class LeaveBalanceService {
                 .classification(type.getClassification())
                 .entitlementBasis("UNLIMITED")
                 .unlimited(true)
-                .year(year)
+                .year(year).yearLabel(yearLabel(year))
                 .build();
     }
 

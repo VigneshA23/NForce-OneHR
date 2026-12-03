@@ -4,6 +4,7 @@ import { X } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import type { LedgerView } from '../../api/leave';
 import { autoSizeColumns } from '../../lib/xlsxColumns';
+import { leaveYearLabel } from '../../utils/leaveDays';
 import { ENTRY_LABEL, LEDGER_HEADERS, ledgerSheetRows, signedDays } from '../../utils/leaveLedger';
 
 const overlay: React.CSSProperties = { position: 'fixed', inset: 0, background: 'rgba(0,0,0,.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 600, padding: 16 };
@@ -49,7 +50,7 @@ export function LedgerDialog({ title, years, initialYear, load, fileStem, onClos
           <div style={{ fontSize: 15, fontWeight: 700, flex: 1, minWidth: 180 }}>{title}</div>
           <select aria-label="Leave year" value={year} onChange={e => setYear(Number(e.target.value))}
             style={{ ...btn, fontWeight: 500 }}>
-            {years.map(y => <option key={y} value={y}>{y}</option>)}
+            {years.map(y => <option key={y} value={y}>{leaveYearLabel(y)}</option>)}
           </select>
           <button type="button" style={btn} disabled={!view || view.types.every(t => t.entries.length === 0)} onClick={exportSheet}>Export to Excel</button>
           <button type="button" aria-label="Close" onClick={onClose} style={{ ...btn, border: 'none', background: 'none', padding: 6 }}><X size={16} /></button>
@@ -57,7 +58,7 @@ export function LedgerDialog({ title, years, initialYear, load, fileStem, onClos
         <div style={{ padding: 18, overflowY: 'auto' }}>
           {error && <div style={{ color: 'var(--risk)', fontSize: 13 }}>{error}</div>}
           {!view && !error && <div style={{ color: 'var(--txt-dim)', fontSize: 13 }}>Loading…</div>}
-          {view && view.types.length === 0 && <div style={{ color: 'var(--txt-dim)', fontSize: 13 }}>No paid leave balance in {view.year}.</div>}
+          {view && view.types.length === 0 && <div style={{ color: 'var(--txt-dim)', fontSize: 13 }}>No paid leave balance in {leaveYearLabel(view.year)}.</div>}
           {view?.types.map(t => (
             <section key={t.leaveTypeId} style={{ marginBottom: 22 }}>
               <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginBottom: 6, flexWrap: 'wrap' }}>

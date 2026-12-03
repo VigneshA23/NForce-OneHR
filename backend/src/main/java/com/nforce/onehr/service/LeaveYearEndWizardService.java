@@ -224,7 +224,7 @@ public class LeaveYearEndWizardService {
         line.setNote(null);
         if (line.getEncashDays().signum() <= 0) return;
         if (line.getMonthlyBase() == null) {
-            line.setNote("No salary structure with a Basic component on 31 Dec: the days are recorded as encashed but nothing is paid.");
+            line.setNote("No salary structure with a Basic component on the last day of the leave year: the days are recorded as encashed but nothing is paid.");
             return;
         }
         int divisor = line.getEncashDivisor() == null ? 30 : line.getEncashDivisor();

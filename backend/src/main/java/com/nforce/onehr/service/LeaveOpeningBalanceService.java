@@ -155,8 +155,9 @@ public class LeaveOpeningBalanceService {
             List<String> warnings = new ArrayList<>();
             int current = LeaveBalanceService.leaveYearOf(leaveBalanceService.today());
             if (type != null && y > current && type.isCarryForwardEnabled() && newCf.compareTo(curCf) != 0) {
-                warnings.add("Carry-forward is automatic for " + type.getName() + ": on 1 January the unused " + current
-                        + " days are added on top of this figure");
+                warnings.add("Carry-forward is automatic for " + type.getName() + ": on "
+                        + LeaveBalanceService.yearStart(current + 1).format(java.time.format.DateTimeFormatter.ofPattern("d MMMM", java.util.Locale.ENGLISH))
+                        + " the unused " + LeaveBalanceService.yearLabel(current) + " days are added on top of this figure");
             }
 
             if (!errors.isEmpty()) errorRows++;

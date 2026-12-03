@@ -40,12 +40,12 @@ export function choiceLabel(c: OptionalHolidayChoice): string {
 /** "2026: 1 of 2 used, 1 requested" — requests waiting for approval count against the allowance too. */
 export function yearUseLine(y: OptionalHolidayYear): string {
   const used = `${y.taken} of ${y.allowed} used`;
-  return `${y.year}: ${used}${y.pending > 0 ? `, ${y.pending} requested` : ''}`;
+  return `${y.label ?? y.year}: ${used}${y.pending > 0 ? `, ${y.pending} requested` : ''}`;
 }
 
 /** The years that have optional holidays to show, or the current year when none do. */
 export function relevantYears(o: OptionalHolidayOptions): OptionalHolidayYear[] {
-  const withHolidays = new Set(o.holidays.map(h => Number(h.date.slice(0, 4))));
+  const withHolidays = new Set(o.holidays.map(h => h.leaveYear ?? Number(h.date.slice(0, 4))));
   const shown = o.years.filter(y => withHolidays.has(y.year) || y.taken + y.pending > 0);
   return shown.length > 0 ? shown : o.years.slice(0, 1);
 }

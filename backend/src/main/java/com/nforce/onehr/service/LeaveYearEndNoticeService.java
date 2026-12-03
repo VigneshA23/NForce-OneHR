@@ -55,7 +55,8 @@ public class LeaveYearEndNoticeService {
     static final String REMINDER = "REMINDER";
     static final String MANAGER_DIGEST = "MANAGER_DIGEST";
     static final String NEW_YEAR = "NEW_YEAR";
-    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("d MMM yyyy");
+    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale.ENGLISH);
+    private static final DateTimeFormatter SHORT_DAY = DateTimeFormatter.ofPattern("d MMM", java.util.Locale.ENGLISH);
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final int MAX_NAMES_IN_DIGEST = 25;
 
@@ -71,6 +72,7 @@ public class LeaveYearEndNoticeService {
 
     private final boolean enabled;
     private final boolean emailEnabled;
+    // null = AUTO (YE-06): derived from the leave year — see autoReminderDates / autoDigestDates / autoNewYearDates.
     private final Set<MonthDay> reminderDates;
     private final Set<MonthDay> managerDigestDates;
     private final Set<MonthDay> newYearDates;
@@ -83,9 +85,9 @@ public class LeaveYearEndNoticeService {
                                      AuditLogRepository auditLogRepository,
                                      @Value("${app.leave.notices.enabled:true}") boolean enabled,
                                      @Value("${app.leave.notices.email:true}") boolean emailEnabled,
-                                     @Value("${app.leave.notices.reminder-dates:12-01,12-15}") String reminderDates,
-                                     @Value("${app.leave.notices.manager-digest-dates:12-01}") String managerDigestDates,
-                                     @Value("${app.leave.notices.new-year-dates:01-01}") String newYearDates,
+                                     @Value("${app.leave.notices.reminder-dates:AUTO}") String reminderDates,
+                                     @Value("${app.leave.notices.manager-digest-dates:AUTO}") String managerDigestDates,
+                                     @Value("${app.leave.notices.new-year-dates:AUTO}") String newYearDates,
                                      @Value("${app.leave.notices.manager-threshold-days:5}") BigDecimal managerThresholdDays) {
         this.leaveBalanceService = leaveBalanceService;
         this.planRuleService = planRuleService;
@@ -104,8 +106,9 @@ public class LeaveYearEndNoticeService {
         this.managerThresholdDays = managerThresholdDays;
     }
 
-    /** "12-01,12-15" -> {Dec 1, Dec 15}; blank = never. */
+    /** "12-01,12-15" -> {Dec 1, Dec 15}; blank = never; AUTO = null (follow the leave year, YE-06). */
     static Set<MonthDay> parseDates(String csv) {
+        if (csv != null && csv.trim().equalsIgnoreCase("AUTO")) return null;
         if (csv == null || csv.isBlank()) return Set.of();
         return Arrays.stream(csv.split(",")).map(String::trim).filter(s -> !s.isEmpty())
                 .map(s -> MonthDay.parse("--" + s)).collect(Collectors.toUnmodifiableSet());
@@ -122,10 +125,29 @@ public class LeaveYearEndNoticeService {
         }
     }
 
+    /** AUTO reminders: the 1st and 15th of the leave year's last month (1 and 15 December for a January start). */
+    static Set<MonthDay> autoReminderDates() {
+        java.time.YearMonth last = LeaveYear.yearMonth(2000, 12);
+        return Set.of(MonthDay.of(last.getMonth(), 1), MonthDay.of(last.getMonth(), 15));
+    }
+
+    /** AUTO manager digest: the 1st of the leave year's last month. */
+    static Set<MonthDay> autoDigestDates() {
+        return Set.of(MonthDay.of(LeaveYear.yearMonth(2000, 12).getMonth(), 1));
+    }
+
+    /** AUTO new-year summary: the leave year's first day. */
+    static Set<MonthDay> autoNewYearDates() {
+        return Set.of(MonthDay.of(LeaveYear.startMonth(), 1));
+    }
+
     /** Sends whatever is due on {@code date}; returns kind -> recipients for the kinds sent now. */
     public Map<String, Integer> runFor(LocalDate date) {
         MonthDay day = MonthDay.from(date);
         Map<String, Integer> sent = new LinkedHashMap<>();
+        Set<MonthDay> reminderDates = this.reminderDates != null ? this.reminderDates : autoReminderDates();
+        Set<MonthDay> managerDigestDates = this.managerDigestDates != null ? this.managerDigestDates : autoDigestDates();
+        Set<MonthDay> newYearDates = this.newYearDates != null ? this.newYearDates : autoNewYearDates();
         boolean reminder = reminderDates.contains(day) && !alreadySent(REMINDER, date);
         boolean digest = managerDigestDates.contains(day) && !alreadySent(MANAGER_DIGEST, date);
         if (reminder || digest) {
@@ -199,10 +221,10 @@ public class LeaveYearEndNoticeService {
         return count;
     }
 
-    /** "You have 6 days of Paid Leave left in 2026. Under the current policy, ... applies after 31 Dec 2026." */
+    /** "You have 6 days of Paid Leave left in 2026. After 31 Dec 2026, under the current policy, ..." */
     static String reminderLine(Unused u, LeavePlanCatalog.TypeRule rule, int year) {
-        return "You have " + days(u.days()) + " of " + u.typeName() + " left in " + year + ". After 31 Dec " + year
-                + ", under the current policy, " + policyText(rule, year) + ".";
+        return "You have " + days(u.days()) + " of " + u.typeName() + " left in " + LeaveBalanceService.yearLabel(year) + ". After "
+                + DAY.format(LeaveBalanceService.yearEnd(year)) + ", under the current policy, " + policyText(rule, year) + ".";
     }
 
     /** What the plan's carry-forward does with unused days of the type at the end of {@code year} (null = not in the plan). */
@@ -214,8 +236,8 @@ public class LeaveYearEndNoticeService {
                         .plusMonths(rule.carryForwardExpiryMonths()).minusDays(1)) + ")"
                 : "";
         return max == null
-                ? "all unused days carry forward to " + (year + 1) + expiry
-                : "up to " + days(max) + " carry forward to " + (year + 1) + expiry + " and the rest lapse";
+                ? "all unused days carry forward to " + LeaveBalanceService.yearLabel(year + 1) + expiry
+                : "up to " + days(max) + " carry forward to " + LeaveBalanceService.yearLabel(year + 1) + expiry + " and the rest lapse";
     }
 
     // ── Manager digest ──────────────────────────────────────────────────────────────────────────
@@ -242,12 +264,13 @@ public class LeaveYearEndNoticeService {
             String shown = String.join(", ", names.subList(0, Math.min(names.size(), MAX_NAMES_IN_DIGEST)))
                     + (names.size() > MAX_NAMES_IN_DIGEST ? " and " + (names.size() - MAX_NAMES_IN_DIGEST) + " more" : "");
             String message = names.size() + " of your team " + (names.size() == 1 ? "has" : "have") + " more than "
-                    + days(managerThresholdDays) + " of leave left in " + year + ": " + shown
-                    + ". Encourage them to plan it now rather than in the last weeks of December.";
-            notificationService.send(manager.userId(), "LEAVE_TEAM_UNUSED_DIGEST", "Team leave to plan before 31 Dec", message, "/my-team");
+                    + days(managerThresholdDays) + " of leave left in " + LeaveBalanceService.yearLabel(year) + ": " + shown
+                    + ". Encourage them to plan it now rather than in the last weeks of the leave year.";
+            String title = "Team leave to plan before " + SHORT_DAY.format(LeaveBalanceService.yearEnd(year));
+            notificationService.send(manager.userId(), "LEAVE_TEAM_UNUSED_DIGEST", title, message, "/my-team");
             if (emailEnabled && manager.email() != null) {
-                emailService.sendLeaveNoticeEmail(manager.email(), manager.name(), "Your team's unused leave in " + year,
-                        "Team leave to plan before 31 Dec", List.of(message), "/my-team");
+                emailService.sendLeaveNoticeEmail(manager.email(), manager.name(),
+                        "Your team's unused leave in " + LeaveBalanceService.yearLabel(year), title, List.of(message), "/my-team");
             }
             count++;
         }
@@ -286,13 +309,13 @@ public class LeaveYearEndNoticeService {
         BigDecimal carried = b.getCarriedForwardDays() != null ? b.getCarriedForwardDays() : BigDecimal.ZERO;
         if ((quota == null || quota.signum() == 0) && carried.signum() == 0) return null;
         StringBuilder s = new StringBuilder(b.getLeaveTypeName()).append(": ").append(days(quota == null ? BigDecimal.ZERO : quota))
-                .append(" for ").append(year);
+                .append(" for ").append(LeaveBalanceService.yearLabel(year));
         if ("MONTHLY".equals(b.getCreditFrequency())) {
             s.append(", credited monthly (").append(days(b.getTotalDays() == null ? BigDecimal.ZERO : b.getTotalDays()))
                     .append(" credited so far)");
         }
         if (carried.signum() > 0) {
-            s.append(", plus ").append(days(carried)).append(" carried forward from ").append(year - 1);
+            s.append(", plus ").append(days(carried)).append(" carried forward from ").append(LeaveBalanceService.yearLabel(year - 1));
             if (b.getCarriedForwardExpiresOn() != null) s.append(" to use by ").append(DAY.format(b.getCarriedForwardExpiresOn()));
         }
         return s.append(".").toString();

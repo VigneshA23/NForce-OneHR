@@ -103,7 +103,7 @@ public class ExitNoticeService {
         UUID leaveTypeId = null;
         Integer leaveYear = null;
         if (!waived && adjustLeave && shortfall > 0 && s.isAllowLeaveAdjustment() && s.getLeaveAdjustTypeId() != null) {
-            leaveYear = lwd.getYear();
+            leaveYear = LeaveBalanceService.leaveYearOf(lwd); // YE-06
             BigDecimal available = roundDownToHalf(availableLeave(c, s.getLeaveAdjustTypeId(), leaveYear));
             leave = available.min(BigDecimal.valueOf(shortfall)).setScale(1, RoundingMode.UNNECESSARY);
             if (leave.signum() > 0) leaveTypeId = s.getLeaveAdjustTypeId(); else leaveYear = null;

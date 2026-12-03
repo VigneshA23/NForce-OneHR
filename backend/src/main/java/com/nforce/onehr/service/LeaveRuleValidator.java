@@ -51,8 +51,9 @@ public class LeaveRuleValidator {
         Optional<LeavePlanCatalog.TypeRule> rule = catalog.ruleFor(c.employeeUserId(), c.type().getId(), c.start());
         if (rule.isEmpty()) return;
         // Requests near this one: counts need the whole month/year; adjacency looks a few weeks either side.
-        LocalDate from = min(LocalDate.of(c.start().getYear(), 1, 1), c.start().minusDays(62));
-        LocalDate to = max(LocalDate.of(c.start().getYear(), 12, 31), c.end().plusDays(62));
+        int leaveYear = LeaveBalanceService.leaveYearOf(c.start());
+        LocalDate from = min(LeaveBalanceService.yearStart(leaveYear), c.start().minusDays(62));
+        LocalDate to = max(LeaveBalanceService.yearEnd(leaveYear), c.end().plusDays(62));
         List<LeaveRequest> others = requestRepository.findActiveInRange(c.employeeUserId(), ACTIVE, from, to).stream()
                 .filter(r -> !r.getId().equals(c.excludeRequestId())).toList();
         LeaveCalendar.Days days = calendar.forEmployee(c.employeeUserId());
@@ -106,11 +107,12 @@ public class LeaveRuleValidator {
             }
         }
         if (l.maxRequestsPerYear() != null) {
-            int year = c.start().getYear();
-            long count = sameType.stream().filter(r -> r.getStartDate().getYear() == year).count();
+            // YE-06: per leave year.
+            int year = LeaveBalanceService.leaveYearOf(c.start());
+            long count = sameType.stream().filter(r -> LeaveBalanceService.leaveYearOf(r.getStartDate()) == year).count();
             if (count + 1 > l.maxRequestsPerYear()) {
                 return Optional.of("You can make at most " + l.maxRequestsPerYear() + " " + name + " request(s) a year; "
-                        + year + " already has " + count + ".");
+                        + LeaveBalanceService.yearLabel(year) + " already has " + count + ".");
             }
         }
         if (l.maxConsecutiveDays() != null) {

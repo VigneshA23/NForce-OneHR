@@ -18,6 +18,7 @@ import com.nforce.onehr.service.LeaveJobMonitor;
 import com.nforce.onehr.service.LeaveOpeningBalanceService;
 import com.nforce.onehr.service.LeaveTypeService;
 import com.nforce.onehr.service.LeaveYearEndService;
+import com.nforce.onehr.service.LeaveYearSettingsService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -47,6 +48,7 @@ public class LeaveConfigController {
     private final LeaveJobMonitor leaveJobMonitor;
     private final LeaveOpeningBalanceService openingBalanceService;
     private final com.nforce.onehr.service.LeaveService leaveService;
+    private final LeaveYearSettingsService leaveYearSettingsService;
 
     // ── Leave types ──
 
@@ -109,6 +111,26 @@ public class LeaveConfigController {
         User actor = userRepository.findByEmail(principal.getName())
                 .orElseThrow(() -> new IllegalStateException("Actor not found"));
         return leaveYearEndService.run(fromYear, actor.getId());
+    }
+
+    // ── Leave year (YE-06) ──
+
+    /** The leave-year start month, the current leave year and whether the start month can be changed now. */
+    @GetMapping("/leave-year")
+    @PreAuthorize("hasAuthority('leave_configuration:VIEW:ALL')")
+    public LeaveYearSettingsService.LeaveYearSettings leaveYear() {
+        return leaveYearSettingsService.settings();
+    }
+
+    /** Sets the month the leave year starts in; 409 while balances exist for the current leave year. */
+    @PutMapping("/leave-year")
+    @PreAuthorize("hasAuthority('leave_configuration:CONFIGURE:ALL')")
+    public LeaveYearSettingsService.LeaveYearSettings updateLeaveYear(@RequestBody Map<String, Integer> body, Principal principal) {
+        User actor = userRepository.findByEmail(principal.getName())
+                .orElseThrow(() -> new IllegalStateException("Actor not found"));
+        Integer month = body == null ? null : body.get("startMonth");
+        if (month == null) throw new IllegalArgumentException("startMonth is required");
+        return leaveYearSettingsService.update(month, actor.getId());
     }
 
     // ── Crediting ──

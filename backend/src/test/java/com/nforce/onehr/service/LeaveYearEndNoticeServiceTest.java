@@ -140,4 +140,40 @@ class LeaveYearEndNoticeServiceTest {
                 eq("Paid Leave: 15 days for 2027, credited monthly (1.25 days credited so far), plus 5 days carried forward from 2026 to use by 31 Mar 2027."),
                 eq("/leave"));
     }
+
+    // ── YE-06: AUTO dates follow the leave year ──
+
+    @Test
+    void autoDates_withAJanuaryYear_areTheOldDefaults() {
+        assertNull(LeaveYearEndNoticeService.parseDates("AUTO"));
+        assertEquals(java.util.Set.of(java.time.MonthDay.of(12, 1), java.time.MonthDay.of(12, 15)), LeaveYearEndNoticeService.autoReminderDates());
+        assertEquals(java.util.Set.of(java.time.MonthDay.of(12, 1)), LeaveYearEndNoticeService.autoDigestDates());
+        assertEquals(java.util.Set.of(java.time.MonthDay.of(1, 1)), LeaveYearEndNoticeService.autoNewYearDates());
+    }
+
+    @Test
+    void autoDates_withAnAprilYear_remindInMarch_andLabelTheFiscalYear() {
+        LeaveYear.setStartMonth(4);
+        try {
+            LeaveYearEndNoticeService auto = new LeaveYearEndNoticeService(balances, plans.service(), employeeRepo, historyRepo,
+                    notifications, email, audit, new AuditSnapshotSerializer(new ObjectMapper()), auditLogRepo,
+                    true, true, "AUTO", "AUTO", "AUTO", new BigDecimal("5"));
+            assertTrue(auto.runFor(LocalDate.of(2026, 12, 15)).isEmpty()); // December is mid-year now
+            verifyNoInteractions(notifications);
+
+            when(balances.balancesFor(alice, 2026)).thenReturn(List.of(balance("8")));
+            when(balances.balancesFor(bob, 2026)).thenReturn(List.of());
+            when(balances.balancesFor(manager, 2026)).thenReturn(List.of());
+            Map<String, Integer> sent = auto.runFor(LocalDate.of(2027, 3, 15));
+
+            assertEquals(Map.of(LeaveYearEndNoticeService.REMINDER, 1), sent);
+            ArgumentCaptor<String> message = ArgumentCaptor.forClass(String.class);
+            verify(notifications).send(eq(alice), eq("LEAVE_YEAR_END_REMINDER"), anyString(), message.capture(), eq("/leave"));
+            assertTrue(message.getValue().startsWith("You have 8 days of Paid Leave left in FY 2026-27. After 31 Mar 2027,"),
+                    message.getValue());
+            assertTrue(message.getValue().contains("carry forward to FY 2027-28"), message.getValue());
+        } finally {
+            LeaveYear.setStartMonth(1);
+        }
+    }
 }

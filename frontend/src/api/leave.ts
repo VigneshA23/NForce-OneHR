@@ -218,6 +218,8 @@ export interface LeaveBalance {
   /** Unpaid leave: no limit — the numeric fields below are null. */
   unlimited?: boolean;
   year: number;
+  /** "2026", or "FY 2026-27" when the leave year doesn't start in January (YE-06). */
+  yearLabel?: string;
   /** The leave year hasn't started: figures are what is expected (annualQuotaDays), nothing is credited yet. */
   expected?: boolean;
   totalDays: number | null;
@@ -392,7 +394,36 @@ function requestInit(method: string, payload: SubmitLeaveRequestPayload, token: 
   return { method, headers: { Authorization: `Bearer ${token}` }, body: form };
 }
 
+/** YE-06: one leave year — its id (start year), label ("2026" or "FY 2026-27") and dates. */
+export interface LeaveYearInfo {
+  year: number;
+  label: string;
+  start: string;
+  end: string;
+}
+
+/** YE-06: the organisation's leave year: start month, the current one and the years whose balances can be viewed now. */
+export interface LeaveYearView {
+  startMonth: number;
+  startMonthName: string;
+  current: LeaveYearInfo;
+  viewable: LeaveYearInfo[];
+}
+
+/** YE-06: the settings card — plus whether the start month can be changed now and why not. */
+export interface LeaveYearSettings {
+  startMonth: number;
+  startMonthName: string;
+  current: LeaveYearInfo;
+  locked: boolean;
+  lockReason: string | null;
+}
+
 export const leaveApi = {
+  /** YE-06: the leave year (any signed-in user). */
+  leaveYear: (token: string) =>
+    fetch(`${BASE}/leave-year`, { headers: authHeaders(token) }).then(handle<LeaveYearView>),
+
   /** Active leave types only (all of them, for admin pickers). */
   listTypes: (token: string) =>
     fetch(`${BASE}/types`, { headers: authHeaders(token) }).then(handle<LeaveType[]>),
@@ -792,6 +823,8 @@ export interface AccrualPreviewLine {
   frequency: CreditFrequency;
   status: 'CREDIT' | 'PAUSED';
   reason: string | null;
+  /** "Apr 2026" or "Jan 2027 – Mar 2027": the calendar months credited (YE-06). */
+  period?: string;
 }
 
 export interface AccrualPreview {
@@ -862,6 +895,8 @@ export interface AccrualCredit {
   /** PAUSED (LV-03): the month's credit was withheld for loss of pay / unpaid leave; 0 days. */
   source: 'ACCRUAL' | 'MIGRATION' | 'PAUSED';
   creditedAt: string;
+  /** "Nov 2026": the calendar month (`month` is the position in the leave year, YE-06). */
+  label?: string;
 }
 
 export interface DirectoryEmployee {
@@ -891,6 +926,12 @@ export const leaveConfigApi = {
   /** Last run of the crediting ("accrual") and year-end ("yearEnd") jobs; a job that never ran is absent. */
   jobs: (token: string) => send<Partial<Record<'accrual' | 'yearEnd', LeaveJobRun>>>('GET', `${CONFIG}/jobs`, token),
   creditHistory: (balanceId: string, token: string) => send<AccrualCredit[]>('GET', `${CONFIG}/balances/${balanceId}/credits`, token),
+
+  /** YE-06: the leave-year start month and whether it can be changed now. */
+  leaveYear: (token: string) => send<LeaveYearSettings>('GET', `${CONFIG}/leave-year`, token),
+  /** YE-06: 409 while balances exist for the current leave year. */
+  updateLeaveYear: (startMonth: number, token: string) =>
+    send<LeaveYearSettings>('PUT', `${CONFIG}/leave-year`, token, { startMonth }),
 
   listTransfers: (fromYear: number, token: string) =>
     send<CarryForwardTransfer[]>('GET', `${CONFIG}/carry-forward/transfers?fromYear=${fromYear}`, token),

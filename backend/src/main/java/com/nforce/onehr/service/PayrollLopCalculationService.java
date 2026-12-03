@@ -110,7 +110,7 @@ public class PayrollLopCalculationService {
         Set<LocalDate> penalizedDates = penalties.stream().map(AttendancePenalty::getIncidentDate).collect(Collectors.toSet());
 
         List<LocalDate> noAttendanceDates = computeNoAttendanceDates(employee, window, penalizedDates);
-        boolean hasAvailablePaidBalance = hasAvailablePaidLeaveBalance(employee.getUserId(), window.start().getYear());
+        boolean hasAvailablePaidBalance = hasAvailablePaidLeaveBalance(employee.getUserId(), LeaveBalanceService.leaveYearOf(window.start()));
         BigDecimal autoLopNoAttendanceDays = hasAvailablePaidBalance
                 ? BigDecimal.ZERO
                 : BigDecimal.valueOf(noAttendanceDates.size());

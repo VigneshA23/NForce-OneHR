@@ -24,13 +24,16 @@ import {
 } from './openingBalances';
 import { type NamedOption } from './AppliesTo';
 import {
-  Badge, ConfirmDialog, CURRENT_YEAR, Dialog, DialogActions, FormError, MONTHS, Table, days, errMsg, fmtDate, frequencyLabel,
+  Badge, ConfirmDialog, currentLeaveYear, Dialog, DialogActions, FormError, MONTHS, Table, days, errMsg, fmtDate, frequencyLabel,
   hintS, inputS, labelS, primaryBtn, secondaryBtn, tdS, type Confirm,
 } from './leaveConfigUi';
 import LeavePlansArea from './LeavePlansArea';
 import LeavePlanAssignment from './LeavePlanAssignment';
 import LeaveExitsArea from './LeaveExitsArea';
 import YearEndWizard from './YearEndWizard';
+import { leaveYearLabel } from '../../utils/leaveDays';
+import { useLeaveYear } from '../../hooks/useLeaveYear';
+import type { LeaveYearSettings } from '../../api/leave';
 
 /**
  * Organization Masters / Organization Structure > Leave (V310, V314, LV-01). Areas: Leave Types (the
@@ -352,7 +355,7 @@ function CreditHistoryDialog({ balance, employeeName, token, onClose }: {
         <Table head={['Month', 'Days', 'Credited on']} empty={rows.length === 0 && 'Nothing credited yet.'}>
           {rows.map(r => (
             <tr key={r.month}>
-              <td style={tdS}>{MONTHS[r.month - 1]} {r.year}</td>
+              <td style={tdS}>{r.label ?? `${MONTHS[r.month - 1]} ${r.year}`}</td>
               <td style={{ ...tdS, color: 'var(--txt)' }}>
                 {r.source === 'PAUSED' ? <Badge tone="warn">Paused</Badge> : days(r.days)}
               </td>
@@ -378,7 +381,7 @@ function EmployeeBalances({ token, canAdjust }: { token: string; canAdjust: bool
   const [employees, setEmployees] = useState<DirectoryEmployee[]>([]);
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<DirectoryEmployee | null>(null);
-  const [year, setYear] = useState(CURRENT_YEAR);
+  const [year, setYear] = useState(currentLeaveYear());
   const [rows, setRows] = useState<LeaveBalance[] | null>(null);
   const [error, setError] = useState('');
   const [adjusting, setAdjusting] = useState<LeaveBalance | null>(null);
@@ -431,7 +434,7 @@ function EmployeeBalances({ token, canAdjust }: { token: string; canAdjust: bool
         <div style={{ width: 120 }}>
           <label style={labelS} htmlFor="bal-year">Leave year</label>
           <select id="bal-year" style={inputS} value={year} onChange={e => setYear(Number(e.target.value))}>
-            {[CURRENT_YEAR - 2, CURRENT_YEAR - 1, CURRENT_YEAR, CURRENT_YEAR + 1].map(y => <option key={y} value={y}>{y}</option>)}
+            {[currentLeaveYear() - 2, currentLeaveYear() - 1, currentLeaveYear(), currentLeaveYear() + 1].map(y => <option key={y} value={y}>{leaveYearLabel(y)}</option>)}
           </select>
         </div>
       </div>
@@ -531,7 +534,7 @@ function EmployeeBalances({ token, canAdjust }: { token: string; canAdjust: bool
         </div>
       )}
       {showLedger && selected && (
-        <LedgerDialog title={`Leave ledger — ${label(selected)}`} years={[CURRENT_YEAR - 2, CURRENT_YEAR - 1, CURRENT_YEAR, CURRENT_YEAR + 1]}
+        <LedgerDialog title={`Leave ledger — ${label(selected)}`} years={[currentLeaveYear() - 2, currentLeaveYear() - 1, currentLeaveYear(), currentLeaveYear() + 1]}
           initialYear={year} load={loadLedger} fileStem={`leave-ledger-${selected.employeeCode ?? selected.userId}`}
           onClose={() => setShowLedger(false)} />
       )}
@@ -564,7 +567,7 @@ function BulkAdjustmentUpload({ token }: { token: string }) {
 
   function downloadTemplate() {
     downloadSheet('leave-adjustments.xlsx', ADJUSTMENT_SHEET,
-      [{ 'Employee Code': 'E001', 'Leave Type': 'Paid Leave', Year: CURRENT_YEAR, Days: 1, Bucket: 'Current', Reason: 'Example: worked on a holiday' }],
+      [{ 'Employee Code': 'E001', 'Leave Type': 'Paid Leave', Year: currentLeaveYear(), Days: 1, Bucket: 'Current', Reason: 'Example: worked on a holiday' }],
       [...ADJUSTMENT_HEADERS], ADJUSTMENT_INSTRUCTIONS);
   }
 
@@ -655,7 +658,7 @@ function BulkAdjustmentUpload({ token }: { token: string }) {
 
 /** LV-11: lists balances whose ledger doesn't add up to them (there should be none). */
 function LedgerCheck({ token }: { token: string }) {
-  const [year, setYear] = useState(CURRENT_YEAR);
+  const [year, setYear] = useState(currentLeaveYear());
   const [result, setResult] = useState<LedgerMismatch[] | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -673,7 +676,7 @@ function LedgerCheck({ token }: { token: string }) {
         <div style={{ width: 120 }}>
           <label style={labelS} htmlFor="lc-year">Leave year</label>
           <select id="lc-year" style={inputS} value={year} onChange={e => { setYear(Number(e.target.value)); setResult(null); }}>
-            {[CURRENT_YEAR - 2, CURRENT_YEAR - 1, CURRENT_YEAR, CURRENT_YEAR + 1].map(y => <option key={y} value={y}>{y}</option>)}
+            {[currentLeaveYear() - 2, currentLeaveYear() - 1, currentLeaveYear(), currentLeaveYear() + 1].map(y => <option key={y} value={y}>{leaveYearLabel(y)}</option>)}
           </select>
         </div>
         <button style={secondaryBtn} disabled={busy} onClick={run}>{busy ? 'Checking…' : 'Check'}</button>
@@ -705,8 +708,8 @@ function BalancesArea({ token, canConfigure, canEdit }: { token: string; canConf
   return (
     <div>
       <p style={hintS}>
-        Balances are credited from each employee's leave plan: a type's yearly quota all at once on 1 January or a twelfth
-        on the 1st of each month. With monthly crediting employees may apply for up to the whole year's quota in advance.
+        Balances are credited from each employee's leave plan: a type's yearly quota all at once on the first day of the
+        leave year or a twelfth on the 1st of each month. With monthly crediting employees may apply for up to the whole year's quota in advance.
         Per-occurrence leave such as Maternity is granted once per eligible occurrence; unpaid leave is unlimited.
       </p>
       <CreditingRun token={token} canConfigure={canConfigure} />
@@ -823,7 +826,7 @@ function CreditingPreview({ preview, onClose }: { preview: AccrualPreview; onClo
               {l.employeeCode && <span style={{ color: 'var(--txt-dim)' }}> · {l.employeeCode}</span>}
             </td>
             <td style={tdS}>{l.leaveTypeName}</td>
-            <td style={tdS}>{periodOf(l.months)} {l.year} <span style={{ color: 'var(--txt-dim)' }}>({frequencyLabel(l.frequency).toLowerCase()})</span></td>
+            <td style={tdS}>{l.period || `${periodOf(l.months)} ${l.year}`} <span style={{ color: 'var(--txt-dim)' }}>({frequencyLabel(l.frequency).toLowerCase()})</span></td>
             <td style={{ ...tdS, color: 'var(--txt)' }}>{days(l.days)}</td>
             <td style={tdS}>{fmtDate(l.creditDate)}</td>
             <td style={tdS}>
@@ -858,8 +861,8 @@ function downloadSheet(fileName: string, sheetName: string, rows: Record<string,
 
 function OpeningBalanceUpload({ token }: { token: string }) {
   const { showToast } = useToast();
-  const years = [CURRENT_YEAR, CURRENT_YEAR + 1];
-  const [year, setYear] = useState(CURRENT_YEAR);
+  const years = [currentLeaveYear(), currentLeaveYear() + 1];
+  const [year, setYear] = useState(currentLeaveYear());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [fileName, setFileName] = useState('');
@@ -932,7 +935,7 @@ function OpeningBalanceUpload({ token }: { token: string }) {
         <div style={{ width: 140 }}>
           <label style={labelS} htmlFor="ob-year">Leave year</label>
           <select id="ob-year" style={inputS} value={year} disabled={busy} onChange={e => { setYear(Number(e.target.value)); reset(); }}>
-            {years.map(y => <option key={y} value={y}>{y}</option>)}
+            {years.map(y => <option key={y} value={y}>{leaveYearLabel(y)}</option>)}
           </select>
         </div>
         <button style={secondaryBtn} disabled={busy} onClick={downloadTemplate}>Download template</button>
@@ -1001,7 +1004,7 @@ function YearEndProcessing({ token, canConfigure }: { token: string; canConfigur
   async function runExpiries() {
     setBusy(true);
     try {
-      const r = await leaveConfigApi.runYearEnd(CURRENT_YEAR - 1, token);
+      const r = await leaveConfigApi.runYearEnd(currentLeaveYear() - 1, token);
       showToast(r.failures > 0 ? 'error' : 'success',
         `${r.expiriesUpdated} expiry update(s)${r.failures > 0 ? `, ${r.failures} failed (${(r.failedEmployees ?? []).join(', ')}) — run again to retry` : ''}`);
       lastRun.reload();
@@ -1013,6 +1016,8 @@ function YearEndProcessing({ token, canConfigure }: { token: string; canConfigur
   }
 
   return (
+    <>
+    <LeaveYearSetting token={token} canConfigure={canConfigure} />
     <YearEndWizard token={token} canConfigure={canConfigure} lastRun={(
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
         <LastRun run={lastRun.run} summary={d => `carried-forward expiry, ${Number(d.expiriesUpdated ?? 0)} update(s)`} />
@@ -1023,6 +1028,69 @@ function YearEndProcessing({ token, canConfigure }: { token: string; canConfigur
         )}
       </div>
     )} />
+    </>
+  );
+}
+
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October',
+  'November', 'December'];
+
+/**
+ * YE-06: the month the leave year starts in (default January). Locked once balances exist for the current
+ * leave year: converting existing balances to a new leave year is a guided process of its own.
+ */
+function LeaveYearSetting({ token, canConfigure }: { token: string; canConfigure: boolean }) {
+  const { showToast } = useToast();
+  const [settings, setSettings] = useState<LeaveYearSettings | null>(null);
+  const [month, setMonth] = useState(1);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    leaveConfigApi.leaveYear(token)
+      .then(s => { setSettings(s); setMonth(s.startMonth); })
+      .catch(e => setError(errMsg(e)));
+  }, [token]);
+
+  async function save() {
+    setBusy(true);
+    setError('');
+    try {
+      const s = await leaveConfigApi.updateLeaveYear(month, token);
+      setSettings(s);
+      showToast('success', `The leave year now starts in ${s.startMonthName}. Reload the page to see it everywhere.`);
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const editable = canConfigure && settings && !settings.locked;
+  return (
+    <div style={{ border: '1px solid var(--line)', borderRadius: 10, padding: 16, marginBottom: 18, background: 'var(--panel)' }}>
+      <h2 style={{ margin: '0 0 4px', fontSize: 15, fontWeight: 700 }}>Leave year</h2>
+      <p style={hintS}>
+        Balances, crediting, carry forward and year-end all follow the leave year.
+        {settings && <> The current leave year is <b>{settings.current.label}</b> ({fmtDate(settings.current.start)} – {fmtDate(settings.current.end)}).</>}
+      </p>
+      <div style={{ display: 'flex', gap: 12, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+        <div style={{ width: 180 }}>
+          <label style={labelS} htmlFor="leave-year-start">Leave year starts in</label>
+          <select id="leave-year-start" style={inputS} value={month} disabled={!editable || busy}
+            onChange={e => setMonth(Number(e.target.value))}>
+            {MONTH_NAMES.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}
+          </select>
+        </div>
+        {editable && (
+          <button type="button" style={primaryBtn(busy || month === settings.startMonth)} disabled={busy || month === settings.startMonth}
+            onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
+        )}
+      </div>
+      {settings?.locked && settings.lockReason && (
+        <p style={{ ...hintS, margin: '10px 0 0' }}>{settings.lockReason}</p>
+      )}
+      {error && <FormError error={error} />}
+    </div>
   );
 }
 
@@ -1033,6 +1101,9 @@ export default function LeaveConfigSection({ token }: { token: string }) {
   const canConfigure = can('leave_configuration', 'CONFIGURE');
   const canEdit = can('leave_configuration', 'EDIT');
   const [area, setArea] = useState<Area>('types');
+  // YE-06: the configured leave year; the areas below read it when they mount, so they remount once it differs.
+  const leaveYear = useLeaveYear(token);
+  const leaveYearKey = leaveYear && leaveYear.startMonth !== 1 ? leaveYear.startMonth : 1;
   const [types, setTypes] = useState<LeaveType[] | null>(null);
   const [error, setError] = useState('');
 
@@ -1071,6 +1142,7 @@ export default function LeaveConfigSection({ token }: { token: string }) {
     <div style={{ padding: 18 }}>
       <TabBar size="sm" ariaLabel="Leave configuration" style={{ marginBottom: 16 }} tabs={tabs} active={area} onChange={setArea} />
       {error && <div role="alert" style={{ color: 'var(--risk)', fontSize: 12.5, marginBottom: 12 }}>Couldn't load leave configuration ({error})</div>}
+      <div key={leaveYearKey}>
       {types === null && !error ? (
         <p style={hintS}>Loading…</p>
       ) : types && (
@@ -1081,6 +1153,7 @@ export default function LeaveConfigSection({ token }: { token: string }) {
                 : area === 'exits' ? <LeaveExitsArea token={token} canConfigure={canConfigure} />
                   : <YearEndProcessing token={token} canConfigure={canConfigure} />
       )}
+      </div>
     </div>
   );
 }
