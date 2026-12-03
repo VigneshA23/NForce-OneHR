@@ -658,15 +658,15 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
                       <Field label={`Start date (${form.startDate})`}>
                         <select style={inputStyle} aria-label="Start date session" value={form.startSession ?? 'FIRST_HALF'}
                           onChange={e => setForm(f => ({ ...f, startSession: e.target.value as 'FIRST_HALF' | 'SECOND_HALF' }))}>
-                          <option value="FIRST_HALF">First Half (full day)</option>
-                          <option value="SECOND_HALF">Second Half (afternoon only)</option>
+                          <option value="FIRST_HALF">First Half</option>
+                          <option value="SECOND_HALF">Second Half</option>
                         </select>
                       </Field>
                       <Field label={`End date (${form.endDate})`}>
                         <select style={inputStyle} aria-label="End date session" value={form.endSession ?? 'SECOND_HALF'}
                           onChange={e => setForm(f => ({ ...f, endSession: e.target.value as 'FIRST_HALF' | 'SECOND_HALF' }))}>
-                          <option value="FIRST_HALF">First Half (morning only)</option>
-                          <option value="SECOND_HALF">Second Half (full day)</option>
+                          <option value="FIRST_HALF">First Half</option>
+                          <option value="SECOND_HALF">Second Half</option>
                         </select>
                       </Field>
                     </div>
