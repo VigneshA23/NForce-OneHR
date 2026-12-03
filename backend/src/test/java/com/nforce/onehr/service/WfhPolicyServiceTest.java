@@ -150,6 +150,28 @@ class WfhPolicyServiceTest {
     }
 
     @Test
+    void partialDaySettingsAreValidatedAndSaved() {
+        WfhPolicyDto d = valid("X");
+        d.setPartialDayAllowedModes(List.of());
+        assertThrows(IllegalArgumentException.class, () -> service.update(stored.getId(), d, actorEmail));
+        d.setPartialDayAllowedModes(List.of("HALF_SHIFT"));
+        assertThrows(IllegalArgumentException.class, () -> service.update(stored.getId(), d, actorEmail));
+        d.setPartialDayAllowedModes(List.of("LATE_ARRIVE", "LEAVING_EARLY"));
+        d.setPartialDayMonthlyMinutes(-5);
+        assertThrows(IllegalArgumentException.class, () -> service.update(stored.getId(), d, actorEmail));
+
+        d.setPartialDayMonthlyMinutes(180);
+        d.setPartialDayNoticeDays(3);
+        WfhPolicyDto saved = service.update(stored.getId(), d, actorEmail);
+
+        assertEquals(180, saved.getPartialDayMonthlyMinutes());
+        assertEquals(3, saved.getPartialDayNoticeDays());
+        assertEquals(List.of("LATE_ARRIVE", "LEAVING_EARLY"), saved.getPartialDayAllowedModes());
+        d.setPartialDayMonthlyMinutes(null);
+        assertNull(service.update(stored.getId(), d, actorEmail).getPartialDayMonthlyMinutes());
+    }
+
+    @Test
     void unknownWeekdaysAreRejected_andRestrictingEveryDayIsRefused() {
         WfhPolicyDto d = valid("X");
         d.setRestrictedWeekdays(List.of("FUNDAY"));

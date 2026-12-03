@@ -33,6 +33,9 @@ public class AttendanceRequestResponse {
     /** WFH-01: the request went over a policy limit and was allowed with a justification, flagged to HR. */
     private boolean overLimit;
     private String overLimitJustification;
+    /** WFH-05: the date is an office (anchor) day for the employee; the exception reason is shown to the approver. */
+    private boolean anchorDay;
+    private String anchorExceptionReason;
     /** WFH-01: approved by the policy itself rather than by a person. */
     private boolean autoApproved;
     /** WFH-03: the other days of the same multi-day request share this id. */

@@ -282,3 +282,5 @@ ExitController#downloadDocument | SERVICE - permission / eligibility enforced in
 ExitController#submitInterview | SELF - acts only on the caller's own exit (identity from the token)
 ExitController#decide | SERVICE - permission / eligibility enforced in the service
 ExitController#decideWithdrawal | SERVICE - permission / eligibility enforced in the service
+WfhAnchorController#mine | SELF - own data only (the caller's own anchor days)
+WfhBlackoutController#mine | SELF - own data only (the blackouts that apply to the caller)

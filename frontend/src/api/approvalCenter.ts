@@ -83,6 +83,9 @@ export interface ApprovalItem {
   wfhDayMode?: string | null;
   wfhOverLimit?: boolean | null;
   wfhOverLimitJustification?: string | null;
+  /** WFH-05: asked for on an office (anchor) day, with the exception reason. */
+  wfhAnchorDay?: boolean | null;
+  wfhAnchorReason?: string | null;
   /** WFH-03: a multi-day request. {@code id} is then the group id and {@code wfhDays} are its days, each with its own request id. */
   wfhGroupId?: string | null;
   wfhDays?: { id: string; date: string; mode: string | null; fraction: number | null }[] | null;

@@ -58,6 +58,18 @@ public class WfhPolicyDto {
     @Pattern(regexp = "BLOCK|ALLOW_WITH_JUSTIFICATION", message = "Unknown over-limit behaviour")
     private String overLimitBehaviour = "BLOCK";
 
+    /** WFH-07: Partial Day minutes per month. Blank (null) means unlimited. */
+    @Min(value = 0, message = "Partial Day minutes cannot be negative")
+    @Max(value = 44640, message = "Partial Day minutes cannot exceed a month")
+    private Integer partialDayMonthlyMinutes = 120;
+
+    /** Any of LATE_ARRIVE, INTERVENING_TIMEOFF, LEAVING_EARLY; at least one. */
+    private List<String> partialDayAllowedModes = List.of("LATE_ARRIVE", "INTERVENING_TIMEOFF", "LEAVING_EARLY");
+
+    @Min(value = 0, message = "Partial Day notice cannot be negative")
+    @Max(value = 365, message = "Partial Day notice cannot exceed 365 days")
+    private int partialDayNoticeDays;
+
     private boolean defaultPolicy;
     private LocalDateTime updatedAt;
     /** WFH-02: how many employees are on this policy today. Read-only: ignored when saving. */

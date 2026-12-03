@@ -9,6 +9,7 @@ import {
   type WorkHoursTier, type LateHoursTier, type EarlyWarningConfig, DEFAULT_EARLY_WARNING,
   DEFAULT_EARLY_GOING, DEFAULT_EXCESS_BREAK,
 } from '../../api/penalizationPolicy';
+import { openPicker } from '../../utils/openPicker';
 
 type SectionKey = 'basicInfo' | 'noAttendance' | 'lateArrival' | 'earlyGoing' | 'workHoursShortage' | 'missingLogs' | 'excessBreak';
 
@@ -23,7 +24,7 @@ const SECTION_LABELS: Record<SectionKey, string> = {
 };
 
 const SECTIONS: SectionKey[] = ['basicInfo', 'noAttendance', 'lateArrival', 'earlyGoing', 'workHoursShortage', 'missingLogs', 'excessBreak'];
-// Sections with their own Enabled/Disabled toggle — Basic Information applies to the whole
+// Sections with their own Enabled/Disabled toggle - Basic Information applies to the whole
 // document (deduction method, buffer period, notice period, effective date), so it has no
 // enabled flag of its own and is never part of the wizard's method-selection step.
 const TOGGLEABLE_SECTIONS: SectionKey[] = ['noAttendance', 'lateArrival', 'earlyGoing', 'workHoursShortage', 'missingLogs', 'excessBreak'];
@@ -38,7 +39,7 @@ const METHOD_HELP: Record<SectionKey, string> = {
   missingLogs: 'Penalizes missing check-in/check-out punches, with a configurable number of exempt occurrences per week/month and a deduction rate (per shift, or a single flat amount for the whole period).',
 };
 
-// ── Shared style tokens — matching OrgSetupPage's inline-style convention ──
+// ── Shared style tokens - matching OrgSetupPage's inline-style convention ──
 const inputStyle: React.CSSProperties = {
   background: 'var(--raised)', border: '1px solid var(--line2)',
   borderRadius: 6, padding: '7px 9px', fontSize: 13, color: 'var(--txt)',
@@ -79,17 +80,17 @@ function SectionStatusBadge({ status }: { status: SectionStatus }) {
 }
 
 function fmtDate(iso: string | null | undefined): string {
-  if (!iso) return '–';
+  if (!iso) return '-';
   return new Date(iso).toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
-/** Local calendar date (not UTC) as YYYY-MM-DD — same convention LeavePage uses for its date inputs. */
+/** Local calendar date (not UTC) as YYYY-MM-DD - same convention LeavePage uses for its date inputs. */
 function todayIsoDate(): string {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 
-// ── Validation — mirrors PenalizationPolicyService's backend validation exactly, including its
+// ── Validation - mirrors PenalizationPolicyService's backend validation exactly, including its
 // deliberate choice NOT to enforce monotonically increasing deduction amounts across tiers (an
 // already-shipped example intentionally configures them non-monotonically; see
 // PenalizationPolicyServiceTest#save_validDistinctTiers_accepted_savedInOrder on the backend). ──
@@ -162,7 +163,7 @@ function sectionErrors(key: SectionKey, form: PenalizationPolicyRequest, current
   return [];
 }
 
-// ── Modal chrome — same fixed-overlay pattern as OrgSetupPage's ConfirmModal/AddEditModal ──
+// ── Modal chrome - same fixed-overlay pattern as OrgSetupPage's ConfirmModal/AddEditModal ──
 function ModalShell({ title, onClose, width = 480, children }: { title: string; onClose: () => void; width?: number; children: React.ReactNode }) {
   return (
     <div role="dialog" aria-modal="true" aria-label={title} style={{
@@ -196,7 +197,7 @@ function DetailRow({ label, value }: { label: string; value: React.ReactNode }) 
   );
 }
 
-// ── View (read-only) — used for viewing a specific historical/future version from Version History.
+// ── View (read-only) - used for viewing a specific historical/future version from Version History.
 // Has its own section tab bar so one modal can show all five sections for that version. ──
 function ViewModal({ policy, initialSection, onClose }: { policy: PenalizationPolicy; initialSection: SectionKey; onClose: () => void }) {
   const [section, setSection] = useState<SectionKey>(initialSection);
@@ -247,7 +248,7 @@ function ViewModal({ policy, initialSection, onClose }: { policy: PenalizationPo
       {section === 'noAttendance' && (
         <>
           <DetailRow label="Deduction" value={policy.noAttendance.deductionDays != null ? `${policy.noAttendance.deductionDays} day(s) per no-attendance day` : 'Not configured'} />
-          <DetailRow label="No-show rule" value={policy.noAttendance.noShowEnabled ? `Below ${policy.noAttendance.noShowThresholdHours ?? '–'} effective hours` : 'Disabled'} />
+          <DetailRow label="No-show rule" value={policy.noAttendance.noShowEnabled ? `Below ${policy.noAttendance.noShowThresholdHours ?? '-'} effective hours` : 'Disabled'} />
           <DetailRow label="Adjoining holiday" value={policy.noAttendance.adjoiningHolidayEnabled
             ? `${policy.noAttendance.adjoiningHolidayCondition ?? 'ANY'} · threshold ${policy.noAttendance.adjoiningHolidayCalendarDayThreshold ?? 1} day(s) · ${policy.noAttendance.adjoiningHolidayIgnoreHalfDayLeave ? 'ignores' : 'counts'} half-day leave`
             : 'Disabled'} />
@@ -261,7 +262,7 @@ function ViewModal({ policy, initialSection, onClose }: { policy: PenalizationPo
           <DetailRow label="Basis" value={policy.lateArrival.basis === 'TOTAL_HOURS' ? 'Total hours' : 'Number of incidents'} />
           {policy.lateArrival.basis === 'TOTAL_HOURS' ? (
             <>
-              {/* Only this basis still consults the policy's own grace period server-side — the
+              {/* Only this basis still consults the policy's own grace period server-side - the
                   Number of Incidents basis is governed entirely by the employee's assigned Shift's
                   own allowed-late privilege (one allowed-late grace, not a second one here). */}
               <DetailRow label="Grace period" value={policy.lateArrival.gracePeriodMinutes != null ? `${policy.lateArrival.gracePeriodMinutes} min(s) every shift` : 'Not configured'} />
@@ -332,7 +333,7 @@ function ViewModal({ policy, initialSection, onClose }: { policy: PenalizationPo
           <DetailRow label="Exempt" value={policy.missingLogs.exemptDays != null ? `${policy.missingLogs.exemptDays} day(s) / ${policy.missingLogs.exemptPeriod.toLowerCase()}` : 'Not configured'} />
           <DetailRow label="Deduction mode" value={policy.missingLogs.deductionMode === 'PER_SHIFT' ? 'Per shift of missing logs' : 'Irrespective of missed logs'} />
           <DetailRow label="Deduction" value={policy.missingLogs.deductionDays != null ? `${policy.missingLogs.deductionDays} day(s)${policy.missingLogs.deductionMode === 'PER_SHIFT' ? ` per ${policy.missingLogs.deductionPerShifts ?? 1} shift(s)` : ''}` : 'Not configured'} />
-          <DetailRow label="Ignore rule" value={policy.missingLogs.ignoreRuleEnabled ? `Above ${policy.missingLogs.ignoreRuleThresholdPercent ?? '–'}% effective hours` : 'Disabled'} />
+          <DetailRow label="Ignore rule" value={policy.missingLogs.ignoreRuleEnabled ? `Above ${policy.missingLogs.ignoreRuleThresholdPercent ?? '-'}% effective hours` : 'Disabled'} />
         </>
       )}
     </ModalShell>
@@ -480,7 +481,7 @@ function toRequest(p: PenalizationPolicy | null): PenalizationPolicyRequest {
   if (!p) return EMPTY_REQUEST;
   return {
     // requestedEffectiveFrom is a save-time directive, never echoed back by the backend (the
-    // version's actual resolved date is p.effectiveFrom at the top level) — always starts blank.
+    // version's actual resolved date is p.effectiveFrom at the top level) - always starts blank.
     basicInfo: { ...p.basicInfo, leavePriorityOrder: [...p.basicInfo.leavePriorityOrder], requestedEffectiveFrom: null, earlyWarning: { ...DEFAULT_EARLY_WARNING, ...(p.basicInfo.earlyWarning ?? {}) } },
     noAttendance: { ...p.noAttendance },
     lateArrival: { ...p.lateArrival, lateHoursTiers: p.lateArrival.lateHoursTiers.map(t => ({ ...t })) },
@@ -514,9 +515,9 @@ export function ConfirmDiscardModal({ onKeepEditing, onDiscard }: { onKeepEditin
   );
 }
 
-// ── Configuration workspace — Keka-style left (sections + status) / right (active section) layout.
+// ── Configuration workspace - Keka-style left (sections + status) / right (active section) layout.
 // Every Save persists the WHOLE policy document via the one backend PUT endpoint (there is no
-// per-section save API) — a section's own Save button saves everything currently in `form`, which
+// per-section save API) - a section's own Save button saves everything currently in `form`, which
 // is exactly why switching sections never loses edits: they all live in one shared `form` object
 // the whole time, and any pending edit anywhere is included the next time Save is pressed. ──
 function ConfigurationWorkspace({ policy, token, leaveTypes, policyId, initialVisibleSections, onSaved, onOpenVersions, onDirtyChange }: {
@@ -530,7 +531,7 @@ function ConfigurationWorkspace({ policy, token, leaveTypes, policyId, initialVi
   const [savedSnapshot, setSavedSnapshot] = useState<PenalizationPolicyRequest>(() => toRequest(policy));
   const [form, setForm] = useState<PenalizationPolicyRequest>(() => {
     const base = toRequest(policy);
-    // Sections chosen just now in the wizard start pre-enabled — selecting a method implies
+    // Sections chosen just now in the wizard start pre-enabled - selecting a method implies
     // wanting it active; the admin can still flip it off inside the section.
     for (const key of initialVisibleSections) {
       if (TOGGLEABLE_SECTIONS.includes(key)) (base as any)[key] = { ...(base as any)[key], enabled: true };
@@ -552,7 +553,7 @@ function ConfigurationWorkspace({ policy, token, leaveTypes, policyId, initialVi
   }, [form, currentEffectiveFrom]);
   const hasAnyError = SECTIONS.some(k => errorsBySection[k].length > 0);
 
-  // Warn before an actual tab/browser close with unsaved edits — never a silent reset.
+  // Warn before an actual tab/browser close with unsaved edits - never a silent reset.
   useEffect(() => {
     function handler(e: BeforeUnloadEvent) {
       if (dirty) { e.preventDefault(); e.returnValue = ''; }
@@ -562,7 +563,7 @@ function ConfigurationWorkspace({ policy, token, leaveTypes, policyId, initialVi
   }, [dirty]);
 
   // Reports dirty state to the enclosing modal (PolicyListSection's EditPolicyModal) so its own
-  // close (X) button can confirm before discarding — this component has no close button of its own.
+  // close (X) button can confirm before discarding - this component has no close button of its own.
   useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
@@ -817,7 +818,7 @@ function ConfigurationWorkspace({ policy, token, leaveTypes, policyId, initialVi
               </div>
               <div>
                 <span style={labelText}>Effective date (optional - leave blank for the 1st of next month)</span>
-                <input type="date" min={todayIsoDate()} style={inputStyle}
+                <input type="date" onClick={openPicker} min={todayIsoDate()} style={inputStyle}
                   value={basicInfo.requestedEffectiveFrom ?? ''}
                   onChange={e => patch('basicInfo', { requestedEffectiveFrom: e.target.value || null })} />
                 <div style={{ fontSize: 11.5, color: 'var(--txt-dim)', marginTop: 4 }}>
@@ -924,7 +925,7 @@ function ConfigurationWorkspace({ policy, token, leaveTypes, policyId, initialVi
               {la.basis === 'TOTAL_HOURS' && (
                 // Only this basis still consults this grace period server-side. Under Number of
                 // Incidents, the employee's assigned Shift's own allowed-late privilege is the
-                // sole grace — there is no separate policy-level one for this admin to configure.
+                // sole grace - there is no separate policy-level one for this admin to configure.
                 <div>
                   <span style={labelText}>Grace period (minutes every shift)</span>
                   <input type="number" min={0} style={inputStyle} value={la.gracePeriodMinutes ?? ''}

@@ -20,6 +20,7 @@ import {
   Badge, ConfirmDialog, Dialog, DialogActions, FormError, errMsg, fmtDate, hintS, inputS, labelS, primaryBtn, secondaryBtn,
 } from '../leave-config/leaveConfigUi';
 import './wfhUi.css';
+import { openPicker } from '../../utils/openPicker';
 
 const isoDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
@@ -172,11 +173,11 @@ function AssignDialog({ employees, policies, token, onClose, onDone }: {
         <div style={{ display: 'flex', gap: 12, marginBottom: 14, flexWrap: 'wrap' }}>
           <div style={{ flex: '1 1 150px' }}>
             <label style={labelS} htmlFor="wa-from">From</label>
-            <input id="wa-from" type="date" style={inputS} value={from} onChange={(e) => setFrom(e.target.value)} />
+            <input id="wa-from" type="date" onClick={openPicker} style={inputS} value={from} onChange={(e) => setFrom(e.target.value)} />
           </div>
           <div style={{ flex: '1 1 150px' }}>
             <label style={labelS} htmlFor="wa-to">Until</label>
-            <input id="wa-to" type="date" style={inputS} value={to} min={from} onChange={(e) => setTo(e.target.value)} />
+            <input id="wa-to" type="date" onClick={openPicker} style={inputS} value={to} min={from} onChange={(e) => setTo(e.target.value)} />
             <span style={{ fontSize: 11, color: 'var(--txt-dim)' }}>Blank means no end date</span>
           </div>
         </div>
@@ -231,7 +232,7 @@ function HistoryDialog({ employee, policies, token, canConfigure, onClose, onCha
       <div data-testid="resolve-box" style={{ display: 'flex', gap: 12, alignItems: 'flex-end', flexWrap: 'wrap', marginBottom: 14, padding: '10px 12px', borderRadius: 10, background: 'var(--raised)', border: '1px solid var(--line)' }}>
         <div>
           <label style={labelS} htmlFor="wa-asof">Policy in effect on</label>
-          <input id="wa-asof" type="date" style={{ ...inputS, width: 160 }} value={asOf} onChange={(e) => setAsOf(e.target.value)} />
+          <input id="wa-asof" type="date" onClick={openPicker} style={{ ...inputS, width: 160 }} value={asOf} onChange={(e) => setAsOf(e.target.value)} />
         </div>
         <div style={{ fontSize: 13, color: 'var(--txt)', paddingBottom: 8 }}>
           {resolution ? <><b>{resolution.policyName}</b> <span style={{ color: 'var(--txt-mut)' }}>({sourceText(resolution.source, resolution.ruleName)})</span></> : '...'}
@@ -263,13 +264,13 @@ function HistoryDialog({ employee, policies, token, canConfigure, onClose, onCha
       {editing && (
         <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end', flexWrap: 'wrap', marginTop: 12 }}>
           <div style={{ flex: '1 1 160px' }}>
-            <label style={labelS}>Policy</label>
-            <select style={inputS} value={form.policyId} onChange={(e) => setForm({ ...form, policyId: e.target.value })}>
+            <label style={labelS} htmlFor="wa-edit-policy">Policy</label>
+            <select id="wa-edit-policy" style={inputS} value={form.policyId} onChange={(e) => setForm({ ...form, policyId: e.target.value })}>
               {policies.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           </div>
-          <div><label style={labelS}>From</label><input type="date" style={inputS} value={form.from} onChange={(e) => setForm({ ...form, from: e.target.value })} /></div>
-          <div><label style={labelS}>Until</label><input type="date" style={inputS} value={form.to} onChange={(e) => setForm({ ...form, to: e.target.value })} /></div>
+          <div><label style={labelS} htmlFor="wa-edit-from">From</label><input id="wa-edit-from" type="date" onClick={openPicker} style={inputS} value={form.from} onChange={(e) => setForm({ ...form, from: e.target.value })} /></div>
+          <div><label style={labelS} htmlFor="wa-edit-to">Until</label><input id="wa-edit-to" type="date" onClick={openPicker} style={inputS} value={form.to} onChange={(e) => setForm({ ...form, to: e.target.value })} /></div>
           <button style={primaryBtn(busy)} disabled={busy}
             onClick={() => void act(() => wfhAssignmentApi.update(editing.id, { policyId: form.policyId, effectiveFrom: form.from, effectiveTo: form.to || null }, token), 'Assignment updated')}>Save</button>
         </div>
