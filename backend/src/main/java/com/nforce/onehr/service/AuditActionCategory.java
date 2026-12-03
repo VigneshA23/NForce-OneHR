@@ -117,6 +117,8 @@ public enum AuditActionCategory {
             // approved or escalated past its SLA, and approvers handing their leave approvals to someone else.
             "LEAVE_APPROVAL_LEVEL_APPROVED", "LEAVE_APPROVAL_ESCALATED",
             "APPROVAL_DELEGATION_CREATED", "APPROVAL_DELEGATION_REVOKED",
+            // OptionalHolidayService - LV-14 a location's optional-holiday allowance and approval setting.
+            "OPTIONAL_HOLIDAY_SETTINGS_UPDATED",
             // SalaryStructureService — Payroll Epic (ONEHR-579) US-C01: defining a Salary
             // Structure template is HR configuration, not a self-submitted request, same
             // treatment as LeaveTypeService above.

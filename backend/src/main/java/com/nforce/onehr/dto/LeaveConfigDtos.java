@@ -72,7 +72,8 @@ public final class LeaveConfigDtos {
                                     String leaveTypeName, BigDecimal closingDays, BigDecimal suggestedCarry,
                                     BigDecimal suggestedEncash, BigDecimal carryDays, BigDecimal encashDays, BigDecimal lapseDays,
                                     LocalDate expiresOn, String encashBasis, Integer encashDivisor, BigDecimal monthlyBase,
-                                    BigDecimal encashAmount, String note, boolean adjusted, String encashmentStatus) {}
+                                    BigDecimal encashAmount, String note, boolean adjusted, String encashmentStatus,
+                                    BigDecimal advanceDays) {}
 
     /** {@code alreadyClosed}: balances of the year closed before LV-05 (by the nightly job), not part of the run. */
     public record YearEndRunDetail(YearEndRunSummary run, List<YearEndRunLineDto> lines, int alreadyClosed, int leaversSkipped) {}
@@ -105,8 +106,17 @@ public final class LeaveConfigDtos {
 
     public record EligibilityPreview(int eligibleCount, int totalCount) {}
 
-    /** One month's credit, for the balance's credit history. */
-    public record AccrualCreditResponse(Integer year, Integer month, BigDecimal days, String source, LocalDateTime creditedAt) {}
+    /**
+     * One month's credit, for the balance's credit history. {@code month}: its position in the leave year (1 = first,
+     * YE-06); {@code label}: the calendar month, "Apr 2026".
+     */
+    public record AccrualCreditResponse(Integer year, Integer month, BigDecimal days, String source, LocalDateTime creditedAt,
+                                        String label) {
+
+        public AccrualCreditResponse(Integer year, Integer month, BigDecimal days, String source, LocalDateTime creditedAt) {
+            this(year, month, days, source, creditedAt, null);
+        }
+    }
 
     /** {@code failedEmployees}: codes of the employees whose crediting failed (retried on the next run). */
     public record AccrualRunResult(Integer year, int employeesChecked, int creditsAdded, int failures,
@@ -123,7 +133,16 @@ public final class LeaveConfigDtos {
      */
     public record AccrualPreviewLine(UUID employeeUserId, String employeeName, String employeeCode, UUID leaveTypeId,
                                      String leaveTypeName, int year, List<Integer> months, BigDecimal days, LocalDate creditDate,
-                                     String frequency, String status, String reason) {}
+                                     String frequency, String status, String reason, String period) {
+
+        /** {@code period}: the calendar months credited, "Apr 2026" or "Apr 2026 – Jun 2026" (YE-06). */
+        public AccrualPreviewLine(UUID employeeUserId, String employeeName, String employeeCode, UUID leaveTypeId,
+                                  String leaveTypeName, int year, List<Integer> months, BigDecimal days, LocalDate creditDate,
+                                  String frequency, String status, String reason) {
+            this(employeeUserId, employeeName, employeeCode, leaveTypeId, leaveTypeName, year, months, days, creditDate,
+                    frequency, status, reason, null);
+        }
+    }
 
     /** {@code employees}: employees with something due; {@code creditDays}: days that would be credited (paused excluded). */
     public record AccrualPreview(LocalDate asOf, int employees, BigDecimal creditDays, int paused, List<AccrualPreviewLine> lines) {}

@@ -79,12 +79,27 @@ public final class ExitDtos {
             boolean allowLeaveAdjustment,
             UUID leaveAdjustTypeId,
             @Min(40) @Max(80) Integer retirementAge,
-            @Min(0) @Max(60) Integer interviewWindowDays) {}
+            @Min(0) @Max(60) Integer interviewWindowDays,
+            @Pattern(regexp = "BASIC|BASIC_DA") String encashBasis,
+            @Min(1) @Max(31) Integer encashDivisor,
+            @Min(0) BigDecimal encashMaxDays,
+            Boolean gratuityEnabled,
+            @Min(1) @Max(40) Integer gratuityMinYears,
+            @Min(1) @Max(365) Integer gratuityRoundUpDays,
+            @Min(1) @Max(31) Integer gratuityDivisor,
+            @Min(1) @Max(31) Integer gratuityDays,
+            @Min(0) BigDecimal gratuityCap,
+            @Min(0) @Max(120) Integer fnfPaymentDays,
+            @Min(0) @Max(3650) Integer exAccessDays,
+            List<@Size(max = 40) String> reasonCodes) {}
 
     // ---- responses
     public record SettingsDto(int noticeDaysConfirmed, int noticeDaysProbation, int managerSlaDays, String buyoutBasis,
                               boolean allowLeaveAdjustment, UUID leaveAdjustTypeId, int retirementAge,
-                              int interviewWindowDays, LocalDateTime updatedAt) {}
+                              int interviewWindowDays, String encashBasis, int encashDivisor, BigDecimal encashMaxDays,
+                              boolean gratuityEnabled, int gratuityMinYears, int gratuityRoundUpDays, int gratuityDivisor,
+                              int gratuityDays, BigDecimal gratuityCap, int fnfPaymentDays, int exAccessDays,
+                              List<String> reasonCodes, LocalDateTime updatedAt) {}
 
     /** Notice served, shortfall and the buyout / recovery that goes to Final Settlement (US-E06). */
     public record NoticeSettlementDto(int servedDays, int policyNoticeDays, int shortfallDays, BigDecimal leaveAdjustedDays,
@@ -194,5 +209,48 @@ public final class ExitDtos {
     public record QuestionSummary(String prompt, String kind, String category, long answered, Double average,
                                   Map<Integer, Long> distribution, List<String> comments) {}
 
-    public record InterviewSummary(long responses, List<QuestionSummary> questions) {}
+    /** hidden: fewer than the minimum number of responses, so nothing that could identify someone is shown. */
+    public record InterviewSummary(long responses, boolean hidden, int minGroup, List<QuestionSummary> questions) {}
+
+    // ---- US-E11: Full & Final settlement
+    public record FnfLineDto(UUID id, String lineType, String direction, String description, BigDecimal amount, boolean manual) {}
+
+    public record FnfSheetDto(UUID caseId, String employeeName, String employeeCode, LocalDate lastWorkingDay, String status,
+                              boolean calculated, List<FnfLineDto> earnings, List<FnfLineDto> deductions,
+                              BigDecimal totalEarnings, BigDecimal totalDeductions, BigDecimal netAmount, boolean recoverable,
+                              String netLabel, LocalDate paymentDate, LocalDateTime calculatedAt, LocalDateTime finalizedAt,
+                              int reopenCount, String reopenReason, boolean onHold, boolean canFinalize, List<String> warnings) {}
+
+    public record ManualLineRequest(
+            @NotBlank @Pattern(regexp = "BONUS|TDS|MANUAL_EARNING|MANUAL_DEDUCTION", message = "Unknown line kind") String kind,
+            @NotBlank @Size(max = 300) String description,
+            @NotNull BigDecimal amount) {}
+
+    public record ReopenRequest(@NotBlank(message = "A reason is required to reopen the F&F") @Size(max = 2000) String reason) {}
+
+    // ---- US-E12: exit documents
+    public record ExitDocumentDto(UUID id, String docType, String fileName, LocalDateTime generatedAt, LocalDateTime emailedAt, boolean override) {}
+
+    /** What HR can generate for a case and what is stopping them. */
+    public record DocumentsState(List<ExitDocumentDto> documents, boolean canGenerate, boolean experienceNeedsOverride, String blockedReason) {}
+
+    public record GenerateLettersRequest(boolean includeExperience, @Size(max = 2000) String overrideReason) {}
+
+    // ---- US-E13: reportees to reassign before the last working day
+    public record ReporteeDto(UUID userId, String name, String code) {}
+
+    // ---- US-E16: dashboard, table, analytics
+    public record ReportTiles(long active, long pendingApproval, long servingNotice, long clearancePending, long fnfPending, long exitedThisMonth) {}
+
+    public record ReportRow(UUID id, String employeeName, String employeeCode, String department, String location, String exitType,
+                            String status, String reason, LocalDate resignationDate, LocalDate lastWorkingDay, String fnfStatus,
+                            int clearanceTotal, int clearanceCleared) {}
+
+    public record ExitReport(ReportTiles tiles, List<ReportRow> rows) {}
+
+    public record MonthAttrition(String month, long exits, double averageHeadcount, double attritionPercent) {}
+
+    public record CountBy(String label, long count) {}
+
+    public record ExitAnalytics(int year, List<MonthAttrition> byMonth, List<CountBy> byDepartment, List<CountBy> byReason, List<CountBy> byType) {}
 }

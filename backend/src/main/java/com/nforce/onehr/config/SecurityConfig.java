@@ -36,6 +36,8 @@ import java.util.List;
 public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthFilter;
+    private final com.nforce.onehr.repository.EmployeeRepository employeeRepository;
+    private final com.nforce.onehr.service.ExitAccessService exitAccessService;
     private final CustomUserDetailsService userDetailsService;
     private final UnauthenticatedEntryPoint unauthenticatedEntryPoint;
 
@@ -62,7 +64,11 @@ public class SecurityConfig {
             // Not signed in / invalid token → 401 (a signed-in user lacking a permission stays 403).
             .exceptionHandling(eh -> eh.authenticationEntryPoint(unauthenticatedEntryPoint))
             .authenticationProvider(authenticationProvider())
-            .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);
+            .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class)
+            // US-E13: ex-employees reach only payslips, tax forms and exit documents.
+            .addFilterAfter(new com.nforce.onehr.security.ExEmployeeAccessFilter(employeeRepository, exitAccessService),
+                    UsernamePasswordAuthenticationFilter.class);
+
 
         return http.build();
     }

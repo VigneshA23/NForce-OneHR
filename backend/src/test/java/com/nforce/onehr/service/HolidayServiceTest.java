@@ -40,6 +40,7 @@ class HolidayServiceTest {
     @Mock private HolidayRepository holidayRepository;
     @Mock private LocationRepository locationRepository;
     @Mock private EmployeeRepository employeeRepository;
+    @Mock private com.nforce.onehr.repository.LeaveRequestRepository leaveRequestRepository;
 
     private HolidayService holidayService;
 
@@ -55,7 +56,7 @@ class HolidayServiceTest {
 
     @BeforeEach
     void setUp() {
-        holidayService = new HolidayService(holidayRepository, locationRepository, employeeRepository);
+        holidayService = new HolidayService(holidayRepository, locationRepository, employeeRepository, leaveRequestRepository);
         hyderabad = Location.builder().id(hyderabadId).name("Hyderabad").build();
         bangalore = Location.builder().id(bangaloreId).name("Bangalore Office").build();
     }
@@ -270,5 +271,63 @@ class HolidayServiceTest {
 
         assertTrue(result.isEmpty());
         verify(holidayRepository, never()).findByLocation_IdAndActiveTrueOrderByHolidayDateAsc(any());
+    }
+
+    // ── LV-14: optional holidays ──
+
+    @Test
+    void getHolidaysForMyLocation_listsOnlyTheOptionalHolidaysTheEmployeeTook() {
+        UUID me = UUID.randomUUID();
+        Employee employee = Employee.builder().userId(me).location(hyderabad).build();
+        Holiday mandatory = Holiday.builder().id(UUID.randomUUID()).holidayName("Republic Day").holidayDate(UPCOMING).location(hyderabad).active(true).build();
+        Holiday taken = Holiday.builder().id(UUID.randomUUID()).holidayName("Onam").holidayDate(UPCOMING.plusDays(5)).location(hyderabad).active(true).optional(true).build();
+        Holiday notTaken = Holiday.builder().id(UUID.randomUUID()).holidayName("Karva Chauth").holidayDate(UPCOMING.plusDays(9)).location(hyderabad).active(true).optional(true).build();
+        when(employeeRepository.findByUser_Email("emp@test.com")).thenReturn(Optional.of(employee));
+        when(holidayRepository.findByLocation_IdAndActiveTrueOrderByHolidayDateAsc(hyderabadId)).thenReturn(List.of(mandatory, taken, notTaken));
+        com.nforce.onehr.entity.LeaveType oh = com.nforce.onehr.entity.LeaveType.builder()
+                .code(com.nforce.onehr.entity.LeaveType.OPTIONAL_HOLIDAY_CODE).build();
+        when(leaveRequestRepository.findActiveInRange(eq(me), eq(java.util.Set.of("APPROVED")), any(), any())).thenReturn(List.of(
+                com.nforce.onehr.entity.LeaveRequest.builder().leaveType(oh).startDate(taken.getHolidayDate()).build()));
+
+        List<HolidayResponse> result = holidayService.getHolidaysForMyLocation("emp@test.com");
+
+        assertEquals(List.of("Republic Day", "Onam"), result.stream().map(HolidayResponse::getHolidayName).toList());
+        assertTrue(result.get(1).isOptional());
+    }
+
+    @Test
+    void createHoliday_canMarkItOptional() {
+        CreateHolidayRequest req = new CreateHolidayRequest();
+        req.setHolidayName("Onam");
+        req.setHolidayDate(UPCOMING);
+        req.setLocationId(hyderabadId);
+        req.setOptional(true);
+        when(locationRepository.findById(hyderabadId)).thenReturn(Optional.of(hyderabad));
+        when(holidayRepository.save(any(Holiday.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        assertTrue(holidayService.createHoliday(req).isOptional());
+    }
+
+    @Test
+    void aBookedOptionalHoliday_keepsItsDateAndType_andCantBeDeleted() {
+        Holiday onam = Holiday.builder().id(holidayId).holidayName("Onam").holidayDate(UPCOMING).location(hyderabad).active(true).optional(true).build();
+        when(holidayRepository.findById(holidayId)).thenReturn(Optional.of(onam));
+        when(locationRepository.findById(hyderabadId)).thenReturn(Optional.of(hyderabad));
+        when(leaveRequestRepository.countByHolidayIdAndStatusIn(eq(holidayId), any())).thenReturn(2L);
+        CreateHolidayRequest moved = new CreateHolidayRequest();
+        moved.setHolidayName("Onam");
+        moved.setHolidayDate(UPCOMING.plusDays(1));
+        moved.setLocationId(hyderabadId);
+
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> holidayService.updateHoliday(holidayId, moved));
+        assertTrue(e.getMessage().contains("2 employees have asked for or taken"), e.getMessage());
+        assertThrows(IllegalStateException.class, () -> holidayService.deleteHoliday(holidayId));
+
+        CreateHolidayRequest renamed = new CreateHolidayRequest(); // a new name is fine
+        renamed.setHolidayName("Thiruvonam");
+        renamed.setHolidayDate(UPCOMING);
+        renamed.setLocationId(hyderabadId);
+        when(holidayRepository.save(any(Holiday.class))).thenAnswer(inv -> inv.getArgument(0));
+        assertEquals("Thiruvonam", holidayService.updateHoliday(holidayId, renamed).getHolidayName());
     }
 }

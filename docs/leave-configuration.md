@@ -1,4 +1,4 @@
-# Leave configuration (V310, V314, V321, V322, V323, V324, V325, V326, V327, V329, V330, V331, V332)
+# Leave configuration (V310, V314, V321, V322, V323, V324, V325, V326, V327, V329, V330, V331, V332, V340, V341)
 
 Leave types, leave plans (each type's days, crediting, carry-forward and who it applies to), who is on which
 plan, balances and year-end live in **Organization Masters / Organization Structure → Leave** (the
@@ -313,6 +313,55 @@ before.
 **Not built:** every movement as a unified ledger entry (LV-11). The run lines, transfers and encashments
 are the record.
 
+## Negative balance / advance leave (V341, LV-15)
+
+Since V314, monthly-credited leave can already use the rest of the year's credits early (the credited balance goes
+negative and later credits recover it). LV-15 adds, per leave type in a plan, a limit **beyond the year's whole
+entitlement**: *Below zero up to (days)* in the plan editor's request rules (`negative_balance_limit_days`, 0 = not
+allowed, the default, so existing plans don't change). Regular paid leave with a number of days only (not unpaid,
+per-occurrence, unlimited, earned-only, Comp-Off or Optional Holiday).
+
+- **Applying.** What can be applied for is the credited balance + credits still to come this year + the limit. The
+  Request Leave form says what the request does when it takes the balance below zero: "You will go -1.5 days into
+  advance leave, covered by your credits still to come this year", or, when part of it is beyond the year's
+  entitlement, that this part is recovered from next year's credits first (or from the final settlement). Submission
+  and approval both check the limit. "Use paid leave before unpaid" and penalty debits still look at credited days only.
+- **Future credits offset it first.** Within the year, credits raise the credited total while the used days stay,
+  so they pay off the negative balance before anything is available again. At **year end** the wizard shows the
+  balance below zero as *Advance carried*; confirming moves it into the next year as days already used (the closed
+  year ends at zero; ledger entries `CARRY_FORWARD` on both years), so the next year's credits pay it off first. A
+  rollback puts it back.
+- **Exit.** A balance still negative on the last working day is the recovery already computed for leavers
+  (`leave_exit_settlements.recovery_days`, LV-04) and flagged on payroll's Joiners & Exits list.
+  `LeaveExitService.recoveryDays` returns it for a final settlement. The F&F module on dev (`ExitFnfService`) doesn't
+  deduct it yet: add a recovery line there once it is merged.
+
+## Optional (restricted) holidays (V340, LV-14)
+
+HR marks a holiday **optional** when adding or editing it (Leave & Holidays > Holidays). An optional holiday is not a
+day off for everyone at its location: it is a working day for attendance, penalization (no-attendance and the
+adjoining-holiday rule), overtime, comp-off and leave day counts, except for the employees who take it.
+
+- **Allowance per location.** The *Optional holiday allowance* panel on the Holidays page (holiday admins; editing
+  needs `holidays:EDIT:ALL`) sets, per location, how many optional holidays each employee there may take per calendar
+  year, and whether their **manager approves** them. A location never set up allows none (and would need approval).
+  Requests waiting for approval count against the allowance.
+- **Taking one** goes through the leave flow with the built-in **Optional Holiday** leave type (paid, no balance, not
+  part of any leave plan; it can be renamed but not deleted or deactivated). The Request Leave form offers it while the
+  employee's location has an optional holiday they can still take, and shows a list of those holidays instead of dates.
+  The Holidays tab lists the employee's optional holidays (available, requested, taken, on their weekly off, allowance
+  used, past) with a *Take* button. Rules: one whole day, on the holiday's date, not before today, at the employee's
+  current location, not on their weekly off, within that year's allowance.
+- **Approval.** With approval on, the request goes to the manager like any leave (Workflow Studio LEAVE rules apply
+  too). With it off, the request is approved as it is submitted (no approver recorded) and the manager is notified.
+  Approval checks again that it is still one of the location's optional holidays and within the allowance.
+- **Once approved** it is approved leave: attendance and penalization already treat the day as a day off, and payroll
+  pays it (the type is paid). It shows on the employee's calendar as a holiday and on the team calendar as
+  "Optional Holiday · <name>". Withdrawing or cancelling it frees the allowance.
+- An optional holiday request can't be edited (withdraw it and choose again). An optional holiday that employees have
+  requested or taken can be renamed, but its date, location or optional flag can't change and it can't be deleted
+  until those requests are withdrawn or cancelled.
+
 ## Multi-level approval, escalation and delegation (V332, LV-12)
 
 Leave approval chains are Workflow Studio rules (`approval_rules`) with request type **LEAVE**, managed by whoever
@@ -487,6 +536,22 @@ Drop `leave_plan_allocations`, `leave_plan_type_overrides`, `leave_plan_type_eli
 `assignment_rule_assignments` rows of domain `LEAVE_PLAN`. The app before LV-01 reads the old tables, which
 V321 left untouched.
 
+## Rollback (V341)
+
+1. Run a year-end rollback, or move `leave_carry_forward_transfers.advance_carried_days` back by hand (next year's
+   `used_days` down, the closed year's up), before dropping it.
+2. Drop `leave_carry_forward_transfers.advance_carried_days`, `leave_year_end_run_lines.advance_days` and
+   `leave_plan_type_rules.negative_balance_limit_days`.
+
+Balances already below zero stay as they are; new requests can again use only the year's entitlement.
+
+## Rollback (V340)
+
+1. Delete or reassign leave requests of the `OPTIONAL_HOLIDAY` type, then delete that leave type.
+2. Drop `leave_requests.holiday_id`, `location_optional_holiday_settings` and `holidays.is_optional`.
+
+Optional holidays then become ordinary holidays for everyone at their location.
+
 ## Rollback (V332)
 
 1. Drop `approval_delegations`, `leave_request_approvals`, `approval_rule_levels` and `leave_requests.approval_rule_id`.
@@ -575,3 +640,7 @@ Approval chains (V332): `LEAVE_APPROVAL_LEVEL_APPROVED` (a level approved, by wh
 `LEAVE_APPROVAL_ESCALATED` (a level past its SLA; actor: system), `APPROVAL_DELEGATION_CREATED`,
 `APPROVAL_DELEGATION_REVOKED`. Notifications: `LEAVE_LEVEL_APPROVED` (to the employee), `LEAVE_APPROVAL_ESCALATED`,
 `LEAVE_APPROVAL_DELEGATED`.
+
+Optional holidays (V340): `OPTIONAL_HOLIDAY_SETTINGS_UPDATED` (a location's allowance or approval switch changed). An
+optional holiday approved on submit is logged as `LEAVE_REQUEST_APPROVED` with no actor and `"automatic": true`.
+Notification: `LEAVE_OPTIONAL_HOLIDAY_TAKEN` (to the manager, when no approval is needed).

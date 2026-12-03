@@ -341,5 +341,7 @@ routes:
     requires: [payroll:CONFIGURE:ALL]
   - path: /payroll-reports
     requires: [payroll:VIEW:ALL]
+  - path: /payroll-lop-reversal
+    requires: [payroll:VIEW:ALL]
   # /myfinances is deliberately absent — genuinely self-service (own CTC/payslips/statutory IDs
   # only), same as /attendance or /my-documents above.

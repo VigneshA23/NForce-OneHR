@@ -243,6 +243,27 @@ class LeaveCancellationServiceTest {
     }
 
     @Test
+    void cancellingTheHalfDayLastDateDropsItsSessionAndGivesBackOnlyWhatWasCharged() {
+        // Five dates, starting in the second half and ending after the first half: 0.5 + 1 + 1 + 1 + 0.5 = 4.
+        LeaveRequest r = approved(paid, today.minusDays(10), 5);
+        TreeMap<LocalDate, BigDecimal> working = new TreeMap<>(LeaveDayCounts.parse(r.getDayCounts()).working());
+        working.put(r.getStartDate(), new BigDecimal("0.5"));
+        working.put(r.getEndDate(), new BigDecimal("0.5"));
+        r.setDayCounts(new LeaveDayCounts(working, new TreeMap<>()).toJson());
+        r.setTotalDays(new BigDecimal("4"));
+        r.setStartSession("SECOND_HALF");
+        r.setEndSession("FIRST_HALF");
+
+        service.cancel(r.getId(), new CancelLeaveRequest(r.getStartDate().plusDays(3), r.getEndDate(), "Back early"), "hr@test.com");
+
+        assertEquals(r.getStartDate().plusDays(2), r.getEndDate());
+        assertEquals(0, new BigDecimal("2.5").compareTo(r.getTotalDays()));
+        assertEquals("SECOND_HALF", r.getStartSession(), "the first date is still a half day");
+        assertNull(r.getEndSession(), "the new last date is a full day");
+        assertEquals(0, new BigDecimal("1.5").compareTo(savedCancellation().getDays()));
+    }
+
+    @Test
     void unpaidLeaveInAnApprovedPayrollRaisesArrears() {
         LeaveRequest r = approved(unpaid, today.minusDays(10), 2);
         PayrollRun run = PayrollRun.builder().id(UUID.randomUUID()).payGroupId(UUID.randomUUID())

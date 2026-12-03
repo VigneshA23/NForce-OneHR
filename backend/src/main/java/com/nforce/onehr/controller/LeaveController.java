@@ -11,6 +11,7 @@ import com.nforce.onehr.dto.RejectLeaveRequestRequest;
 import com.nforce.onehr.entity.LeaveRequestAttachment;
 import com.nforce.onehr.service.LeaveCancellationService;
 import com.nforce.onehr.service.LeaveService;
+import com.nforce.onehr.service.LeaveYearSettingsService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -35,6 +36,13 @@ public class LeaveController {
 
     private final LeaveService leaveService;
     private final LeaveCancellationService cancellationService;
+    private final LeaveYearSettingsService leaveYearSettingsService;
+
+    /** YE-06: the leave year (start month, current year and its label, the years whose balances can be viewed now). */
+    @GetMapping("/leave-year")
+    public LeaveYearSettingsService.LeaveYearView leaveYear() {
+        return leaveYearSettingsService.view();
+    }
 
     /** Active leave types for the leave request form. Configuration lives at /api/leave-config. */
     @GetMapping("/types")

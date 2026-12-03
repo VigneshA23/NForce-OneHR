@@ -624,6 +624,7 @@ public class ExceptionService {
             return Map.of();
         }
         return holidayRepository.findByLocation_IdInAndActiveTrue(locationIds).stream()
+                .filter(h -> !h.isOptional()) // LV-14: an optional holiday is a working day unless taken (approved leave)
                 .filter(h -> !h.getHolidayDate().isBefore(from.minusDays(7)) && !h.getHolidayDate().isAfter(to.plusDays(7)))
                 .collect(Collectors.groupingBy(h -> h.getLocation().getId(),
                         Collectors.mapping(com.nforce.onehr.entity.Holiday::getHolidayDate, Collectors.toSet())));
@@ -646,7 +647,7 @@ public class ExceptionService {
                 continue;
             }
             start.datesUntil(end.plusDays(1)).forEach(date ->
-                    result.put(leave.getEmployeeUserId() + "|" + date, leave.isHalfDay()));
+                    result.put(leave.getEmployeeUserId() + "|" + date, leave.isHalfOn(date)));
         }
         return result;
     }

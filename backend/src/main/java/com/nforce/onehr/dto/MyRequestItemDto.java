@@ -38,13 +38,24 @@ public class MyRequestItemDto {
     private LocalDate leaveStartDate;
     private LocalDate leaveEndDate;
     private BigDecimal leaveTotalDays;
+    /**
+     * Days charged to each leave year when the request spans two (the working / sandwiched days actually charged,
+     * not the calendar days in the range, so the parts sum to {@code leaveTotalDays}); null for a single-year request.
+     */
+    private java.util.Map<Integer, BigDecimal> leaveDaysByYear;
     private Boolean leaveHalfDay;
+    /** A multi-day leave starting in the afternoon: SECOND_HALF; null otherwise. */
+    private String leaveStartSession;
+    /** A multi-day leave ending at midday: FIRST_HALF; null otherwise. */
+    private String leaveEndSession;
     private String leaveReason;
     /** LV-08: cancellations of this leave, oldest first (empty when none). */
     private java.util.List<LeaveCancellationDto> leaveCancellations;
     /** LV-13: hours of an hourly or quarter-day request (leaveTotalDays is the day equivalent), and the duration type. */
     private java.math.BigDecimal leaveHours;
     private String leaveDurationType;
+    /** LV-14: the optional holiday an Optional Holiday request is for. */
+    private String leaveHolidayName;
     /** LV-12: the levels of a multi-level leave request (empty for a single-level one). */
     private java.util.List<LeaveApprovalStepDto> leaveApprovalSteps;
 

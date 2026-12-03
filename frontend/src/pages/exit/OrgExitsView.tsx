@@ -1,52 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  exitApi, type ExitCase, type ExitDashboard, type ExitSettings, type ExitType, type ShortfallDecision,
+  exitApi, type ExitCase, type ExitSettings, type ExitType, type ShortfallDecision,
 } from '../../api/exit';
 import { employeesApi, type EmployeeRecord } from '../../api/employees';
 import { leaveConfigApi, type LeaveType } from '../../api/leave';
 import { useAuthStore } from '../../store/authStore';
 import { useCan } from '../../lib/access';
 import { useToast } from '../../context/ToastContext';
+import ExitDashboardView from './ExitDashboard';
 import { ClearanceConfig, InterviewQuestionsConfig } from './ExitConfigViews';
 import { InterviewAnalytics } from './InterviewViews';
 import { btn, btnGhost, card, EXIT_TYPE_LABEL, Field, fmt, input, labelStyle, SHORTFALL_LABEL, STATUS_LABEL, today } from './shared';
 import { CaseTable } from './TeamExitsView';
 
 type Tab = 'cases' | 'dashboard' | 'settings' | 'initiate' | 'clearance' | 'interview';
-
-function Dashboard() {
-  const token = useAuthStore((s) => s.token)!;
-  const [d, setD] = useState<ExitDashboard | null>(null);
-  useEffect(() => { exitApi.dashboard(token).then(setD).catch(() => setD(null)); }, [token]);
-  if (!d) return <div style={{ color: 'var(--txt-mut)' }}>Loading…</div>;
-  const tiles: [string, number][] = [
-    ['Active exits', d.active], ['Pending manager', d.pendingManager], ['Under discussion', d.underDiscussion],
-    ['Pending HR', d.pendingHr], ['Serving notice', d.serving], ['Escalated', d.escalated], ['Withdrawal requests', d.withdrawalRequests],
-  ];
-  return (
-    <div style={{ display: 'grid', gap: 16 }}>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-        {tiles.map(([t, v]) => (
-          <div key={t} style={{ ...card, flex: '1 1 150px', minWidth: 150 }}>
-            <div style={labelStyle}>{t}</div>
-            <div style={{ fontSize: 26, fontWeight: 700, color: 'var(--txt)' }}>{v}</div>
-          </div>
-        ))}
-      </div>
-      <div style={card}>
-        <div style={labelStyle}>All cases by status</div>
-        <ul style={{ margin: 0, padding: 0, listStyle: 'none', fontSize: 13 }}>
-          {Object.entries(d.byStatus).map(([s, n]) => (
-            <li key={s} style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 0' }}>
-              <span>{STATUS_LABEL[s as keyof typeof STATUS_LABEL] ?? s}</span><strong>{n}</strong>
-            </li>
-          ))}
-        </ul>
-      </div>
-    </div>
-  );
-}
 
 function Settings() {
   const token = useAuthStore((s) => s.token)!;
@@ -62,6 +30,11 @@ function Settings() {
   if (!s) return <div style={{ color: 'var(--txt-mut)' }}>Loading…</div>;
   const num = (k: 'noticeDaysConfirmed' | 'noticeDaysProbation' | 'managerSlaDays') => (
     <input type="number" min={0} style={input} disabled={!editable} value={s[k]} onChange={(e) => setS({ ...s, [k]: Number(e.target.value) })} />
+  );
+  const n = (label: string, k: 'encashDivisor' | 'gratuityMinYears' | 'gratuityRoundUpDays' | 'gratuityDivisor' | 'gratuityDays' | 'gratuityCap' | 'fnfPaymentDays' | 'exAccessDays') => (
+    <Field label={label}>
+      <input type="number" min={0} style={input} disabled={!editable} value={s[k]} onChange={(e) => setS({ ...s, [k]: Number(e.target.value) })} />
+    </Field>
   );
   const save = () => exitApi.updateSettings(token, s).then(() => showToast('success', 'Settings saved'))
     .catch((e) => showToast('error', e instanceof Error ? e.message : 'Could not save'));
@@ -93,6 +66,32 @@ function Settings() {
       </Field>
       <Field label="Exit interview opens (days before the last working day)">
         <input type="number" min={0} max={60} style={input} disabled={!editable} value={s.interviewWindowDays} onChange={(e) => setS({ ...s, interviewWindowDays: Number(e.target.value) })} />
+      </Field>
+      <div style={{ ...labelStyle, marginTop: 6 }}>Leave encashment</div>
+      <Field label="Encashment pay basis">
+        <select style={input} disabled={!editable} value={s.encashBasis} onChange={(e) => setS({ ...s, encashBasis: e.target.value as 'BASIC' | 'BASIC_DA' })}>
+          <option value="BASIC">Basic</option><option value="BASIC_DA">Basic + DA</option>
+        </select>
+      </Field>
+      {n('Per-day divisor (26 or 30)', 'encashDivisor')}
+      <Field label="Maximum days that can be encashed (blank = no limit)">
+        <input type="number" min={0} style={input} disabled={!editable} value={s.encashMaxDays ?? ''} onChange={(e) => setS({ ...s, encashMaxDays: e.target.value === '' ? null : Number(e.target.value) })} />
+      </Field>
+      <div style={{ ...labelStyle, marginTop: 6 }}>Gratuity</div>
+      <label style={{ fontSize: 13, display: 'flex', gap: 8, alignItems: 'center' }}>
+        <input type="checkbox" disabled={!editable} checked={s.gratuityEnabled} onChange={(e) => setS({ ...s, gratuityEnabled: e.target.checked })} /> Pay gratuity on exit
+      </label>
+      {n('Minimum years of service', 'gratuityMinYears')}
+      {n('Days into the next year that count as a completed year', 'gratuityRoundUpDays')}
+      {n('Days per year of service (15)', 'gratuityDays')}
+      {n('Divisor (26)', 'gratuityDivisor')}
+      {n('Maximum gratuity', 'gratuityCap')}
+      <div style={{ fontSize: 12, color: 'var(--txt-mut)' }}>Confirm these rules with HR or legal; the Labour Codes change eligibility and the F&amp;F payment timeline.</div>
+      <div style={{ ...labelStyle, marginTop: 6 }}>Settlement, access and reasons</div>
+      {n('F&F payment due (days after the last working day)', 'fnfPaymentDays')}
+      {n('Ex-employee access (days after exit)', 'exAccessDays')}
+      <Field label="Exit reason codes (comma separated)">
+        <input style={input} disabled={!editable} value={s.reasonCodes.join(', ')} onChange={(e) => setS({ ...s, reasonCodes: e.target.value.split(',').map((x) => x.trim()).filter(Boolean) })} />
       </Field>
       {editable && <div><button style={btn} onClick={save}>Save settings</button></div>}
 
@@ -248,7 +247,7 @@ export default function OrgExitsView() {
           <button key={k} onClick={() => setTab(k)} style={{ ...btn, background: tab === k ? 'var(--accent, #3b82f6)' : 'transparent', color: tab === k ? '#fff' : 'var(--txt)', border: '1px solid var(--line2)' }}>{label}</button>
         ))}
       </div>
-      {tab === 'dashboard' && <Dashboard />}
+      {tab === 'dashboard' && <ExitDashboardView />}
       {tab === 'settings' && <Settings />}
       {tab === 'clearance' && <ClearanceConfig />}
       {tab === 'interview' && (

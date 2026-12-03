@@ -23,6 +23,10 @@ public interface HolidayRepository extends JpaRepository<Holiday, UUID> {
 
     List<Holiday> findByActiveTrueOrderByHolidayDateAsc();
 
+    /** LV-14: a location's optional holidays in [from, to], date order. */
+    List<Holiday> findByLocation_IdAndActiveTrueAndOptionalTrueAndHolidayDateBetweenOrderByHolidayDateAsc(
+            UUID locationId, LocalDate from, LocalDate to);
+
     boolean existsByHolidayNameAndHolidayDateAndLocation_IdAndActiveTrue(String holidayName, LocalDate holidayDate, UUID locationId);
 
     boolean existsByHolidayNameAndHolidayDateAndLocation_IdAndActiveTrueAndIdNot(

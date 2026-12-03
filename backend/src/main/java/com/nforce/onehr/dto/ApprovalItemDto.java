@@ -32,12 +32,23 @@ public class ApprovalItemDto {
     private LocalDate leaveStartDate;
     private LocalDate leaveEndDate;
     private BigDecimal leaveTotalDays;
+    /**
+     * Days charged to each leave year when the request spans two (the working / sandwiched days actually charged,
+     * not the calendar days in the range, so the parts sum to {@code leaveTotalDays}); null for a single-year request.
+     */
+    private java.util.Map<Integer, BigDecimal> leaveDaysByYear;
     private Boolean leaveHalfDay;
+    /** A multi-day leave starting in the afternoon: SECOND_HALF; null otherwise. */
+    private String leaveStartSession;
+    /** A multi-day leave ending at midday: FIRST_HALF; null otherwise. */
+    private String leaveEndSession;
     private String leaveReason;
     /** LV-02: hours of an hourly leave request; null otherwise. */
     private BigDecimal leaveHours;
     /** LV-13: FULL_DAY / HALF_DAY / HOURLY / QUARTER_DAY. */
     private String leaveDurationType;
+    /** LV-14: the optional holiday an Optional Holiday request is for. */
+    private String leaveHolidayName;
     /** LV-02: the leave request's attachment (download at /api/leave/requests/{id}/attachment); null = none. */
     private String leaveAttachmentName;
     /**

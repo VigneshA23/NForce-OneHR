@@ -83,6 +83,8 @@ export interface LimitsForm {
   sandwichMinDays: string;
   sandwichAcrossRequests: boolean;
   backdateWindowDays: string;
+  /** LV-15: days the balance may go below zero beyond the year's entitlement ('' = not allowed). */
+  negativeBalanceLimitDays: string;
 }
 
 export const EMPTY_LIMITS: LimitsForm = {
@@ -90,7 +92,7 @@ export const EMPTY_LIMITS: LimitsForm = {
   maxConsecutiveDays: '', noticeDays: '', noticeAppliesOverDays: '', allowHalfDay: true, allowHourly: false, minHours: '',
   attachmentRequiredOverDays: '', attachmentAllowedTypes: '', attachmentMaxMb: '', notNextToTypeIds: [],
   sandwichEnabled: false, sandwichAppliesTo: 'BOTH', sandwichMinDays: '', sandwichAcrossRequests: false,
-  backdateWindowDays: '',
+  backdateWindowDays: '', negativeBalanceLimitDays: '',
 };
 
 function limitsForm(l: PlanRuleLimits | null | undefined): LimitsForm {
@@ -106,6 +108,7 @@ function limitsForm(l: PlanRuleLimits | null | undefined): LimitsForm {
     sandwichEnabled: l.sandwichEnabled ?? false, sandwichAppliesTo: l.sandwichAppliesTo ?? 'BOTH',
     sandwichMinDays: str(l.sandwichMinDays), sandwichAcrossRequests: l.sandwichAcrossRequests ?? false,
     backdateWindowDays: l.backdateWindowDays ? String(l.backdateWindowDays) : '',
+    negativeBalanceLimitDays: l.negativeBalanceLimitDays ? String(Number(l.negativeBalanceLimitDays)) : '',
   };
 }
 
@@ -200,7 +203,7 @@ function num(v: string, label: string, min: number, max: number, int = false): n
 
 type NumericLimit = 'minDaysPerRequest' | 'maxDaysPerRequest' | 'maxRequestsPerMonth' | 'maxRequestsPerYear' | 'maxConsecutiveDays'
   | 'noticeDays' | 'noticeAppliesOverDays' | 'minHours' | 'attachmentRequiredOverDays' | 'attachmentMaxMb' | 'sandwichMinDays'
-  | 'backdateWindowDays';
+  | 'backdateWindowDays' | 'negativeBalanceLimitDays';
 
 /** The limits payload for one type, or the first problem. Mirrors the server's checks. */
 export function limitsPayload(t: LeaveType, f: LimitsForm, mode: EntitlementMode): PlanRuleLimits | string {
@@ -217,6 +220,7 @@ export function limitsPayload(t: LeaveType, f: LimitsForm, mode: EntitlementMode
     ['attachmentMaxMb', 'maximum file size', 1, 10, true],
     ['sandwichMinDays', 'sandwich minimum days', 0.5, 366, false],
     ['backdateWindowDays', 'back-dated days', 0, 365, true],
+    ['negativeBalanceLimitDays', 'days below zero', 0, 365, false],
   ];
   const out = {} as Record<NumericLimit, number | null>;
   for (const [key, label, min, max, int] of fields) {
@@ -235,6 +239,9 @@ export function limitsPayload(t: LeaveType, f: LimitsForm, mode: EntitlementMode
   }
   if (out.noticeAppliesOverDays != null && out.noticeDays == null) {
     return `${t.name}: set the notice days for "notice applies over" to mean anything`;
+  }
+  if (out.negativeBalanceLimitDays && (mode !== 'QUOTA' || !negativeBalanceAllowed(t))) {
+    return `${t.name}: a negative balance is only possible for regular paid leave with a number of days`;
   }
   const exts = f.attachmentAllowedTypes.split(',').map(e => e.trim().toLowerCase().replace(/^\./, '')).filter(Boolean);
   const bad = exts.find(e => !/^[a-z0-9]{1,10}$/.test(e));
@@ -255,7 +262,13 @@ export function limitsPayload(t: LeaveType, f: LimitsForm, mode: EntitlementMode
       ? { sandwichEnabled: true, sandwichAppliesTo: f.sandwichAppliesTo, sandwichMinDays: out.sandwichMinDays, sandwichAcrossRequests: f.sandwichAcrossRequests }
       : { sandwichEnabled: false, sandwichAppliesTo: 'BOTH' as const, sandwichMinDays: null, sandwichAcrossRequests: false }),
     backdateWindowDays: out.backdateWindowDays ? out.backdateWindowDays : null,
+    negativeBalanceLimitDays: out.negativeBalanceLimitDays ? out.negativeBalanceLimitDays : null,
   };
+}
+
+/** LV-15: only regular paid leave (a yearly balance) can go below zero. */
+export function negativeBalanceAllowed(t: LeaveType): boolean {
+  return t.classification === 'PAID' && (t.entitlementBasis ?? 'ANNUAL') === 'ANNUAL' && t.code !== 'COMP_OFF' && t.code !== 'OPTIONAL_HOLIDAY';
 }
 
 const SANDWICH_WHAT: Record<SandwichAppliesTo, string> = {
@@ -283,6 +296,7 @@ export function ruleLines(r: LeaveRuleSummary): string[] {
     out.push(`Apply ${dayText(r.noticeDays)} ahead${r.noticeAppliesOverDays != null ? ` for more than ${dayText(r.noticeAppliesOverDays)}` : ''}`);
   }
   if (r.backdateWindowDays > 0) out.push(`Can be applied for up to ${dayText(r.backdateWindowDays)} back`);
+  if (r.negativeBalanceLimitDays) out.push(`Balance can go up to ${dayText(Number(r.negativeBalanceLimitDays))} below zero (advance leave)`);
   if (!r.allowHalfDay) out.push('No half days');
   if (r.allowHourly) out.push(`Can be taken by the hour${r.minHours != null ? ` (at least ${plural(r.minHours, 'hour')})` : ''}`);
   if (r.attachmentRequiredOverDays != null) {

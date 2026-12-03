@@ -19,6 +19,17 @@ public class ExitSettlementLine {
     public static final String CLEARANCE_DUES = "CLEARANCE_DUES";
     public static final String ASSET_RECOVERY = "ASSET_RECOVERY";
     public static final String DEDUCTION = "DEDUCTION";
+    public static final String EARNING = "EARNING";
+    // US-E11 lines. SALARY..BONUS are earnings; PF, PT, TDS, LOAN are deductions; MANUAL_* are added by HR.
+    public static final String SALARY = "SALARY";
+    public static final String LEAVE_ENCASHMENT = "LEAVE_ENCASHMENT";
+    public static final String GRATUITY = "GRATUITY";
+    public static final String REIMBURSEMENT = "REIMBURSEMENT";
+    public static final String BONUS = "BONUS";
+    public static final String STATUTORY = "STATUTORY";
+    public static final String TDS = "TDS";
+    public static final String LOAN = "LOAN";
+    public static final String MANUAL = "MANUAL";
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)

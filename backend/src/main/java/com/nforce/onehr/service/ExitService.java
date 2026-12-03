@@ -100,6 +100,7 @@ public class ExitService {
     public SettingsDto updateSettings(UpdateSettingsRequest req, String email) {
         User actor = user(email);
         ExitSettings s = loadSettings();
+        String before = settingsSnapshot(s);
         s.setNoticeDaysConfirmed(req.noticeDaysConfirmed());
         s.setNoticeDaysProbation(req.noticeDaysProbation());
         s.setManagerSlaDays(req.managerSlaDays());
@@ -108,10 +109,39 @@ public class ExitService {
         s.setLeaveAdjustTypeId(req.leaveAdjustTypeId());
         if (req.retirementAge() != null) s.setRetirementAge(req.retirementAge());
         if (req.interviewWindowDays() != null) s.setInterviewWindowDays(req.interviewWindowDays());
+        if (req.encashBasis() != null) s.setEncashBasis(req.encashBasis());
+        if (req.encashDivisor() != null) s.setEncashDivisor(req.encashDivisor());
+        s.setEncashMaxDays(req.encashMaxDays());
+        if (req.gratuityEnabled() != null) s.setGratuityEnabled(req.gratuityEnabled());
+        if (req.gratuityMinYears() != null) s.setGratuityMinYears(req.gratuityMinYears());
+        if (req.gratuityRoundUpDays() != null) s.setGratuityRoundUpDays(req.gratuityRoundUpDays());
+        if (req.gratuityDivisor() != null) s.setGratuityDivisor(req.gratuityDivisor());
+        if (req.gratuityDays() != null) s.setGratuityDays(req.gratuityDays());
+        if (req.gratuityCap() != null) s.setGratuityCap(req.gratuityCap());
+        if (req.fnfPaymentDays() != null) s.setFnfPaymentDays(req.fnfPaymentDays());
+        if (req.exAccessDays() != null) s.setExAccessDays(req.exAccessDays());
+        if (req.reasonCodes() != null) {
+            s.setReasonCodes(req.reasonCodes().stream().filter(x -> x != null && !x.isBlank()).map(x -> x.trim().toUpperCase(Locale.ROOT).replace(",", ""))
+                    .distinct().collect(java.util.stream.Collectors.joining(",")));
+        }
         s.setUpdatedBy(actor.getId());
         settingsRepository.save(s);
-        auditService.log(actor.getId(), "EXIT_SETTINGS_UPDATED", actor.getId());
+        auditService.log(actor.getId(), "EXIT_SETTINGS_UPDATED", actor.getId(), before, settingsSnapshot(s));
         return toDto(s);
+    }
+
+    /** Old/new value for the audit log (US-E14). */
+    static String settingsSnapshot(ExitSettings s) {
+        return "{\"noticeDaysConfirmed\":" + s.getNoticeDaysConfirmed() + ",\"noticeDaysProbation\":" + s.getNoticeDaysProbation()
+                + ",\"managerSlaDays\":" + s.getManagerSlaDays() + ",\"buyoutBasis\":\"" + s.getBuyoutBasis()
+                + "\",\"allowLeaveAdjustment\":" + s.isAllowLeaveAdjustment() + ",\"leaveAdjustTypeId\":\"" + s.getLeaveAdjustTypeId()
+                + "\",\"retirementAge\":" + s.getRetirementAge() + ",\"interviewWindowDays\":" + s.getInterviewWindowDays()
+                + ",\"encashBasis\":\"" + s.getEncashBasis() + "\",\"encashDivisor\":" + s.getEncashDivisor()
+                + ",\"encashMaxDays\":\"" + s.getEncashMaxDays() + "\",\"gratuityEnabled\":" + s.isGratuityEnabled()
+                + ",\"gratuityMinYears\":" + s.getGratuityMinYears() + ",\"gratuityRoundUpDays\":" + s.getGratuityRoundUpDays()
+                + ",\"gratuityDivisor\":" + s.getGratuityDivisor() + ",\"gratuityDays\":" + s.getGratuityDays()
+                + ",\"gratuityCap\":\"" + s.getGratuityCap() + "\",\"fnfPaymentDays\":" + s.getFnfPaymentDays()
+                + ",\"exAccessDays\":" + s.getExAccessDays() + ",\"reasonCodes\":\"" + s.getReasonCodes() + "\"}";
     }
 
     // ================================================================== employee: my exit, resign, withdraw
@@ -779,7 +809,12 @@ public class ExitService {
 
     private SettingsDto toDto(ExitSettings s) {
         return new SettingsDto(s.getNoticeDaysConfirmed(), s.getNoticeDaysProbation(), s.getManagerSlaDays(), s.getBuyoutBasis(),
-                s.isAllowLeaveAdjustment(), s.getLeaveAdjustTypeId(), s.getRetirementAge(), s.getInterviewWindowDays(), s.getUpdatedAt());
+                s.isAllowLeaveAdjustment(), s.getLeaveAdjustTypeId(), s.getRetirementAge(), s.getInterviewWindowDays(),
+                s.getEncashBasis(), s.getEncashDivisor(), s.getEncashMaxDays(), s.isGratuityEnabled(), s.getGratuityMinYears(),
+                s.getGratuityRoundUpDays(), s.getGratuityDivisor(), s.getGratuityDays(), s.getGratuityCap(), s.getFnfPaymentDays(),
+                s.getExAccessDays(),
+                s.getReasonCodes() == null || s.getReasonCodes().isBlank() ? List.of() : List.of(s.getReasonCodes().split(",")),
+                s.getUpdatedAt());
     }
 
     private User user(String email) {
@@ -916,7 +951,7 @@ public class ExitService {
         }).toList();
         List<ClearanceTaskDto> clearance = clearanceService.toDtos(v.clearance().getOrDefault(c.getId(), List.of()), v.viewerId().equals(c.getEmployeeUserId()));
         List<LeaveBalanceDto> balances = leaveBalanceRepository
-                .findByEmployeeUserIdAndYear(c.getEmployeeUserId(), LocalDate.now().getYear()).stream()
+                .findByEmployeeUserIdAndYear(c.getEmployeeUserId(), LeaveBalanceService.leaveYearOf(LocalDate.now())).stream()
                 .map(b -> new LeaveBalanceDto(b.getLeaveType().getName(), b.getTotalDays(), b.getUsedDays(),
                         b.getTotalDays().subtract(b.getUsedDays()))).toList();
         return new ExitCaseDetail(toDto(c, v), timeline, clearance, balances);

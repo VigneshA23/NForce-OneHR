@@ -149,6 +149,7 @@ public class CompOffService {
         Map<UUID, Set<LocalDate>> holidays = new HashMap<>();
         if (!locationIds.isEmpty()) {
             for (Holiday h : holidayRepository.findByLocation_IdInAndActiveTrue(locationIds)) {
+                if (h.isOptional()) continue; // LV-14: only a day off for those who took it (approved leave)
                 holidays.computeIfAbsent(h.getLocation().getId(), k -> new HashSet<>()).add(h.getHolidayDate());
             }
         }

@@ -78,10 +78,10 @@ public class LatePenaltyService {
             return;
         }
         Optional<LeaveBalance> balanceOpt = leaveBalanceRepository.findByEmployeeUserIdAndLeaveTypeIdAndYear(
-                employee.getUserId(), leaveType.get().getId(), workDate.getYear());
+                employee.getUserId(), leaveType.get().getId(), LeaveBalanceService.leaveYearOf(workDate));
         if (balanceOpt.isEmpty()) {
             log.warn("Late-arrival penalty skipped for employee {}: no {} balance configured for {}",
-                    employee.getUserId(), LATE_PENALTY_LEAVE_TYPE, workDate.getYear());
+                    employee.getUserId(), LATE_PENALTY_LEAVE_TYPE, LeaveBalanceService.yearLabel(LeaveBalanceService.leaveYearOf(workDate)));
             return;
         }
 

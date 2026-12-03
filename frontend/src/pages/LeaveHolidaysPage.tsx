@@ -17,11 +17,15 @@ const TABS: { key: LeaveHolidaysTab; label: string }[] = [
 
 export default function LeaveHolidaysPage() {
   const [tab, setTab] = useState<LeaveHolidaysTab>('leave');
+  // LV-14: "Take" on an optional holiday (Holidays tab) opens the leave request form on it.
+  const [optionalHolidayId, setOptionalHolidayId] = useState<string | null>(null);
 
   return (
     <div>
       <TabBar tabs={TABS} active={tab} onChange={setTab} ariaLabel="Leave and holidays" style={{ marginBottom: 16 }} />
-      {tab === 'leave' ? <LeavePage /> : <HolidaysPage />}
+      {tab === 'leave'
+        ? <LeavePage optionalHolidayId={optionalHolidayId} onOptionalHolidayHandled={() => setOptionalHolidayId(null)} />
+        : <HolidaysPage onTakeOptional={id => { setOptionalHolidayId(id); setTab('leave'); }} />}
     </div>
   );
 }

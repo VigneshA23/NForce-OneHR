@@ -123,13 +123,15 @@ app:
   leave:
     # Year-end leave notices (LeaveYearEndNoticeService, YE-05), in-app + email. Checked daily at the
     # cron time (business timezone); each kind is sent at most once per configured date (MM-dd list).
+    # AUTO (YE-06) follows the leave year: reminders on the 1st and 15th of its last month, the manager digest on
+    # the 1st of its last month, the new-year summary on its first day (12-01,12-15 / 12-01 / 01-01 for January).
     notices:
       enabled: ${LEAVE_NOTICES_ENABLED:true}
       email: ${LEAVE_NOTICES_EMAIL:true}
       cron: ${LEAVE_NOTICES_CRON:0 0 9 * * *}
-      reminder-dates: ${LEAVE_NOTICES_REMINDER_DATES:12-01,12-15}
-      manager-digest-dates: ${LEAVE_NOTICES_MANAGER_DIGEST_DATES:12-01}
-      new-year-dates: ${LEAVE_NOTICES_NEW_YEAR_DATES:01-01}
+      reminder-dates: ${LEAVE_NOTICES_REMINDER_DATES:AUTO}
+      manager-digest-dates: ${LEAVE_NOTICES_MANAGER_DIGEST_DATES:AUTO}
+      new-year-dates: ${LEAVE_NOTICES_NEW_YEAR_DATES:AUTO}
       manager-threshold-days: ${LEAVE_NOTICES_MANAGER_THRESHOLD_DAYS:5}
   attendance:
     # How many reverse proxies sit in front of the backend and append to X-Forwarded-For.

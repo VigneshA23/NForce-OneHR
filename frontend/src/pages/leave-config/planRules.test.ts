@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { EMPTY_ELIGIBILITY, appliesToSummary, sameEligibility } from './AppliesTo';
 import type { LeavePreview, LeaveRuleSummary, LeaveType, PlanTypeRule } from '../../api/leave';
 import {
-  DEFAULT_ACCRUAL, DEFAULT_YEAR_END, EMPTY_LIMITS, EMPTY_RULE_ELIGIBILITY, accrualSummary, attachmentProblem, firstOfNextMonth, formsFor, hourlyDays, limitsPayload, modeFor, previewNotes, prorationExample, ruleLines, toPayload, yearEndPayload, yearEndSummary,
+  DEFAULT_ACCRUAL, DEFAULT_YEAR_END, EMPTY_LIMITS, EMPTY_RULE_ELIGIBILITY, accrualSummary, attachmentProblem, firstOfNextMonth, formsFor, hourlyDays, limitsPayload, modeFor, previewNotes, prorationExample, ruleLines, summaryOf, toPayload, yearEndPayload, yearEndSummary,
 } from './planRules';
 
 const paid: LeaveType = { id: 'p', code: 'PAID', name: 'Paid Leave', classification: 'PAID', entitlementBasis: 'ANNUAL', active: true };
@@ -74,6 +74,16 @@ describe('request rules (LV-02)', () => {
     expect(limitsPayload(paid, { ...EMPTY_LIMITS, backdateWindowDays: '400' }, 'QUOTA')).toMatch(/back-dated days/);
     expect((limitsPayload(paid, { ...EMPTY_LIMITS, backdateWindowDays: '7' }, 'QUOTA') as { backdateWindowDays: number }).backdateWindowDays).toBe(7);
     expect((limitsPayload(paid, { ...EMPTY_LIMITS, backdateWindowDays: '0' }, 'QUOTA') as { backdateWindowDays: number | null }).backdateWindowDays).toBeNull();
+  });
+
+  it('allows a negative balance only on regular paid leave with days (LV-15)', () => {
+    expect((limitsPayload(paid, { ...EMPTY_LIMITS, negativeBalanceLimitDays: '1.5' }, 'QUOTA') as { negativeBalanceLimitDays: number }).negativeBalanceLimitDays).toBe(1.5);
+    expect((limitsPayload(paid, { ...EMPTY_LIMITS, negativeBalanceLimitDays: '' }, 'QUOTA') as { negativeBalanceLimitDays: number | null }).negativeBalanceLimitDays).toBeNull();
+    expect(limitsPayload(unpaid, { ...EMPTY_LIMITS, negativeBalanceLimitDays: '2' }, 'QUOTA')).toMatch(/negative balance/);
+    expect(limitsPayload(paid, { ...EMPTY_LIMITS, entitlementMode: 'UNLIMITED', negativeBalanceLimitDays: '2' }, 'UNLIMITED')).toMatch(/negative balance/);
+    expect(limitsPayload(paid, { ...EMPTY_LIMITS, negativeBalanceLimitDays: '400' }, 'QUOTA')).toMatch(/days below zero/);
+    expect(ruleLines(summaryOf({ ...(limitsPayload(paid, { ...EMPTY_LIMITS, negativeBalanceLimitDays: '2' }, 'QUOTA') as object) } as never, () => '')))
+      .toContain('Balance can go up to 2 days below zero (advance leave)');
   });
 
   it('earned-only and unlimited paid leave need no days; unlimited leave cannot carry forward', () => {

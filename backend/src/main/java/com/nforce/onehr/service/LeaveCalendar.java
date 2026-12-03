@@ -15,7 +15,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 /**
- * One employee's non-working days for leave: the active holidays of their Location and the weekly offs of
+ * One employee's non-working days for leave: the active (not optional, LV-14) holidays of their Location and the weekly offs of
  * the Weekly Off Policy governing each date (Saturday/Sunday when none is assigned), resolved per date
  * through {@link WorkingDayService}'s shared batch resolver. Used by the leave rules (LV-02) and the day
  * count (LV-07).
@@ -59,7 +59,8 @@ public class LeaveCalendar {
         Map<LocalDate, String> holidays = employeeRepository.findById(employeeUserId)
                 .map(Employee::getLocation)
                 .map(location -> holidayRepository.findByLocation_IdAndActiveTrueOrderByHolidayDateAsc(location.getId())
-                        .stream().collect(Collectors.toMap(Holiday::getHolidayDate, Holiday::getHolidayName, (a, b) -> a)))
+                        .stream().filter(h -> !h.isOptional()) // LV-14: optional holidays are working days for leave
+                        .collect(Collectors.toMap(Holiday::getHolidayDate, Holiday::getHolidayName, (a, b) -> a)))
                 .orElse(Map.of());
         WorkingDayService.WeeklyOffBatchResolver offDays = workingDayService.weeklyOffDaysResolver(List.of(employeeUserId));
         return new Days() {

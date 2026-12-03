@@ -51,6 +51,11 @@ public class LeaveCarryForwardTransfer {
     @Builder.Default
     private BigDecimal encashedDays = BigDecimal.ZERO;
 
+    /** LV-15: advance leave (a negative balance) moved into the next year as days already used there. */
+    @Column(name = "advance_carried_days", nullable = false)
+    @Builder.Default
+    private BigDecimal advanceCarriedDays = BigDecimal.ZERO;
+
     /** LV-05: the confirmed year-end run that created this transfer; null for the nightly job before LV-05. */
     @Column(name = "run_id")
     private UUID runId;

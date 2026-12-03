@@ -12,6 +12,7 @@
  * adds *display* detail (what the attendance record says) on top of that classification.
  */
 import { Children, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { leaveTypeLabel } from '../../utils/optionalHolidays';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import {
@@ -49,7 +50,7 @@ export type DayKind =
   | 'weekly-off' | 'holiday' | 'missing' | 'upcoming' | 'not-joined';
 
 type CellRecord = Pick<AttendanceRecord, 'employeeUserId' | 'workDate' | 'checkInAt' | 'checkOutAt' | 'workedMinutes' | 'status' | 'lateByMinutes' | 'source' | 'penalized'>;
-type CellLeave = Pick<LeaveRequestRecord, 'employeeUserId' | 'startDate' | 'endDate' | 'leaveTypeName' | 'halfDay'>;
+type CellLeave = Pick<LeaveRequestRecord, 'employeeUserId' | 'startDate' | 'endDate' | 'leaveTypeName' | 'halfDay' | 'holidayName'>;
 
 export interface DayContext {
   today: string;
@@ -143,7 +144,7 @@ export function classifyDayCell(ctx: DayContext, userId: string, joiningDate: st
   }
   const leave = (ctx.leaveByUser.get(userId) ?? []).find(l => iso >= l.startDate && iso <= l.endDate);
   if (leave) {
-    return { kind: 'leave', title: `On leave: ${leave.leaveTypeName}`, lines: [date, ...(leave.halfDay ? ['Half-day leave'] : [])] };
+    return { kind: 'leave', title: `On leave: ${leaveTypeLabel(leave.leaveTypeName, leave.holidayName)}`, lines: [date, ...(leave.halfDay ? ['Half-day leave'] : [])] };
   }
   if (ctx.wfhKeys.has(`${userId}:${iso}`)) return { kind: 'wfh', title: KIND_LABEL.wfh, lines: [date, ...extra], flag };
 

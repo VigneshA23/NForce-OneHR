@@ -53,7 +53,8 @@ class TeamApprovalEndpointsSecurityTest {
     @Configuration
     @EnableMethodSecurity
     static class Config {
-        @Bean LeaveController leaveController() { return new LeaveController(mock(LeaveService.class), mock(com.nforce.onehr.service.LeaveCancellationService.class)); }
+        @Bean LeaveController leaveController() { return new LeaveController(mock(LeaveService.class), mock(com.nforce.onehr.service.LeaveCancellationService.class),
+                mock(com.nforce.onehr.service.LeaveYearSettingsService.class)); }
         @Bean ExpenseController expenseController() { return new ExpenseController(mock(ExpenseService.class)); }
         @Bean EmployeeController employeeController() { return new EmployeeController(mock(EmployeeService.class)); }
         @Bean com.nforce.onehr.controller.LeaveDelegationController leaveDelegationController() {
