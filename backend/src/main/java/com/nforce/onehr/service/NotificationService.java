@@ -42,6 +42,7 @@ public class NotificationService {
         m.put("LEAVE_JOB_FAILED",                 "HIGH");  // to Super Admins: a nightly leave job failed for some employees (YE-07)
         m.put("HELP_CONTENT_REJECTED",            "HIGH");
         m.put("PROFILE_CHANGE_REJECTED",          "HIGH");
+        m.put("LOP_REVERSAL_REJECTED",            "HIGH");
         // MEDIUM — attention needed, not urgent (routine approvals-pending and routine approved/
         // informational items both land here; neither is a red-flag event)
         m.put("EXPENSE_SUBMITTED",                "MEDIUM");  // goes to manager: action needed, routine

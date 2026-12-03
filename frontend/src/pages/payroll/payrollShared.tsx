@@ -80,6 +80,7 @@ const STATUS_TONE: Record<string, string> = {
   CANCELLED: 'var(--txt-dim)',
   COMPLETED: 'var(--ok)',
   APPLIED: 'var(--ok)',
+  PROCESSED: 'var(--ok)',
 };
 
 export function StatusBadge({ status }: { status: string }) {

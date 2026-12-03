@@ -35,6 +35,7 @@ import PayrollRunDetailPage from './pages/payroll/PayrollRunDetailPage';
 import PayrollSetupPage from './pages/payroll/PayrollSetupPage';
 import StatutoryCompliancePage from './pages/payroll/StatutoryCompliancePage';
 import PayrollReportsPage from './pages/payroll/PayrollReportsPage';
+import LopReversalPage from './pages/payroll/LopReversalPage';
 import MyFinancesPage from './pages/MyFinancesPage';
 import FinanceAdminPage from './pages/FinanceAdminPage';
 import DocumentsPage from './pages/DocumentsPage';
@@ -237,6 +238,7 @@ export default function App() {
           <Route path="/payroll-setup" element={<PayrollSetupPage />} />
           <Route path="/statutory-compliance" element={<StatutoryCompliancePage />} />
           <Route path="/payroll-reports" element={<PayrollReportsPage />} />
+          <Route path="/payroll-lop-reversal" element={<LopReversalPage />} />
           {/* US-F01: self-service for every role. Tabs live in the URL (/myfinances/pay/payslips ...); the
               Super Admin "Employee Finances" view (US-F15) will be a separate /finances/:userId route. */}
           <Route path="/myfinances/*"  element={<MyFinancesPage />} />

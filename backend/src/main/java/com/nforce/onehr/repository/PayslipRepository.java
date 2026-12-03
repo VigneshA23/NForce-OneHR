@@ -21,6 +21,14 @@ public interface PayslipRepository extends JpaRepository<Payslip, UUID> {
 
     Optional<Payslip> findByPayrollRunIdAndEmployeeId(UUID payrollRunId, UUID employeeId);
 
+    // LOP reversal: every payslip with LOP days in a processed (APPROVED/DISBURSED) cycle, newest first.
+    // employeeIds null/empty = everyone; the service passes an id list when a search term was given.
+    @Query("SELECT p FROM Payslip p JOIN FETCH p.payrollRun r WHERE p.lopDays > 0 "
+         + "AND r.status IN ('APPROVED', 'DISBURSED') AND (:filterEmployees = false OR p.employeeId IN :employeeIds) "
+         + "ORDER BY r.cycleEnd DESC, p.employeeId")
+    List<Payslip> findProcessedWithLop(@Param("filterEmployees") boolean filterEmployees,
+                                       @Param("employeeIds") Collection<UUID> employeeIds);
+
     // PN-02: "payroll lock" for a penalty dispute - the employee has a payslip in an APPROVED or
     // DISBURSED run (the codebase's locked statuses, see PayrollRunRepository#findLaterLockedRuns)
     // whose cycle contains the incident date. Payroll counts penalties by incidentDate in the cycle.
