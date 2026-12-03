@@ -951,7 +951,7 @@ public class ExitService {
         }).toList();
         List<ClearanceTaskDto> clearance = clearanceService.toDtos(v.clearance().getOrDefault(c.getId(), List.of()), v.viewerId().equals(c.getEmployeeUserId()));
         List<LeaveBalanceDto> balances = leaveBalanceRepository
-                .findByEmployeeUserIdAndYear(c.getEmployeeUserId(), LocalDate.now().getYear()).stream()
+                .findByEmployeeUserIdAndYear(c.getEmployeeUserId(), LeaveBalanceService.leaveYearOf(LocalDate.now())).stream()
                 .map(b -> new LeaveBalanceDto(b.getLeaveType().getName(), b.getTotalDays(), b.getUsedDays(),
                         b.getTotalDays().subtract(b.getUsedDays()))).toList();
         return new ExitCaseDetail(toDto(c, v), timeline, clearance, balances);

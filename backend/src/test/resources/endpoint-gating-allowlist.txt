@@ -132,10 +132,12 @@ HelpdeskController#reopen | SELF - own data only (ownership checked in the servi
 HelpdeskController#reply | SELF - own data only (ownership checked in the service)
 HelpdeskController#submitSatisfaction | SELF - own data only (ownership checked in the service)
 HolidayController#getHolidaysForMyLocation | OPEN - readable by any signed-in user (or public auth flow)
+HolidayController#myOptionalHolidays | SELF - the caller's own optional holidays and allowance (LV-14)
 KudosController#received | SELF - own data only (ownership checked in the service)
 KudosController#send | SERVICE - permission / eligibility enforced in the service
 KudosController#sent | SELF - own data only (ownership checked in the service)
 LeaveController#listTypes | OPEN - readable by any signed-in user (or public auth flow)
+LeaveController#leaveYear | OPEN - readable by any signed-in user (the organisation leave year, YE-06)
 LeaveController#myBalances | SELF - own data only (ownership checked in the service)
 LeaveController#myTypes | SELF - own data only (ownership checked in the service)
 LeaveController#myRequests | SELF - own data only (ownership checked in the service)

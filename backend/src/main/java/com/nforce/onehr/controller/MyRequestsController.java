@@ -66,6 +66,7 @@ public class MyRequestsController {
                 .leaveCancellations(r.getCancellations())
                 .leaveHours(r.getHours())
                 .leaveDurationType(r.getDurationType())
+                .leaveHolidayName(r.getHolidayName())
                 .leaveApprovalSteps(r.getApprovalSteps())
                 .decisionReason(r.getDecisionReason())
                 .decidedByName(r.getDecidedByName())
@@ -75,7 +76,10 @@ public class MyRequestsController {
                 .leaveStartDate(r.getStartDate())
                 .leaveEndDate(r.getEndDate())
                 .leaveTotalDays(r.getTotalDays())
+                .leaveDaysByYear(r.getDaysByYear())
                 .leaveHalfDay(r.isHalfDay())
+                .leaveStartSession(r.getStartSession())
+                .leaveEndSession(r.getEndSession())
                 .leaveReason(r.getEmployeeReason())
                 .build();
     }

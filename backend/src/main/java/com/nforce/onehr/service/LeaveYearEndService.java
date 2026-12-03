@@ -208,6 +208,18 @@ public class LeaveYearEndService {
         return p.currentAvailable().add(validCf).subtract(p.pendingDays()).max(ZERO);
     }
 
+    /**
+     * LV-15: how far below zero the balance ended the year (advance leave beyond the entitlement, carried-forward days
+     * still valid on 31 Dec counted); 0 when it didn't. Pending requests aren't counted: they haven't used anything.
+     */
+    BigDecimal advanceAtYearEnd(LeaveBalance b) {
+        LeaveBalanceService.AnnualPosition p = leaveBalanceService.position(b, null);
+        LocalDate cutoff = b.getCarriedForwardExpiresOn();
+        BigDecimal validCf = cutoff == null || cutoff.isAfter(LeaveBalanceService.yearEnd(b.getYear()).minusDays(1))
+                ? p.carriedForwardAvailable() : ZERO;
+        return p.currentAvailable().add(validCf).negate().max(ZERO);
+    }
+
     /** The type's rules in the employee's plan on the last day of {@code fromYear}. */
     Optional<LeavePlanCatalog.TypeRule> closingRule(UUID employeeId, LeaveType type, int fromYear) {
         return planRuleService.ruleFor(employeeId, type.getId(), LeaveBalanceService.yearEnd(fromYear));

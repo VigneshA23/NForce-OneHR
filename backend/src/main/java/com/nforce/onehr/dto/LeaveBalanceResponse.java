@@ -25,6 +25,8 @@ public class LeaveBalanceResponse {
     /** Unpaid leave: no limit — every numeric field below is null. */
     private boolean unlimited;
     private Integer year;
+    /** YE-06: "2026", or "FY 2026-27" when the leave year doesn't start in January. */
+    private String yearLabel;
     /**
      * The leave year hasn't started yet: nothing is credited, and the figures are what the employee is
      * expected to receive under the policy in force ({@code annualQuotaDays}), less leave already requested
@@ -52,6 +54,8 @@ public class LeaveBalanceResponse {
     private BigDecimal upcomingCreditDays;
     /** What a new request may use including advance: remaining + upcoming credits. Can exceed remainingDays. */
     private BigDecimal availableToApplyDays;
+    /** LV-15: how far below zero the balance may go beyond the year's whole entitlement (included in availableToApplyDays). */
+    private BigDecimal negativeLimitDays;
     private LocalDate nextCreditDate;
     private BigDecimal nextCreditDays;
 

@@ -194,6 +194,16 @@ class LeavePlanServiceTest {
                 new TypeRuleRequest(unpaid.getId(), null, null, false, null, null, null, null))).size());
     }
 
+    @Test
+    void rules_optionalHolidayIsNotPartOfAPlan() {
+        // LV-14: each location's allowance is set on the Holidays page.
+        LeaveType oh = LeaveType.builder().id(UUID.randomUUID()).code(LeaveType.OPTIONAL_HOLIDAY_CODE).name("Optional Holiday").build();
+        when(typeRepo.findById(oh.getId())).thenReturn(Optional.of(oh));
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> service.validateRules(
+                List.of(new TypeRuleRequest(oh.getId(), BigDecimal.ONE, null, false, null, null, null, null))));
+        assertTrue(e.getMessage().contains("isn't part of a leave plan"), e.getMessage());
+    }
+
     private static LeavePlanDtos.RuleLimits limits(BigDecimal minDays, BigDecimal maxDays, String mode, List<UUID> notNextTo,
                                                    BigDecimal minHours, boolean hourly, String types) {
         return new LeavePlanDtos.RuleLimits(mode, minDays, maxDays, null, null, null, null, null, true, hourly, minHours,
@@ -357,5 +367,17 @@ class LeavePlanServiceTest {
         when(planRepo.existsByNameIgnoreCase("Apprentices")).thenReturn(false);
         assertThrows(IllegalArgumentException.class, () -> service.create(new CreatePlanRequest("Apprentices", null, 4, List.of()), "hr@test.com"));
         verify(planRepo, never()).save(any());
+    }
+
+    @Test
+    void rules_negativeBalance_onlyForRegularPaidLeaveWithDays() {
+        // LV-15: unpaid leave has no balance to go below zero.
+        LeavePlanDtos.RuleLimits negative = new LeavePlanDtos.RuleLimits("QUOTA", null, null, null, null, null, null, null,
+                true, false, null, null, null, null, List.of(), false, "BOTH", null, false, null, new BigDecimal("2"));
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> service.validateRules(List.of(
+                new TypeRuleRequest(unpaid.getId(), null, null, false, null, null, null, null, negative))));
+        assertTrue(e.getMessage().contains("negative balance"), e.getMessage());
+        assertEquals(1, service.validateRules(List.of(
+                new TypeRuleRequest(paid.getId(), BigDecimal.TEN, null, false, null, null, null, null, negative))).size());
     }
 }

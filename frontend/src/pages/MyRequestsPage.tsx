@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePaged } from '../components/usePaged';
 import { TablePagination } from '../components/TablePagination';
-import { partialDayLabel, yearBreakdownLabel } from '../utils/leaveDays';
+import { halfDayEdgesLabel, partialDayLabel, yearBreakdownLabel } from '../utils/leaveDays';
 import { cancellationLine } from '../utils/leaveCancel';
+import { leaveTypeLabel } from '../utils/optionalHolidays';
 import PageTitleBlock from '../components/PageTitleBlock';
 import DashTile from '../components/DashTile';
 import { createPortal } from 'react-dom';
@@ -61,7 +62,7 @@ const TYPE_TONES: Record<RequestType, string> = {
 // a real one (the leave type); the rest don't carry a further subtype in the data model, so this
 // is just a fixed, short descriptor matching how the reference design labels them.
 function typeSubLabel(item: MyRequestItem): string {
-  if (item.requestType === 'LEAVE') return item.leaveTypeName ?? 'Leave';
+  if (item.requestType === 'LEAVE') return item.leaveTypeName ? leaveTypeLabel(item.leaveTypeName, item.leaveHolidayName) : 'Leave';
   if (item.requestType === 'REGULARIZATION') return 'Regularization';
   if (item.requestType === 'WFH') return 'WFH';
   if (item.requestType === 'PARTIAL_DAY') return 'Partial Day';
@@ -169,10 +170,10 @@ function ItemDetail({ item }: { item: MyRequestItem }) {
   if (item.requestType === 'LEAVE') {
     return (
       <div className="nf-rq-summary">
-        <div className="nf-rq-strong">{item.leaveTypeName}</div>
+        <div className="nf-rq-strong">{leaveTypeLabel(item.leaveTypeName ?? 'Leave', item.leaveHolidayName)}</div>
         <SummaryLine>
           {item.leaveStartDate}{item.leaveStartDate !== item.leaveEndDate ? ` to ${item.leaveEndDate}` : ''}
-          {' '}({item.leaveTotalDays} day{item.leaveTotalDays !== 1 ? 's' : ''}{item.leaveHalfDay ? ', half' : ''})
+          {' '}({item.leaveTotalDays} day{item.leaveTotalDays !== 1 ? 's' : ''}{item.leaveHalfDay ? ', half' : ''}{halfDayEdgesLabel(item.leaveStartSession, item.leaveEndSession) ? `, ${halfDayEdgesLabel(item.leaveStartSession, item.leaveEndSession)}` : ''})
         </SummaryLine>
       </div>
     );
@@ -334,7 +335,7 @@ function NextRequestCard({ item, onView }: { item: MyRequestItem | null; onView:
         {item ? (
           <>
             <div className="nf-rq-next-info">
-              <div className="nf-rq-next-title">{item.requestType === 'LEAVE' ? item.leaveTypeName : TYPE_LABELS[item.requestType]}</div>
+              <div className="nf-rq-next-title">{item.requestType === 'LEAVE' ? leaveTypeLabel(item.leaveTypeName ?? 'Leave', item.leaveHolidayName) : TYPE_LABELS[item.requestType]}</div>
               <div className="nf-rq-next-date">
                 {fmtDate(itemDate(item))}
                 {item.requestType === 'LEAVE' && item.leaveTotalDays != null && ` (${item.leaveTotalDays} day${item.leaveTotalDays !== 1 ? 's' : ''})`}
@@ -471,10 +472,10 @@ type Fact = { icon: LucideIcon; label: string; value: string; wide?: boolean };
 function requestFacts(item: MyRequestItem): Fact[] {
   if (item.requestType === 'LEAVE') {
     const partial = partialDayLabel(item.leaveDurationType, item.leaveHours, item.leaveTotalDays);
-    const range = `${fmtDate(item.leaveStartDate)}${item.leaveStartDate !== item.leaveEndDate ? ` to ${fmtDate(item.leaveEndDate)}` : ''}${item.leaveHalfDay ? ' (half day)' : ''}${partial ? ` (${partial})` : ''}`;
+    const range = `${fmtDate(item.leaveStartDate)}${item.leaveStartDate !== item.leaveEndDate ? ` to ${fmtDate(item.leaveEndDate)}` : ''}${item.leaveHalfDay ? ' (half day)' : ''}${halfDayEdgesLabel(item.leaveStartSession, item.leaveEndSession) ? ` (${halfDayEdgesLabel(item.leaveStartSession, item.leaveEndSession)})` : ''}${partial ? ` (${partial})` : ''}`;
     return [
-      { icon: Layers, label: 'Leave type', value: item.leaveTypeName ?? '-' },
-      { icon: Sun, label: 'Days', value: `${item.leaveTotalDays ?? '-'}${yearBreakdownLabel(item.leaveStartDate, item.leaveEndDate, item.leaveHalfDay) ? ` (${yearBreakdownLabel(item.leaveStartDate, item.leaveEndDate, item.leaveHalfDay)})` : ''}` },
+      { icon: Layers, label: 'Leave type', value: item.leaveTypeName ? leaveTypeLabel(item.leaveTypeName, item.leaveHolidayName) : '-' },
+      { icon: Sun, label: 'Days', value: `${item.leaveTotalDays ?? '-'}${yearBreakdownLabel(item.leaveDaysByYear) ? ` (${yearBreakdownLabel(item.leaveDaysByYear)})` : ''}` },
       { icon: CalendarDays, label: 'Dates', value: range, wide: true },
     ];
   }

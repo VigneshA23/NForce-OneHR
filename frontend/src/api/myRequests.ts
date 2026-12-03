@@ -34,13 +34,20 @@ export interface MyRequestItem {
   leaveStartDate?: string;
   leaveEndDate?: string;
   leaveTotalDays?: number;
+  /** Days charged per leave year for a cross-year request (they add up to leaveTotalDays); null for a single-year one. */
+  leaveDaysByYear?: Record<string, number> | null;
   leaveHalfDay?: boolean;
+  /** A multi-day leave that starts in the afternoon (SECOND_HALF) / ends at midday (FIRST_HALF). */
+  leaveStartSession?: 'SECOND_HALF' | null;
+  leaveEndSession?: 'FIRST_HALF' | null;
   leaveReason?: string;
   /** LV-08: cancellations of this leave, oldest first; status is CANCEL_REQUESTED while one waits for the manager. */
   leaveCancellations?: LeaveCancellation[] | null;
   /** LV-13: hours of an hourly or quarter-day request (leaveTotalDays is the day equivalent), and its duration type. */
   leaveHours?: number | null;
   leaveDurationType?: string | null;
+  /** LV-14: the optional holiday an Optional Holiday request is for. */
+  leaveHolidayName?: string | null;
   /** LV-12: the levels of a multi-level leave request (empty for a single-level one). */
   leaveApprovalSteps?: LeaveApprovalStep[] | null;
 

@@ -1,4 +1,5 @@
 import { API_ORIGIN } from './config';
+import type { OptionalHolidayOptions } from './holidays';
 const BASE = `${API_ORIGIN}/api/leave`;
 
 function authHeaders(token: string) {
@@ -133,6 +134,8 @@ export interface LeaveType {
   availableFrom?: string | null;
   /** LV-06: why it is held back. */
   availabilityNote?: string | null;
+  /** LV-14: for the built-in Optional Holiday type, the employee's optional holidays and allowance. */
+  optionalHolidays?: OptionalHolidayOptions | null;
 }
 
 /** LV-02: QUOTA = the plan's days; UNLIMITED = paid, nothing deducted; EARNED_ONLY = only what HR credits. */
@@ -165,6 +168,8 @@ export interface LeaveRuleSummary {
   sandwichAcrossRequests: boolean;
   /** LV-09: leave may start up to this many days back (0 = not before today). */
   backdateWindowDays: number;
+  /** LV-15: the balance may go this far below zero beyond the year's entitlement (plan editor summary only). */
+  negativeBalanceLimitDays?: number | null;
 }
 
 export type SandwichAppliesTo = 'HOLIDAYS' | 'WEEK_OFFS' | 'BOTH';
@@ -213,6 +218,8 @@ export interface LeaveBalance {
   /** Unpaid leave: no limit — the numeric fields below are null. */
   unlimited?: boolean;
   year: number;
+  /** "2026", or "FY 2026-27" when the leave year doesn't start in January (YE-06). */
+  yearLabel?: string;
   /** The leave year hasn't started: figures are what is expected (annualQuotaDays), nothing is credited yet. */
   expected?: boolean;
   totalDays: number | null;
@@ -233,6 +240,8 @@ export interface LeaveBalance {
   upcomingCreditDays?: number | null;
   /** What a new request may use, including credits still to come this year (leave in advance). */
   availableToApplyDays?: number | null;
+  /** LV-15: how far below zero the balance may go beyond the year's entitlement (already in availableToApplyDays). */
+  negativeLimitDays?: number | null;
   nextCreditDate?: string | null;
   nextCreditDays?: number | null;
 }
@@ -253,6 +262,10 @@ export interface LeaveRequestRecord {
   endDate: string;
   halfDay: boolean;
   halfDaySession: 'FIRST_HALF' | 'SECOND_HALF' | null;
+  /** A multi-day request that starts in the afternoon: SECOND_HALF (its first date is half a day); null = full. */
+  startSession?: 'SECOND_HALF' | null;
+  /** A multi-day request that ends at midday: FIRST_HALF (its last date is half a day); null = full. */
+  endSession?: 'FIRST_HALF' | null;
   totalDays: number;
   /** LV-07: weekly offs / holidays included in totalDays by the sandwich rule. */
   sandwichedDays?: number | null;
@@ -278,6 +291,8 @@ export interface LeaveRequestRecord {
   approvalSteps?: LeaveApprovalStep[] | null;
   /** LV-12: in an approver's queue — whose approval the viewer gives as their delegate. */
   approvingForName?: string | null;
+  /** LV-14: the optional holiday an Optional Holiday request is for. */
+  holidayName?: string | null;
   employeeReason: string;
   decisionReason: string | null;
   decidedByName: string | null;
@@ -356,6 +371,13 @@ export interface SubmitLeaveRequestPayload {
   endDate: string;
   halfDay: boolean;
   halfDaySession?: 'FIRST_HALF' | 'SECOND_HALF';
+  /**
+   * A multi-day request's first date: SECOND_HALF = from the afternoon (half a day); FIRST_HALF / omitted = full day.
+   * Not with halfDay / hours / quarterDay.
+   */
+  startSession?: 'FIRST_HALF' | 'SECOND_HALF';
+  /** A multi-day request's last date: FIRST_HALF = until midday (half a day); SECOND_HALF / omitted = full day. */
+  endSession?: 'FIRST_HALF' | 'SECOND_HALF';
   /** LV-02: hours on a single day (hourly leave); omit for a full or half day. */
   hours?: number | null;
   /** LV-13: a quarter of a day on a single date (offered where the type allows hourly leave). */
@@ -372,7 +394,36 @@ function requestInit(method: string, payload: SubmitLeaveRequestPayload, token: 
   return { method, headers: { Authorization: `Bearer ${token}` }, body: form };
 }
 
+/** YE-06: one leave year — its id (start year), label ("2026" or "FY 2026-27") and dates. */
+export interface LeaveYearInfo {
+  year: number;
+  label: string;
+  start: string;
+  end: string;
+}
+
+/** YE-06: the organisation's leave year: start month, the current one and the years whose balances can be viewed now. */
+export interface LeaveYearView {
+  startMonth: number;
+  startMonthName: string;
+  current: LeaveYearInfo;
+  viewable: LeaveYearInfo[];
+}
+
+/** YE-06: the settings card — plus whether the start month can be changed now and why not. */
+export interface LeaveYearSettings {
+  startMonth: number;
+  startMonthName: string;
+  current: LeaveYearInfo;
+  locked: boolean;
+  lockReason: string | null;
+}
+
 export const leaveApi = {
+  /** YE-06: the leave year (any signed-in user). */
+  leaveYear: (token: string) =>
+    fetch(`${BASE}/leave-year`, { headers: authHeaders(token) }).then(handle<LeaveYearView>),
+
   /** Active leave types only (all of them, for admin pickers). */
   listTypes: (token: string) =>
     fetch(`${BASE}/types`, { headers: authHeaders(token) }).then(handle<LeaveType[]>),
@@ -598,6 +649,8 @@ export interface PlanRuleLimits {
   sandwichAcrossRequests: boolean;
   /** LV-09: leave may start up to this many days before it is applied for; null = not back-dated. */
   backdateWindowDays: number | null;
+  /** LV-15: the balance may go this far below zero once the year's whole entitlement is used; 0 / null = not at all. */
+  negativeBalanceLimitDays?: number | null;
 }
 
 export interface LeavePlanVersionDetail {
@@ -712,6 +765,8 @@ export interface YearEndRunLine {
   carryDays: number;
   encashDays: number;
   lapseDays: number;
+  /** LV-15: a balance below zero at year end, carried into next year as days already used. */
+  advanceDays?: number | null;
   expiresOn: string | null;
   encashBasis: 'BASIC' | 'BASIC_DA' | null;
   encashDivisor: number | null;
@@ -768,6 +823,8 @@ export interface AccrualPreviewLine {
   frequency: CreditFrequency;
   status: 'CREDIT' | 'PAUSED';
   reason: string | null;
+  /** "Apr 2026" or "Jan 2027 – Mar 2027": the calendar months credited (YE-06). */
+  period?: string;
 }
 
 export interface AccrualPreview {
@@ -838,6 +895,8 @@ export interface AccrualCredit {
   /** PAUSED (LV-03): the month's credit was withheld for loss of pay / unpaid leave; 0 days. */
   source: 'ACCRUAL' | 'MIGRATION' | 'PAUSED';
   creditedAt: string;
+  /** "Nov 2026": the calendar month (`month` is the position in the leave year, YE-06). */
+  label?: string;
 }
 
 export interface DirectoryEmployee {
@@ -867,6 +926,12 @@ export const leaveConfigApi = {
   /** Last run of the crediting ("accrual") and year-end ("yearEnd") jobs; a job that never ran is absent. */
   jobs: (token: string) => send<Partial<Record<'accrual' | 'yearEnd', LeaveJobRun>>>('GET', `${CONFIG}/jobs`, token),
   creditHistory: (balanceId: string, token: string) => send<AccrualCredit[]>('GET', `${CONFIG}/balances/${balanceId}/credits`, token),
+
+  /** YE-06: the leave-year start month and whether it can be changed now. */
+  leaveYear: (token: string) => send<LeaveYearSettings>('GET', `${CONFIG}/leave-year`, token),
+  /** YE-06: 409 while balances exist for the current leave year. */
+  updateLeaveYear: (startMonth: number, token: string) =>
+    send<LeaveYearSettings>('PUT', `${CONFIG}/leave-year`, token, { startMonth }),
 
   listTransfers: (fromYear: number, token: string) =>
     send<CarryForwardTransfer[]>('GET', `${CONFIG}/carry-forward/transfers?fromYear=${fromYear}`, token),
