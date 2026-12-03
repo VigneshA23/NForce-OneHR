@@ -28,7 +28,7 @@ export const OPENING_BALANCE_INSTRUCTIONS: string[][] = [
   ['How to use this file'],
   ['1. Fill "New Credited" and/or "New Carried Forward" only where a figure should change. Leave a cell blank to keep the current value.'],
   ['2. "Credited" is the leave credited so far this year. For monthly-credited leave, credits still to come are added on top of it.'],
-  ['3. "Carried Forward" is the separate bucket of days brought from the previous year (it can expire). If automatic carry-forward is on for the leave type, the year-end job adds the unused days on top of this on 1 January.'],
+  ['3. "Carried Forward" is the separate bucket of days brought from the previous year (it can expire). If carry-forward is on in the employee\'s leave plan, the unused days are added on top of this when HR closes the year in the year-end wizard.'],
   ['4. Values are whole or half days (e.g. 7.5). New Credited cannot be below "Used".'],
   ['5. A Reason is required on every row you change. It is kept in the audit log.'],
   ['6. Rows you leave unchanged are ignored, so uploading the same file twice gives the same result.'],
