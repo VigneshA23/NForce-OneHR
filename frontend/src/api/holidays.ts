@@ -27,10 +27,16 @@ export type OptionalHolidayStatus = 'AVAILABLE' | 'PENDING' | 'TAKEN' | 'PAST' |
 
 export interface OptionalHolidayChoice {
   holidayId: string; name: string; date: string; status: OptionalHolidayStatus; requestId: string | null;
+  /** YE-06: the leave year whose allowance the holiday uses. */
+  leaveYear?: number | null;
 }
 
 /** `taken` = approved, `pending` = waiting for approval; both count against `allowed`. */
-export interface OptionalHolidayYear { year: number; allowed: number; taken: number; pending: number; left: number }
+export interface OptionalHolidayYear {
+  year: number; allowed: number; taken: number; pending: number; left: number;
+  /** "2026" or "FY 2026-27" (YE-06). */
+  label?: string;
+}
 
 /** One employee's optional holidays this year and next (perYear 0 = their location allows none). */
 export interface OptionalHolidayOptions {

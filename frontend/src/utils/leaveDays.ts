@@ -35,35 +35,69 @@ export function yearlyQuota(b: LeaveBalance): number {
 }
 
 /**
- * The leave years whose balances can be viewed (YE-04): the current year, plus the next one from
- * 1 November so employees planning January leave can see it. Same calendar leave year as the backend.
+ * YE-06: the month (1-12) the organisation's leave year starts in, from `GET /api/leave/leave-year`
+ * (see `useLeaveYear`). January, the default, makes the leave year the calendar year. A leave year is
+ * identified by its start year, as on the backend: April 2026 - March 2027 is 2026, "FY 2026-27".
  */
-export function viewableBalanceYears(today: Date = new Date()): number[] {
-  const year = today.getFullYear();
-  return today.getMonth() >= 10 ? [year, year + 1] : [year];
+let leaveYearStartMonth = 1;
+
+export function setLeaveYearStartMonth(month: number): void {
+  if (Number.isInteger(month) && month >= 1 && month <= 12) leaveYearStartMonth = month;
+}
+
+export function getLeaveYearStartMonth(): number {
+  return leaveYearStartMonth;
+}
+
+/** The leave year (its start year) of a calendar year + 0-based month. */
+function leaveYearOfMonth(year: number, month0: number): number {
+  return month0 + 1 >= leaveYearStartMonth ? year : year - 1;
+}
+
+/** The leave year a yyyy-mm-dd date falls in. */
+export function leaveYearOf(iso: string): number {
+  return leaveYearOfMonth(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1);
+}
+
+/** "2026" for a January leave year; "FY 2026-27" otherwise (the backend's FiscalYear label). */
+export function leaveYearLabel(year: number): string {
+  if (leaveYearStartMonth === 1) return String(year);
+  return `FY ${year}-${String((year + 1) % 100).padStart(2, '0')}`;
 }
 
 /**
- * The days of an inclusive ISO date range in each calendar (leave) year — the same split the backend
- * charges a cross-year request by (LeaveBalanceService#daysByYear). A half day is always one date.
+ * The leave years whose balances can be viewed (YE-04): the current one, plus the next from the last two
+ * months of the current one (1 November for a calendar leave year) so employees can plan across the year end.
+ * Pages prefer the server's list (`useLeaveYear().viewable`); this is the same rule.
+ */
+export function viewableBalanceYears(today: Date = new Date()): number[] {
+  const year = leaveYearOfMonth(today.getFullYear(), today.getMonth());
+  const position = (today.getMonth() - (leaveYearStartMonth - 1) + 12) % 12; // 0 = the leave year's first month
+  return position >= 10 ? [year, year + 1] : [year];
+}
+
+/**
+ * The days of an inclusive ISO date range in each leave year — the same split the backend charges a
+ * cross-year request by (LeaveBalanceService#daysByYear). A half day is always one date.
  */
 export function daysByYear(startIso: string, endIso: string, halfDay: boolean): Map<number, number> {
   const out = new Map<number, number>();
   if (!startIso || !endIso) return out;
-  const startYear = Number(startIso.slice(0, 4));
+  const startYear = leaveYearOf(startIso);
   if (halfDay) {
     out.set(startYear, 0.5);
     return out;
   }
-  const endYear = Number(endIso.slice(0, 4));
+  const endYear = leaveYearOf(endIso);
   const dayMs = 86400000;
   const utc = (iso: string) => Date.UTC(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10)));
   const start = utc(startIso);
   const end = utc(endIso);
   if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return out;
+  const m0 = leaveYearStartMonth - 1;
   for (let y = startYear; y <= endYear; y++) {
-    const from = Math.max(start, Date.UTC(y, 0, 1));
-    const to = Math.min(end, Date.UTC(y, 11, 31));
+    const from = Math.max(start, Date.UTC(y, m0, 1));
+    const to = Math.min(end, Date.UTC(y + 1, m0, 1) - dayMs);
     if (to >= from) out.set(y, Math.round((to - from) / dayMs) + 1);
   }
   return out;
@@ -77,7 +111,7 @@ export function withHalfDayEdges(split: Map<number, number>, startIso: string, e
   startHalf: boolean, endHalf: boolean): Map<number, number> {
   const out = new Map(split);
   const take = (iso: string) => {
-    const y = Number(iso.slice(0, 4));
+    const y = leaveYearOf(iso);
     if (out.has(y)) out.set(y, Math.max(0, (out.get(y) ?? 0) - 0.5));
   };
   if (startHalf && startIso) take(startIso);
@@ -109,7 +143,7 @@ export function yearBreakdownLabel(byYear?: Record<string, number> | null): stri
   if (!byYear) return null;
   const parts = Object.entries(byYear).map(([y, d]) => [Number(y), Number(d)] as const).sort((a, b) => a[0] - b[0]);
   if (parts.length < 2) return null;
-  return parts.map(([y, d]) => `${y}: ${roundDays(d)}d`).join(' · ');
+  return parts.map(([y, d]) => `${leaveYearLabel(y)}: ${roundDays(d)}d`).join(' · ');
 }
 
 /** LV-09: the yyyy-mm-dd date `days` before `todayIso` — the earliest start of a back-dated request (`todayIso` when 0). */

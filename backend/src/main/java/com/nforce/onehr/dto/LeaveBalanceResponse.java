@@ -25,6 +25,8 @@ public class LeaveBalanceResponse {
     /** Unpaid leave: no limit — every numeric field below is null. */
     private boolean unlimited;
     private Integer year;
+    /** YE-06: "2026", or "FY 2026-27" when the leave year doesn't start in January. */
+    private String yearLabel;
     /**
      * The leave year hasn't started yet: nothing is credited, and the figures are what the employee is
      * expected to receive under the policy in force ({@code annualQuotaDays}), less leave already requested

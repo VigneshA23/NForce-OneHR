@@ -6,10 +6,11 @@ import {
   leaveConfigApi, type CarryForwardTransfer, type YearEndRunDetail, type YearEndRunLine, type YearEndRunSummary,
 } from '../../api/leave';
 import {
-  Badge, ConfirmDialog, CURRENT_YEAR, FormError, Table, days, errMsg, fmtDate, hintS, inputS, labelS, primaryBtn, secondaryBtn, tdS,
+  Badge, ConfirmDialog, currentLeaveYear, FormError, Table, days, errMsg, fmtDate, hintS, inputS, labelS, primaryBtn, secondaryBtn, tdS,
   type Confirm,
 } from './leaveConfigUi';
 import { canRollBack, checkSplit, currentRun, stepOf, totalsText } from './yearEnd';
+import { leaveYearLabel } from '../../utils/leaveDays';
 
 /**
  * LV-05: Organization Masters > Leave > Year-End. HR closes a leave year in three steps: Preview (every employee's
@@ -21,7 +22,7 @@ export default function YearEndWizard({ token, canConfigure, lastRun }: {
   token: string; canConfigure: boolean; lastRun: React.ReactNode;
 }) {
   const { showToast } = useToast();
-  const [fromYear, setFromYear] = useState(CURRENT_YEAR - 1);
+  const [fromYear, setFromYear] = useState(currentLeaveYear() - 1);
   const [runs, setRuns] = useState<YearEndRunSummary[] | null>(null);
   const [detail, setDetail] = useState<YearEndRunDetail | null>(null);
   const [legacy, setLegacy] = useState<CarryForwardTransfer[] | null>(null);
@@ -115,7 +116,7 @@ export default function YearEndWizard({ token, canConfigure, lastRun }: {
         <div style={{ width: 140 }}>
           <label style={labelS} htmlFor="ye-year">Leave year</label>
           <select id="ye-year" style={inputS} value={fromYear} onChange={e => setFromYear(Number(e.target.value))}>
-            {[CURRENT_YEAR - 1, CURRENT_YEAR - 2, CURRENT_YEAR - 3].map(y => <option key={y} value={y}>{y} → {y + 1}</option>)}
+            {[currentLeaveYear() - 1, currentLeaveYear() - 2, currentLeaveYear() - 3].map(y => <option key={y} value={y}>{leaveYearLabel(y)} → {leaveYearLabel(y + 1)}</option>)}
           </select>
         </div>
         {canConfigure && detail?.run.status !== 'CONFIRMED' && (legacy === null || legacy.length === 0) && (

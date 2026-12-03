@@ -88,7 +88,7 @@ public class OptionalHolidayService {
     @Transactional(readOnly = true)
     public List<Settings> listSettings() {
         LocalDate today = today();
-        LocalDate until = LeaveBalanceService.yearEnd(today.getYear() + 1);
+        LocalDate until = LeaveBalanceService.yearEnd(LeaveBalanceService.leaveYearOf(today) + 1);
         return locationRepository.findAll().stream()
                 .filter(Location::isActive)
                 .sorted(Comparator.comparing(Location::getName, String.CASE_INSENSITIVE_ORDER))
@@ -113,7 +113,7 @@ public class OptionalHolidayService {
                 "location", location.getName(), "perYear", s.getPerYear(), "needsApproval", s.isNeedsApproval())));
         LocalDate today = today();
         return toSettings(location, s, holidayRepository.findByLocation_IdAndActiveTrueAndOptionalTrueAndHolidayDateBetweenOrderByHolidayDateAsc(
-                locationId, today, LeaveBalanceService.yearEnd(today.getYear() + 1)).size());
+                locationId, today, LeaveBalanceService.yearEnd(LeaveBalanceService.leaveYearOf(today) + 1)).size());
     }
 
     private static Settings toSettings(Location l, LocationOptionalHolidaySettings s, int upcoming) {
@@ -137,7 +137,7 @@ public class OptionalHolidayService {
         LocationOptionalHolidaySettings s = settingsOf(location.get().getId());
         if (s.getPerYear() <= 0) return Optional.empty();
         LocalDate today = today();
-        int year = today.getYear();
+        int year = LeaveBalanceService.leaveYearOf(today);
         List<Holiday> holidays = holidayRepository.findByLocation_IdAndActiveTrueAndOptionalTrueAndHolidayDateBetweenOrderByHolidayDateAsc(
                 location.get().getId(), LeaveBalanceService.yearStart(year), LeaveBalanceService.yearEnd(year + 1));
         List<LeaveRequest> requests = activeRequests(employeeUserId, year, year + 1, null);
@@ -156,18 +156,19 @@ public class OptionalHolidayService {
     static Options options(Location location, LocationOptionalHolidaySettings s, List<Holiday> holidays,
                            List<LeaveRequest> requests, LocalDate today, Predicate<LocalDate> weeklyOff) {
         Map<Integer, int[]> use = new LinkedHashMap<>(); // year -> {taken, pending}
-        use.put(today.getYear(), new int[2]);
-        use.put(today.getYear() + 1, new int[2]);
+        int current = LeaveBalanceService.leaveYearOf(today); // YE-06: the allowance is per leave year
+        use.put(current, new int[2]);
+        use.put(current + 1, new int[2]);
         Map<UUID, LeaveRequest> byHoliday = new HashMap<>();
         Map<LocalDate, LeaveRequest> byDate = new HashMap<>();
         for (LeaveRequest r : requests) {
-            int[] u = use.computeIfAbsent(r.getStartDate().getYear(), y -> new int[2]);
+            int[] u = use.computeIfAbsent(LeaveBalanceService.leaveYearOf(r.getStartDate()), y -> new int[2]);
             u["APPROVED".equals(r.getStatus()) ? 0 : 1]++;
             if (r.getHolidayId() != null) byHoliday.put(r.getHolidayId(), r);
             byDate.put(r.getStartDate(), r);
         }
         List<YearUse> years = new ArrayList<>();
-        use.forEach((y, u) -> years.add(new YearUse(y, s.getPerYear(), u[0], u[1])));
+        use.forEach((y, u) -> years.add(new YearUse(y, s.getPerYear(), u[0], u[1], LeaveBalanceService.yearLabel(y))));
         List<Choice> choices = new ArrayList<>();
         for (Holiday h : holidays) {
             LeaveRequest r = byHoliday.getOrDefault(h.getId(), byDate.get(h.getHolidayDate()));
@@ -180,10 +181,11 @@ public class OptionalHolidayService {
             } else if (weeklyOff.test(h.getHolidayDate())) {
                 status = OptionalHolidayDtos.WEEKLY_OFF;
             } else {
-                int[] u = use.getOrDefault(h.getHolidayDate().getYear(), new int[2]);
+                int[] u = use.getOrDefault(LeaveBalanceService.leaveYearOf(h.getHolidayDate()), new int[2]);
                 status = u[0] + u[1] >= s.getPerYear() ? OptionalHolidayDtos.ALLOWANCE_USED : OptionalHolidayDtos.AVAILABLE;
             }
-            choices.add(new Choice(h.getId(), h.getHolidayName(), h.getHolidayDate(), status, r == null ? null : r.getId()));
+            choices.add(new Choice(h.getId(), h.getHolidayName(), h.getHolidayDate(), status, r == null ? null : r.getId(),
+                    LeaveBalanceService.leaveYearOf(h.getHolidayDate())));
         }
         return new Options(location.getId(), location.getName(), s.getPerYear(), s.isNeedsApproval(), years, choices);
     }
@@ -208,10 +210,11 @@ public class OptionalHolidayService {
         if (s.getPerYear() <= 0) {
             throw new IllegalArgumentException(location.getName() + " doesn't allow optional holidays.");
         }
-        int used = activeRequests(employeeUserId, date.getYear(), date.getYear(), excludeRequestId).size();
+        int leaveYear = LeaveBalanceService.leaveYearOf(date);
+        int used = activeRequests(employeeUserId, leaveYear, leaveYear, excludeRequestId).size();
         if (used >= s.getPerYear()) {
             throw new IllegalArgumentException("You've already used your " + s.getPerYear() + " optional "
-                    + (s.getPerYear() == 1 ? "holiday" : "holidays") + " for " + date.getYear()
+                    + (s.getPerYear() == 1 ? "holiday" : "holidays") + " for " + LeaveBalanceService.yearLabel(leaveYear)
                     + " (pending requests count too).");
         }
         return holiday;
@@ -237,7 +240,8 @@ public class OptionalHolidayService {
         return leaveRequestRepository.findActiveInRange(employeeUserId, ACTIVE,
                         LeaveBalanceService.yearStart(fromYear), LeaveBalanceService.yearEnd(toYear)).stream()
                 .filter(r -> r.getLeaveType().isOptionalHoliday())
-                .filter(r -> r.getStartDate().getYear() >= fromYear && r.getStartDate().getYear() <= toYear)
+                .filter(r -> LeaveBalanceService.leaveYearOf(r.getStartDate()) >= fromYear
+                        && LeaveBalanceService.leaveYearOf(r.getStartDate()) <= toYear)
                 .filter(r -> !r.getId().equals(excludeRequestId))
                 .toList();
     }

@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { roundDays, daysByYear, viewableBalanceYears, yearlyQuota, yearBreakdownLabel, backdateEarliest, partialDayLabel, quarterDayHours, daysAsHours, advanceImpact, withHalfDayEdges, halfDayEdgesLabel } from './leaveDays';
+import { afterEach, describe, expect, it } from 'vitest';
+import { roundDays, daysByYear, viewableBalanceYears, yearlyQuota, yearBreakdownLabel, backdateEarliest, partialDayLabel, quarterDayHours, daysAsHours, advanceImpact, withHalfDayEdges, halfDayEdgesLabel, setLeaveYearStartMonth, getLeaveYearStartMonth, leaveYearOf, leaveYearLabel } from './leaveDays';
 
 describe('roundDays', () => {
   it('strips IEEE-754 noise from a subtraction of two exact 2-decimal values', () => {
@@ -126,5 +126,44 @@ describe('half-day start / end of a multi-day request (YE-03 enhancement)', () =
     expect(halfDayEdgesLabel('SECOND_HALF', null)).toBe('starts second half');
     expect(halfDayEdgesLabel(null, 'FIRST_HALF')).toBe('ends first half');
     expect(halfDayEdgesLabel(undefined, undefined)).toBeNull();
+  });
+});
+
+describe('YE-06 leave year start month', () => {
+  afterEach(() => setLeaveYearStartMonth(1));
+
+  it('defaults to January: the calendar year, labelled plainly', () => {
+    expect(getLeaveYearStartMonth()).toBe(1);
+    expect(leaveYearOf('2026-12-31')).toBe(2026);
+    expect(leaveYearLabel(2026)).toBe('2026');
+  });
+
+  it('April: named by its start year and labelled like the fiscal year', () => {
+    setLeaveYearStartMonth(4);
+    expect(leaveYearOf('2026-03-31')).toBe(2025);
+    expect(leaveYearOf('2026-04-01')).toBe(2026);
+    expect(leaveYearLabel(2026)).toBe('FY 2026-27');
+    expect(leaveYearLabel(2099)).toBe('FY 2099-00');
+  });
+
+  it('April: splits a request at 31 March, not 31 December', () => {
+    setLeaveYearStartMonth(4);
+    expect([...daysByYear('2026-03-30', '2026-04-02', false)]).toEqual([[2025, 2], [2026, 2]]);
+    expect([...daysByYear('2026-12-30', '2027-01-02', false)]).toEqual([[2026, 4]]);
+    expect([...withHalfDayEdges(daysByYear('2026-03-30', '2026-04-02', false), '2026-03-30', '2026-04-02', true, true)])
+      .toEqual([[2025, 1.5], [2026, 1.5]]);
+    expect(yearBreakdownLabel({ 2025: 2, 2026: 2 })).toBe('FY 2025-26: 2d · FY 2026-27: 2d');
+  });
+
+  it('April: next year becomes viewable from 1 February', () => {
+    setLeaveYearStartMonth(4);
+    expect(viewableBalanceYears(new Date(2026, 11, 3))).toEqual([2026]);
+    expect(viewableBalanceYears(new Date(2027, 0, 31))).toEqual([2026]);
+    expect(viewableBalanceYears(new Date(2027, 1, 1))).toEqual([2026, 2027]);
+  });
+
+  it('ignores an invalid month', () => {
+    setLeaveYearStartMonth(13);
+    expect(getLeaveYearStartMonth()).toBe(1);
   });
 });

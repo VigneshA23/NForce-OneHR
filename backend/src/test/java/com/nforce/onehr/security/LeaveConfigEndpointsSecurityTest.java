@@ -60,7 +60,7 @@ class LeaveConfigEndpointsSecurityTest {
             when(users.findByEmail(any())).thenReturn(Optional.of(User.builder().id(UUID.randomUUID()).email("user@test.com").build()));
             return new LeaveConfigController(mock(LeaveTypeService.class), mock(LeaveYearEndService.class), mock(com.nforce.onehr.service.LeaveAccrualService.class), users,
                     mock(com.nforce.onehr.service.LeaveJobMonitor.class), mock(com.nforce.onehr.service.LeaveOpeningBalanceService.class),
-                    mock(com.nforce.onehr.service.LeaveService.class));
+                    mock(com.nforce.onehr.service.LeaveService.class), mock(com.nforce.onehr.service.LeaveYearSettingsService.class));
         }
 
         @Bean com.nforce.onehr.controller.LeavePlanController leavePlanController() {
@@ -122,6 +122,9 @@ class LeaveConfigEndpointsSecurityTest {
                 Arguments.of("GET", "/api/leave-config/carry-forward/transfers?fromYear=2026", null, VIEW),
                 Arguments.of("POST", "/api/leave-config/carry-forward/run?fromYear=2025", null, CONFIGURE),
                 Arguments.of("GET", "/api/leave-config/jobs", null, VIEW),
+                // YE-06 leave year start month
+                Arguments.of("GET", "/api/leave-config/leave-year", null, VIEW),
+                Arguments.of("PUT", "/api/leave-config/leave-year", "{\"startMonth\":4}", CONFIGURE),
                 Arguments.of("GET", "/api/leave-config/year-end/runs?fromYear=2026", null, VIEW),
                 Arguments.of("GET", "/api/leave-config/year-end/runs/" + ID, null, VIEW),
                 Arguments.of("POST", "/api/leave-config/year-end/runs", "{\"fromYear\":2026}", CONFIGURE),

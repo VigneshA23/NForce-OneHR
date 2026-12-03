@@ -34,6 +34,9 @@ public interface LeaveBalanceRepository extends JpaRepository<LeaveBalance, UUID
     /** LV-01 re-crediting after a plan change: every row from {@code year} on, optionally only some employees. */
     List<LeaveBalance> findByYearGreaterThanEqual(Integer year);
 
+    /** YE-06: whether any balance exists for {@code year} or later (the leave-year start month is then locked). */
+    boolean existsByYearGreaterThanEqual(Integer year);
+
     List<LeaveBalance> findByEmployeeUserIdInAndYearGreaterThanEqual(Collection<UUID> employeeUserIds, Integer year);
 
     /** Expiry job input: carried-forward buckets whose expiry date has passed. */

@@ -1,12 +1,16 @@
 import { useState } from 'react';
 import { X } from 'lucide-react';
 import type { CreditFrequency } from '../../api/leave';
+import { viewableBalanceYears } from '../../utils/leaveDays';
 
 /** Shared look of the Leave configuration areas (Organization Masters > Leave). */
 
 export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-export const CURRENT_YEAR = new Date().getFullYear();
+/** YE-06: the current leave year (its start year) for the configured start month — the calendar year for January. */
+export function currentLeaveYear(): number {
+  return viewableBalanceYears()[0];
+}
 
 export const inputS: React.CSSProperties = {
   background: 'var(--raised)', border: '1px solid var(--line2)', borderRadius: 6, padding: '8px 10px',

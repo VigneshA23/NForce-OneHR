@@ -361,7 +361,7 @@ public class LeavePlanService {
         after.put("recreditCredited", req.recreditCredited());
         int changedBalances = 0;
         if (req.recreditCredited()) {
-            changedBalances = accrualService.reconcile(null, from, from.equals(LeaveBalanceService.yearStart(from.getYear())));
+            changedBalances = accrualService.reconcile(null, from, from.equals(LeaveBalanceService.yearStart(LeaveBalanceService.leaveYearOf(from))));
         }
         after.put("balancesUpdated", changedBalances);
         auditService.log(actor.getId(), "LEAVE_PLAN_VERSION_SAVED", plan.getId(), auditSnapshot.toJson(before), auditSnapshot.toJson(after));

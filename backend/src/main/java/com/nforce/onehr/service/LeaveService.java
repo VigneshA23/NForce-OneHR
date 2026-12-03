@@ -222,7 +222,8 @@ public class LeaveService {
     private static int requireViewableYear(Integer year, int current) {
         if (year == null) return current;
         if (year != current && year != current + 1) {
-            throw new IllegalArgumentException("Leave balances can be viewed for " + current + " or " + (current + 1) + " only.");
+            throw new IllegalArgumentException("Leave balances can be viewed for " + LeaveBalanceService.yearLabel(current) + " or "
+                    + LeaveBalanceService.yearLabel(current + 1) + " only.");
         }
         return year;
     }
