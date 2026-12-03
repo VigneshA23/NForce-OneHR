@@ -28,11 +28,13 @@ import {
   type AttendanceRequestType,
   type AttendanceRequestStatus,
   type PartialDayMode,
+  type PartialDayBalance,
   type WfhDayMode,
   type WfhPolicyForEmployee,
   type WfhRangePreview,
   type SubmitAttendanceRequestPayload,
 } from '../api/attendanceRequests';
+import { wfhBlackoutApi, type WfhBlackoutWindow } from '../api/wfhBlackout';
 import { overtimeRequestApi, type OvertimeRequestRecord } from '../api/overtimeRequests';
 import { compOffApi } from '../api/compOff';
 import { usePreviewMode } from '../lib/previewMode';
@@ -59,16 +61,16 @@ import LiveClock from '../components/LiveClock';
 
 // ─── Formatting helpers ───────────────────────────────────────────────────────
 // Server timestamps are wall-clock strings in the business timezone (no offset), so they are
-// formatted by slicing rather than via `new Date()` — that would re-interpret them in the
+// formatted by slicing rather than via `new Date()` - that would re-interpret them in the
 // browser's zone and shift the displayed time.
-// formatTime/formatDuration themselves now live in TimeFormatContext (12h/24h-aware) — every
+// formatTime/formatDuration themselves now live in TimeFormatContext (12h/24h-aware) - every
 // consumer on this page pulls them from useTimeFormat() instead of a plain module function.
 
 /** Index-aligned with JS Date#getDay() (0=Sunday) → java.time.DayOfWeek name, for weeklyOffDays. */
 const DOW_NAMES = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
 
 // minutesSinceMidnight now lives in ../utils/shiftMarkers (shared with the shift-boundary-marker
-// positioning it also backs) — re-exported here via the import above so every existing call site
+// positioning it also backs) - re-exported here via the import above so every existing call site
 // on this page is unaffected.
 
 function formatDay(isoDate: string): string {
@@ -78,7 +80,7 @@ function formatDay(isoDate: string): string {
   });
 }
 
-/** Compact "14 Aug" form — for the "View Available Balance" table's Period column. */
+/** Compact "14 Aug" form - for the "View Available Balance" table's Period column. */
 function formatShortDay(isoDate: string): string {
   const [y, m, d] = isoDate.split('-').map(Number);
   return new Date(y, m - 1, d).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
@@ -107,7 +109,7 @@ function todayIsoDate(): string {
 }
 
 /** The latest of any number of ISO timestamps (nulls/undefined ignored), or null if none are set
- * — used to combine a normal session's own checkOutAt with any Web Clock-Out(s) the same work
+ * - used to combine a normal session's own checkOutAt with any Web Clock-Out(s) the same work
  * day, since Web Clock-Out never writes the shared Attendance record's own checkOutAt (see
  * WebClockInService's own class Javadoc) and the displayed Check Out must reflect whichever of
  * the two actually happened most recently, however many Normal/Web cycles occurred in between. */
@@ -118,17 +120,17 @@ function latestIso(...candidates: (string | null | undefined)[]): string | null 
 }
 
 /**
- * The day's required effective minutes — the employee's assigned shift duration (wrapping past
+ * The day's required effective minutes - the employee's assigned shift duration (wrapping past
  * midnight for overnight shifts). Same calc as ExceptionService.computeEffectiveHoursPercent on
  * the backend, kept in sync so "100% effective hours" means the same thing on both sides. Every
- * employee is expected to always have an assigned Shift (a hard DB invariant — see
+ * employee is expected to always have an assigned Shift (a hard DB invariant - see
  * AttendanceConfigResponse's own Javadoc), so config.shiftEnd is null only before the config
- * fetch resolves, never for a real employee thereafter — there is deliberately no other fallback
+ * fetch resolves, never for a real employee thereafter - there is deliberately no other fallback
  * here (the old global full-day-min-hours target was removed as dead code once that invariant
  * shipped).
  */
 export function fullDayTargetMinutesFor(config: AttendanceConfig | null): number | null {
-  // shiftStart/shiftEnd are independently nullable (see AttendanceConfig's own doc comment) —
+  // shiftStart/shiftEnd are independently nullable (see AttendanceConfig's own doc comment) -
   // both are required for a meaningful duration, so guard both rather than only shiftEnd.
   if (!config?.shiftStart || !config?.shiftEnd) return null;
   const startMin = minutesSinceMidnight(`${todayIsoDate()}T${config.shiftStart}`) ?? 0;
@@ -137,7 +139,7 @@ export function fullDayTargetMinutesFor(config: AttendanceConfig | null): number
 }
 
 /**
- * Pending Approvals' date filter — empty/null `iso` means "no filter, show every date." ONEHR
+ * Pending Approvals' date filter - empty/null `iso` means "no filter, show every date." ONEHR
  * bug report: this used to only "jump" the page containing the nearest request on/before the
  * picked date, without ever actually filtering `rows`, so a table visibly headed by a date
  * picker still showed a mix of surrounding dates instead of exactly the one selected.
@@ -153,15 +155,15 @@ function hasMetFullEffectiveHours(workedMinutes: number | null | undefined, conf
 }
 
 // Requirement 1 (date-window restriction): Employee/Manager/HR may only pick today or one of
-// the previous REGULARIZATION_LOOKBACK_DAYS-1 days (today counts as one of the allowed days —
+// the previous REGULARIZATION_LOOKBACK_DAYS-1 days (today counts as one of the allowed days -
 // e.g. 7 with today=19th allows the 19th through the 13th, blocks the 12th onward). Super Admin
 // is exempt (no restriction). This mirrors RegularizationService.validateLookbackWindow on the
-// backend, which is the source of truth and enforces the same rule server-side — this is a UX
+// backend, which is the source of truth and enforces the same rule server-side - this is a UX
 // convenience only, not the actual security boundary, since the API rejects out-of-window dates
 // regardless.
 const REGULARIZATION_LOOKBACK_DAYS = 7;
 
-/** "13 Aug 2026" — matches RegularizationService's NOTIFICATION_DATE_FMT ("d MMM yyyy") so the
+/** "13 Aug 2026" - matches RegularizationService's NOTIFICATION_DATE_FMT ("d MMM yyyy") so the
  * cutoff date in the lookback-window error reads identically on both sides. */
 function formatCutoffDay(isoDate: string): string {
   const [y, m, d] = isoDate.split('-').map(Number);
@@ -228,7 +230,7 @@ function fmtDateTime(dt: string | null) {
 }
 
 // ─── 12-hour time text input (Partial Day "Leave at" etc.) ────────────────────
-// A single free-text field — not separate hour/minute/AM-PM dropdowns. Keystrokes are
+// A single free-text field - not separate hour/minute/AM-PM dropdowns. Keystrokes are
 // masked into "H:MM AM/PM" as the user types, and the result is validated against a
 // strict 12-hour pattern before it's allowed to become a server timestamp.
 
@@ -240,7 +242,7 @@ function isTimeValueComplete(t: TimeValue): boolean {
   return !!(t.hour && t.minute && t.period);
 }
 
-// "9:30 AM", "09:30am", "5:45 PM" — 1-12 hour, exactly 2-digit minute, AM/PM
+// "9:30 AM", "09:30am", "5:45 PM" - 1-12 hour, exactly 2-digit minute, AM/PM
 // case-insensitive with or without a space before it.
 const TIME_TEXT_PATTERN = /^(0?[1-9]|1[0-2]):([0-5][0-9])\s?([AaPp][Mm])$/;
 
@@ -258,7 +260,7 @@ function timeValueToIso(date: string, t: TimeValue): string {
   return `${date}T${pad2(hour24)}:${t.minute}:00`;
 }
 
-/** Inverse of timeValueToIso's clock-time formatting — for pre-filling a manual entry field
+/** Inverse of timeValueToIso's clock-time formatting - for pre-filling a manual entry field
  * from a previously-submitted request's stored requestedCheckIn/Out. */
 function isoToTimeText(iso: string | null | undefined): string {
   if (!iso) return '';
@@ -273,7 +275,7 @@ function isoToTimeText(iso: string | null | undefined): string {
 
 /**
  * Masks raw keystrokes into "H:MM AM/PM" as the user types: auto-inserts the ':' once the
- * typed hour is unambiguous, and completes a typed "A"/"P" to "AM"/"PM" — but only while
+ * typed hour is unambiguous, and completes a typed "A"/"P" to "AM"/"PM" - but only while
  * characters are being added, so backspacing through the suffix still clears it.
  */
 function maskTimeInput(raw: string, previous: string): string {
@@ -301,10 +303,10 @@ function maskTimeInput(raw: string, previous: string): string {
   return out;
 }
 
-/** Single masked text field for a 12-hour time — replaces separate hour/minute/AM-PM dropdowns. */
+/** Single masked text field for a 12-hour time - replaces separate hour/minute/AM-PM dropdowns. */
 function TimeTextInput({ label, value, touched, onChange, onBlur, requiredMessage }: {
   label: string; value: string; touched: boolean; onChange: (text: string) => void; onBlur: () => void;
-  /** Overrides the empty-field message — e.g. Keka's exact "Time is required" wording. */
+  /** Overrides the empty-field message - e.g. Keka's exact "Time is required" wording. */
   requiredMessage?: string;
 }) {
   const empty = value.trim() === '';
@@ -348,7 +350,7 @@ function monthLabel(key: string): string {
   return new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
 }
 
-// Plain month names for the My Requests month selector — filters by calendar month across
+// Plain month names for the My Requests month selector - filters by calendar month across
 // all years, independent of the (year+month) grouping headings groupByMonth/monthLabel drive.
 const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -380,12 +382,12 @@ const REGULARIZATION_STATUS_COLOR: Record<string, string> = {
 };
 
 /**
- * A request still in flight AND actionable by the current viewer — the only combination
+ * A request still in flight AND actionable by the current viewer - the only combination
  * approve/reject/bulk actions can act on; APPROVED/REJECTED are always terminal.
  *
- * PENDING is the manager stage — actionable by whoever it's assigned to (or the HR/Super Admin
+ * PENDING is the manager stage - actionable by whoever it's assigned to (or the HR/Super Admin
  * override). PARTIALLY_APPROVED is manager-stage-complete, awaiting HR/Super Admin final
- * approval — a Manager's Approve/Reject on it would be rejected server-side (see
+ * approval - a Manager's Approve/Reject on it would be rejected server-side (see
  * RegularizationService.approve/reject, which only lets SUPER_ADMIN/HR_ADMIN act on
  * PARTIALLY_APPROVED), so those buttons are hidden for Manager rather than shown-then-failing
  * (Requirement 2.3). HR and Super Admin keep seeing them, unchanged.
@@ -396,13 +398,13 @@ function isActionableRequest(r: RegularizationRecord, isManager: boolean) {
   return false;
 }
 
-// Compact muted bar instead of a text em dash — a full-width "—" reads as heavy, uneven noise down a
+// Compact muted bar instead of a text em dash - a full-width "-" reads as heavy, uneven noise down a
 // table column. role=img + label keeps it announced as "no data" to screen readers.
 const dash = (
   <span role="img" aria-label="No data" style={{ display: 'inline-block', width: 8, height: 2, borderRadius: 1, background: 'var(--txt-dim)', opacity: 0.45, verticalAlign: 'middle' }} />
 );
 // A recorded day with no check-in/check-out punch (forgot to swipe, etc.) reads more clearly as
-// "Missing" than a bare dash — used specifically for the Check In/Check Out fields on a day that
+// "Missing" than a bare dash - used specifically for the Check In/Check Out fields on a day that
 // does have an attendance record, as opposed to `dash`'s generic "nothing to show here" meaning.
 const missingPunch = <span style={{ color: 'var(--txt-dim)' }}>Missing</span>;
 
@@ -418,7 +420,7 @@ const tdStyle: React.CSSProperties = {
 };
 // Attendance Requests / Overtime Requests tables (className "nf-req-table", inside an
 // "nf-req-wrap" container). They sit in the page's left column (~620px at a 1280px viewport,
-// ~790px at 1440px), so — same approach as the Attendance Log — they use `table-layout: fixed` +
+// ~790px at 1440px), so - same approach as the Attendance Log - they use `table-layout: fixed` +
 // a percentage colgroup (ReqColGroup) to honor the panel's width instead of sizing to content,
 // with headers allowed to wrap. When the container is too narrow for the columns to stay
 // legible, a container query in index.css restacks each row into a labelled card (every td
@@ -437,7 +439,7 @@ const dateInputStyle: React.CSSProperties = {
 
 const overlayStyle: React.CSSProperties = { position: 'fixed', inset: 0, background: 'rgba(4,6,12,.62)', backdropFilter: 'blur(6px)', WebkitBackdropFilter: 'blur(6px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 500 };
 // Clean dialog card: plain panel, thin border, generous radius, soft shadow. (Deliberately NOT the tile
-// look — no side bar, no colour fade.)
+// look - no side bar, no colour fade.)
 const modalStyle: React.CSSProperties = {
   background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 18,
   width: '94vw', maxWidth: 480, maxHeight: '92vh', overflowY: 'auto',
@@ -450,7 +452,7 @@ const fieldErrorStyle: React.CSSProperties = { fontSize: 10.5, color: 'var(--ris
 // ─── Shared bits ──────────────────────────────────────────────────────────────
 
 /**
- * Closes a popover on any click outside `ref`'s element — the "View Available Balance"/"View
+ * Closes a popover on any click outside `ref`'s element - the "View Available Balance"/"View
  * Details" popovers below (Regularization, WFH, Partial Day) otherwise only close via their own
  * toggle button. `onOutside` is expected to be a stable state setter (e.g. `() =>
  * setShowBalance(false)`), so it's read once at mount rather than re-subscribing every render.
@@ -466,7 +468,7 @@ function useCloseOnOutsideClick(ref: React.RefObject<HTMLElement | null>, onOuts
   }, [ref]);
 }
 
-/** Pulsing placeholder rows for a panel mid-fetch — reuses the existing nf-hero-pulse keyframe
+/** Pulsing placeholder rows for a panel mid-fetch - reuses the existing nf-hero-pulse keyframe
  * (AttendanceHeroBanner's own skeleton) instead of a plain "Loading…" string, so the layout
  * doesn't visibly pop in once data arrives. */
 function PanelSkeleton({ rows = 3 }: { rows?: number }) {
@@ -500,20 +502,20 @@ function StatusPill({ status }: { status: AttendanceStatus | null }) {
 }
 
 /**
- * Arrival-time lateness, shown independently of the day's overall status — a short day
+ * Arrival-time lateness, shown independently of the day's overall status - a short day
  * overrides `status` to HALF_DAY (see AttendanceService.checkOut), which would otherwise hide
  * the fact that the person also arrived late. `lateByMinutes` is stored regardless of that
  * override, so this reads straight from it instead of gating on `status === 'LATE'`.
  */
 /**
- * Late is grace-aware: `minutes` is stored raw (time past shift start, no grace forgiveness —
+ * Late is grace-aware: `minutes` is stored raw (time past shift start, no grace forgiveness -
  * see AttendanceService.checkIn), so a check-in inside the grace window still has minutes > 0
  * and must NOT show as late here. `minutes > graceMinutes` is exactly the backend's own
  * `isLate` check (past shiftStart + graceMinutes) re-derived from data already on hand,
- * without needing `status` (which HALF_DAY can override — see AttendanceService.checkOut). This
- * gate is deliberately still minute-based (unchanged) — only the displayed TEXT below is
+ * without needing `status` (which HALF_DAY can override - see AttendanceService.checkOut). This
+ * gate is deliberately still minute-based (unchanged) - only the displayed TEXT below is
  * seconds-precise, computed directly from `checkInAt`/`shiftStartAt` (both already on
- * AttendanceResponse, resolved against the record's own snapshotted Shift — see
+ * AttendanceResponse, resolved against the record's own snapshotted Shift - see
  * shiftMarkers.ts's secondsBetween) rather than the whole-minute `minutes` figure, so "Late by
  * 50m" (49m55s previously rounded up) reads as "Late by 49m 55s" instead. Falls back to the
  * coarser minute-only text when either timestamp is missing (a legacy record).
@@ -553,10 +555,10 @@ function RegularizationStatusPill({ status }: { status: string }) {
 }
 
 /**
- * Every check-in/check-out session for a single day, grouped by source — normal Check-In/Out and
+ * Every check-in/check-out session for a single day, grouped by source - normal Check-In/Out and
  * Web Check-In/Out each get their own labeled section (reuses PunchSourceGroup, same grouping
  * DayPunchIntervals already uses for past days), rather than one flat interleaved list that hides
- * which entries came from where. The combined worked-time total itself is unaffected — that still
+ * which entries came from where. The combined worked-time total itself is unaffected - that still
  * comes from AttendanceService.recomputeCombinedWorkedMinutes and is shown elsewhere on this page
  * as a single figure; this only changes how the per-punch list is grouped for display.
  * `refreshKey` exists solely so the caller can force a re-fetch after a punch: `date`/`token`
@@ -574,7 +576,7 @@ function PunchHistoryList({ date, token, refreshKey, isPreviewMode = false }: { 
     if (isPreviewMode) {
       // Mirrors mockPunchesFor's "2 days ago" lunch-break split for a live demo; every other day
       // (including today's still-open session) is a single session, so this list stays empty
-      // (a single session adds nothing beyond the bookends already shown above — see below).
+      // (a single session adds nothing beyond the bookends already shown above - see below).
       setPunches(daysAgoFromToday(date) === 2 ? mockPunchesFor(mockAttendanceRecord(date, { checkInAt: `${date}T09:05:00` })) : []);
       return;
     }
@@ -592,14 +594,14 @@ function PunchHistoryList({ date, token, refreshKey, isPreviewMode = false }: { 
   }
   if (punches.length === 0) return null;
 
-  // Oldest first, matching the Keka reference (earliest punch at top, latest at bottom) — the
+  // Oldest first, matching the Keka reference (earliest punch at top, latest at bottom) - the
   // API doesn't guarantee an order, so this is display-only, not a data change.
   const sortedPunches = [...punches].sort((a, b) => a.checkInAt.localeCompare(b.checkInAt));
   const officeSessions = sortedPunches.filter(p => p.source !== 'WEB_REMOTE').map(p => ({ key: p.id, checkInAt: p.checkInAt, checkOutAt: p.checkOutAt, note: p.note }));
   const webSessions = sortedPunches.filter(p => p.source === 'WEB_REMOTE').map(p => ({ key: p.id, checkInAt: p.checkInAt, checkOutAt: p.checkOutAt, note: p.note }));
 
-  // Every punch — including a single still-open office session right after the first
-  // check-in of the day — is shown here; the only suppression is the "no punches yet"
+  // Every punch - including a single still-open office session right after the first
+  // check-in of the day - is shown here; the only suppression is the "no punches yet"
   // empty case handled above (punches.length === 0).
   return (
     <div>
@@ -649,7 +651,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 /** A date field opens its calendar wherever it is clicked, not only on the small icon. */
 const openPicker = (e: React.MouseEvent<HTMLInputElement>) => { try { e.currentTarget.showPicker?.(); } catch { /* not allowed here: the field still takes typing */ } };
 
-/** Picks a header icon from the dialog title — presentation only. */
+/** Picks a header icon from the dialog title - presentation only. */
 function modalIconFor(title: string): LucideIcon {
   const t = title.toLowerCase();
   if (t.includes('check out') || t.includes('check-out') || t.includes('clock-out')) return LogOut;
@@ -665,7 +667,7 @@ function modalIconFor(title: string): LucideIcon {
   return FileText;
 }
 
-/** One-line helper under a popup title — presentation only. */
+/** One-line helper under a popup title - presentation only. */
 function modalSubtitleFor(title: string): string | null {
   const t = title.toLowerCase();
   if (t.startsWith('request attendance regularization')) return 'Correct a missed or wrong punch for a past day.';
@@ -695,11 +697,11 @@ function ModalHeader({ title, onClose }: { title: string; onClose: () => void })
 }
 
 /**
- * ONE consistent detail-interaction shell for the Attendance dashboard — a right-side sliding
+ * ONE consistent detail-interaction shell for the Attendance dashboard - a right-side sliding
  * drawer, used by every "click for more detail" interaction added across Today, Attendance
  * Health, the KPI tiles, and the Attendance Log (replacing what used to be several different
  * centered modals for the same kind of read-only detail view). Action forms (Regularize, Web
- * Clock-In, Partial Day, etc.) are unaffected — those keep the existing centered `overlayStyle`/
+ * Clock-In, Partial Day, etc.) are unaffected - those keep the existing centered `overlayStyle`/
  * `modalStyle` modal, since they're a different interaction (a submission, not a detail read).
  * Reuses `.nf-drawer-responsive` (already defined for other drawers in the app) so it goes
  * near-full-width on mobile without introducing a new breakpoint convention.
@@ -720,7 +722,7 @@ function DetailDrawer({ title, onClose, children }: { title: string; onClose: ()
 
   // Portaled straight to document.body: several ancestors up the Attendance dashboard carry a
   // `.nf-section-enter` entrance animation, and a completed CSS animation that touched
-  // `transform` leaves a resolved (identity) transform on the element — which, per the CSS
+  // `transform` leaves a resolved (identity) transform on the element - which, per the CSS
   // spec, makes that ancestor a new containing block for `position: fixed` descendants. Nested
   // normally, the drawer would render clipped to wherever it was mounted instead of the actual
   // viewport edge. Portaling escapes that entirely, the same way the page's own hover tooltip
@@ -752,7 +754,7 @@ function DetailDrawer({ title, onClose, children }: { title: string; onClose: ()
 }
 
 /**
- * Keka's exact "Oh No!!" hard-stop error card — used for every submit-time validation failure
+ * Keka's exact "Oh No!!" hard-stop error card - used for every submit-time validation failure
  * across the request modals (past date, over the per-request duration ceiling, missing
  * required fields), so there's one consistent error presentation instead of a plain text line.
  * Dismissible; never blocks the fields behind it from being edited.
@@ -789,7 +791,7 @@ function Tooltip({ content, children }: { content: React.ReactNode; children: Re
     const el = anchorRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    // Prefer above; fall back to below only when there isn't reasonably enough headroom —
+    // Prefer above; fall back to below only when there isn't reasonably enough headroom -
     // exact fit is re-checked after render isn't needed since the tooltip is capped/wrapped.
     const placement: 'top' | 'bottom' = rect.top >= 120 + GAP ? 'top' : 'bottom';
     const maxLeft = Math.max(GAP, window.innerWidth - GAP - TOOLTIP_MAX_WIDTH);
@@ -845,7 +847,7 @@ function Tooltip({ content, children }: { content: React.ReactNode; children: Re
   );
 }
 
-/** Column widths for a fixed-layout request table — see reqTableStyle. */
+/** Column widths for a fixed-layout request table - see reqTableStyle. */
 function ReqColGroup({ widths }: { widths: string[] }) {
   return <colgroup>{widths.map((w, i) => <col key={i} style={{ width: w }} />)}</colgroup>;
 }
@@ -865,31 +867,31 @@ function TruncatedText({ text, style }: { text: string | null | undefined; style
 // ─── Request Regularization Modal (create or edit-while-pending) ──────────────
 // A Selected Date / Shift Timings header, editable Corrected Check-in / Corrected Check-out
 // fields (pre-filled from the day's on-file attendance record when one exists, blank otherwise
-// — a date with no attendance record at all never blocks submission, only requires at least one
+// - a date with no attendance record at all never blocks submission, only requires at least one
 // of the two corrected times), a fixed "exempt this day from penalty" statement, a
 // remaining-balance readout with View Details, and a single required Note. No "Assign To" field
-// — the backend always routes to the employee's current reporting manager.
+// - the backend always routes to the employee's current reporting manager.
 function RequestModal({ onClose, onSaved, token, editing, approvedDates, isSuperAdmin, initialDate }: {
   onClose: () => void;
   onSaved: (r: RegularizationRecord) => void;
   token: string;
   editing?: RegularizationRecord;
-  /** Attendance dates that already have an APPROVED regularization — resubmission is blocked. */
+  /** Attendance dates that already have an APPROVED regularization - resubmission is blocked. */
   approvedDates: Set<string>;
   /** Super Admin is exempt from the date-window restriction below (Requirement 1). */
   isSuperAdmin: boolean;
-  /** Pre-selects a date on a fresh (non-editing) request — e.g. opened from a specific day's Attendance Log entry. */
+  /** Pre-selects a date on a fresh (non-editing) request - e.g. opened from a specific day's Attendance Log entry. */
   initialDate?: string;
 }) {
   const { showToast } = useToast();
   const { formatDuration } = useTimeFormat();
   const today = todayIsoDate();
-  // Earliest attendance date the request window allows — not enforced via the date picker's
+  // Earliest attendance date the request window allows - not enforced via the date picker's
   // min/max (any date remains pickable there), only as a submit-time check below (and by the
-  // backend, which is the actual source of truth). Super Admin has no lower bound at all — "any
+  // backend, which is the actual source of truth). Super Admin has no lower bound at all - "any
   // number of previous days" per Requirement 1.
   const minDate = isSuperAdmin ? undefined : isoDaysAgo(REGULARIZATION_LOOKBACK_DAYS - 1);
-  // No pre-join dates — applies to everyone, including Super Admin (unlike the lookback window
+  // No pre-join dates - applies to everyone, including Super Admin (unlike the lookback window
   // above): there's simply no attendance to correct before the employee existed. Mirrors
   // RegularizationService.assertNotBeforeJoiningDate, the actual boundary.
   const [joiningDate, setJoiningDate] = useState<string | null>(null);
@@ -898,11 +900,11 @@ function RequestModal({ onClose, onSaved, token, editing, approvedDates, isSuper
   }, [token]);
   const [attendanceDate, setAttendanceDate] = useState(editing?.attendanceDate ?? initialDate ?? today);
   const [reason, setReason] = useState(editing?.reason ?? '');
-  // No manual approver selection and no "Assign To" display — the backend always routes to
+  // No manual approver selection and no "Assign To" display - the backend always routes to
   // the employee's current reporting manager (EmployeeManagerHistory) when managerUserId is
   // omitted from the submit payload below.
   const [loadingPunch, setLoadingPunch] = useState(false);
-  // Manual fallback for a date with no attendance record on file at all (e.g. a missed punch) —
+  // Manual fallback for a date with no attendance record on file at all (e.g. a missed punch) -
   // pre-filled from the request being edited, if any, so re-opening an edit never loses a
   // manually-entered time.
   const [manualCheckInText, setManualCheckInText] = useState(isoToTimeText(editing?.requestedCheckIn));
@@ -919,11 +921,11 @@ function RequestModal({ onClose, onSaved, token, editing, approvedDates, isSuper
     regularizationApi.balance(token).then(setBalance).catch(() => setBalance(null));
   }, [token]);
 
-  // Punch lookup: what's already on file for the chosen date, if anything — used only to seed
+  // Punch lookup: what's already on file for the chosen date, if anything - used only to seed
   // the editable Corrected Check-in/Check-out fields below with a starting value. Re-seeds
   // whenever the date changes: prefers this same request's own previously-submitted correction
   // (when editing a request already filed for this exact date) over the day's on-file punch, and
-  // falls back to blank when neither exists — never blocks on a date with no punch at all.
+  // falls back to blank when neither exists - never blocks on a date with no punch at all.
   useEffect(() => {
     if (!attendanceDate) return;
     let cancelled = false;
@@ -951,7 +953,7 @@ function RequestModal({ onClose, onSaved, token, editing, approvedDates, isSuper
   const checkOutInvalid = !!manualCheckOutText.trim() && !manualCheckOutValue;
   const hasManualEntry = !!manualCheckInValue || !!manualCheckOutValue;
 
-  // Total Hours readout — only once both corrected times are entered. Checkout at or before
+  // Total Hours readout - only once both corrected times are entered. Checkout at or before
   // checkin's clock time on the same date means it rolls into the next calendar day (same
   // overnight-shift assumption the backend applies in RegularizationService.resolveTimes).
   const checkInMinutes = manualCheckInValue ? minutesSinceMidnight(timeValueToIso(attendanceDate, manualCheckInValue)) : null;
@@ -960,16 +962,16 @@ function RequestModal({ onClose, onSaved, token, editing, approvedDates, isSuper
     ? (checkOutMinutes <= checkInMinutes ? checkOutMinutes + 1440 - checkInMinutes : checkOutMinutes - checkInMinutes)
     : null;
 
-  // A date that already has an APPROVED regularization can't be re-requested — editing that
+  // A date that already has an APPROVED regularization can't be re-requested - editing that
   // same request (its own date, unchanged) is not a duplicate.
   const dateAlreadyApproved = !!attendanceDate
     && attendanceDate !== editing?.attendanceDate
     && approvedDates.has(attendanceDate);
 
   // Requirement 1: Employee/Manager/HR can only submit for a date within the last
-  // REGULARIZATION_LOOKBACK_DAYS days (today counts as one) — checked only here, at submit
+  // REGULARIZATION_LOOKBACK_DAYS days (today counts as one) - checked only here, at submit
   // time, not via the date picker (which allows picking any date freely). Super Admin never
-  // trips this check. The backend re-validates the same rule regardless — see
+  // trips this check. The backend re-validates the same rule regardless - see
   // RegularizationService.validateLookbackWindow.
   const dateOutsideWindow = !isSuperAdmin && !!attendanceDate && !!minDate && attendanceDate < minDate;
   const beforeJoiningDate = !!attendanceDate && !!joiningDate && attendanceDate < joiningDate;
@@ -985,7 +987,7 @@ function RequestModal({ onClose, onSaved, token, editing, approvedDates, isSuper
       setError('Fill in every required field shown above.');
       return;
     }
-    // These three are shown inline instead (see the submitAttempted-gated fields above) — just
+    // These three are shown inline instead (see the submitAttempted-gated fields above) - just
     // block the network call here rather than duplicating the same text into the dismissible
     // banner too. Mirrors WFH's prior-notice check in AttendanceRequestModal.
     if (dateAlreadyApproved || beforeJoiningDate || dateOutsideWindow) return;
@@ -1025,8 +1027,8 @@ function RequestModal({ onClose, onSaved, token, editing, approvedDates, isSuper
         <form onSubmit={handleSubmit} style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 14 }}>
           {error && <div style={{ color: 'var(--risk)', background: 'rgba(228,55,61,.08)', border: '1px solid rgba(228,55,61,.2)', borderRadius: 6, padding: '10px 14px', fontSize: 12.5 }}>{error}</div>}
           <div>
-            <Field label="Selected Date *">
-              <input type="date" style={inputStyle} value={attendanceDate}
+            <Field label="Selected Date (required)">
+              <input type="date" onClick={openPicker} style={inputStyle} value={attendanceDate}
                 onChange={e => { setAttendanceDate(e.target.value); setSubmitAttempted(false); }} />
             </Field>
             {submitAttempted && !attendanceDate && <div style={fieldErrorStyle}>Attendance Date is required.</div>}
@@ -1116,7 +1118,7 @@ function RequestModal({ onClose, onSaved, token, editing, approvedDates, isSuper
             )}
           </div>
 
-          <Field label="Note *">
+          <Field label="Note (required)">
             <textarea
               style={{ ...inputStyle, minHeight: 80, resize: 'vertical', fontFamily: 'inherit' }}
               value={reason}
@@ -1128,7 +1130,7 @@ function RequestModal({ onClose, onSaved, token, editing, approvedDates, isSuper
 
           <div className="nf-modal-actions" style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', ['--nf-modal-pad' as string]: '24px' }}>
             <button type="button" onClick={onClose} style={{ background: 'var(--raised2)', color: 'var(--txt-mut)', border: '1px solid var(--line2)', borderRadius: 7, padding: '9px 18px', fontSize: 12.5, cursor: 'pointer' }}>Cancel</button>
-            {/* Never disabled for dateAlreadyApproved/beforeJoiningDate/dateOutsideWindow — those
+            {/* Never disabled for dateAlreadyApproved/beforeJoiningDate/dateOutsideWindow - those
                 are policy violations surfaced only after a Request click (see submitAttempted),
                 same as WFH's prior-notice check; disabling here would block the very click that's
                 supposed to reveal them. */}
@@ -1149,10 +1151,10 @@ function RequestModal({ onClose, onSaved, token, editing, approvedDates, isSuper
 }
 
 /**
- * Full, unclamped text block — no ellipsis, no hover-tooltip dependency. Long text wraps
+ * Full, unclamped text block - no ellipsis, no hover-tooltip dependency. Long text wraps
  * naturally within the modal's width. Used for Reason/Comments in the details popup, where the
  * complete content must always be visible (unlike the table cells, which still use
- * TruncatedText — this component is deliberately separate from that one).
+ * TruncatedText - this component is deliberately separate from that one).
  */
 function FullText({ text, style }: { text: string | null | undefined; style?: React.CSSProperties }) {
   if (!text) return <>{dash}</>;
@@ -1163,7 +1165,7 @@ function FullText({ text, style }: { text: string | null | undefined; style?: Re
   );
 }
 
-// ─── Request Details Modal (read-only — replaces the old Comments table column) ──────
+// ─── Request Details Modal (read-only - replaces the old Comments table column) ──────
 function RequestDetailsModal({ request, onClose }: { request: RegularizationRecord; onClose: () => void }) {
   const { formatTime, formatDuration } = useTimeFormat();
   // Mirrors ReviewerCell's logic: who's responsible for the *next* action while still in
@@ -1212,7 +1214,7 @@ function RequestDetailsModal({ request, onClose }: { request: RegularizationReco
             <div style={labelStyle}>{approverLabel}</div>
             <div style={{ fontSize: 13, color: 'var(--txt)' }}>{approverName ?? dash}</div>
           </div>
-          {/* Two-stage audit trail — shown once each stage has actually happened, so a
+          {/* Two-stage audit trail - shown once each stage has actually happened, so a
               still-PENDING request shows neither and a fully-APPROVED one shows both. */}
           {request.approvedByName && (
             <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap' }}>
@@ -1331,7 +1333,7 @@ function RejectModal({ request, onClose, onRejected, token }: { request: Regular
         <ModalHeader title={`Reject · ${request.employeeName}`} onClose={onClose} />
         <div style={{ padding: 24 }}>
           {error && <div style={{ color: 'var(--risk)', marginBottom: 14, fontSize: 12.5 }}>{error}</div>}
-          <Field label="Reason for rejection *">
+          <Field label="Reason for rejection (required)">
             <textarea
               style={{ ...inputStyle, minHeight: 80, resize: 'vertical', fontFamily: 'inherit' }}
               value={comment}
@@ -1354,7 +1356,7 @@ function RejectModal({ request, onClose, onRejected, token }: { request: Regular
 
 // ─── Bulk Approve / Bulk Reject Modal ──────────────────────────────────────────
 // Comment is optional for bulk-approve (mirrors ConfirmApproveModal) and required for
-// bulk-reject (mirrors RejectModal) — same validation split as the single-item actions.
+// bulk-reject (mirrors RejectModal) - same validation split as the single-item actions.
 function BulkActionModal({ action, ids, token, onClose, onDone }: {
   action: 'APPROVE' | 'REJECT';
   ids: string[];
@@ -1403,7 +1405,7 @@ function BulkActionModal({ action, ids, token, onClose, onDone }: {
           <div style={{ fontSize: 12.5, color: 'var(--txt-mut)', marginBottom: 14 }}>
             This will {isReject ? 'reject' : 'approve'} {ids.length} selected request{ids.length === 1 ? '' : 's'}. Each is processed independently, so one failure won't affect the others.
           </div>
-          <Field label={isReject ? 'Reason for rejection *' : 'Comment (optional)'}>
+          <Field label={isReject ? 'Reason for rejection (required)' : 'Comment (optional)'}>
             <textarea
               style={{ ...inputStyle, minHeight: 80, resize: 'vertical', fontFamily: 'inherit' }}
               value={comment}
@@ -1438,7 +1440,7 @@ function RosterTable({ rows, loading, emptyMessage, emails }: {
 }) {
   const { formatTime, formatDuration } = useTimeFormat();
   const [page, setPage] = useState(0);
-  // Rows arrive fresh on every date change (see DayRoster's effect) — reset to page 1 whenever
+  // Rows arrive fresh on every date change (see DayRoster's effect) - reset to page 1 whenever
   // the underlying list changes so a stale page index can't point past the new row count.
   useEffect(() => { setPage(0); }, [rows]);
 
@@ -1456,7 +1458,7 @@ function RosterTable({ rows, loading, emptyMessage, emails }: {
         </div>
       ) : (
         <>
-          {/* overflowX only — the table's own vertical scroll (if any, from the page's normal
+          {/* overflowX only - the table's own vertical scroll (if any, from the page's normal
               flow) is untouched; pagination replaces unbounded row growth, not the scrollbar. */}
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
@@ -1476,7 +1478,7 @@ function RosterTable({ rows, loading, emptyMessage, emails }: {
                     <td className={emails?.[r.employeeUserId] ? 'nf-email-accent' : undefined} style={tdStyle}>{emails?.[r.employeeUserId] ?? dash}</td>
                     {/* sessionStartedAt is the latest check-in of the day; checkInAt is fixed to
                         the day's first one and never updated on a same-day checkout+checkin
-                        resume — see AttendanceService.checkIn. Same fallback as
+                        resume - see AttendanceService.checkIn. Same fallback as
                         AttendanceHeroBanner/the employee's own view. */}
                     <td style={tdStyle}>{formatTime(r.sessionStartedAt ?? r.checkInAt) ?? dash}</td>
                     <td style={tdStyle}>{formatTime(r.checkOutAt) ?? dash}</td>
@@ -1537,7 +1539,7 @@ function RosterTable({ rows, loading, emptyMessage, emails }: {
 
 // ─── Month summary tile ────────────────────────────────────────────────────────
 /**
- * Clickable when `onClick` is given (every KPI tile on the Attendance dashboard) — renders as a
+ * Clickable when `onClick` is given (every KPI tile on the Attendance dashboard) - renders as a
  * real <button> in that case so it's keyboard-accessible, otherwise a plain div (no dashboard
  * caller currently omits onClick, but the prop stays optional so the component isn't forced to
  * always be interactive).
@@ -1588,7 +1590,7 @@ function MonthStatTile({ label, value, hint, icon: Icon, accent = 'var(--brand)'
 type KpiKind = 'PRESENT' | 'WORKED_HOURS' | 'LATE' | 'ABSENT' | 'LEAVE_HOLIDAY';
 
 /**
- * Detail drawer opened by clicking a KPI tile — every field here is read straight off data the
+ * Detail drawer opened by clicking a KPI tile - every field here is read straight off data the
  * dashboard already fetched (monthRecords/holidayByDate/leaveByDate), just filtered per-kind and
  * listed out; no new API calls, no new business logic. In preview mode the same mock
  * monthRecords/holiday/leave maps MyAttendance already builds are passed straight through.
@@ -1692,16 +1694,16 @@ export interface DayInfo {
   iso: string;
   day: number;
   isFuture: boolean;
-  /** Before the employee's own joining date — never shown, same treatment as isFuture. */
+  /** Before the employee's own joining date - never shown, same treatment as isFuture. */
   isBeforeJoining: boolean;
   isToday: boolean;
   isWeekend: boolean;
   holidayName?: string;
   leaveTypeName?: string;
-  /** Leave debited by a still-active attendance penalty on this day, e.g. "1 day(s) Annual Leave" —
+  /** Leave debited by a still-active attendance penalty on this day, e.g. "1 day(s) Annual Leave" -
    * from the PENALIZED rows LeaveService#penaltyDeductionRows adds to the employee's leave list. */
   penaltyLeaveDeduction?: string;
-  /** Only ever set when the request is APPROVED — pending/rejected requests get no calendar mark. */
+  /** Only ever set when the request is APPROVED - pending/rejected requests get no calendar mark. */
   regularization?: RegularizationRecord;
   /** Only ever set when the WFH/Partial Day request is APPROVED. */
   attendanceRequest?: AttendanceRequestRecord;
@@ -1715,7 +1717,7 @@ const DAY_TAG_STYLE: React.CSSProperties = {
 
 /** Compact calendar-cell model for a day: the primary status (holiday > leave > regularization >
  * WFH/partial day > penalized > attendance status > weekly-off, the same precedence the cell's
- * old labelled pill used) plus the detail lines revealed on hover/focus. Presentation only — it
+ * old labelled pill used) plus the detail lines revealed on hover/focus. Presentation only - it
  * reads DayInfo and never decides a status itself. */
 interface DayCellIndicator {
   label: string;
@@ -1837,7 +1839,7 @@ function CalendarDayTip({ anchor, iso, indicator }: { anchor: DOMRect; iso: stri
   );
 }
 
-/** Legend for the calendar's status marks — same colors as dayCellIndicator, with the same
+/** Legend for the calendar's status marks - same colors as dayCellIndicator, with the same
  * shape cue (dot / square / ring) so the legend never relies on hue alone. */
 const CALENDAR_LEGEND: { label: string; color: string; shape: DayCellIndicator['shape'] }[] = [
   { label: 'Present', color: STATUS_COLORS.PRESENT, shape: 'dot' },
@@ -1864,7 +1866,7 @@ function MonthCalendar({
   const { formatTime, formatDuration } = useTimeFormat();
   const now = new Date();
   const isCurrentMonth = year === now.getFullYear() && month === now.getMonth();
-  // One tooltip for the whole grid — hover and keyboard focus both set it.
+  // One tooltip for the whole grid - hover and keyboard focus both set it.
   const [tip, setTip] = useState<{ iso: string; anchor: DOMRect; indicator: DayCellIndicator } | null>(null);
   const fmt = useMemo(() => ({ time: formatTime, duration: formatDuration }), [formatTime, formatDuration]);
 
@@ -1981,10 +1983,8 @@ function MonthCalendar({
 
 // ─── My attendance (punch card + attendance calendar) ─────────────────────────
 
-// Mirrors AttendanceRequestService.PARTIAL_DAY_MONTHLY_LIMIT_HOURS — the backend is the
-// authoritative enforcement (across every non-rejected request in the month); this is only
-// used for an early, single-request client-side check before hitting the network.
-const PARTIAL_DAY_MONTHLY_LIMIT_HOURS = 2;
+// WFH-07: the Partial Day allowance, modes and notice come from the employee's WFH policy (the balance call
+// returns them). The backend is the authoritative enforcement; the client only gives early feedback.
 
 // WFH-01 / WFH-03: Work From Home limits, notice, durations, restricted days and approval are the policy HR
 // configures (fetched with the request form), not constants here. The server enforces them and answers a
@@ -2009,8 +2009,8 @@ const WFH_RANGE_MODE_OPTIONS: { value: WfhRangeMode; label: string }[] = [
 ];
 
 /**
- * Keka's "Notify" field — search and pick a specific colleague to alert about this request.
- * Purely informational (distinct from the Assign To approver above it) — per product rule, only
+ * Keka's "Notify" field - search and pick a specific colleague to alert about this request.
+ * Purely informational (distinct from the Assign To approver above it) - per product rule, only
  * shown to people without team responsibility, not managers/HR.
  */
 function NotifyEmployeeField({ token, value, onChange }: {
@@ -2077,7 +2077,7 @@ function NotifyEmployeeField({ token, value, onChange }: {
 }
 
 /**
- * Adds/subtracts minutes from a "HH:mm[:ss]" time-of-day string, wrapping past midnight — same
+ * Adds/subtracts minutes from a "HH:mm[:ss]" time-of-day string, wrapping past midnight - same
  * crossing-midnight reasoning as TodaysTimingsPanel. Returns a fake ISO string so the existing
  * zone-less formatTime() can render it.
  */
@@ -2099,37 +2099,37 @@ const PARTIAL_DAY_MODE_OPTIONS: { value: PartialDayMode; label: string }[] = [
 const INTERVENING_DURATION_OPTIONS = [15, 30, 45, 60, 90, 120];
 
 // ─── Attendance Request (WFH / Partial Day) submit modal ──────────────────────
-// No manual approver selection — the backend always routes to the employee's current reporting
+// No manual approver selection - the backend always routes to the employee's current reporting
 // manager (see resolveAssignedApprover in AttendanceRequestService) when managerUserId is
 // omitted from the payload. Partial Day itself is one request type with three Keka-reference
-// sub-modes (radio), not three separate request types — see PARTIAL_DAY_MODE_OPTIONS /
+// sub-modes (radio), not three separate request types - see PARTIAL_DAY_MODE_OPTIONS /
 // AttendanceRequestService. WFH supports a day-type (Full Day/First Half/Second Half, or Custom
-// per boundary day for a 2-day range) — see WFH_SINGLE_DAY_MODE_OPTIONS / WFH_RANGE_MODE_OPTIONS.
+// per boundary day for a 2-day range) - see WFH_SINGLE_DAY_MODE_OPTIONS / WFH_RANGE_MODE_OPTIONS.
 function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDate }: {
   presetType?: AttendanceRequestType;
   onClose: () => void;
   onSaved: (r: AttendanceRequestRecord) => void;
   token: string;
-  /** Pre-selects a date — e.g. opened from a specific day's Attendance Log entry. */
+  /** Pre-selects a date - e.g. opened from a specific day's Attendance Log entry. */
   initialDate?: string;
 }) {
   const { showToast } = useToast();
   const { formatTime } = useTimeFormat();
   const [requestType, setRequestType] = useState<AttendanceRequestType>(presetType ?? 'WFH');
   // WFH supports a Keka-style multi-day From/To range (one request submitted per day in the
-  // range — the backend model is single-day only, same pattern as OvertimeRequestModal's
+  // range - the backend model is single-day only, same pattern as OvertimeRequestModal's
   // fromDate/toDate/expandDateRange). Partial Day is inherently single-day, so it only ever
-  // reads `fromDate` and never shows the "To" field — see the Partial Day mode block below.
+  // reads `fromDate` and never shows the "To" field - see the Partial Day mode block below.
   const [fromDate, setFromDate] = useState(initialDate ?? todayIsoDate());
   const [toDate, setToDate] = useState(initialDate ?? todayIsoDate());
-  // Partial Day's date can't be a range — keep `toDate` pinned to it so a later switch back to
+  // Partial Day's date can't be a range - keep `toDate` pinned to it so a later switch back to
   // WFH doesn't resurrect a stale range from before the switch.
   useEffect(() => {
     if (requestType === 'PARTIAL_DAY') setToDate(fromDate);
   }, [requestType, fromDate]);
   // WFH day-type: a single day picks Full Day/First Half/Second Half directly; a 2-day range
   // picks Full Days (every day counts as a full day) or Custom (the from-day and to-day are each
-  // independently Full Day/First Half/Second Half — there's no "day in between" since the range
+  // independently Full Day/First Half/Second Half - there's no "day in between" since the range
   // is expected to be short; any days between are full days).
   const [wfhSingleMode, setWfhSingleMode] = useState<WfhDayMode>('FULL_DAY');
   const [wfhRangeModeTab, setWfhRangeMode] = useState<WfhRangeMode>('FULL_DAYS');
@@ -2137,6 +2137,10 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
   const [wfhCustomToMode, setWfhCustomToMode] = useState<WfhDayMode>('SECOND_HALF');
   const [wfhPolicyView, setWfhPolicyView] = useState<WfhPolicyForEmployee | null>(null);
   const [wfhJustification, setWfhJustification] = useState('');
+  const [wfhAnchorReason, setWfhAnchorReason] = useState('');
+  // WFH-06: the blackout dates that apply to the employee, and the message when a blocked date was picked.
+  const [wfhBlackouts, setWfhBlackouts] = useState<WfhBlackoutWindow[]>([]);
+  const [wfhBlackoutPicked, setWfhBlackoutPicked] = useState<string | null>(null);
   // WFH-03: what the server says this range would do (working days, skipped dates, any rule it breaks).
   const [wfhPreview, setWfhPreview] = useState<WfhRangePreview | null>(null);
   // The server's reason is shown once the dates are changed (or Submit is pressed), not the moment the form opens.
@@ -2146,17 +2150,17 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
   useCloseOnOutsideClick(wfhBalanceRef, () => setShowWfhBalance(false));
   const [partialDayMode, setPartialDayMode] = useState<PartialDayMode>('LATE_ARRIVE');
   const [partialDayMinutes, setPartialDayMinutes] = useState('60');
-  // Intervening Time-off only — Keka anchors this mode to an explicit clock time ("Will leave
+  // Intervening Time-off only - Keka anchors this mode to an explicit clock time ("Will leave
   // at") rather than a duration relative to the shift boundary, since the break can start
   // anywhere during the day.
   const [leaveAtText, setLeaveAtText] = useState('');
   const [leaveAtTouched, setLeaveAtTouched] = useState(false);
   const [reason, setReason] = useState('');
-  // No manual approver selection — the backend always routes to the employee's current
+  // No manual approver selection - the backend always routes to the employee's current
   // reporting manager (EmployeeManagerHistory) when managerUserId is omitted from the payload.
   const [notifyEntry, setNotifyEntry] = useState<DirectoryEntry | null>(null);
   const [config, setConfig] = useState<AttendanceConfig | null>(null);
-  const [balance, setBalance] = useState<{ usedHours: number; limitHours: number; remainingHours: number } | null>(null);
+  const [balance, setBalance] = useState<PartialDayBalance | null>(null);
   const [showBalance, setShowBalance] = useState(false);
   const partialBalanceRef = useRef<HTMLDivElement>(null);
   useCloseOnOutsideClick(partialBalanceRef, () => setShowBalance(false));
@@ -2165,10 +2169,10 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
   // Gates the prior-notice banner below: stays hidden until the employee actually attempts to
   // submit, rather than firing the moment an invalid date is picked.
   const [submitAttempted, setSubmitAttempted] = useState(false);
-  // Dates that already carry a non-rejected (PENDING/APPROVED) WFH request — one WFH request
+  // Dates that already carry a non-rejected (PENDING/APPROVED) WFH request - one WFH request
   // per date is enforced, unlike Partial Day, which allows several same-day requests as long as
   // their combined minutes stay within the monthly cap (see the backend's mirrored check in
-  // AttendanceRequestService.submit, the actual boundary — this is purely early UX feedback).
+  // AttendanceRequestService.submit, the actual boundary - this is purely early UX feedback).
 
   useEffect(() => {
     attendanceApi.config(token).then(setConfig).catch(() => setConfig(null));
@@ -2184,7 +2188,7 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
     attendanceRequestApi.wfhPolicy(fromDate, token).then(setWfhPolicyView).catch(() => setWfhPolicyView(null));
   }, [requestType, fromDate, token]);
 
-  // Keka-style day count for the WFH From/To range — empty (not just zero) when To precedes
+  // Keka-style day count for the WFH From/To range - empty (not just zero) when To precedes
   // From, so the count badge and the submit validation below agree on what counts as invalid.
   const dateList = useMemo(
     () => requestType === 'WFH'
@@ -2243,7 +2247,7 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
     : dateList.reduce((sum, _d, i) => sum + wfhDayFraction(wfhModeForIndex(i)), 0);
 
   // wfhPriorNoticeViolation mirrors the backend's own hard check in
-  // AttendanceRequestService.submit — it's independent of submitAttempted so handleSubmit can
+  // AttendanceRequestService.submit - it's independent of submitAttempted so handleSubmit can
   // block on it synchronously even on the very first click (setSubmitAttempted's update isn't
   // visible in this same closure until the next render). wfhPriorNoticeMessage is the UI-facing
   // gated version: the date field itself is never disabled, but an invalid pick isn't flagged
@@ -2255,6 +2259,24 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
   const wfhPriorNoticeViolation = !!wfhDateProblemText;
   const wfhPriorNoticeMessage = wfhDateProblemText && (submitAttempted || wfhDatesTouched) ? wfhDateProblemText : null;
 
+  useEffect(() => {
+    if (requestType !== 'WFH') return;
+    let live = true;
+    wfhBlackoutApi.mine(token).then(r => live && setWfhBlackouts(r)).catch(() => live && setWfhBlackouts([]));
+    return () => { live = false; };
+  }, [requestType, token]);
+  const blackoutOn = (date: string) => wfhBlackouts.find(b => date >= b.startDate && date <= b.endDate);
+  const blackoutDay = (s: string) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }); };
+  const blackoutSpan = (b: WfhBlackoutWindow) => b.startDate === b.endDate ? blackoutDay(b.startDate) : `${blackoutDay(b.startDate)} to ${blackoutDay(b.endDate)}`;
+  // A blocked date cannot be picked: the field keeps its last value and says why.
+  const pickWfhDate = (value: string, set: (v: string) => void) => {
+    const hit = value ? blackoutOn(value) : undefined;
+    if (hit) { setWfhBlackoutPicked(`${blackoutDay(value)} is not available: ${hit.reason}.`); return; }
+    setWfhBlackoutPicked(null);
+    setWfhDatesTouched(true);
+    set(value);
+  };
+
   // Limits: the tightest of week, month and year decides what is left. A blank limit is unlimited.
   const wfhLimitRows = wfhPolicyView ? [
     { label: 'This week', limit: wfhPolicyView.policy.limitPerWeek, used: wfhPolicyView.usedThisWeek, left: wfhPolicyView.remainingThisWeek, word: 'week' },
@@ -2265,6 +2287,10 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
   // Over a limit across the whole range, as the server counts it; allowed only with a justification.
   const wfhOverLimitReasons = wfhPreviewOk ? (wfhPreview as WfhRangePreview).overLimitReasons : [];
   const wfhNeedsJustification = wfhPreviewOk && (wfhPreview as WfhRangePreview).requiresJustification;
+  // WFH-05: some of the days are office (anchor) days for the employee, so a reason is needed and the approver sees a flag.
+  const wfhAnchorDates = wfhPreviewOk ? ((wfhPreview as WfhRangePreview).anchorDates ?? []) : [];
+  const wfhAnchorNames = wfhPreviewOk ? (wfhPreview as WfhRangePreview).anchorDayNames ?? null : null;
+  const wfhNeedsAnchorReason = wfhAnchorDates.length > 0;
 
   // Reset mode-specific fields on switch so a stale value from one mode (e.g. a free-typed
   // number) never leaks into another mode's different widget (e.g. the fixed-option dropdown).
@@ -2275,16 +2301,25 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
   }, [partialDayMode]);
 
   const partialDayHours = Number(partialDayMinutes) / 60;
-  const remainingMinutes = balance ? Math.round(balance.remainingHours * 60) : null;
-  const limitMinutes = balance ? Math.round(balance.limitHours * 60) : null;
+  const remainingMinutes = balance && balance.remainingHours != null ? Math.round(balance.remainingHours * 60) : null;
+  const limitMinutes = balance && balance.limitHours != null ? Math.round(balance.limitHours * 60) : null;
+  // null while loading or when the policy has no monthly cap
+  const partialCapMinutes = limitMinutes;
+  const partialModeOptions = PARTIAL_DAY_MODE_OPTIONS.filter((o) => !balance?.allowedModes || balance.allowedModes.includes(o.value));
+  const partialNoticeDays = balance?.noticeDays ?? 0;
+  // If the policy for the picked date does not allow the chosen mode, move to the first one it does.
+  useEffect(() => {
+    if (partialModeOptions.length > 0 && !partialModeOptions.some((o) => o.value === partialDayMode)) setPartialDayMode(partialModeOptions[0].value);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [balance]);
 
   const leaveAtValue = parseTimeText(leaveAtText);
   const timeRequiredError = partialDayMode === 'INTERVENING_TIMEOFF' && leaveAtTouched
     && (!leaveAtValue || !isTimeValueComplete(leaveAtValue));
 
-  // Keka's blue/green computed line — only meaningful for the two edge modes, since Intervening
+  // Keka's blue/green computed line - only meaningful for the two edge modes, since Intervening
   // Time-off happens mid-day and doesn't shift the reported arrival/departure clock time (it gets
-  // its own balance table instead — see the "View Available Balance" popover below).
+  // its own balance table instead - see the "View Available Balance" popover below).
   const computedMessage = useMemo(() => {
     const minutes = Number(partialDayMinutes);
     if (!config?.shiftStart || !minutes || minutes <= 0) return null;
@@ -2297,13 +2332,13 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
     return null;
   }, [config, partialDayMode, partialDayMinutes, formatTime]);
 
-  /** The actual API call — invoked directly when within balance, or from the confirmation
+  /** The actual API call - invoked directly when within balance, or from the confirmation
    * dialog when the employee chooses to submit anyway despite exceeding it. */
   async function doSubmit() {
     setSubmitting(true);
     setError(null);
     try {
-      // One request per day in the range — Partial Day's dateList is always exactly [fromDate].
+      // One request per day in the range - Partial Day's dateList is always exactly [fromDate].
       // Submitted sequentially (not Promise.all) so WFH's hard monthly-balance check on the
       // backend sees each prior day's row already committed before checking the next.
       if (requestType === 'WFH') {
@@ -2313,6 +2348,7 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
           fromDate, toDate, mode: wfhRangeMode, firstDayMode: wfhFirstMode, lastDayMode: wfhLastMode, reason: reason.trim(),
           notifyUserId: notifyEntry?.userId || undefined,
           overLimitJustification: wfhNeedsJustification ? wfhJustification.trim() : undefined,
+          anchorExceptionReason: wfhNeedsAnchorReason ? wfhAnchorReason.trim() : undefined,
         }, token);
         const n = result.requests.length;
         const outcome = result.autoApproved ? 'approved automatically' : 'submitted for approval';
@@ -2353,7 +2389,7 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
   async function handleSubmit() {
     setSubmitAttempted(true);
     if (!reason.trim()) { setError('Reason is required'); return; }
-    // Any date is selectable while typing (no min/max on the field) — validated only now, at
+    // Any date is selectable while typing (no min/max on the field) - validated only now, at
     // submit time.
     if (requestType === 'WFH' && toDate < fromDate) {
       setError('To date must be on or after From date');
@@ -2364,7 +2400,7 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
       setError('Cannot request for past dates');
       return;
     }
-    // Uses the submitAttempted-independent flag, not wfhPriorNoticeMessage — this runs in the
+    // Uses the submitAttempted-independent flag, not wfhPriorNoticeMessage - this runs in the
     // same click that just called setSubmitAttempted(true) above, whose update isn't visible in
     // this closure until the next render. The banner itself (see wfhPriorNoticeMessage) is what
     // surfaces this to the employee; block the network call here without duplicating the text
@@ -2377,24 +2413,28 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
         return;
       }
     }
+    if (requestType === 'WFH' && wfhNeedsAnchorReason && !wfhAnchorReason.trim()) {
+      setError('Add a reason for working from home on an office day. Your approver will see it flagged.');
+      return;
+    }
     if (requestType === 'PARTIAL_DAY' && (!partialDayMinutes || Number(partialDayMinutes) <= 0)) {
       setError('Duration must be greater than zero');
       return;
     }
-    // Blocks once this request's own minutes would push the month's total past the cap — not
+    // Blocks once this request's own minutes would push the month's total past the cap - not
     // just once the allowance is already fully used, which let a single request larger than the
     // whole monthly cap (e.g. 200 minutes against a 120-minute allowance) through untouched.
     // Mirrors the hard check AttendanceRequestService.submit enforces server-side.
-    const partialDayLimitMinutes = PARTIAL_DAY_MONTHLY_LIMIT_HOURS * 60;
+    const partialDayLimitMinutes = partialCapMinutes ?? Number.MAX_SAFE_INTEGER;
     // Checked independently of remainingMinutes/balance (which may still be loading or have
     // failed to load) so an absurd value (e.g. 999999999999) is rejected immediately client-side
     // instead of only being caught once the request round-trips to the server.
-    if (requestType === 'PARTIAL_DAY' && Number(partialDayMinutes) > partialDayLimitMinutes) {
+    if (requestType === 'PARTIAL_DAY' && partialCapMinutes != null && Number(partialDayMinutes) > partialDayLimitMinutes) {
       setError(`You are not allowed to raise a request for more than ${partialDayLimitMinutes} minutes.`);
       return;
     }
     if (requestType === 'PARTIAL_DAY' && remainingMinutes != null && Number(partialDayMinutes) > remainingMinutes) {
-      // Only claim the allowance is "used up" when it actually is (remainingMinutes <= 0) —
+      // Only claim the allowance is "used up" when it actually is (remainingMinutes <= 0) -
       // e.g. 0/120 used, requesting 200 minutes in one shot isn't "you've used your 120
       // minutes", it's simply asking for more than the cap allows in a single request.
       setError(remainingMinutes <= 0
@@ -2417,11 +2457,11 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
     : partialDayMode === 'LEAVING_EARLY' ? 'Will leave early by'
     : 'Will leave at';
 
-  // Balance is intentionally not part of this — insufficient balance never disables Submit,
+  // Balance is intentionally not part of this - insufficient balance never disables Submit,
   // it's confirmed at click time instead (see handleSubmit).
   const canSubmit = !!reason.trim() && !submitting
     && (requestType !== 'PARTIAL_DAY' || (!timeRequiredError && Number(partialDayMinutes) > 0
-      && Number(partialDayMinutes) <= PARTIAL_DAY_MONTHLY_LIMIT_HOURS * 60));
+      && (partialCapMinutes == null || Number(partialDayMinutes) <= partialCapMinutes)));
 
   return createPortal(
     <div style={overlayStyle}>
@@ -2442,7 +2482,7 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
               <div style={{ display: 'flex', gap: 12, alignItems: 'flex-end', flexWrap: 'wrap' }}>
                 <div style={{ flex: '1 1 130px', minWidth: 0 }}>
                   <Field label="From">
-                    <input type="date" value={fromDate} onClick={openPicker} onChange={(e) => { setWfhDatesTouched(true); setFromDate(e.target.value); }} style={{ ...inputStyle, cursor: 'pointer' }} />
+                    <input type="date" value={fromDate} onClick={openPicker} onChange={(e) => pickWfhDate(e.target.value, setFromDate)} aria-invalid={!!wfhBlackoutPicked} style={{ ...inputStyle, cursor: 'pointer' }} />
                   </Field>
                 </div>
                 <div style={{ fontSize: 12, color: 'var(--txt-dim)', paddingBottom: 10, whiteSpace: 'nowrap' }}>
@@ -2450,17 +2490,30 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
                 </div>
                 <div style={{ flex: '1 1 130px', minWidth: 0 }}>
                   <Field label="To">
-                    {/* No min/max — same reasoning as From above: any date stays pickable, and
+                    {/* No min/max - same reasoning as From above: any date stays pickable, and
                         toDate < fromDate / range-length / prior-notice are all validated
                         reactively (see wfhPriorNoticeMessage and handleSubmit) instead of
                         disabling calendar dates. */}
                     <input type="date" value={toDate} onClick={openPicker}
-                      onChange={(e) => { setWfhDatesTouched(true); setToDate(e.target.value); }} style={{ ...inputStyle, cursor: 'pointer' }} />
+                      onChange={(e) => pickWfhDate(e.target.value, setToDate)} aria-invalid={!!wfhBlackoutPicked} style={{ ...inputStyle, cursor: 'pointer' }} />
                   </Field>
                 </div>
               </div>
 
-              {/* Non-dismissible, but only shown after a Submit attempt (see submitAttempted) —
+              {wfhBlackoutPicked && (
+                <div role="alert" data-testid="wfh-blackout-picked" style={{ fontSize: 12, lineHeight: 1.5, color: 'var(--txt)', background: 'color-mix(in srgb, var(--risk) 10%, var(--panel))', border: '1px solid color-mix(in srgb, var(--risk) 35%, var(--line))', borderRadius: 8, padding: '8px 12px' }}>
+                  {wfhBlackoutPicked}
+                </div>
+              )}
+              {wfhBlackouts.length > 0 && (
+                <div data-testid="wfh-blackout-list" style={{ fontSize: 12, lineHeight: 1.55, color: 'var(--txt-mut)', background: 'var(--raised)', border: '1px solid var(--line)', borderRadius: 8, padding: '8px 12px' }}>
+                  <strong style={{ color: 'var(--txt)' }}>Work From Home is not available on:</strong>
+                  {wfhBlackouts.slice(0, 4).map(b => <div key={b.id}>{blackoutSpan(b)}: {b.reason}</div>)}
+                  {wfhBlackouts.length > 4 && <div>and {wfhBlackouts.length - 4} more</div>}
+                </div>
+              )}
+
+              {/* Non-dismissible, but only shown after a Submit attempt (see submitAttempted) -
                   the date fields above are never disabled/greyed for a too-soon date; picking
                   one only surfaces this notice once the employee tries to submit. */}
               {wfhPriorNoticeMessage && (
@@ -2558,6 +2611,23 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
                   </Field>
                 </div>
               )}
+              {wfhNeedsAnchorReason && (
+                <div data-testid="wfh-anchor-day" style={{ display: 'flex', flexDirection: 'column', gap: 8, background: 'color-mix(in srgb, var(--info) 10%, var(--panel))', border: '1px solid color-mix(in srgb, var(--info) 35%, var(--line))', borderRadius: 8, padding: '10px 12px' }}>
+                  <div style={{ fontSize: 12, color: 'var(--txt)', lineHeight: 1.5 }}>
+                    {wfhAnchorNames ? `Your team is in the office on ${wfhAnchorNames}.` : 'Some of these dates are office days for your team.'}{' '}
+                    {wfhAnchorDates.length === 1 ? '1 date in this request is an office day.' : `${wfhAnchorDates.length} dates in this request are office days.`}{' '}
+                    You can still ask for Work From Home on {wfhAnchorDates.length === 1 ? 'it' : 'them'} with a reason. Your approver will see it flagged.
+                  </div>
+                  <Field label="Reason for an office day (required)">
+                    <textarea
+                      style={{ ...inputStyle, minHeight: 64, resize: 'vertical', fontFamily: 'inherit' }}
+                      value={wfhAnchorReason}
+                      onChange={(e) => setWfhAnchorReason(e.target.value)}
+                      placeholder="Why do you need to work from home on an office day?"
+                    />
+                  </Field>
+                </div>
+              )}
               {wfhPolicy && (
                 <div data-testid="wfh-your-policy" style={{ fontSize: 12, color: 'var(--txt-mut)' }}>
                   Your Work From Home policy: <strong style={{ color: 'var(--txt)' }}>{wfhPolicy.name}</strong>
@@ -2589,13 +2659,18 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
                 </div>
               )}
               <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap' }}>
-                {PARTIAL_DAY_MODE_OPTIONS.map((opt) => (
+                {partialModeOptions.map((opt) => (
                   <label key={opt.value} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--txt)', cursor: 'pointer' }}>
                     <input type="radio" name="partialDayMode" checked={partialDayMode === opt.value} onChange={() => setPartialDayMode(opt.value)} />
                     {opt.label}
                   </label>
                 ))}
               </div>
+              {partialNoticeDays > 0 && (
+                <div data-testid="partial-day-notice" style={{ fontSize: 12, color: 'var(--txt-mut)' }}>
+                  Your policy needs {partialNoticeDays} {partialNoticeDays === 1 ? 'day' : 'days'} notice for a Partial Day request.
+                </div>
+              )}
               {partialDayMode === 'INTERVENING_TIMEOFF' ? (
                 <div style={{ display: 'flex', alignItems: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
                   <div style={{ flex: '1 1 140px' }}>
@@ -2620,8 +2695,8 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
                 <Field label={partialDayModeLabel}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <input
-                      type="number" min="1" max={PARTIAL_DAY_MONTHLY_LIMIT_HOURS * 60} step="1" inputMode="numeric" value={partialDayMinutes}
-                      // Digits only — `type="number"` still lets the browser accept a typed "."
+                      type="number" min="1" max={partialCapMinutes ?? undefined} step="1" inputMode="numeric" value={partialDayMinutes}
+                      // Digits only - `type="number"` still lets the browser accept a typed "."
                       // (e.g. "120.333"), so decimals are stripped here rather than relying on
                       // step="1" alone, which only rounds spinner clicks, not free-typed input.
                       onChange={(e) => setPartialDayMinutes(e.target.value.replace(/[^0-9]/g, ''))}
@@ -2637,8 +2712,8 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
                     />
                     <span style={{ fontSize: 12, color: 'var(--txt-mut)' }}>minutes</span>
                   </div>
-                  {Number(partialDayMinutes) > PARTIAL_DAY_MONTHLY_LIMIT_HOURS * 60 && (
-                    <div style={fieldErrorStyle}>You are not allowed to raise a request for more than {PARTIAL_DAY_MONTHLY_LIMIT_HOURS * 60} minutes.</div>
+                  {partialCapMinutes != null && Number(partialDayMinutes) > partialCapMinutes && (
+                    <div style={fieldErrorStyle}>You are not allowed to raise a request for more than {partialCapMinutes} minutes.</div>
                   )}
                 </Field>
               )}
@@ -2669,11 +2744,11 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
                         <tbody>
                           <tr>
                             <td style={{ padding: '8px 12px', color: 'var(--txt)' }}>{formatShortDay(fromDate)}</td>
-                            <td style={{ padding: '8px 12px', color: 'var(--txt)', textAlign: 'right' }}>{remainingMinutes}/{limitMinutes} minutes</td>
+                            <td style={{ padding: '8px 12px', color: 'var(--txt)', textAlign: 'right' }}>{limitMinutes == null ? 'Unlimited' : `${remainingMinutes}/${limitMinutes} minutes`}</td>
                           </tr>
                           <tr>
                             <td style={{ padding: '8px 12px', color: 'var(--txt)' }}>{formatShortDay(monthStartIso(fromDate))} - {formatShortDay(monthEndIso(fromDate))}</td>
-                            <td style={{ padding: '8px 12px', color: 'var(--txt)', textAlign: 'right' }}>{remainingMinutes}/{limitMinutes} minutes</td>
+                            <td style={{ padding: '8px 12px', color: 'var(--txt)', textAlign: 'right' }}>{limitMinutes == null ? 'Unlimited' : `${remainingMinutes}/${limitMinutes} minutes`}</td>
                           </tr>
                         </tbody>
                       </table>
@@ -2712,12 +2787,12 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
 
 // ─── Today's Timings ────────────────────────────────────────────────────────────
 // config.shiftStart/shiftEnd are both null for an employee with no effective Shift assignment
-// (ONEHR-355: a valid, permanent state, not an invariant violation) — see this component's own
+// (ONEHR-355: a valid, permanent state, not an invariant violation) - see this component's own
 // null-guard below and fullDayTargetMinutesFor's own comment. The break-used/break-budget
 // progress bar this panel used to show was removed along with app.attendance.daily-break-budget-minutes
 // (Workstream B): it was
 // a display-only denominator with no enforcement and no other config to source it from (Shift's
-// own per-shift breakMinutes is a separate, admin-metadata concept — not an org-wide live budget).
+// own per-shift breakMinutes is a separate, admin-metadata concept - not an org-wide live budget).
 // Break used time itself (real, computed from actual punch gaps) is still shown, just without a
 // target/percentage to compare it against.
 //
@@ -2741,7 +2816,7 @@ function TodaysTimingsPanel({ today, config, workedMinutesToday }: {
   workedMinutesToday: number | null;
 }) {
   const { formatTime, formatDuration } = useTimeFormat();
-  // Every sub-row below opens the same "Today's Attendance" detail — they're all facets of the
+  // Every sub-row below opens the same "Today's Attendance" detail - they're all facets of the
   // one `today` record already on hand, so one drawer with the full breakdown is more honest
   // than fragmenting it into several drawers that would just repeat each other's data.
   const [detailOpen, setDetailOpen] = useState(false);
@@ -2762,7 +2837,7 @@ function TodaysTimingsPanel({ today, config, workedMinutesToday }: {
       : progressPct >= 100
         ? 'Full day reached'
         : 'Working normally';
-  // Teal-green throughout while checked in (matches the reference's progress ring/bar) — only
+  // Teal-green throughout while checked in (matches the reference's progress ring/bar) - only
   // "not checked in yet" falls back to a neutral dim color. Late/at-risk states are already
   // called out separately via LateBadge (warn/orange), so this ring never needs to carry that.
   const statusColor = !checkInAt ? 'var(--txt-dim)' : 'var(--ok)';
@@ -2863,7 +2938,7 @@ function TodaysTimingsPanel({ today, config, workedMinutesToday }: {
         </div>
 
         {/* Live animated clock in place of the old decorative line (see components/LiveClock.tsx):
-            real-time hands, ripple rings, an orbiting dot — CSS transform animation only, and it
+            real-time hands, ripple rings, an orbiting dot - CSS transform animation only, and it
             stops under prefers-reduced-motion. Display only. */}
         <div className="nf-workprogress-flow" style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end' }}>
           {/* No box, border or shadow: the clock is drawn straight onto the card so it merges into it.
@@ -2886,7 +2961,7 @@ function TodaysTimingsPanel({ today, config, workedMinutesToday }: {
         </div>
       </div>
 
-      {/* config.shiftStart is null for a NO_SHIFT_ASSIGNED employee (a valid, permanent state) —
+      {/* config.shiftStart is null for a NO_SHIFT_ASSIGNED employee (a valid, permanent state) -
           omitted rather than rendering a garbled "Shift starts  · grace 0m"; never fabricates a
           fallback start time. */}
       {config?.shiftStart && (
@@ -2987,17 +3062,17 @@ function TodaysTimingsPanel({ today, config, workedMinutesToday }: {
 
 // ─── Quick Actions ──────────────────────────────────────────────────────────────
 /**
- * Check-in / Check-out / Web Check-In — no manager approval needed. All three, plus the
+ * Check-in / Check-out / Web Check-In - no manager approval needed. All three, plus the
  * calendar's own Today's-workday Check In/Check Out buttons and Today's Timings, are driven by
  * the exact same `today: TodayAttendance` (MyAttendance's state, refreshed via
- * `refreshTodayAndMonth`) so every entry point reflects one consistent attendance state — see
+ * `refreshTodayAndMonth`) so every entry point reflects one consistent attendance state - see
  * MyAttendance's `punch`/`refreshTodayAndMonth`. Checking in here calls the identical
  * attendanceApi.checkIn used by the calendar panel (so the late-arrival penalty applies the
  * same way regardless of which button was clicked); Web Check-In still goes through
  * webClockInApi.submit since it alone carries a reason, and the normal session's checkout is
- * always the one shared `onCheckOut` — nothing calls attendanceApi.checkOut from anywhere else
+ * always the one shared `onCheckOut` - nothing calls attendanceApi.checkOut from anywhere else
  * on this page. WebCheckInAction below DOES call webClockInApi.checkOut, for its own
- * independent Web session (deliberately separate from the normal session's own checkout — see
+ * independent Web session (deliberately separate from the normal session's own checkout - see
  * WebClockInService's class Javadoc); that was previously missing entirely (the button just sat
  * disabled forever once a Web session opened), fixed to mirror AttendanceHeroBanner's own
  * WebClockInRow.
@@ -3087,10 +3162,10 @@ function CheckInAction({ actionStyle, today, loading, submitting, onCheckIn, onC
  * Distinct from the one-click Check-in above: for an ad-hoc remote/WFH day where the employee
  * wants to record why they're checking in off-site (mirrors Keka's Web Clock-In request, which
  * requires a reason). Web Clock-In is independent of the normal Check-In/Check-Out session (see
- * WebClockInService's own class Javadoc) — it stays enabled regardless of today.canCheckIn/
+ * WebClockInService's own class Javadoc) - it stays enabled regardless of today.canCheckIn/
  * canCheckOut, and is only disabled while a Web session is already open (mirrors the backend's
  * own "already checked in" guard in WebClockInService.submit). Once submitted, refreshes the same
- * shared `today` — so either button immediately reflects in the other, and checkout (handled
+ * shared `today` - so either button immediately reflects in the other, and checkout (handled
  * solely by CheckInAction's toggle above) works no matter which one opened the day.
  */
 function WebCheckInAction({ token, actionStyle, today, loading, onSubmitted }: {
@@ -3107,30 +3182,30 @@ function WebCheckInAction({ token, actionStyle, today, loading, onSubmitted }: {
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [checkingOut, setCheckingOut] = useState(false);
-  // Whether this employee has ANY Web Clock-In cycle on file today — a note is mandatory only
+  // Whether this employee has ANY Web Clock-In cycle on file today - a note is mandatory only
   // for the very first cycle of the resolved work day (enforced server-side); every later cycle
   // needs no note at all, so this click can skip the modal entirely. Mirrors
   // AttendanceHeroBanner's WebClockInRow.
   const [isFirstCycleToday, setIsFirstCycleToday] = useState(true);
-  // The currently-open Web session (not yet checked out), if any — not just a boolean: this
+  // The currently-open Web session (not yet checked out), if any - not just a boolean: this
   // button must offer Web Clock-Out once one is open (mirrors AttendanceHeroBanner's
-  // WebClockInRow, which already does this on the Dashboard — this Actions-panel button used to
+  // WebClockInRow, which already does this on the Dashboard - this Actions-panel button used to
   // just sit disabled forever with no way to check out from here once open). No approval/review
   // status at all anymore (see WebClockInService's own class Javadoc).
   const [openWeb, setOpenWeb] = useState<WebClockInRecord | null>(null);
-  // Synchronous re-entrancy guards — the `disabled`/`busy`/`checkingOut` state alone only blocks
+  // Synchronous re-entrancy guards - the `disabled`/`busy`/`checkingOut` state alone only blocks
   // a real click once React has committed the re-render, which isn't guaranteed before a second
   // click (rapid double-click, a slow/blocked main thread) reaches these handlers. A ref
   // mutation takes effect immediately, with no render/paint dependency.
   const busyRef = useRef(false);
   const checkingOutRef = useRef(false);
 
-  // Returns the fetch's own promise (not fire-and-forget) — submitReason/handleWebCheckOut below
+  // Returns the fetch's own promise (not fire-and-forget) - submitReason/handleWebCheckOut below
   // await this before releasing their re-entrancy guard, so the button never re-enables while
   // still showing stale openWeb/isFirstCycleToday state. A bare (unreturned) `.then(...)` call
   // here would make `await refreshMine()` resolve immediately without actually waiting for it.
   const refreshMine = useCallback(() => {
-    // Filtered by the business/Location-zone work date (today.workDate) — never the browser's
+    // Filtered by the business/Location-zone work date (today.workDate) - never the browser's
     // own UTC calendar date, which can disagree with it near midnight or whenever the employee's
     // device zone differs from their assigned Location's zone.
     const businessTodayIso = today?.workDate;
@@ -3153,7 +3228,7 @@ function WebCheckInAction({ token, actionStyle, today, loading, onSubmitted }: {
     try {
       const created = await webClockInApi.submit(trimmed, token);
       await onSubmitted();
-      // Awaited (not fire-and-forget) — refreshMine is what sets openWeb, which is what flips
+      // Awaited (not fire-and-forget) - refreshMine is what sets openWeb, which is what flips
       // this button to Web Clock-Out. Releasing busyRef/busy in the finally below before this
       // resolves would re-enable the button while it still shows the pre-submit "Web Check-In"
       // label, letting a rapid second click fire a genuine duplicate request. Mirrors
@@ -3187,7 +3262,7 @@ function WebCheckInAction({ token, actionStyle, today, loading, onSubmitted }: {
     try {
       const resp = await webClockInApi.checkOut(token);
       await onSubmitted();
-      // Same reasoning as submitReason above — awaited so checkingOutRef/checkingOut only
+      // Same reasoning as submitReason above - awaited so checkingOutRef/checkingOut only
       // release once openWeb has actually cleared, not before.
       await refreshMine();
       const at = formatTime(resp.checkedOutAt);
@@ -3307,7 +3382,7 @@ function QuickActionsPanel({ token, today, todayLoading, submitting, onCheckIn, 
       {/* Portaled to document.body, like DetailDrawer: this panel carries `.nf-section-enter`
           (its finished transform animation makes it the containing block for position: fixed
           descendants) and overflow: hidden, so nested here the modals rendered inside the panel
-          and were clipped — hiding their Submit/Cancel buttons. Web Check-In/Check-Out's own
+          and were clipped - hiding their Submit/Cancel buttons. Web Check-In/Check-Out's own
           modals (WebCheckInAction/CheckInAction) are portaled the same way. */}
       {(modal === 'WFH' || modal === 'PARTIAL_DAY') && createPortal(
         <AttendanceRequestModal
@@ -3327,13 +3402,13 @@ function QuickActionsPanel({ token, today, todayLoading, submitting, onCheckIn, 
 }
 
 // ─── Attendance Log: per-day visual timeline ───────────────────────────────────
-// One 24-hour axis per day, with a clickable presence bar per punch session — supports
+// One 24-hour axis per day, with a clickable presence bar per punch session - supports
 // multiple check-in/out blocks per day (e.g. a lunch break) when the real per-day punches
 // have been fetched (see MyAttendance's punchesByDate cache); falls back to the day's single
-// checkIn/checkOut pair otherwise. Never rendered for leave/holiday/weekly-off days — those
+// checkIn/checkOut pair otherwise. Never rendered for leave/holiday/weekly-off days - those
 // show a plain text label instead, since a timeline would be misleading there.
 
-/** Sum of gaps between consecutive closed punch sessions — mirrors AttendanceService's break calc. */
+/** Sum of gaps between consecutive closed punch sessions - mirrors AttendanceService's break calc. */
 function computeBreakMinutesFromPunches(punches: Punch[]): number {
   let total = 0;
   for (let i = 0; i < punches.length - 1; i++) {
@@ -3342,9 +3417,9 @@ function computeBreakMinutesFromPunches(punches: Punch[]): number {
     if (gapStart && gapEnd) {
       // Punches are sorted by checkInAt only (see the backend's PunchResponse ordering), but a
       // Web Clock-In/Out session can genuinely overlap a normal Check-In/Out session in real
-      // time (they're independent — see WebClockInService's own class Javadoc), so an adjacent
+      // time (they're independent - see WebClockInService's own class Javadoc), so an adjacent
       // pair here can have gapEnd before gapStart. That's a real overlap, not a negative-length
-      // break — floor each interval at 0 rather than letting a negative gap corrupt the day's
+      // break - floor each interval at 0 rather than letting a negative gap corrupt the day's
       // total (and ultimately render as e.g. "-48m").
       total += Math.max(0, Math.round((wallClockMs(gapEnd) - wallClockMs(gapStart)) / 60000));
     }
@@ -3353,7 +3428,7 @@ function computeBreakMinutesFromPunches(punches: Punch[]): number {
 }
 
 interface RowMetrics {
-  /** True only for today's row while still checked in — the only case worked minutes are still live. */
+  /** True only for today's row while still checked in - the only case worked minutes are still live. */
   openSession: boolean;
   effectiveMinutes: number | null;
   breakMinutes: number | null;
@@ -3362,8 +3437,8 @@ interface RowMetrics {
 
 /**
  * Effective/Break/Gross for one Attendance Log row. Gross = Effective + Break (elapsed incl.
- * breaks). businessTodayIso is TodayAttendanceResponse.workDate — the business/Location-zone
- * work date — never the browser's own UTC calendar date, which can disagree with it near
+ * breaks). businessTodayIso is TodayAttendanceResponse.workDate - the business/Location-zone
+ * work date - never the browser's own UTC calendar date, which can disagree with it near
  * midnight or whenever the employee's device zone differs from their assigned Location's zone.
  */
 function computeRowMetrics(info: DayInfo, punches: Punch[] | undefined, workedMinutesToday: number | null, businessTodayIso: string | undefined): RowMetrics {
@@ -3377,10 +3452,10 @@ function computeRowMetrics(info: DayInfo, punches: Punch[] | undefined, workedMi
   return { openSession, effectiveMinutes, breakMinutes, grossMinutes };
 }
 
-/** One presence bar — purely presentational, no interactivity (the timeline is visual-only). */
+/** One presence bar - purely presentational, no interactivity (the timeline is visual-only). */
 /**
  * One presence bar, proportionally positioned/sized against the 24-hour track. Hovering shows a
- * small "Logged in HH:MM – HH:MM" tooltip centered directly above the bar — no click, no extra
+ * small "Logged in HH:MM - HH:MM" tooltip centered directly above the bar - no click, no extra
  * day-details content here (that lives behind the row's View button instead).
  */
 function TimelineBar({ checkInAt, checkOutAt, leftPct, widthPct }: {
@@ -3438,10 +3513,10 @@ function TimelineBar({ checkInAt, checkOutAt, leftPct, widthPct }: {
 }
 
 /**
- * One break marker — the gap between two closed punch sessions, rendered as its own hoverable
+ * One break marker - the gap between two closed punch sessions, rendered as its own hoverable
  * segment (rather than empty space) so a break reads as calculated/intentional, not just an
  * absence of data. Mirrors TimelineBar's tooltip mechanics but with a distinct pale, flat fill
- * and "Break HH:MM – HH:MM" wording, matching Keka's own attendance-visual break callout.
+ * and "Break HH:MM - HH:MM" wording, matching Keka's own attendance-visual break callout.
  */
 function BreakTimelineMarker({ breakStart, breakEnd, leftPct, widthPct }: {
   breakStart: string; breakEnd: string; leftPct: number; widthPct: number;
@@ -3461,7 +3536,7 @@ function BreakTimelineMarker({ breakStart, breakEnd, leftPct, widthPct }: {
 
   const label = `Break ${formatTime(breakStart) ?? '-'} - ${formatTime(breakEnd) ?? '-'}`;
 
-  // Fluid width (fills whatever the cell/card gives it) instead of a fixed 140–220px — the
+  // Fluid width (fills whatever the cell/card gives it) instead of a fixed 140-220px - the
   // table/card layouts below size this column themselves, and a fixed min-width was exactly
   // what forced horizontal scrolling on narrower viewports.
   return (
@@ -3501,12 +3576,12 @@ function BreakTimelineMarker({ breakStart, breakEnd, leftPct, widthPct }: {
 }
 
 /**
- * One scheduled-shift-boundary marker (start or end) — a small, subtle triangle sitting on top of
+ * One scheduled-shift-boundary marker (start or end) - a small, subtle triangle sitting on top of
  * the same workday-window track the actual-attendance bar is drawn on (see AttendanceTimeline), so
  * an employee can compare "when I was scheduled" against "when I actually showed up" at a glance.
  * Purely an overlay: it never redraws, resizes, or replaces the actual-attendance TimelineBar
  * itself. `leftPct` comes from shiftMarkerPositions, the exact same workday-window basis
- * TimelineBar itself is positioned on (workdayStartAt -> workdayEndAt, never 00:00-24:00 — see
+ * TimelineBar itself is positioned on (workdayStartAt -> workdayEndAt, never 00:00-24:00 - see
  * shiftMarkers.ts), so the two always line up correctly. Hover shows a small "Shift start/end
  * HH:MM" tooltip, mirroring TimelineBar's own tooltip mechanics.
  */
@@ -3559,8 +3634,8 @@ function ShiftBoundaryMarker({ label, leftPct }: { label: string; leftPct: numbe
   );
 }
 
-/** Compact, column-filling 24-hour presence timeline. Bars are proportional to actual login/logout duration; hovering a bar shows a small tooltip (see TimelineBar). No day-details content lives here — that's behind the row's View button. */
-// Compact overall track height — keep every element below (placeholder text, the hour-tick
+/** Compact, column-filling 24-hour presence timeline. Bars are proportional to actual login/logout duration; hovering a bar shows a small tooltip (see TimelineBar). No day-details content lives here - that's behind the row's View button. */
+// Compact overall track height - keep every element below (placeholder text, the hour-tick
 // axis, the track bar, and the session/break markers) sized off this one constant so they
 // all stay vertically centered and in proportion if it ever changes again.
 const ATTENDANCE_VISUAL_HEIGHT = 14;
@@ -3611,21 +3686,21 @@ export function AttendanceTimeline({ info, punches, punchesLoading, centered = f
       : [{ key: info.iso, checkInAt: record.checkInAt, checkOutAt: record.checkOutAt }];
 
   // The track's own coordinate system: workdayStartAt -> workdayEndAt (per ShiftDayPolicy, via
-  // AttendanceResponse.workdayStartAt/workdayEndAt) — NEVER a fixed 00:00-24:00 calendar day, so
+  // AttendanceResponse.workdayStartAt/workdayEndAt) - NEVER a fixed 00:00-24:00 calendar day, so
   // a post-midnight punch still lands to the right of the shift-start marker instead of wrapping
   // back to the track's own left edge. See shiftMarkers.ts's own header comment.
   const workdayWindow = resolveWorkdayWindow(record.workDate, record.workdayStartAt, record.workdayEndAt);
   const trackHours = Math.ceil(workdayWindow.totalMinutes / 60);
 
-  // Scheduled shift start/end markers — null for a legacy record predating the shift snapshot
+  // Scheduled shift start/end markers - null for a legacy record predating the shift snapshot
   // (see AttendanceResponse.shiftStartAt's own doc comment), in which case none are drawn.
   const markers = shiftMarkerPositions(record.shiftStartAt, record.shiftEndAt, workdayWindow);
 
   return (
     <div style={{ position: 'relative', height: ATTENDANCE_VISUAL_HEIGHT, width: '100%' }}>
-      {/* No workday-boundary tooltip here by design — the workday window is already represented
+      {/* No workday-boundary tooltip here by design - the workday window is already represented
           visually by the track's own extent/background and the shift-boundary markers below;
-          a separate "Workday HH:MM – HH:MM" hover on top of that was confusing and carried no
+          a separate "Workday HH:MM - HH:MM" hover on top of that was confusing and carried no
           attendance information of its own, so it's intentionally not reinstated (see the
           Attendance UI correction spec's "Remove confusing workday hover" requirement). Hover
           behavior for actual attendance (TimelineBar) and breaks (BreakTimelineMarker) is
@@ -3641,10 +3716,10 @@ export function AttendanceTimeline({ info, punches, punchesLoading, centered = f
           <TimelineBar key={seg.key ?? i} leftPct={position.leftPct} widthPct={position.widthPct} checkInAt={seg.checkInAt} checkOutAt={seg.checkOutAt} />
         );
       })}
-      {/* Breaks — the gap between one session's checkOutAt and the next session's checkInAt,
+      {/* Breaks - the gap between one session's checkOutAt and the next session's checkInAt,
           same pairing computeBreakMinutesFromPunches sums for the "Break Taken" column. Rendered
           as its own hoverable marker (not just empty space) so the break reads as calculated,
-          matching Keka's "Break HH:MM – HH:MM" callout on its attendance visual. */}
+          matching Keka's "Break HH:MM - HH:MM" callout on its attendance visual. */}
       {segments.slice(0, -1).map((seg, i) => {
         const next = segments[i + 1];
         if (!seg.checkOutAt || !next?.checkInAt) return null;
@@ -3660,7 +3735,7 @@ export function AttendanceTimeline({ info, punches, punchesLoading, centered = f
           />
         );
       })}
-      {/* Scheduled shift start/end — small triangle markers overlaid on the same track, so the
+      {/* Scheduled shift start/end - small triangle markers overlaid on the same track, so the
           actual-attendance bar(s) above can be compared at a glance against when the shift was
           actually scheduled. Never redraws or replaces the bar itself. */}
       {markers && (
@@ -3674,7 +3749,7 @@ export function AttendanceTimeline({ info, punches, punchesLoading, centered = f
 }
 
 /** Shift name/timing for the selected day + Regularize/Apply Partial Day actions, shown in the
- * existing View/details side panel (reuses RequestModal/AttendanceRequestModal — see MyAttendance's
+ * existing View/details side panel (reuses RequestModal/AttendanceRequestModal - see MyAttendance's
  * regularizeDate/partialDayDate state). */
 function DayShiftAndActions({ info, config, onRegularize, onApplyPartialDay }: {
   info: DayInfo; config: AttendanceConfig | null; onRegularize: () => void; onApplyPartialDay: () => void;
@@ -3712,7 +3787,7 @@ function DayShiftAndActions({ info, config, onRegularize, onApplyPartialDay }: {
 }
 
 /** " (9 Sep)" appended to a punch's formatted time when its own calendar date differs from the
- * attendance row's own {@code workDate} — see {@link punchCalendarDateIfDiffers}'s own doc
+ * attendance row's own {@code workDate} - see {@link punchCalendarDateIfDiffers}'s own doc
  * comment for why (a legitimate post-midnight punch must stay visually distinct from a same-day
  * one at the same clock time). Empty string when they match, so a same-day punch renders exactly
  * as it always has. Reuses the existing {@link formatShortDay} formatter (already used elsewhere
@@ -3734,9 +3809,9 @@ function OffNetworkTag({ inOffice, ip }: { inOffice?: boolean | null; ip?: strin
   );
 }
 
-/** One source's block of sessions within DayPunchIntervals — mirrors Keka's per-source grouping
+/** One source's block of sessions within DayPunchIntervals - mirrors Keka's per-source grouping
  * (its own company-name section for normal punches, a separate "Web Clock In" section).
- * `workDate` is the attendance row's own authoritative workDate (never re-derived here — see
+ * `workDate` is the attendance row's own authoritative workDate (never re-derived here - see
  * {@link punchDateSuffix}) so a session whose check-in/check-out lands on a different calendar
  * date (a post-midnight continuation of this same logical workday) renders with a date qualifier
  * instead of being indistinguishable from a same-day punch. */
@@ -3792,15 +3867,15 @@ function PunchSourceGroup({ label, sessions, workDate, cards = false }: {
 
 /**
  * Complete real punch history for the day (supports multiple IN/OUT sessions across BOTH entry
- * points), MISSING shown for any session still missing its check-out. Grouped by source — normal
+ * points), MISSING shown for any session still missing its check-out. Grouped by source - normal
  * Check-In/Check-Out and Web Check-In/Check-Out each get their own labeled section, matching the
- * Keka reference's separate "Company Name" / "Web Clock In" blocks — rather than one flat list
+ * Keka reference's separate "Company Name" / "Web Clock In" blocks - rather than one flat list
  * that hides which entries came from where.
  */
 function DayPunchIntervals({ info, punches, cards = false }: { info: DayInfo; punches: Punch[] | undefined; cards?: boolean }) {
   const record = info.record;
   // The authoritative workDate every session's date qualifier is compared against (see
-  // PunchSourceGroup/punchDateSuffix) — record.workDate when a record exists (always equal to
+  // PunchSourceGroup/punchDateSuffix) - record.workDate when a record exists (always equal to
   // info.iso, since recordByDate is itself keyed by workDate), else info.iso as a same-value
   // fallback for the (structurally unreachable once sessions is non-empty) no-record case.
   const workDate = record?.workDate ?? info.iso;
@@ -3813,7 +3888,7 @@ function DayPunchIntervals({ info, punches, cards = false }: { info: DayInfo; pu
         ? [{ key: info.iso, checkInAt: record.checkInAt, checkOutAt: record.checkOutAt, source: record.source === 'WEB_REMOTE' ? 'WEB_REMOTE' : 'SYSTEM', note: null }]
         : [];
 
-  // Oldest first, matching the Keka reference (earliest punch at top, latest at bottom) — the
+  // Oldest first, matching the Keka reference (earliest punch at top, latest at bottom) - the
   // API doesn't guarantee an order, so this is display-only, not a data change.
   sessions.sort((a, b) => a.checkInAt.localeCompare(b.checkInAt));
 
@@ -3822,7 +3897,7 @@ function DayPunchIntervals({ info, punches, cards = false }: { info: DayInfo; pu
   }
 
   // Explicitly oldest-first (ascending checkInAt) so the previous/older cycle always renders
-  // above the latest one — Web Check-In/Out's own ordering/logic below is untouched.
+  // above the latest one - Web Check-In/Out's own ordering/logic below is untouched.
   const officeSessions = sessions.filter((s) => s.source !== 'WEB_REMOTE')
     .sort((a, b) => a.checkInAt.localeCompare(b.checkInAt));
   const webSessions = sessions.filter((s) => s.source === 'WEB_REMOTE');
@@ -3836,7 +3911,7 @@ function DayPunchIntervals({ info, punches, cards = false }: { info: DayInfo; pu
 }
 
 /**
- * Full day-details body — date header, then whichever of holiday/leave/regularization/punched-
+ * Full day-details body - date header, then whichever of holiday/leave/regularization/punched-
  * record/weekend/nothing applies, including (for a punched record) DayShiftAndActions and
  * DayPunchIntervals. Shared by the calendar's side panel AND the View-button modal below, so
  * both present exactly the same information.
@@ -3846,14 +3921,14 @@ function DayDetailsBody({ info, config, punches, workedMinutesToday, businessTod
   config: AttendanceConfig | null;
   punches: Punch[] | undefined;
   // Today's live-aware worked-minutes figure and the business/Location-zone "today" ISO it
-  // applies to — same two inputs computeRowMetrics already takes for the Attendance Log's
+  // applies to - same two inputs computeRowMetrics already takes for the Attendance Log's
   // "Effective Hours" column, so this modal's own figure is computed identically instead of
   // reading info.record.workedMinutes directly (a second, independent source that only ever
   // reflects the last *settled* total and can disagree with Effective Hours). Both are optional:
   // this component only ever needs them for info.iso === businessTodayIso.
   workedMinutesToday: number | null;
   businessTodayIso: string | undefined;
-  // This day's Web Clock-In records (if any) — needed so Check Out can reflect the LATEST of the
+  // This day's Web Clock-In records (if any) - needed so Check Out can reflect the LATEST of the
   // normal session's own checkOutAt and any Web Clock-Out(s) the same day, since Web Clock-Out
   // never writes the shared record's own checkOutAt (see WebClockInService's own class Javadoc).
   webSessions: WebClockInRecord[];
@@ -3863,7 +3938,7 @@ function DayDetailsBody({ info, config, punches, workedMinutesToday, businessTod
   const { formatTime, formatDuration } = useTimeFormat();
   const metrics = info.record ? computeRowMetrics(info, punches, workedMinutesToday, businessTodayIso) : null;
   // Check In is always the day's original checkInAt (frozen across every resume regardless of
-  // source, see AttendanceService.checkIn's own doc comment) — never replaced by a later
+  // source, see AttendanceService.checkIn's own doc comment) - never replaced by a later
   // Check-In/Web Clock-In cycle. Check Out is the latest close from either source.
   const checkOutDisplay = info.record
     ? latestIso(info.record.checkOutAt, ...webSessions.map((r) => r.checkedOutAt))
@@ -3914,7 +3989,7 @@ function DayDetailsBody({ info, config, punches, workedMinutesToday, businessTod
               <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 9.5, color: 'var(--txt-dim)', textTransform: 'uppercase', letterSpacing: '.06em', marginBottom: 3 }}>
                 <LogIn size={11} /> Check In
               </div>
-              {/* The day's original checkInAt — locked for the entire resolved work day
+              {/* The day's original checkInAt - locked for the entire resolved work day
                   regardless of source, never replaced by a later Check-In/Web Clock-In cycle
                   (see AttendanceService.checkIn's own doc comment). DayPunchIntervals below still
                   lists every individual session, including the latest. */}
@@ -3934,14 +4009,14 @@ function DayDetailsBody({ info, config, punches, workedMinutesToday, businessTod
               <Clock size={11} /> Worked Today
             </div>
             {/* Same calculation as the Attendance Log's "Effective Hours" column (both go through
-                computeRowMetrics) — previously this read info.record.workedMinutes directly, a
+                computeRowMetrics) - previously this read info.record.workedMinutes directly, a
                 static total that never reflects today's still-open session live. */}
             <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--txt)' }}>{formatDuration(metrics?.effectiveMinutes ?? null) ?? dash}</div>
           </div>
           <StatusPill status={info.record.status} />
           <LateBadge minutes={info.record.lateByMinutes} checkInAt={info.record.checkInAt} shiftStartAt={info.record.shiftStartAt} graceMinutes={config?.lateGraceMinutes} workedMinutes={metrics?.effectiveMinutes ?? info.record.workedMinutes} config={config} />
-          {/* Visible (not hover-only) so tapping/opening this drawer — the same action a touch
-              device already uses instead of hover — surfaces the same message the desktop-only
+          {/* Visible (not hover-only) so tapping/opening this drawer - the same action a touch
+              device already uses instead of hover - surfaces the same message the desktop-only
               icon's tooltip gives on the log row. */}
           {(info.holidayName || info.isWeekend) && (
             <NonWorkingDayWorkedNote reason={info.holidayName ? 'holiday' : 'weekend'} />
@@ -4140,7 +4215,7 @@ function DayDetailsDrawerBody({ info, config, punches, workedMinutesToday, busin
 }
 
 /**
- * Opened directly by the Attendance Log's View button — a self-contained modal (not dependent
+ * Opened directly by the Attendance Log's View button - a self-contained modal (not dependent
  * on the calendar's side panel, which can be scrolled out of view) showing the exact same
  * DayDetailsBody: shift timing, Regularize, Apply Partial Day, and the full punch history.
  */
@@ -4163,10 +4238,10 @@ function DayDetailsModal({ info, config, punches, workedMinutesToday, businessTo
 }
 
 /** Subtle full-row tint for Weekly-off and Leave days, so the day's status reads at a glance
- * without opening the row — same predicates InlineDayBadge uses for its W-OFF/LEAVE badges
+ * without opening the row - same predicates InlineDayBadge uses for its W-OFF/LEAVE badges
  * (leave takes priority over weekend, matching InlineDayBadge's own precedence), so the row
  * shading and the badge always agree. Colors echo each badge's own hue at low opacity: purple
- * for leave (InlineDayBadge's LEAVE badge), warm beige for weekly-off — deliberately a distinct
+ * for leave (InlineDayBadge's LEAVE badge), warm beige for weekly-off - deliberately a distinct
  * hue from the W-OFF badge's neutral gray so the two full-row states stay visually distinct at
  * a glance, per the Keka reference (cream weekend rows vs. lavender leave rows). */
 function attendanceRowTint(info: DayInfo): string | undefined {
@@ -4175,9 +4250,9 @@ function attendanceRowTint(info: DayInfo): string | undefined {
   return undefined;
 }
 
-/** Special-day badge shown next to the date — plain PRESENT/LATE status is conveyed by the
+/** Special-day badge shown next to the date - plain PRESENT/LATE status is conveyed by the
  * Arrival/Effective Hours columns instead, so it's deliberately not repeated here.
- * Holiday/W-OFF are only shown when there's no actual attendance record for the day — same
+ * Holiday/W-OFF are only shown when there's no actual attendance record for the day - same
  * `!info.record` gate on both, so an employee who actually worked a holiday or weekend sees
  * their real status (PRESENT/LATE/etc., or the Worked-on-non-working-day indicator below)
  * instead of a badge implying no attendance was expected. */
@@ -4196,7 +4271,7 @@ export function InlineDayBadge({ info }: { info: DayInfo }) {
       ? <span style={{ ...DAY_TAG_STYLE, background: 'rgba(76,141,214,.15)', color: '#4C8DD6' }}>WFH</span>
       : <span style={{ ...DAY_TAG_STYLE, background: 'rgba(224,169,59,.18)', color: '#E0A93B' }}>PARTIAL DAY</span>;
   }
-  // See dayCellIndicator's identical check — an actually-persisted, still-active penalty, never a
+  // See dayCellIndicator's identical check - an actually-persisted, still-active penalty, never a
   // frontend-computed guess.
   if (info.record?.penalized) {
     return (
@@ -4219,9 +4294,9 @@ const NON_WORKING_DAY_WORKED_MESSAGE: Record<'holiday' | 'weekend', string> = {
 
 /** Small positive indicator shown next to InlineDayBadge only when there's an actual attendance
  * record on an otherwise non-working day (see InlineDayBadge/AttendanceTimeline's `!info.record`
- * gates just above — this is exactly the case those gates fall through to). `title` covers desktop
+ * gates just above - this is exactly the case those gates fall through to). `title` covers desktop
  * hover; touch devices get the same message as visible text in the day-detail drawer instead of
- * relying on this icon's hover-only tooltip — see NonWorkingDayWorkedNote, rendered there whenever
+ * relying on this icon's hover-only tooltip - see NonWorkingDayWorkedNote, rendered there whenever
  * this icon would be. Decorative/non-interactive by design (a nested <button> inside the row's own
  * LogCellButton would be invalid HTML), so it never competes with the row's own tap target. */
 export function NonWorkingDayWorkedIcon({ reason }: { reason: 'holiday' | 'weekend' }) {
@@ -4236,7 +4311,7 @@ export function NonWorkingDayWorkedIcon({ reason }: { reason: 'holiday' | 'weeke
   );
 }
 
-/** Same message as NonWorkingDayWorkedIcon's tooltip, but as always-visible text — used inside
+/** Same message as NonWorkingDayWorkedIcon's tooltip, but as always-visible text - used inside
  * DayDetailsBody (opened by tapping the row), so the message reaches touch devices too. */
 export function NonWorkingDayWorkedNote({ reason }: { reason: 'holiday' | 'weekend' }) {
   return (
@@ -4249,7 +4324,7 @@ export function NonWorkingDayWorkedNote({ reason }: { reason: 'holiday' | 'weeke
 
 /**
  * Wraps a table cell's (or card field's) content in a real, focusable button that opens that
- * row's day-detail drawer — every Attendance Log cell shares this same target/content (the day
+ * row's day-detail drawer - every Attendance Log cell shares this same target/content (the day
  * doesn't have per-field detail endpoints beyond what DayDetailsBody already shows), so each
  * cell gets its own discoverable hover/focus affordance without pretending to show different
  * data per cell. The explicit "Log" View button stays as its own separate control alongside.
@@ -4276,7 +4351,7 @@ function LogCellButton({ onClick, ariaLabel, children, block = false }: {
 /**
  * Attendance Log date column: small uppercase weekday over a bold "Sep 30", with the W-OFF / HLDY /
  * LEAVE badge (and worked-on-non-working-day icon) sharing the weekday line so the cell stays two
- * lines tall on every kind of day. The year is shown only when it isn't the current year — within
+ * lines tall on every kind of day. The year is shown only when it isn't the current year - within
  * a month view it's constant and already in the "September 2026" heading above the table.
  */
 function LogDateCell({ info }: { info: DayInfo }) {
@@ -4415,7 +4490,7 @@ function EffectiveHoursCell({ metrics }: { metrics: RowMetrics }) {
   );
 }
 
-/** Same grace-aware rule as LateBadge — see its doc comment. */
+/** Same grace-aware rule as LateBadge - see its doc comment. */
 function ArrivalCell({ record, graceMinutes, config }: {
   record: AttendanceRecord | undefined; graceMinutes: number | null | undefined; config?: AttendanceConfig | null;
 }) {
@@ -4453,7 +4528,7 @@ const LOGS_TABS: { value: LogsTab; label: string; icon: LucideIcon }[] = [
   { value: 'CALENDAR', label: 'Calendar', icon: CalendarDays },
   { value: 'ATTENDANCE_REQUESTS', label: 'Attendance Requests', icon: Pencil },
   { value: 'OVERTIME', label: 'Overtime Requests', icon: Clock },
-  // PN-01 — the employee's own penalties (rule, deduction, leave/LOP split).
+  // PN-01 - the employee's own penalties (rule, deduction, leave/LOP split).
   { value: 'MY_PENALTIES', label: 'My Penalties', icon: Scale },
 ];
 
@@ -4470,7 +4545,7 @@ function LogsTabBar({ value, onChange }: { value: LogsTab; onChange: (v: LogsTab
   );
 }
 
-/** Relocated from Quick Actions so it sits above/right of the Logs & Requests tab bar, matching the Keka reference. Same shared preference (useTimeFormat) — just one on/off switch instead of a 12h/24h pair. */
+/** Relocated from Quick Actions so it sits above/right of the Logs & Requests tab bar, matching the Keka reference. Same shared preference (useTimeFormat) - just one on/off switch instead of a 12h/24h pair. */
 function TimeFormatToggle() {
   const { format, toggle } = useTimeFormat();
   const checked = format === '24h';
@@ -4495,10 +4570,10 @@ function TimeFormatToggle() {
   );
 }
 
-// ─── UI Preview mode — mock data ───────────────────────────────────────────────
+// ─── UI Preview mode - mock data ───────────────────────────────────────────────
 // Temporary, review-only: active ONLY when the URL is /attendance?uiPreview=true (see
 // AttendancePageInner's isPreviewMode below). Never touches the
-// real attendanceApi/regularizationApi/etc. calls or authentication — every effect that would
+// real attendanceApi/regularizationApi/etc. calls or authentication - every effect that would
 // normally hit the network is short-circuited to one of these canned values instead. Mirrors the
 // same uiPreview convention already used by DashboardPage.tsx / ApprovalsPage.tsx.
 
@@ -4531,7 +4606,7 @@ function mockAttendanceRecord(iso: string, overrides: Partial<AttendanceRecord>)
   };
 }
 
-/** Today's record — still checked in (open session), so the live elapsed-timer UI is exercised. */
+/** Today's record - still checked in (open session), so the live elapsed-timer UI is exercised. */
 function mockTodayAttendance(): TodayAttendance {
   const iso = todayIsoDate();
   return {
@@ -4544,7 +4619,7 @@ function mockTodayAttendance(): TodayAttendance {
   };
 }
 
-/** One month of realistic mock attendance — mostly present, with a late day, a half day, an
+/** One month of realistic mock attendance - mostly present, with a late day, a half day, an
  * absent day, and a two-session (lunch-break) day so the Attendance Log's timeline/break math
  * has something real to render. Days reserved for the mock holiday/leave/WFH/regularization
  * below are left without a plain attendance record, same as a real employee's month would be. */
@@ -4556,14 +4631,14 @@ function buildMockMonthRecords(year: number, month: number): AttendanceRecord[] 
     const iso = isoOf(year, month, d);
     if (iso > todayIso) continue; // never future
     const dow = new Date(year, month, d).getDay();
-    if (dow === 0 || dow === 6) continue; // weekend — Weekly-off badge covers it
+    if (dow === 0 || dow === 6) continue; // weekend - Weekly-off badge covers it
     const ago = daysAgoFromToday(iso);
     if (ago === 6 || ago === 7 || ago === 8 || ago === 9) continue; // reserved: holiday/leave/WFH/regularization
 
     if (ago === 0) {
       out.push(mockTodayAttendance().record!);
     } else if (ago >= 10 && (ago === 10 || ago === 13 || ago === 15)) {
-      // Checked in, never checked out — the calendar's "Missing Check-Out" state.
+      // Checked in, never checked out - the calendar's "Missing Check-Out" state.
       out.push(mockAttendanceRecord(iso, {
         checkInAt: `${iso}T09:06:00`, sessionStartedAt: `${iso}T09:06:00`, status: 'MISSING_CHECKOUT', lateByMinutes: 0,
       }));
@@ -4573,7 +4648,7 @@ function buildMockMonthRecords(year: number, month: number): AttendanceRecord[] 
         workedMinutes: 497, status: 'LATE', lateByMinutes: 38, penalized: true,
       }));
     } else if (ago === 5) {
-      // Absent — no punches at all.
+      // Absent - no punches at all.
       out.push(mockAttendanceRecord(iso, { status: 'ABSENT' }));
     } else if (ago === 3) {
       out.push(mockAttendanceRecord(iso, {
@@ -4586,7 +4661,7 @@ function buildMockMonthRecords(year: number, month: number): AttendanceRecord[] 
         workedMinutes: 255, status: 'HALF_DAY', lateByMinutes: 0,
       }));
     } else {
-      // A normal, fully-present day (day #2-ago also gets a lunch-break split — see mockPunchesFor).
+      // A normal, fully-present day (day #2-ago also gets a lunch-break split - see mockPunchesFor).
       out.push(mockAttendanceRecord(iso, {
         checkInAt: `${iso}T09:02:00`, sessionStartedAt: `${iso}T09:02:00`, checkOutAt: `${iso}T18:08:00`,
         workedMinutes: 546, status: 'PRESENT', lateByMinutes: 0,
@@ -4596,7 +4671,7 @@ function buildMockMonthRecords(year: number, month: number): AttendanceRecord[] 
   return out;
 }
 
-/** Per-day punch sessions for the Attendance Log's timeline column — a single session mirroring
+/** Per-day punch sessions for the Attendance Log's timeline column - a single session mirroring
  * the day's own check-in/out, except the "2 days ago" day which gets a lunch-break split so the
  * multi-segment timeline and break-time math both have something to show. */
 function mockPunchesFor(record: AttendanceRecord): Punch[] {
@@ -4659,9 +4734,9 @@ function mockRegularizations(): RegularizationRecord[] {
 
 export interface MyAttendanceHandle {
   exportMonth: () => void;
-  /** PN-01: open one day's details (jumping the Attendance Log to that month) — used by My Penalties. */
+  /** PN-01: open one day's details (jumping the Attendance Log to that month) - used by My Penalties. */
   openDay: (iso: string) => void;
-  /** PN-01: open the Regularize form for one day — used by My Penalties. */
+  /** PN-01: open the Regularize form for one day - used by My Penalties. */
   regularize: (iso: string) => void;
 }
 
@@ -4669,9 +4744,9 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
   isSuperAdmin: boolean;
   logsTab: LogsTab;
   onLogsTabChange: (tab: LogsTab) => void;
-  /** Attendance Requests / Overtime Requests content — owned by sibling components in the page, rendered in this same box when their tab is active. */
+  /** Attendance Requests / Overtime Requests content - owned by sibling components in the page, rendered in this same box when their tab is active. */
   otherTabContent: React.ReactNode;
-  /** /attendance?uiPreview=true only — see the "UI Preview mode" mock-data section above. Every
+  /** /attendance?uiPreview=true only - see the "UI Preview mode" mock-data section above. Every
    * network-backed effect below short-circuits to canned mock data instead of calling the API. */
   isPreviewMode?: boolean;
   /** Called after a Regularize request is saved from this component's own modal (My Penalties re-reads on it). */
@@ -4683,16 +4758,16 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
 
   const [today, setToday] = useState<TodayAttendance | null>(null);
   const [loading, setLoading] = useState(true);
-  // The Attendance Log's View button opens this modal directly — it doesn't rely on the
+  // The Attendance Log's View button opens this modal directly - it doesn't rely on the
   // calendar's side panel, which can be scrolled out of view for rows further down the table.
   const [viewDetailsIso, setViewDetailsIso] = useState<string | null>(null);
   // Regularize/Apply Partial Day, opened from either the side panel or the View modal (see
-  // DayShiftAndActions) — reuses the existing RequestModal/AttendanceRequestModal flows
+  // DayShiftAndActions) - reuses the existing RequestModal/AttendanceRequestModal flows
   // directly rather than routing through the Regularization/WFH&Partial-Day tabs.
   const [regularizeDate, setRegularizeDate] = useState<string | null>(null);
   const [partialDayDate, setPartialDayDate] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  // Synchronous re-entrancy guard for punch() — the `disabled` attribute (driven by `submitting`)
+  // Synchronous re-entrancy guard for punch() - the `disabled` attribute (driven by `submitting`)
   // only blocks a real click once React has committed the re-render, which isn't guaranteed
   // before a second click (rapid double-click, a slow/blocked main thread) reaches punch()
   // itself. A ref mutation takes effect immediately, with no render/paint dependency.
@@ -4704,7 +4779,7 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
     attendanceApi.config(token).then(setConfig).catch(() => setConfig(null));
   }, [token, isPreviewMode]);
 
-  // Bumped on every successful punch — PunchHistoryList's own fetch is keyed on [date, token],
+  // Bumped on every successful punch - PunchHistoryList's own fetch is keyed on [date, token],
   // neither of which changes on a punch, so without this it never re-fetches until something
   // else forces the whole panel to remount (e.g. a page reload).
   const [punchVersion, setPunchVersion] = useState(0);
@@ -4725,7 +4800,7 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
   const [regularizations, setRegularizations] = useState<RegularizationRecord[]>([]);
   const [attendanceRequests, setAttendanceRequests] = useState<AttendanceRequestRecord[]>([]);
   const [selectedDate, setSelectedDate] = useState<string | null>(todayIsoDate());
-  // Nothing before this date is ever shown (Attendance Log rows, Calendar cells) — a day
+  // Nothing before this date is ever shown (Attendance Log rows, Calendar cells) - a day
   // before the employee joined was never expected to have attendance of any kind.
   const [joiningDate, setJoiningDate] = useState<string | null>(null);
 
@@ -4739,7 +4814,7 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
   const [logPickedIso, setLogPickedIso] = useState(todayIsoDate());
   const [logJumpIso, setLogJumpIso] = useState<string | null>(null);
 
-  // Holidays / leaves / regularizations / attendance requests are fetched once — the calendar
+  // Holidays / leaves / regularizations / attendance requests are fetched once - the calendar
   // filters them per month.
   useEffect(() => {
     if (isPreviewMode) {
@@ -4805,7 +4880,7 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
       .finally(() => setMonthLoading(false));
   }, [viewYear, viewMonth, token, isPreviewMode]);
 
-  // Exposed to the page header's "Export selected month" button — same XLSX pattern
+  // Exposed to the page header's "Export selected month" button - same XLSX pattern
   // already used by DirectoryPage.tsx, reusing the month's already-fetched records.
   useImperativeHandle(ref, () => ({
     exportMonth: () => {
@@ -4869,7 +4944,7 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
     return map;
   }, [leaves]);
 
-  // PENALIZED rows are leave debited by an attendance penalty — shown as the day's penalty
+  // PENALIZED rows are leave debited by an attendance penalty - shown as the day's penalty
   // detail, never as leave taken (leaveByDate above is APPROVED-only).
   const penaltyLeaveByDate = useMemo(() => {
     const map = new Map<string, string>();
@@ -4881,7 +4956,7 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
     return map;
   }, [leaves]);
 
-  // Calendar marks/details only ever reflect APPROVED requests — pending/rejected requests
+  // Calendar marks/details only ever reflect APPROVED requests - pending/rejected requests
   // are not shown on the calendar at all.
   const regularizationByDate = useMemo(() => {
     const map = new Map<string, RegularizationRecord>();
@@ -4899,12 +4974,12 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
   const monthPrefix = `${viewYear}-${pad2(viewMonth + 1)}`;
   const presentDaysCount = monthRecords.filter((r) => r.checkInAt).length;
   const workedMinutesTotal = monthRecords.reduce((sum, r) => sum + (r.workedMinutes ?? 0), 0);
-  // Same aggregation pattern as presentDaysCount above — plain counts of an already-fetched
+  // Same aggregation pattern as presentDaysCount above - plain counts of an already-fetched
   // field (AttendanceRecord.status), not a new metric: every row already renders this status
   // via StatusPill, this just tallies it for the dashboard's KPI row.
   const lateCount = monthRecords.filter((r) => r.status === 'LATE').length;
   const absentCount = monthRecords.filter((r) => r.status === 'ABSENT').length;
-  // Backs both the "Leave / Holidays" KPI tile's count and its detail modal's list — one
+  // Backs both the "Leave / Holidays" KPI tile's count and its detail modal's list - one
   // derivation instead of two, so they can never disagree.
   const leaveHolidayEntries = useMemo(() => {
     const entries: { iso: string; label: string; kind: 'Holiday' | 'Leave' }[] = [];
@@ -4987,7 +5062,7 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
     const isWeekend = config
       ? config.weeklyOffDays.includes(DOW_NAMES[dow])
       : dow === 0 || dow === 6;
-    // Compared against the business/Location-zone work date (today?.workDate) — never the
+    // Compared against the business/Location-zone work date (today?.workDate) - never the
     // browser's own UTC calendar date, which can disagree with it near midnight or whenever the
     // employee's device zone differs from their assigned Location's zone. Falls back to the
     // browser date only before the first /today fetch resolves.
@@ -5016,7 +5091,7 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
     setSelectedDate(null);
     if (viewMonth === 11) { setViewYear((y) => y + 1); setViewMonth(0); } else { setViewMonth((m) => m + 1); }
   }
-  /** Month-shortcut buttons — jumps directly to a given month/year, same reset behavior as prev/next. */
+  /** Month-shortcut buttons - jumps directly to a given month/year, same reset behavior as prev/next. */
   function goToMonth(year: number, month: number) {
     setSelectedDate(null);
     setViewYear(year);
@@ -5028,7 +5103,7 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
     [regularizationByDate],
   );
 
-  // Every non-future day of the month, newest first — reuses getDayInfo exactly as
+  // Every non-future day of the month, newest first - reuses getDayInfo exactly as
   // MonthCalendar does, so weekends/leaves/holidays appear as rows even with no punch.
   const logRows = useMemo(() => {
     const total = daysInMonth(viewYear, viewMonth);
@@ -5040,7 +5115,7 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
     return rows.reverse();
   }, [viewYear, viewMonth, getDayInfo]);
 
-  // Reset to page 1 whenever the month changes (new row set) — mirrors RosterTable's own
+  // Reset to page 1 whenever the month changes (new row set) - mirrors RosterTable's own
   // page-reset-on-new-rows behavior.
   useEffect(() => { setLogPage(0); }, [viewYear, viewMonth]);
 
@@ -5053,7 +5128,7 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
     setLogJumpIso(null);
   }, [logRows, logJumpIso]);
 
-  /** Attendance Log's date picker — jumps months only when the picked date actually falls
+  /** Attendance Log's date picker - jumps months only when the picked date actually falls
    * outside the one currently loaded, then pages straight to that day's row. */
   function handleLogDatePick(iso: string) {
     setLogPickedIso(iso);
@@ -5070,10 +5145,10 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
   // across month switches via the existing per-date /attendance/punches/{date} endpoint.
   const [punchesByDate, setPunchesByDate] = useState<Map<string, Punch[]>>(new Map());
 
-  // This employee's full Web Clock-In history, refreshed alongside `today` — needed so the Check
+  // This employee's full Web Clock-In history, refreshed alongside `today` - needed so the Check
   // In/Check Out summary can combine Web Clock-In/Out with the normal session (Web Clock-Out
   // never writes the shared Attendance record's own checkOutAt, see WebClockInService's own class
-  // Javadoc). Deliberately separate from punchesByDate/Punch History's own fetch — this state is
+  // Javadoc). Deliberately separate from punchesByDate/Punch History's own fetch - this state is
   // only ever read by the summary fields below, never by PunchHistoryList/DayPunchIntervals.
   const [webRecords, setWebRecords] = useState<WebClockInRecord[]>([]);
   const webForIso = useCallback(
@@ -5110,7 +5185,7 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
       });
     });
     return () => { cancelled = true; };
-    // punchesByDate is read only to skip already-cached dates — omitted from deps deliberately,
+    // punchesByDate is read only to skip already-cached dates - omitted from deps deliberately,
     // since including it would make this effect re-run every time it updates its own state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [logRows, token, isPreviewMode]);
@@ -5146,10 +5221,10 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
   }, [token, showToast, isPreviewMode]);
 
   // Today's punches (already fetched for Punch History via the same /attendance/punches endpoint
-  // — reused here as-is, never re-fetched or recomputed differently) — the exact input
+  // - reused here as-is, never re-fetched or recomputed differently) - the exact input
   // computeWorkedMinutesFromPunches needs to mirror the backend's own Effective Hours model.
   const todaysPunches = today ? punchesByDate.get(today.workDate) : undefined;
-  // Whether ANY punch today — normal or Web Clock-In, there can be one of each open at once — is
+  // Whether ANY punch today - normal or Web Clock-In, there can be one of each open at once - is
   // still open. Drives both the live-tick interval below and whether "now" is substituted for a
   // missing checkOutAt in the calculation itself.
   const hasOpenPunchToday = todaysPunches?.some((p) => p.checkOutAt == null) ?? false;
@@ -5161,8 +5236,8 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
   }, [hasOpenPunchToday]);
 
   // The single source of truth for "Worked Today"/"Effective Hours" today: computed via
-  // computeWorkedMinutesFromPunches (see its own Javadoc-style comment) — the SAME merge-and-sum
-  // model as the backend's recomputeCombinedWorkedMinutes, not a separate raw calculation — fed
+  // computeWorkedMinutesFromPunches (see its own Javadoc-style comment) - the SAME merge-and-sum
+  // model as the backend's recomputeCombinedWorkedMinutes, not a separate raw calculation - fed
   // today's real punches plus "now" for whichever punch(es) are still open. Read by the Today's
   // Timings progress bar / break panel, the Attendance Log's "Effective Hours" column, and the
   // Calendar's "Worked Today" figure alike, so none of them can drift from one another.
@@ -5176,21 +5251,21 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
 
   // Check In/Check Out summary for today: Check In is always the day's original checkInAt
   // (frozen across every resume regardless of source, see AttendanceService.checkIn's own doc
-  // comment) — locked for the entire resolved work day, never the latest In. Check Out is the
+  // comment) - locked for the entire resolved work day, never the latest In. Check Out is the
   // LATEST of the normal session's own checkOutAt and any Web Clock-Out(s) the same work day
   // (Web Clock-Out never writes the shared record's own checkOutAt, see WebClockInService's own
-  // class Javadoc) — so it keeps updating to whichever source most recently closed a session.
+  // class Javadoc) - so it keeps updating to whichever source most recently closed a session.
   const todayCheckOutDisplay = useMemo(() => {
     if (!today) return null;
     return latestIso(today.record?.checkOutAt, ...webForIso(today.workDate).map((r) => r.checkedOutAt));
   }, [today, webForIso]);
 
-  // Re-read /today so canCheckIn/canCheckOut always come from the server, never inferred — the
+  // Re-read /today so canCheckIn/canCheckOut always come from the server, never inferred - the
   // ONE shared refresh every check-in/check-out/web-check-in entry point calls afterward, so
   // every consumer of `today` (Today's Timings, the calendar's Today's-workday panel, and the
   // Actions panel) ends up looking at the exact same state instead of each keeping its own.
   const refreshTodayAndMonth = useCallback(async () => {
-    // Preview mode never calls the real API — `today` is only ever updated locally by punch()
+    // Preview mode never calls the real API - `today` is only ever updated locally by punch()
     // below, so this just re-signals dependents (PunchHistoryList's refreshKey) without a fetch.
     if (isPreviewMode) {
       setPunchVersion((v) => v + 1);
@@ -5204,15 +5279,15 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
     setToday(refreshed);
     setPunchVersion((v) => v + 1);
     // The Attendance Details modal (View button + calendar side panel) reads
-    // punchesByDate.get(iso) — that map's own effect only ever fetches a date once (see its
+    // punchesByDate.get(iso) - that map's own effect only ever fetches a date once (see its
     // comment), so without this a fresh Check-In/Check-Out/Web Check-In here wouldn't show up
     // there until something else forced logRows to change or the page was reloaded. Not
-    // awaited — this is a followup refresh, no reason to hold up the toast/UI on it.
+    // awaited - this is a followup refresh, no reason to hold up the toast/UI on it.
     attendanceApi.punches(refreshed.workDate, token)
       .then((p) => setPunchesByDate((prev) => new Map(prev).set(refreshed.workDate, p)))
       .catch(() => {});
     // Same followup-refresh treatment for the Check In/Check Out summary's own Web Clock-In
-    // history — see webRecords' own comment.
+    // history - see webRecords' own comment.
     webClockInApi.mine(token).then(setWebRecords).catch(() => {});
     return refreshed;
   }, [token, refreshMonth, isPreviewMode, today]);
@@ -5225,7 +5300,7 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
     setSubmitting(true);
     try {
       if (isPreviewMode) {
-        // Simulated locally — no network call, no real attendance data touched.
+        // Simulated locally - no network call, no real attendance data touched.
         const nowIso = new Date().toISOString().replace('Z', '');
         setToday((prev) => {
           const base = prev ?? mockTodayAttendance();
@@ -5261,7 +5336,7 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
       await refreshTodayAndMonth();
 
       // record.checkInAt is the day's *original* check-in (deliberately never updated on a
-      // lunch-break resume, see AttendanceService.checkIn) — not what just happened on a
+      // lunch-break resume, see AttendanceService.checkIn) - not what just happened on a
       // repeat check-in, so use sessionStartedAt (updates on every check-in, including a
       // resume) instead. checkOutAt is always the latest checkout, so it's fine as-is.
       // Note: this used to read refreshed.serverNow, but that comes from a second, later
@@ -5292,7 +5367,7 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
       className="nf-grid-proportional-collapse"
       style={{ display: 'grid', gridTemplateColumns: '1fr 340px', gap: '18px 16px' }}
     >
-      {/* Row 1 — Today hero beside Quick Actions (top-right, level with the hero; both cells
+      {/* Row 1 - Today hero beside Quick Actions (top-right, level with the hero; both cells
           stretch to the row's height so their edges line up). Row 2 · KPI row + Logs & Requests
           workspace beside the sticky Attendance Health / mini-calendar rail. Below 1024px
           (.nf-grid-proportional-collapse) the four cells stack in this same DOM order, so Quick
@@ -5308,9 +5383,9 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
         onWebCheckInSubmitted={refreshTodayAndMonth}
       />
 
-      {/* LEFT column (row 2) — KPI row, then the Logs & Requests workspace. */}
+      {/* LEFT column (row 2) - KPI row, then the Logs & Requests workspace. */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 18, minWidth: 0 }}>
-        {/* Insight row — plain counts already carried by monthRecords/holiday+leave maps for the
+        {/* Insight row - plain counts already carried by monthRecords/holiday+leave maps for the
             selected calendar month, surfaced once here instead of only inside the Calendar tab. */}
         <div className="nf-kpi-row">
           <div className="nf-kpi-scroll nf-kpi-stats">
@@ -5336,9 +5411,9 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
           </div>
         </div>
 
-      {/* Logs & Requests — Keka-style 4-tab bar (nforceone.keka.com/#/me/attendance/logs).
+      {/* Logs & Requests - Keka-style 4-tab bar (nforceone.keka.com/#/me/attendance/logs).
           Calendar/Attendance Log render inline below since they share this component's state;
-          Attendance Requests/Overtime Requests are handed in as otherTabContent — they live in
+          Attendance Requests/Overtime Requests are handed in as otherTabContent - they live in
           sibling components with their own state. */}
       <div>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 12 }}>
@@ -5380,7 +5455,7 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
                 <span style={{ fontSize: 12.5 }}>Pick a day on the calendar to see its details.</span>
               </div>
             ) : selectedInfo.isToday ? (
-              // Today's workday — merged from the old standalone punch card, now living
+              // Today's workday - merged from the old standalone punch card, now living
               // in the calendar's side panel with the exact same today/punch() state.
               <div className="nf-today-details" style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
                 <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--txt)' }}>Today's workday</div>
@@ -5395,7 +5470,7 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
                         <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 9.5, color: 'var(--txt-dim)', textTransform: 'uppercase', letterSpacing: '.06em', marginBottom: 3 }}>
                           <LogIn size={11} /> Check In
                         </div>
-                        {/* The day's original checkInAt — locked for the entire resolved work
+                        {/* The day's original checkInAt - locked for the entire resolved work
                             day regardless of source (see AttendanceService.checkIn's own doc
                             comment: never touched on a resume), so a later Check-In/Web Clock-In
                             cycle never replaces what's shown here. */}
@@ -5408,7 +5483,7 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
                           <LogOut size={11} /> Check Out
                         </div>
                         {/* Latest of the normal session's own checkOutAt and any Web Clock-Out(s)
-                            today — see todayCheckOutDisplay's own comment. */}
+                            today - see todayCheckOutDisplay's own comment. */}
                         <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--txt)' }}>{formatTime(todayCheckOutDisplay) ?? dash}</div>
                       </div>
                     </div>
@@ -5453,7 +5528,7 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
                       onRegularize={() => setRegularizeDate(selectedInfo.iso)}
                       onApplyPartialDay={() => setPartialDayDate(selectedInfo.iso)}
                     />
-                    {/* PunchHistoryList (not DayPunchIntervals) here specifically — it self-fetches
+                    {/* PunchHistoryList (not DayPunchIntervals) here specifically - it self-fetches
                         with a refreshKey, so today's list updates immediately after a punch instead
                         of showing whatever punchesByDate cached before the punch happened. */}
                     <PunchHistoryList date={selectedInfo.iso} token={token} refreshKey={punchVersion} isPreviewMode={isPreviewMode} />
@@ -5499,7 +5574,7 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11.5, color: 'var(--txt-mut)' }}>
               Date
               <input
-                type="date"
+                type="date" onClick={openPicker}
                 value={logPickedIso}
                 min={joiningDate ?? undefined}
                 max={today?.workDate ?? todayIsoDate()}
@@ -5508,7 +5583,7 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
               />
             </label>
           </div>
-          {/* Attendance Log — full width. Quick Actions lives permanently in the top dashboard
+          {/* Attendance Log - full width. Quick Actions lives permanently in the top dashboard
               row instead (beside the Today hero), not duplicated down here. */}
           <div className="nf-section-enter" style={panelStyle}>
             {monthLoading ? (
@@ -5520,11 +5595,11 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
               </div>
             ) : (
               <>
-                {/* Desktop/tablet table — `table-layout: fixed` + percentage colgroup so the
+                {/* Desktop/tablet table - `table-layout: fixed` + percentage colgroup so the
                     table strictly respects the panel's own width (never grows past it) instead
                     of sizing to content and forcing a horizontal scrollbar. The Attendance
                     Visual column is the one that actually shrinks/grows; everything else is a
-                    fixed share. Hidden below 900px in favor of the card list underneath —
+                    fixed share. Hidden below 900px in favor of the card list underneath -
                     a 7-column row simply can't stay legible in the ~500px a phone/narrow-tablet
                     viewport leaves once the sidebar is accounted for. */}
                 <div className="nf-log-table-view">
@@ -5611,7 +5686,7 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
                   </table>
                 </div>
 
-                {/* Narrow (<900px) fallback — every field the table shows, restacked into a
+                {/* Narrow (<900px) fallback - every field the table shows, restacked into a
                     compact card per day, no reliance on the View button to see the basics.
                     Same per-field click-for-detail affordance as the table, via LogCellButton. */}
                 <div className="nf-log-card-view" style={{ padding: 10 }}>
@@ -5720,7 +5795,7 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
       </div>
       </div>
 
-      {/* RIGHT column (row 2) — Attendance Health and a Shift & Rules card (the Calendar tab
+      {/* RIGHT column (row 2) - Attendance Health and a Shift & Rules card (the Calendar tab
           is the one calendar); Quick Actions moved up to row 1. The
           outer grid doesn't set alignItems: 'start', so this cell stretches to match the
           (usually much taller) left column's height; the inner `position: sticky` wrapper then
@@ -5824,7 +5899,7 @@ function MonthGroupHeading({ monthKey }: { monthKey: string }) {
 
 // ─── Status tabs (reusable) ─────────────────────────────────────────────────────
 // Generic single-select tab strip. Used by Pending Approvals for its All/Pending/Approved/
-// Rejected status filter — deliberately generic (not hardcoded to status) so any future
+// Rejected status filter - deliberately generic (not hardcoded to status) so any future
 // single-select category filter elsewhere on this page can reuse it as-is.
 type StatusFilterValue = 'ALL' | 'PENDING' | 'PARTIALLY_APPROVED' | 'APPROVED' | 'REJECTED';
 
@@ -5843,7 +5918,7 @@ function FilterTabs<T extends string>({ value, options, onChange, ariaLabel }: {
 }
 
 // ─── My Requests month filter ──────────────────────────────────────────────────
-// The only filter on My Requests (Employee, Manager, HR alike) — defaults to "All Months"
+// The only filter on My Requests (Employee, Manager, HR alike) - defaults to "All Months"
 // so every request is visible until the user narrows it down.
 const ALL_MONTHS_VALUE = 'ALL';
 
@@ -5889,7 +5964,7 @@ const RegularizationSection = forwardRef<RegularizationSectionHandle, { token: s
       return Promise.resolve();
     }
     const calls: Promise<unknown>[] = [regularizationApi.mine(token).then(setMyRequests)];
-    // Every status the reviewer can see (not just PENDING) — the All/Pending/Approved/Rejected
+    // Every status the reviewer can see (not just PENDING) - the All/Pending/Approved/Rejected
     // tabs below filter this same list client-side, so Approved/Rejected history is visible too.
     if (canApprove) calls.push(regularizationApi.forApprover(token).then(setPending));
     return Promise.all(calls)
@@ -5900,7 +5975,7 @@ const RegularizationSection = forwardRef<RegularizationSectionHandle, { token: s
   useEffect(() => { loadAll(); }, [loadAll]);
 
   // My Requests: the only filter is Month, defaulting to "All Months" (every request visible
-  // until narrowed). No status tabs here — those live on Pending Approvals instead.
+  // until narrowed). No status tabs here - those live on Pending Approvals instead.
   const [selectedMonth, setSelectedMonth] = useState(ALL_MONTHS_VALUE);
   const filteredMyRequests = useMemo(
     () => selectedMonth === ALL_MONTHS_VALUE
@@ -5912,19 +5987,19 @@ const RegularizationSection = forwardRef<RegularizationSectionHandle, { token: s
 
   // Pending Approvals: status tabs (All/Pending/Approved/Rejected), defaulting to Pending to
   // match the screen's pre-existing default view. Sourced from /for-approver (every status the
-  // reviewer can see), not /pending (PENDING-only) — see loadAll below.
+  // reviewer can see), not /pending (PENDING-only) - see loadAll below.
   const [approvalStatusFilter, setApprovalStatusFilter] = useState<StatusFilterValue>('PENDING');
   const filteredPending = useMemo(
     () => approvalStatusFilter === 'ALL' ? pending : pending.filter((r) => r.status === approvalStatusFilter),
     [pending, approvalStatusFilter],
   );
-  // Flat, newest-first (not grouped into one table per month — see date picker/pagination
-  // below instead) — same sort groupByMonth used internally, just without the month buckets.
+  // Flat, newest-first (not grouped into one table per month - see date picker/pagination
+  // below instead) - same sort groupByMonth used internally, just without the month buckets.
   const sortedPending = useMemo(
     () => [...filteredPending].sort((a, b) => b.attendanceDate.localeCompare(a.attendanceDate)),
     [filteredPending],
   );
-  // Selections don't carry across an unrelated filter change — avoids acting on a row the
+  // Selections don't carry across an unrelated filter change - avoids acting on a row the
   // user can no longer see.
   useEffect(() => { setSelectedIds(new Set()); }, [approvalStatusFilter]);
   const approvedDates = useMemo(
@@ -5934,7 +6009,7 @@ const RegularizationSection = forwardRef<RegularizationSectionHandle, { token: s
 
   // Pending Approvals: date filter + pagination. Empty string = no date filter (every date,
   // paginated 10 at a time, newest first). Picking a date restricts the table to exactly that
-  // date's records — ONEHR bug report: this used to only "jump" pagination to the nearest page
+  // date's records - ONEHR bug report: this used to only "jump" pagination to the nearest page
   // on or before the picked date without actually filtering, so a table visibly headed by a
   // date picker still showed a mix of surrounding dates.
   const APPROVALS_PAGE_SIZE = 10;
@@ -5950,7 +6025,7 @@ const RegularizationSection = forwardRef<RegularizationSectionHandle, { token: s
   // Same rule as Leave history: the Actions column only exists when a row on this page can be acted on.
   const approvalsHaveActions = approvalsPaged.some(r => isActionableRequest(r, isManager));
 
-  // Exposed to the page header's "Request Regularization" button — opens the exact same
+  // Exposed to the page header's "Request Regularization" button - opens the exact same
   // create-mode modal the section's own flow uses.
   useImperativeHandle(ref, () => ({
     openNewRequest: () => { setEditing(null); setShowRequest(true); },
@@ -5967,7 +6042,7 @@ const RegularizationSection = forwardRef<RegularizationSectionHandle, { token: s
         )}
       </div>
 
-      {/* My Regularization Requests — month filter only, grouped by month within that filter */}
+      {/* My Regularization Requests - month filter only, grouped by month within that filter */}
       <div>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, marginBottom: 10 }}>
           <SectionHeading title="My Requests" />
@@ -5994,7 +6069,7 @@ const RegularizationSection = forwardRef<RegularizationSectionHandle, { token: s
                       {rows.map(r => (
                         <tr key={r.id} onClick={() => setViewing(r)} style={{ cursor: 'pointer' }}>
                           <td data-label="Date" style={{ ...reqTdStyle, color: 'var(--txt)', fontWeight: 600 }}>{r.attendanceDate}</td>
-                          {/* In / Out stacked in one cell — same pattern as the Attendance Log's "In / Out" column. */}
+                          {/* In / Out stacked in one cell - same pattern as the Attendance Log's "In / Out" column. */}
                           <td data-label="Requested In / Out" style={reqTdStyle}>
                             <div>{formatTime(r.requestedCheckIn) ?? dash}</div>
                             <div style={{ color: 'var(--txt-dim)', marginTop: 2 }}>{formatTime(r.requestedCheckOut) ?? dash}</div>
@@ -6026,7 +6101,7 @@ const RegularizationSection = forwardRef<RegularizationSectionHandle, { token: s
         )}
       </div>
 
-      {/* Pending Approvals — Manager / HR Admin / Super Admin only. Flat, newest-first list with
+      {/* Pending Approvals - Manager / HR Admin / Super Admin only. Flat, newest-first list with
           a date picker (jumps to whichever page holds the nearest request on/before that date)
           and pagination, instead of one table stacked per month. Status tabs filter across
           every status the reviewer can see (not just PENDING). */}
@@ -6038,7 +6113,7 @@ const RegularizationSection = forwardRef<RegularizationSectionHandle, { token: s
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11.5, color: 'var(--txt-mut)' }}>
                 Date
                 <input
-                  type="date"
+                  type="date" onClick={openPicker}
                   value={approvalsPickedIso}
                   onChange={(e) => setApprovalsPickedIso(e.target.value)}
                   style={{ background: 'var(--raised)', border: '1px solid var(--line2)', borderRadius: 6, padding: '6px 9px', color: 'var(--txt)', fontSize: 12 }}
@@ -6076,7 +6151,7 @@ const RegularizationSection = forwardRef<RegularizationSectionHandle, { token: s
             </div>
           ) : (() => {
             // Select-all is scoped to the current page, same as any other paginated table's
-            // header checkbox — not every filtered row across every page.
+            // header checkbox - not every filtered row across every page.
             const selectableIds = approvalsPaged.filter(r => isActionableRequest(r, isManager)).map(r => r.id);
             const allSelected = selectableIds.length > 0 && selectableIds.every(id => selectedIds.has(id));
             const someSelected = !allSelected && selectableIds.some(id => selectedIds.has(id));
@@ -6233,7 +6308,7 @@ const RegularizationSection = forwardRef<RegularizationSectionHandle, { token: s
   );
 });
 
-// ─── WFH / Partial Day requests — single-stage approval (no PARTIALLY_APPROVED stage, no
+// ─── WFH / Partial Day requests - single-stage approval (no PARTIALLY_APPROVED stage, no
 // bulk actions), mirroring WebClockInService's simpler flow rather than Regularization's
 // two-stage one. See AttendanceRequestService for why. ──────────────────────────
 function AttendanceRequestsSection({ token, canApprove, isPreview = false }: { token: string; canApprove: boolean; isPreview?: boolean }) {
@@ -6250,7 +6325,7 @@ function AttendanceRequestsSection({ token, canApprove, isPreview = false }: { t
   const [wfhDrawer, setWfhDrawer] = useState<{ group: AttendanceRequestRecord[]; mode: 'VIEW' | 'APPROVE' | 'REJECT' } | null>(null);
   const [wfhComment, setWfhComment] = useState('');
   const [wfhSubmitting, setWfhSubmitting] = useState(false);
-  // Same "View Request" drawer pattern for a single Partial Day record — no grouping, since
+  // Same "View Request" drawer pattern for a single Partial Day record - no grouping, since
   // unlike WFH a Partial Day request is never split across dates.
   const [partialDayDrawer, setPartialDayDrawer] = useState<{ request: AttendanceRequestRecord; mode: 'VIEW' | 'APPROVE' | 'REJECT' } | null>(null);
   const [partialDayComment, setPartialDayComment] = useState('');
@@ -6300,7 +6375,7 @@ function AttendanceRequestsSection({ token, canApprove, isPreview = false }: { t
 
   function closeWfhDrawer() { setWfhDrawer(null); setWfhComment(''); }
 
-  /** Approves/rejects every date in the group sequentially — there's no single backend id for a
+  /** Approves/rejects every date in the group sequentially - there's no single backend id for a
    * multi-day WFH batch (see groupWfhRequests), so one drawer decision fans out to one API call
    * per date it covers. */
   async function handleActWfh() {
@@ -6328,10 +6403,10 @@ function AttendanceRequestsSection({ token, canApprove, isPreview = false }: { t
   }
 
   /**
-   * A multi-day WFH request has no shared id on the backend — it's submitted as one independent
+   * A multi-day WFH request has no shared id on the backend - it's submitted as one independent
    * AttendanceRequestRecord per date (see AttendanceRequestModal.doSubmit), each fully its own
    * approvable unit. This reconstructs the original submission for display only (so "2 days" can
-   * be shown, and a reviewer can see a date belongs to a range) — it never merges actionability;
+   * be shown, and a reviewer can see a date belongs to a range) - it never merges actionability;
    * every date keeps its own Approve/Reject. A "batch" is same employee + same reason + calendar-
    * consecutive dates + createdAt within 10 minutes of each other, which is safe here because WFH
    * requests are hard-capped at 2 days (WFH_MONTHLY_LIMIT_DAYS), so no batch can ever exceed 2.
@@ -6356,7 +6431,7 @@ function AttendanceRequestsSection({ token, canApprove, isPreview = false }: { t
     return groups;
   }
 
-  /** A group is APPROVED/REJECTED only once every date in it agrees — any date still PENDING
+  /** A group is APPROVED/REJECTED only once every date in it agrees - any date still PENDING
    * means the whole visual row still needs action, matching how Next Approver is shown below. */
   function wfhGroupStatus(group: AttendanceRequestRecord[]): AttendanceRequestStatus {
     if (group.some((r) => r.status === 'PENDING')) return 'PENDING';
@@ -6370,7 +6445,7 @@ function AttendanceRequestsSection({ token, canApprove, isPreview = false }: { t
     return decided.reduce((a, b) => (a.reviewedAt! > b.reviewedAt! ? a : b));
   }
 
-  /** "25 Jun – 26 Jun • 2 Days" for a batch, "28 Aug • 1 Day" for a single date. */
+  /** "25 Jun - 26 Jun • 2 Days" for a batch, "28 Aug • 1 Day" for a single date. */
   function formatWfhRange(group: AttendanceRequestRecord[]): string {
     const days = group.length;
     const span = days > 1 ? `${formatShortDay(group[0].requestDate)} to ${formatShortDay(group[days - 1].requestDate)}` : formatShortDay(group[0].requestDate);
@@ -6390,7 +6465,7 @@ function AttendanceRequestsSection({ token, canApprove, isPreview = false }: { t
                 ? ['15%', '9%', '7.5%', '9.5%', '8.5%', '10%', '10%', '10%', '20.5%']
                 : ['16%', '11%', '12%', '13%', '12%', '11%', '11%', '14%']} />
               <thead>
-                {/* Employee only shown for Pending Approvals (showActions) — see renderPartialDayTable. */}
+                {/* Employee only shown for Pending Approvals (showActions) - see renderPartialDayTable. */}
                 <tr>{[...(showActions ? ['Employee'] : []), 'Date', 'Request Type', 'Requested On', 'Reason', 'Status', 'Last Action By', 'Next Approver', 'Actions'].map((h) => <th key={h} style={reqThStyle}>{h}</th>)}</tr>
               </thead>
               <tbody>
@@ -6461,11 +6536,11 @@ function AttendanceRequestsSection({ token, canApprove, isPreview = false }: { t
                 ? ['16%', '12%', '10%', '8%', '10%', '10%', '11%', '23%']
                 : ['17%', '13%', '9%', '18%', '14%', '13%', '16%']} />
               <thead>
-                {/* Employee only shown for Pending Approvals (showActions) — in "My Requests"
+                {/* Employee only shown for Pending Approvals (showActions) - in "My Requests"
                     every row is the viewer's own, so the name would be redundant. Mirrors
                     RegularizationSection's own Employee column, shown only in its reviewer-facing
                     Pending Approvals table for the same reason. The Actions column, unlike
-                    Employee, is unconditional — every row (own or pending-approval) can at least
+                    Employee, is unconditional - every row (own or pending-approval) can at least
                     be viewed, matching renderWfhTable. */}
                 <tr>{[...(showActions ? ['Employee'] : []), 'Date', 'Mode', 'Hours', 'Reason', 'Approver', 'Status', 'Actions'].map((h) => <th key={h} style={reqThStyle}>{h}</th>)}</tr>
               </thead>
@@ -6475,7 +6550,7 @@ function AttendanceRequestsSection({ token, canApprove, isPreview = false }: { t
                     {showActions && <td data-label="Employee" style={reqTdStyle}><PersonCellById userId={r.employeeUserId} name={r.employeeName} /></td>}
                     <td data-label="Date" style={{ ...reqTdStyle, color: 'var(--txt)', fontWeight: 600 }}>{formatDay(r.requestDate)}</td>
                     <td data-label="Mode" style={reqTdStyle}>{partialDayModeLabel(r)}</td>
-                    {/* partialDayHours is a decimal (e.g. 3.33 for 3h 20m) — round-trip through
+                    {/* partialDayHours is a decimal (e.g. 3.33 for 3h 20m) - round-trip through
                         minutes for a precise "3h 20m" instead of that raw fraction. */}
                     <td data-label="Hours" style={reqTdStyle}>{r.partialDayHours != null ? formatDuration(Math.round(r.partialDayHours * 60)) ?? dash : dash}</td>
                     <td data-label="Reason" style={reqTdStyle}><TruncatedText text={r.reason} /></td>
@@ -6517,7 +6592,7 @@ function AttendanceRequestsSection({ token, canApprove, isPreview = false }: { t
         </button>
       </div>
 
-      {/* Work From Home — its own dedicated table, separate from Partial Day. */}
+      {/* Work From Home - its own dedicated table, separate from Partial Day. */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         {canApprove && (
           <div>
@@ -6531,7 +6606,7 @@ function AttendanceRequestsSection({ token, canApprove, isPreview = false }: { t
         </div>
       </div>
 
-      {/* Partial Day — its own dedicated table, separate from WFH. */}
+      {/* Partial Day - its own dedicated table, separate from WFH. */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         {canApprove && (
           <div>
@@ -6578,7 +6653,7 @@ function AttendanceRequestsSection({ token, canApprove, isPreview = false }: { t
   );
 }
 
-/** Next Approver column: who still needs to act — blank once the request is already decided
+/** Next Approver column: who still needs to act - blank once the request is already decided
  * (there's no "next" step left), matching the Keka reference this was modeled after, where that
  * column is empty for a resolved row. Separate from "Last Action By" (OvertimeLastActionCell)
  * below, which is the complementary half Keka splits into its own column instead of collapsing
@@ -6588,11 +6663,11 @@ function OvertimeNextApproverCell({ r }: { r: OvertimeRequestRecord }) {
   return <>{r.assignedApproverName ?? dash}</>;
 }
 
-/** Last Action By: who actually approved/rejected, plus the CAPACITY they acted in — HR Admin or
+/** Last Action By: who actually approved/rejected, plus the CAPACITY they acted in - HR Admin or
  * Super Admin can decide a manager-stage request too (see OvertimeRequestService's approver
  * override), so "who approved" alone doesn't say whether it was the employee's actual manager or
  * an HR/SA override step in; reviewedByRole (backend-resolved at response time) makes that
- * explicit, e.g. "Rohit Shivramwar (Manager)". Blank while still pending — nobody has acted yet. */
+ * explicit, e.g. "Rohit Shivramwar (Manager)". Blank while still pending - nobody has acted yet. */
 function OvertimeLastActionCell({ r }: { r: OvertimeRequestRecord }) {
   if (!r.reviewedByName) return <>{dash}</>;
   const roleLabel = r.reviewedByRole ? toShellRole(r.reviewedByRole) : null;
@@ -6605,7 +6680,7 @@ function OvertimeLastActionCell({ r }: { r: OvertimeRequestRecord }) {
 }
 
 /**
- * Row actions for the request tables (Overtime, WFH, Partial Day) — replaces the old "•••" dropdown with a
+ * Row actions for the request tables (Overtime, WFH, Partial Day) - replaces the old "•••" dropdown with a
  * plain, always-visible **View** button that opens the request's detail drawer. A pending row viewed by
  * an approver also gets compact Approve / Reject buttons beside it, which open the same drawer pre-armed
  * for that decision (exactly what the old menu's Approve / Reject items did), so no action is lost.
@@ -6640,7 +6715,7 @@ function OvertimeActionMenu({ request, canApprove, onView, onApprove, onReject }
   return <RowActions pending={request.status === 'PENDING'} canApprove={canApprove} onView={onView} onApprove={onApprove} onReject={onReject} />;
 }
 
-/** Keyed to a whole WFH batch (group) instead of a single record — Approve/Reject only offered while any
+/** Keyed to a whole WFH batch (group) instead of a single record - Approve/Reject only offered while any
  * date in the group is still PENDING. */
 function WfhActionMenu({ group, canApprove, onView, onApprove, onReject }: {
   group: AttendanceRequestRecord[]; canApprove: boolean;
@@ -6649,7 +6724,7 @@ function WfhActionMenu({ group, canApprove, onView, onApprove, onReject }: {
   return <RowActions pending={group.some((r) => r.status === 'PENDING')} canApprove={canApprove} onView={onView} onApprove={onApprove} onReject={onReject} />;
 }
 
-/** Keyed to a single Partial Day record — no grouping, since a Partial Day request never spans more than one date. */
+/** Keyed to a single Partial Day record - no grouping, since a Partial Day request never spans more than one date. */
 function PartialDayActionMenu({ request, canApprove, onView, onApprove, onReject }: {
   request: AttendanceRequestRecord; canApprove: boolean;
   onView: () => void; onApprove: () => void; onReject: () => void;
@@ -6662,7 +6737,7 @@ function PartialDayActionMenu({ request, canApprove, onView, onApprove, onReject
  * summary, the date-range header ("2 Days of Work From Home Request" + per-day half-day mode),
  * who it was routed to, the free-text note, and the approval/rejection event. As in
  * OvertimeDetailDrawer, there's no persisted multi-comment thread in this data model (just one
- * reviewComment per record, not a comments table) — so the comment box only appears while it's
+ * reviewComment per record, not a comments table) - so the comment box only appears while it's
  * wired to a real Approve/Reject action, never as a decorative field that would submit nothing.
  */
 function WfhDetailDrawer({ group, mode, comment, setComment, submitting, onClose, onConfirmAction }: {
@@ -6716,9 +6791,9 @@ function WfhDetailDrawer({ group, mode, comment, setComment, submitting, onClose
 }
 
 /**
- * Right-side slide-out detail drawer for a single Partial Day record — same shape as
+ * Right-side slide-out detail drawer for a single Partial Day record - same shape as
  * WfhDetailDrawer (requestor summary, date/mode/hours, who it was routed to, the free-text note,
- * the approval/rejection event, and — only in APPROVE/REJECT mode — the comment field), just
+ * the approval/rejection event, and - only in APPROVE/REJECT mode - the comment field), just
  * without the date-range grouping WFH needs, since a Partial Day request never spans more than
  * one date.
  */
@@ -6776,10 +6851,10 @@ function PartialDayDetailDrawer({ request, mode, comment, setComment, submitting
 /**
  * Right-side slide-out detail drawer (replaces the old center modal), modeled on the Keka
  * reference: employee summary, a "View breakdown by day" section, applied-vs-approved hours,
- * the approval/rejection event, and — only in APPROVE/REJECT mode — the same comment field the
+ * the approval/rejection event, and - only in APPROVE/REJECT mode - the same comment field the
  * old modal used to submit that decision. There is no persisted multi-comment thread in this
  * data model (OvertimeRequest has a single reviewComment, not a comments table), so unlike the
- * Keka reference the comment box is shown only while it's wired to a real action — never as a
+ * Keka reference the comment box is shown only while it's wired to a real action - never as a
  * decorative always-present field that would silently do nothing when submitted.
  * "Breakdown by day" is a single row today because a request always covers exactly one workDate
  * (there's no multi-day grouped-request concept in this schema); the section still exists so the
@@ -6829,7 +6904,7 @@ function OvertimeDetailDrawer({ request, mode, comment, setComment, submitting, 
   );
 }
 
-// ─── Overtime requests — same single-stage shape as AttendanceRequestsSection. ──
+// ─── Overtime requests - same single-stage shape as AttendanceRequestsSection. ──
 function OvertimeRequestsSection({ token, canApprove, isPreview = false }: { token: string; canApprove: boolean; isPreview?: boolean }) {
   const { showToast } = useToast();
   const { formatDuration } = useTimeFormat();
@@ -6908,7 +6983,7 @@ function OvertimeRequestsSection({ token, canApprove, isPreview = false }: { tok
                 ? ['17%', '12%', '10%', '9.5%', '11%', '10.5%', '9.5%', '20.5%']
                 : ['16%', '11%', '18%', '13%', '13%', '13%', '16%']} />
               <thead>
-                {/* Employee only shown for Pending Approvals (showApprovalActions) — see the same
+                {/* Employee only shown for Pending Approvals (showApprovalActions) - see the same
                     reasoning in AttendanceRequestsSection.renderTable. The "..." Actions column is
                     always present (every row can at least be viewed), unlike the old Approve/
                     Reject buttons that only appeared in the approvals table. */}
@@ -6922,7 +6997,7 @@ function OvertimeRequestsSection({ token, canApprove, isPreview = false }: { tok
                     <td data-label="Overtime Hours" style={reqTdStyle}>
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                         {formatDuration(r.requestedMinutes) ?? dash}
-                        {/* Opens the same detail drawer's Applied/Approved hours breakdown —
+                        {/* Opens the same detail drawer's Applied/Approved hours breakdown -
                             matches the Keka reference's info icon next to the hours value,
                             reusing the drawer instead of a second tooltip implementation. */}
                         <button
@@ -7017,7 +7092,7 @@ function OvertimeRequestsSection({ token, canApprove, isPreview = false }: { tok
 type OvertimeHoursMode = 'FIXED' | 'CUSTOM';
 
 /**
- * Plain "H:mm" or "HH:mm" duration, no AM/PM — e.g. "2:15" -> 135 minutes. This is the only
+ * Plain "H:mm" or "HH:mm" duration, no AM/PM - e.g. "2:15" -> 135 minutes. This is the only
  * "valid hours" check this form applies (well-formed, positive, <= 24h); per policy an employee
  * may request OT regardless of what attendance logs show as already "earned," so this never
  * checks that figure.
@@ -7035,9 +7110,9 @@ function formatDurationHM(minutes: number): string {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 }
 
-// ─── Overtime submit modal — Keka-style multi-day range. Overtime detected from attendance logs
+// ─── Overtime submit modal - Keka-style multi-day range. Overtime detected from attendance logs
 // per day is only a starting suggestion (Fixed hours: one value applied to every day; Custom
-// hours: an editable hh:mm per day) — never a gate. Submission is blocked only on malformed
+// hours: an editable hh:mm per day) - never a gate. Submission is blocked only on malformed
 // entered hours, never on the detected/existing balance being zero.
 function OvertimeRequestModal({ onClose, onSaved, token, existingRequests }: {
   onClose: () => void;
@@ -7058,7 +7133,7 @@ function OvertimeRequestModal({ onClose, onSaved, token, existingRequests }: {
   const [error, setError] = useState<string | null>(null);
 
   // Past dates are allowed (an employee claiming overtime worked yesterday shouldn't need same-day
-  // submission), but only back to when they actually joined — mirrors RegularizationRequestModal's
+  // submission), but only back to when they actually joined - mirrors RegularizationRequestModal's
   // joiningDate fetch and OvertimeRequestService.assertNotBeforeJoiningDate, the actual boundary.
   const [joiningDate, setJoiningDate] = useState<string | null>(null);
   useEffect(() => {
@@ -7075,7 +7150,7 @@ function OvertimeRequestModal({ onClose, onSaved, token, existingRequests }: {
     [fromDate, toDate],
   );
 
-  // Dates already covered by a PENDING or APPROVED request of this employee's own — queried
+  // Dates already covered by a PENDING or APPROVED request of this employee's own - queried
   // client-side from the list OvertimeRequestsSection already loaded (no extra fetch needed).
   // Only a REJECTED request never blocks a new one for the same date.
   const pendingDatesByWorkDate = useMemo(() => {
@@ -7090,7 +7165,7 @@ function OvertimeRequestModal({ onClose, onSaved, token, existingRequests }: {
   const hasPendingConflict = conflictingDates.length > 0;
 
   // Fetched purely to seed a starting suggestion and for the "fetched from attendance logs"
-  // readout — never used to block submission (a day with no attendance record is fine; it just
+  // readout - never used to block submission (a day with no attendance record is fine; it just
   // suggests 0 and the employee can still enter hours).
   const [recordsByDate, setRecordsByDate] = useState<Record<string, AttendanceRecord | null>>({});
   const [loadingDays, setLoadingDays] = useState(false);
@@ -7140,7 +7215,7 @@ function OvertimeRequestModal({ onClose, onSaved, token, existingRequests }: {
 
   async function handleSubmit() {
     if (toDate < fromDate) { setError('To date must be on or after From date'); return; }
-    // Past dates are allowed — only the joining-date boundary blocks a request, not "today".
+    // Past dates are allowed - only the joining-date boundary blocks a request, not "today".
     if (joiningDate && fromDate < joiningDate) {
       setError('Overtime requests cannot be made prior to your joining date.');
       return;
@@ -7166,7 +7241,7 @@ function OvertimeRequestModal({ onClose, onSaved, token, existingRequests }: {
     try {
       const created = await Promise.all(entries.map(({ date, minutes }) => {
         // requestedStart/requestedEnd still back the stored request (the schema requires both
-        // and checks requestedEnd > requestedStart) — a plain midnight-anchored span sized to
+        // and checks requestedEnd > requestedStart) - a plain midnight-anchored span sized to
         // the entered minutes, since these are now claimed hours, not real clock times.
         const requestedStart = `${date}T00:00:00`;
         const endDate = new Date(requestedStart);
@@ -7175,7 +7250,7 @@ function OvertimeRequestModal({ onClose, onSaved, token, existingRequests }: {
           + `${pad2(endDate.getHours())}:${pad2(endDate.getMinutes())}:00`;
         return overtimeRequestApi.submit({
           workDate: date, requestedStart, requestedEnd, reason: reason.trim(),
-          // No manual approver selection — the backend always routes to the employee's current
+          // No manual approver selection - the backend always routes to the employee's current
           // reporting manager (EmployeeManagerHistory) when managerUserId is omitted.
           notifyUserId: notifyEntry?.userId || undefined,
         }, token);
@@ -7203,7 +7278,7 @@ function OvertimeRequestModal({ onClose, onSaved, token, existingRequests }: {
           <div style={{ display: 'flex', gap: 12, alignItems: 'flex-end' }}>
             <div style={{ flex: 1 }}>
               <Field label="From">
-                <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} style={inputStyle} />
+                <input type="date" onClick={openPicker} value={fromDate} onChange={(e) => setFromDate(e.target.value)} style={inputStyle} />
               </Field>
             </div>
             <div style={{ fontSize: 11, color: 'var(--txt-dim)', paddingBottom: 10, whiteSpace: 'nowrap' }}>
@@ -7211,7 +7286,7 @@ function OvertimeRequestModal({ onClose, onSaved, token, existingRequests }: {
             </div>
             <div style={{ flex: 1 }}>
               <Field label="To">
-                <input type="date" value={toDate} min={fromDate} onChange={(e) => setToDate(e.target.value)} style={inputStyle} />
+                <input type="date" onClick={openPicker} value={toDate} min={fromDate} onChange={(e) => setToDate(e.target.value)} style={inputStyle} />
               </Field>
             </div>
           </div>
@@ -7261,7 +7336,7 @@ function OvertimeRequestModal({ onClose, onSaved, token, existingRequests }: {
           <div style={{ background: 'rgba(224,169,59,.12)', border: '1px solid rgba(224,169,59,.35)', borderRadius: 7, padding: '8px 10px', fontSize: 11.5, color: 'var(--txt-mut)' }}>
             Overtime compensation requires an approved request with valid hours.
           </div>
-          <Field label="Reason *">
+          <Field label="Reason (required)">
             <textarea
               style={{ ...inputStyle, minHeight: 70, resize: 'vertical', fontFamily: 'inherit' }}
               value={reason}
@@ -7291,7 +7366,7 @@ function OvertimeRequestModal({ onClose, onSaved, token, existingRequests }: {
   );
 }
 
-// ─── Comp-Off request — shown when company policy has Comp-Off enabled. Needs no Overtime config. ──
+// ─── Comp-Off request - shown when company policy has Comp-Off enabled. Needs no Overtime config. ──
 function CompOffRequestModal({ onClose, token }: { onClose: () => void; token: string }) {
   const { showToast } = useToast();
   const [workDate, setWorkDate] = useState(todayIsoDate());
@@ -7323,7 +7398,7 @@ function CompOffRequestModal({ onClose, token }: { onClose: () => void; token: s
         <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }}>
           {error && <OhNoError message={error} onDismiss={() => setError(null)} />}
           <Field label="Date worked (additional working day, weekly off or holiday)">
-            <input type="date" value={workDate} max={todayIsoDate()} onChange={(e) => setWorkDate(e.target.value)} style={inputStyle} />
+            <input type="date" onClick={openPicker} value={workDate} max={todayIsoDate()} onChange={(e) => setWorkDate(e.target.value)} style={inputStyle} />
           </Field>
           <div style={{ background: 'rgba(224,169,59,.12)', border: '1px solid rgba(224,169,59,.35)', borderRadius: 7, padding: '8px 10px', fontSize: 11.5, color: 'var(--txt-mut)' }}>
             Eligibility and credit (full or half day) are worked out from your attendance for that date under the company Comp-Off policy.
@@ -7419,7 +7494,7 @@ function DayRoster({ scope, isPreview = false }: { scope: 'team' | 'all'; isPrev
         </PageTitleBlock>
         <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--txt-mut)' }}>
           Date
-          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} style={dateInputStyle} />
+          <input type="date" onClick={openPicker} value={date} onChange={(e) => setDate(e.target.value)} style={dateInputStyle} />
         </label>
         </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', marginBottom: 0 }}>
@@ -7464,7 +7539,7 @@ function DayRoster({ scope, isPreview = false }: { scope: 'team' | 'all'; isPrev
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
-// Sub-tab inside the "Attendance Requests" main tab — Regularization and WFH & Partial Day
+// Sub-tab inside the "Attendance Requests" main tab - Regularization and WFH & Partial Day
 // used to be two of three siblings in a flat FilterTabs; they now nest one level deeper so the
 // outer bar can match Keka's exact 4-tab list (Overtime Requests moved out to its own main tab).
 type AttendanceRequestsSubTab = 'REGULARIZATION' | 'WFH_PARTIAL_DAY';
@@ -7473,17 +7548,17 @@ export interface AttendanceAccess {
   canApproveRegularization: boolean;
   canApproveAttendanceRequests: boolean;
   canApproveOvertime: boolean;
-  /** May act on legacy PARTIALLY_APPROVED regularizations — HR/Super Admin only server-side. */
+  /** May act on legacy PARTIALLY_APPROVED regularizations - HR/Super Admin only server-side. */
   regularizationFinalStage: boolean;
-  /** No lookback window / monthly limit on one's own regularization requests (V234 regularization:CONFIGURE:ALL — Super Admin by default). */
+  /** No lookback window / monthly limit on one's own regularization requests (V234 regularization:CONFIGURE:ALL - Super Admin by default). */
   regularizationUnlimited: boolean;
-  /** "View All & Audit Trail" — GET /attendance/regularization/all (V234 regularization:EXPORT:ALL — Super Admin by default). */
+  /** "View All & Audit Trail" - GET /attendance/regularization/all (V234 regularization:EXPORT:ALL - Super Admin by default). */
   regularizationAuditTrail: boolean;
   roster: 'team' | 'all' | null;
 }
 
 /** Each approval queue / roster is gated on the permission its own endpoint requires
- *  (AttendanceController, AttendanceRequestController, OvertimeRequestController) — every one
+ *  (AttendanceController, AttendanceRequestController, OvertimeRequestController) - every one
  *  seeded to exactly the role set this page used to check (V225): the *:APPROVE:TEAM trio to
  *  Manager/HR Admin/Super Admin, regularization:APPROVE:ALL and attendance:VIEW:ALL to HR Admin/
  *  Super Admin, attendance:VIEW:TEAM to Manager (+ HR/SA, who take the 'all' branch first). */
@@ -7501,12 +7576,12 @@ export function attendanceAccess(permissions: MyPermissionsResponse | null | und
 }
 
 function AttendancePageInner({ forcePreview = false, previewRole = 'Employee' }: { forcePreview?: boolean; previewRole?: Role }) {
-  // The router has no role guard, so — like Shell — the page resolves the role itself.
+  // The router has no role guard, so - like Shell - the page resolves the role itself.
   const token = useAuthStore((s) => s.token)!;
   const authRole = toShellRole(useAuthStore((s) => s.user?.role));
   const permissions = useAuthStore((s) => s.permissions);
   // Preview route only: the role is chosen by the preview frame, since there is no signed-in user
-  // (and so no permissions) — its access mirrors what that role's seeded permissions grant.
+  // (and so no permissions) - its access mirrors what that role's seeded permissions grant.
   const role: Role = forcePreview ? previewRole : authRole;
   const isOrgRole = role === 'HR Admin' || role === 'Super Admin';
   const access: AttendanceAccess = forcePreview
@@ -7527,7 +7602,7 @@ function AttendancePageInner({ forcePreview = false, previewRole = 'Employee' }:
       ? 'Review daily attendance for the selected month, and attendance across the organization.'
       : 'Review daily attendance for the selected month.';
 
-  // Matches this page's own sidebar nav label per role (nav.config.ts) — the page heading
+  // Matches this page's own sidebar nav label per role (nav.config.ts) - the page heading
   // previously always read "My Attendance" even for HR Admin/Super Admin, whose nav item reads
   // "Attendance Administration", which read as a wrong-page moment for the org-wide admin
   // audience most likely to expect that framing first (hr-ux-audit finding UI-006).
@@ -7540,7 +7615,7 @@ function AttendancePageInner({ forcePreview = false, previewRole = 'Employee' }:
   const myAttendanceRef = useRef<MyAttendanceHandle>(null);
   const regularizationRef = useRef<RegularizationSectionHandle>(null);
   // "View full record" (AttendanceHeroBanner, Home dashboard) links here with ?tab=calendar so
-  // it lands on the Calendar tab instead of the default Attendance Log — read once on mount,
+  // it lands on the Calendar tab instead of the default Attendance Log - read once on mount,
   // same as any other deep-link query param.
   const [searchParams] = useSearchParams();
   const [logsTab, setLogsTab] = useState<LogsTab>(() =>
@@ -7550,13 +7625,13 @@ function AttendancePageInner({ forcePreview = false, previewRole = 'Employee' }:
   const [penaltiesRefresh, setPenaltiesRefresh] = useState(0);
   const [requestsSubTab, setRequestsSubTab] = useState<AttendanceRequestsSubTab>('REGULARIZATION');
   const pendingOpenRequest = useRef(false);
-  // /attendance?uiPreview=true — temporary, review-only mock-data mode (see isPreviewMode
+  // /attendance?uiPreview=true - temporary, review-only mock-data mode (see isPreviewMode
   // below, which short-circuits the network calls). Mirrors
   // the same convention already used by DashboardPage.tsx / ApprovalsPage.tsx.
   const isPreviewMode = forcePreview || searchParams.get('uiPreview') === 'true';
 
   // The header's "Request Regularization" button may be clicked while a different tab is
-  // active (RegularizationSection unmounted, ref not yet attached) — switch tabs first, then
+  // active (RegularizationSection unmounted, ref not yet attached) - switch tabs first, then
   // open the modal once the ref attaches (refs commit before this effect runs).
   useEffect(() => {
     if (logsTab === 'ATTENDANCE_REQUESTS' && requestsSubTab === 'REGULARIZATION' && pendingOpenRequest.current) {
@@ -7571,14 +7646,14 @@ function AttendancePageInner({ forcePreview = false, previewRole = 'Employee' }:
         {/* flex-basis is an explicit 300px, not left as content-driven "auto": the subtitle text
             length differs by role (Employee's is one short sentence, Manager/HR Admin/Super
             Admin's are longer), and an auto-width flex item claims only as much row space as its
-            own text needs — so Employee's shorter subtitle left more room for the header's action
+            own text needs - so Employee's shorter subtitle left more room for the header's action
             buttons than the other roles' longer ones did, making the header wrap to a second row
             (buttons below the title) at a different viewport width per role. A fixed basis makes
             every role claim the identical footprint regardless of its own subtitle's length, so
             the header wraps at the same breakpoint for all four roles.
             Grow is 0, not 1: a growing title would expand to fill any spare header width (up to
             the maxWidth cap) *at the actions column's expense*, since actions itself has no grow
-            of its own and only gets whatever width is left over — that starved the two buttons of
+            of its own and only gets whatever width is left over - that starved the two buttons of
             the room their own internal flex-basis needed even on an ordinary 1440px desktop
             width, wrapping them onto separate lines where they used to sit side by side. Without
             grow, title only ever claims its basis (or less, via shrink, on very narrow screens),
@@ -7603,8 +7678,8 @@ function AttendancePageInner({ forcePreview = false, previewRole = 'Employee' }:
         {/* width is computed explicitly (2x the button clamp formula from index.css, + the 10px
             gap) rather than left as "auto": a flex container's own auto/shrink-to-fit width, when
             its children are flex-grow items, does not reliably compute to those children's full
-            unshrunk (flex-basis) size in every browser — measured here at ~375px vs. the ~410px
-            the two buttons actually want at their basis — so leaving it implicit silently starved
+            unshrunk (flex-basis) size in every browser - measured here at ~375px vs. the ~410px
+            the two buttons actually want at their basis - so leaving it implicit silently starved
             both buttons and either wrapped their labels or stacked them despite the header having
             hundreds of spare pixels right next to them (justify-content: space-between spends
             that slack as the GAP between title and actions, never by growing actions itself, so
@@ -7687,7 +7762,7 @@ function AttendancePageInner({ forcePreview = false, previewRole = 'Employee' }:
   );
 }
 
-/** `forcePreview` is for the unauthenticated /attendance-ui-preview route only — mock data, no API calls. */
+/** `forcePreview` is for the unauthenticated /attendance-ui-preview route only - mock data, no API calls. */
 export default function AttendancePage({ forcePreview = false, previewRole = 'Employee' }: { forcePreview?: boolean; previewRole?: Role } = {}) {
   return (
     <TimeFormatProvider>

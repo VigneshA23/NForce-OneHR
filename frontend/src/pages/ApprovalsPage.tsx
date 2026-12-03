@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import WfhCancelActivityCard from './wfh/WfhCancelActivityCard';
+import WfhBlackoutFlagCard from './wfh/WfhBlackoutFlagCard';
 import { EmployeeAvatar } from '../components/EmployeeAvatar';
 import { useEmployeeCodes } from '../lib/useEmployeeCodes';
 import { useCan } from '../lib/access';
@@ -48,7 +49,7 @@ const TYPE_LABELS: Record<RequestType, string> = {
 };
 
 // Full-length labels for the "No pending ... requests" empty state, which has room to spell
-// things out — everywhere else (tab pills, badges, aria-labels) keeps using TYPE_LABELS'
+// things out - everywhere else (tab pills, badges, aria-labels) keeps using TYPE_LABELS'
 // abbreviated forms since those are space-constrained.
 const EMPTY_STATE_TYPE_LABELS: Record<RequestType, string> = {
   ...TYPE_LABELS,
@@ -97,14 +98,14 @@ type ReviewMode = 'approve' | 'reject';
 /** 'review' = opened by clicking the row itself: details first, with both decisions available. */
 type ReviewModalMode = ReviewMode | 'review';
 
-/** Composite identity for a queue row — a plain requestType+id pair collides across types
+/** Composite identity for a queue row - a plain requestType+id pair collides across types
  *  (e.g. a LEAVE id and an EXPENSE id can be numerically equal), so every place that needs to
  *  key/select/dedupe a row (table row key, checkbox selection) goes through this. */
 function rowKey(item: Pick<ApprovalItem, 'id' | 'requestType'>): string {
   return `${item.requestType}:${item.id}`;
 }
 
-/** Single source of truth for "which endpoint approves this request type" — shared by the
+/** Single source of truth for "which endpoint approves this request type" - shared by the
  *  single-item ReviewModal and the bulk-action modal so the per-type dispatch is never
  *  duplicated (and never drifts) between the two. */
 function approveItem(item: ApprovalItem, token: string) {
@@ -126,7 +127,7 @@ function approveItem(item: ApprovalItem, token: string) {
   return helpContentApprovalApi.approve(item.id, token);
 }
 
-/** Reject-side counterpart of {@link approveItem} — same per-type dispatch, same reuse rationale. */
+/** Reject-side counterpart of {@link approveItem} - same per-type dispatch, same reuse rationale. */
 function rejectItem(item: ApprovalItem, reason: string, token: string) {
   if (item.requestType === 'LEAVE') {
     return item.leaveCancellation ? leaveApi.rejectCancellation(item.id, reason, token) : leaveApi.reject(item.id, reason, token);
@@ -167,7 +168,7 @@ function fmtTime(s?: string | null) {
   return new Date(s).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
 }
 
-/** Overtime's requested duration ("Overtime Hours") — derived from requestedCheckIn/Out rather
+/** Overtime's requested duration ("Overtime Hours") - derived from requestedCheckIn/Out rather
  * than shown as raw clock times, since the employee-facing concept is hours claimed, not when. */
 function fmtOvertimeHours(startIso?: string | null, endIso?: string | null) {
   if (!startIso || !endIso) return EMPTY_VALUE;
@@ -195,7 +196,7 @@ function getRequestedDates(item: ApprovalItem) {
   if (item.requestType === 'EXPENSE') {
     return item.expenseDate ?? EMPTY_VALUE;
   }
-  // Asset requests only ever collect Category + Reason (see RequestAssetModal) — there's no
+  // Asset requests only ever collect Category + Reason (see RequestAssetModal) - there's no
   // separate "requested date" field to show. Rather than leave the column looking blank/broken,
   // fall back to the submission date, which is a real, already-captured date for every request
   // (item.createdAt is always populated). Sliced to a plain date to match the un-formatted
@@ -378,7 +379,7 @@ export function ReviewModal({ item, mode, onClose, onApproved, onRejected, token
 
   const overlayRef = useRef<HTMLDivElement>(null);
 
-  // Escape closes only when nothing is stacked on top — the receipt / attachment / changes
+  // Escape closes only when nothing is stacked on top - the receipt / attachment / changes
   // viewers render as nested fixed overlays inside this one and have no Escape handling of
   // their own, so without this check Escape there would close the whole review.
   useEffect(() => {
@@ -552,11 +553,17 @@ export function ReviewModal({ item, mode, onClose, onApproved, onRejected, token
           {(item.requestType === 'WFH' || item.requestType === 'PARTIAL_DAY') && (
             <div className="apv-detail-grid">
               <Row label={wfhDays ? 'Dates' : 'Date'} value={wfhDays ? getRequestedDates(item) : item.attendanceDate} span={!!wfhDays} />
-              {/* partialDayHours is stored as a decimal (e.g. 3.33 for 3h 20m) — round-trip
+              {/* partialDayHours is stored as a decimal (e.g. 3.33 for 3h 20m) - round-trip
                   through minutes so the modal shows a precise "3h 20m" instead of that raw
                   fraction, matching the duration format used everywhere else in the app. */}
               {item.requestType === 'WFH' && item.wfhDayMode && (
                 <Row label="Duration" value={item.wfhDayMode === 'FIRST_HALF' ? 'First half' : item.wfhDayMode === 'SECOND_HALF' ? 'Second half' : 'Full day'} />
+              )}
+              {item.requestType === 'WFH' && item.wfhAnchorDay && (
+                <>
+                  <Row label="Office day" value="Yes, flagged: the team is in the office" />
+                  <Row label="Exception reason" value={item.wfhAnchorReason ?? undefined} span />
+                </>
               )}
               {item.requestType === 'WFH' && item.wfhOverLimit && (
                 <>
@@ -612,7 +619,7 @@ export function ReviewModal({ item, mode, onClose, onApproved, onRejected, token
 
           {activeMode === 'reject' && (
             <div style={{ marginTop: 18 }}>
-              <label style={labelStyle}>Rejection Reason *</label>
+              <label style={labelStyle}>Rejection Reason (required)</label>
               <textarea
                 style={{ ...inputStyle, minHeight: 80, resize: 'vertical', fontFamily: 'inherit' }}
                 value={rejectReason}
@@ -654,11 +661,11 @@ export function ReviewModal({ item, mode, onClose, onApproved, onRejected, token
 }
 
 /**
- * Confirmation for a bulk approve/reject — deliberately just the warning (+ a shared rejection
+ * Confirmation for a bulk approve/reject - deliberately just the warning (+ a shared rejection
  * reason for reject) and Confirm/Cancel, no per-item detail, since the point of "select several
  * and approve/reject them" is to skip reviewing each one individually. Runs every item's
  * approve/reject concurrently via Promise.allSettled rather than aborting the whole batch on
- * the first failure — one flaky request shouldn't force re-selecting and re-submitting the
+ * the first failure - one flaky request shouldn't force re-selecting and re-submitting the
  * rest that would have succeeded.
  */
 function BulkActionModal({ items, mode, onClose, onDone, token }: {
@@ -714,7 +721,7 @@ function BulkActionModal({ items, mode, onClose, onDone, token }: {
 
           {mode === 'reject' && (
             <>
-              <label style={labelStyle}>Rejection Reason *</label>
+              <label style={labelStyle}>Rejection Reason (required)</label>
               <textarea
                 style={{ ...inputStyle, minHeight: 80, resize: 'vertical', fontFamily: 'inherit', marginBottom: 16 }}
                 value={rejectReason}
@@ -757,7 +764,7 @@ function BulkActionModal({ items, mode, onClose, onDone, token }: {
   );
 }
 
-/** Icon for a detail row, picked from its label — presentation only. */
+/** Icon for a detail row, picked from its label - presentation only. */
 function rowIcon(label: string): LucideIcon {
   const l = label.toLowerCase();
   if (l.includes('date') || l.includes('dates')) return CalendarDays;
@@ -855,11 +862,11 @@ export default function ApprovalsPage() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkAction, setBulkAction] = useState<ReviewMode | null>(null);
 
-  // Background refresh of the pending queue — used after an approve/reject action to correct
+  // Background refresh of the pending queue - used after an approve/reject action to correct
   // `items` (and therefore the badge counts and visible list) against the true server state.
   // Deliberately silent: no loading spinner and no toast on failure, since this runs after the
   // optimistic local removal already gave the user feedback and a transient refetch failure
-  // shouldn't interrupt them — the queue simply stays as optimistically updated until the next
+  // shouldn't interrupt them - the queue simply stays as optimistically updated until the next
   // successful reload (matches AssetsExpensesPage's reload()/PoliciesPage's
   // refreshPendingAckTotal() pattern of a silent best-effort refetch).
   function reloadQueue() {
@@ -872,7 +879,7 @@ export default function ApprovalsPage() {
       .finally(() => setLoading(false));
   }, [token]);
 
-  // Search narrows the whole queue by employee name first — category chips (and their counts)
+  // Search narrows the whole queue by employee name first - category chips (and their counts)
   // then further narrow within whatever the search already matched, so typing a name and
   // switching categories compose instead of one silently overriding the other.
   const searchTerm = employeeSearch.trim().toLowerCase();
@@ -889,12 +896,12 @@ export default function ApprovalsPage() {
   const pagedItems = paginate(filtered, currentPage, pageSize);
 
   // Badge counts are totals over the full pending queue (`items`), not the search-narrowed
-  // `searched`/`filtered` subsets — typing in the employee search box should narrow the visible
+  // `searched`/`filtered` subsets - typing in the employee search box should narrow the visible
   // list below without making the "ALL"/per-type badge numbers shift.
   const counts: Record<string, number> = { ALL: items.length };
   ALL_TYPES.forEach(t => { counts[t] = items.filter(i => i.requestType === t).length; });
 
-  // "Select all" only ever governs the currently-filtered/searched rows, not the whole queue —
+  // "Select all" only ever governs the currently-filtered/searched rows, not the whole queue -
   // selecting under one category filter and switching to another leaves that selection intact
   // (and out of sight) rather than silently dropping it.
   const visibleKeys = filtered.map(rowKey);
@@ -903,8 +910,8 @@ export default function ApprovalsPage() {
   const selectedItems = items.filter(i => selected.has(rowKey(i)));
 
   // Removes the acted-on item immediately for a snappy UI, then kicks off a silent background
-  // refetch of the full queue (reloadQueue) so `items` — and therefore the badge counts and
-  // visible list — self-corrects if this optimistic removal turns out to be incomplete, or if
+  // refetch of the full queue (reloadQueue) so `items` - and therefore the badge counts and
+  // visible list - self-corrects if this optimistic removal turns out to be incomplete, or if
   // another approver acted on the same queue concurrently in a different session.
   function removeFromQueue(id: string, type: RequestType) {
     const key = `${type}:${id}`;
@@ -992,7 +999,7 @@ export default function ApprovalsPage() {
         </div>
       </div>
 
-      {/* Bulk action bar — appears only once at least one row is selected, right above the
+      {/* Bulk action bar - appears only once at least one row is selected, right above the
          table it acts on. Wraps to two lines (count above, buttons below) on narrow viewports
          instead of overflowing. */}
       {selectedItems.length > 0 && (
@@ -1032,7 +1039,7 @@ export default function ApprovalsPage() {
             <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--txt)', marginBottom: 6 }}>Nothing pending</div>
             <div style={{ fontSize: 13, color: 'var(--txt-dim)' }}>
               {/* TYPE_LABELS stays abbreviated ("Attendance Reg.") for the tab pills/badges, where
-                  space is tight — this empty-state message has room to spell it out in full. */}
+                  space is tight - this empty-state message has room to spell it out in full. */}
               {typeFilter === 'ALL' && !searchTerm && 'No pending requests right now.'}
               {typeFilter !== 'ALL' && !searchTerm && `No pending ${EMPTY_STATE_TYPE_LABELS[typeFilter]} requests.`}
               {typeFilter === 'ALL' && searchTerm && `No pending requests match "${employeeSearch.trim()}".`}
@@ -1043,15 +1050,15 @@ export default function ApprovalsPage() {
           <div>
             <table className="apv-table">
               {/* table-layout: fixed + width: 100% (see ApprovalsPage.css's .apv-table) with every
-                  column given an explicit PERCENTAGE here — not pixels. Percentages always sum to
+                  column given an explicit PERCENTAGE here - not pixels. Percentages always sum to
                   100% of whatever the card's actual width is, so the table can never end up wider
                   than its container (no horizontal scrollbar, Actions never pushed off-screen),
                   regardless of zoom level or how much room the sidebar leaves. Each column still
                   gets a deliberate, content-proportional share (Reason the most, since it's the
                   free-text column) instead of one single column absorbing 100% of any leftover
                   space, which is what produced the very visible dead gaps in both earlier passes
-                  at this (fixed-px columns either came up short of 100%, or — when stretched to
-                  fill — dumped all the slack into whichever one column was left unset). */}
+                  at this (fixed-px columns either came up short of 100%, or - when stretched to
+                  fill - dumped all the slack into whichever one column was left unset). */}
               <colgroup>
                 <col style={{ width: '3%' }} />
                 <col style={{ width: '14%' }} />
@@ -1085,7 +1092,7 @@ export default function ApprovalsPage() {
                   const openReview = () => setReviewing({ item, mode: 'review' });
 
                   return (
-                    // The whole row opens the request's details with Approve/Reject in one place —
+                    // The whole row opens the request's details with Approve/Reject in one place -
                     // no separate "View" step. Checkbox and action cells stop propagation so they
                     // keep their own behaviour.
                     <tr
@@ -1133,7 +1140,7 @@ export default function ApprovalsPage() {
                         )}
                         {item.leaveApprovingFor && <div className="apv-status-sub">For {item.leaveApprovingFor}</div>}
                         {/* Expense claims now surface to HR/SA before Manager approval too (see
-                            ApprovalCenterController's expense branch) — this makes that stage
+                            ApprovalCenterController's expense branch) - this makes that stage
                             visible at a glance in the queue itself, not just inside the detail
                             modal's "Stage" row, so admins can tell a not-yet-manager-approved
                             claim apart from one that's actually ready for their own final call. */}
@@ -1186,6 +1193,7 @@ export default function ApprovalsPage() {
         )}
       </div>
 
+      <WfhBlackoutFlagCard token={token} />
       <WfhCancelActivityCard token={token} />
 
       {reviewing && (

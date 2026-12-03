@@ -14,6 +14,7 @@ import {
   type EmployeeAllocationDetailResponse,
   type ResolvedPolicySource,
 } from '../../api/penalizationPolicyAllocation';
+import { openPicker } from '../../utils/openPicker';
 
 /** Gap-015: per-employee bulk-failure detail, mirroring MyTeamPage's AssignmentActionResult. */
 interface AllocationActionResult {
@@ -31,7 +32,7 @@ function toActionResult(res: AllocationBulkResult, employees: { employeeUserId: 
   };
 }
 
-// The main Allocation table shows every matching employee at once (no pagination) — only the
+// The main Allocation table shows every matching employee at once (no pagination) - only the
 // Add Employees modal still paginates its own independent employee search.
 const ADD_MODAL_PAGE_SIZE = 20;
 
@@ -42,7 +43,7 @@ const inputStyle: React.CSSProperties = {
 const labelText: React.CSSProperties = { fontSize: 11, fontWeight: 600, color: 'var(--txt-mut)', display: 'block', marginBottom: 5 };
 
 function fmtDate(iso: string | null | undefined): string {
-  if (!iso) return '–';
+  if (!iso) return '-';
   const [y, m, d] = iso.split('-').map(Number);
   return new Date(y, m - 1, d).toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' });
 }
@@ -115,7 +116,7 @@ function ConfirmModal({ title, body, confirmLabel, danger, onConfirm, onClose }:
   );
 }
 
-// ── Allocate/Edit modal — one policy + effective-date-range picker, used for individual add/edit and bulk ──
+// ── Allocate/Edit modal - one policy + effective-date-range picker, used for individual add/edit and bulk ──
 type AllocateAction =
   | { type: 'assign'; penalisationPolicyId: string; effectiveFrom: string; effectiveTo: string | null }
   | { type: 'remove' };
@@ -124,12 +125,12 @@ interface AllocateModalProps {
   title: string;
   token: string;
   employeeUserIds: string[];
-  /** For per-employee name resolution in the conflict preview — falls back to the raw id when a
+  /** For per-employee name resolution in the conflict preview - falls back to the raw id when a
    * selected employee isn't in this list (e.g. selected on a different page of a paginated search). */
   employees?: { employeeUserId: string; fullName: string }[];
   policies: PenalisationPolicySummary[];
   initial?: AllocationDto | null;
-  /** Only offered for bulk actions — individual remove has its own dedicated confirmation flow. */
+  /** Only offered for bulk actions - individual remove has its own dedicated confirmation flow. */
   allowRemoveOption?: boolean;
   onClose(): void;
   onSubmit(action: AllocateAction): Promise<void>;
@@ -147,7 +148,7 @@ function AllocateModal({ title, token, employeeUserIds, employees, policies, ini
   const [conflicts, setConflicts] = useState<Record<string, AllocationDto>>({});
   const activePolicies = policies.filter(p => p.status === 'ACTIVE');
 
-  // Gap-016: pre-submit preview of the same overlap check the backend enforces at submit time —
+  // Gap-016: pre-submit preview of the same overlap check the backend enforces at submit time -
   // debounced so it doesn't fire on every keystroke, and purely advisory (submit is still the
   // authoritative check; this can't block it, only warn ahead of it).
   useEffect(() => {
@@ -201,17 +202,17 @@ function AllocateModal({ title, token, employeeUserIds, employees, policies, ini
         {error && <div role="alert" style={{ background: 'rgba(228,55,61,.1)', border: '1px solid rgba(228,55,61,.3)', borderRadius: 6, padding: '8px 12px', marginBottom: 14, color: 'var(--risk)', fontSize: 12.5 }}>{error}</div>}
         <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div>
-            <span style={labelText}>Choose Penalization Policy {!removeMode && '*'}</span>
+            <span style={labelText}>Choose Penalization Policy {!removeMode && '(required)'}</span>
             <select style={{ ...inputStyle, width: '100%' }} value={policyId} disabled={removeMode}
               onChange={e => setPolicyId(e.target.value)}>
-              <option value="">– Select Penalization Policy –</option>
+              <option value="">- Select Penalization Policy -</option>
               {activePolicies.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           </div>
           <div className="nf-grid-2col-collapse" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
             <div>
-              <span style={labelText}>Effective From {!removeMode && '*'}</span>
-              <input type="date" style={{ ...inputStyle, width: '100%' }} value={effectiveFrom} disabled={removeMode}
+              <span style={labelText}>Effective From {!removeMode && '(required)'}</span>
+              <input type="date" onClick={openPicker} style={{ ...inputStyle, width: '100%' }} value={effectiveFrom} disabled={removeMode}
                 onChange={e => setEffectiveFrom(e.target.value)} />
               <div style={{ fontSize: 11.5, color: 'var(--txt-dim)', marginTop: 4 }}>
                 When this employee's assignment to the selected policy starts - separate from the policy's own effective date on the Penalization Policy screen.
@@ -219,7 +220,7 @@ function AllocateModal({ title, token, employeeUserIds, employees, policies, ini
             </div>
             <div>
               <span style={labelText}>Effective Up To</span>
-              <input type="date" style={{ ...inputStyle, width: '100%' }} value={effectiveTo} disabled={noEndDate || removeMode}
+              <input type="date" onClick={openPicker} style={{ ...inputStyle, width: '100%' }} value={effectiveTo} disabled={noEndDate || removeMode}
                 onChange={e => setEffectiveTo(e.target.value)} min={effectiveFrom} />
             </div>
           </div>
@@ -312,11 +313,11 @@ function EmployeeDetailModal({ employeeUserId, token, onClose, onChangePolicy, o
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginTop: 8, fontSize: 12, color: 'var(--txt-mut)' }}>
                 <div><span style={{ color: 'var(--txt-dim)' }}>Employee Number:</span> {detail.employeeCode}</div>
                 <div><span style={{ color: 'var(--txt-dim)' }}>Email:</span> {detail.email}</div>
-                <div><span style={{ color: 'var(--txt-dim)' }}>Designation:</span> {detail.designationTitle ?? '–'}</div>
-                <div><span style={{ color: 'var(--txt-dim)' }}>Department:</span> {detail.departmentName ?? '–'}</div>
-                <div><span style={{ color: 'var(--txt-dim)' }}>Business Unit:</span> {detail.businessUnitName ?? '–'}</div>
-                <div><span style={{ color: 'var(--txt-dim)' }}>Location:</span> {detail.locationName ?? '–'}</div>
-                <div><span style={{ color: 'var(--txt-dim)' }}>Reporting Manager:</span> {detail.reportingManagerName ?? '–'}</div>
+                <div><span style={{ color: 'var(--txt-dim)' }}>Designation:</span> {detail.designationTitle ?? '-'}</div>
+                <div><span style={{ color: 'var(--txt-dim)' }}>Department:</span> {detail.departmentName ?? '-'}</div>
+                <div><span style={{ color: 'var(--txt-dim)' }}>Business Unit:</span> {detail.businessUnitName ?? '-'}</div>
+                <div><span style={{ color: 'var(--txt-dim)' }}>Location:</span> {detail.locationName ?? '-'}</div>
+                <div><span style={{ color: 'var(--txt-dim)' }}>Reporting Manager:</span> {detail.reportingManagerName ?? '-'}</div>
               </div>
             </div>
 
@@ -330,7 +331,7 @@ function EmployeeDetailModal({ employeeUserId, token, onClose, onChangePolicy, o
                   {detail.resolvedPolicyName} <SourceBadge source={detail.resolvedPolicySource} />
                   {currentEntry && (
                     <div style={{ fontSize: 11.5, color: 'var(--txt-mut)', marginTop: 2 }}>
-                      Effective {fmtDate(currentEntry.effectiveFrom)} – {currentEntry.effectiveTo ? fmtDate(currentEntry.effectiveTo) : 'no end date'}
+                      Effective {fmtDate(currentEntry.effectiveFrom)} to {currentEntry.effectiveTo ? fmtDate(currentEntry.effectiveTo) : 'no end date'}
                     </div>
                   )}
                 </div>
@@ -390,7 +391,7 @@ function EmployeeDetailModal({ employeeUserId, token, onClose, onChangePolicy, o
                     <tr key={a.id} style={{ borderBottom: '1px solid var(--line)' }}>
                       <td style={{ padding: '8px 10px', color: 'var(--txt)' }}>{a.penalisationPolicyName}</td>
                       <td style={{ padding: '8px 10px', color: 'var(--txt-mut)' }}>{fmtDate(a.effectiveFrom)}</td>
-                      <td style={{ padding: '8px 10px', color: 'var(--txt-mut)' }}>{a.effectiveTo ? fmtDate(a.effectiveTo) : '–'}</td>
+                      <td style={{ padding: '8px 10px', color: 'var(--txt-mut)' }}>{a.effectiveTo ? fmtDate(a.effectiveTo) : '-'}</td>
                       <td style={{ padding: '8px 10px' }}><StatusPill status={a.status} /></td>
                     </tr>
                   ))}
@@ -405,7 +406,7 @@ function EmployeeDetailModal({ employeeUserId, token, onClose, onChangePolicy, o
   );
 }
 
-// ── Add Employees modal — its own search/filter/multi-select, independent of the main table's filters ──
+// ── Add Employees modal - its own search/filter/multi-select, independent of the main table's filters ──
 function AddEmployeesModal({ token, policies, businessUnits, departments, locations, onClose, onAssigned }: {
   token: string;
   policies: PenalisationPolicySummary[];
@@ -470,7 +471,7 @@ function AddEmployeesModal({ token, policies, businessUnits, departments, locati
     const res = await penalizationPolicyAllocationApi.bulkAllocate(token, { employeeUserIds: Array.from(selected), ...action });
     showToast(res.failed.length > 0 ? 'error' : 'success',
       `${res.succeededIds.length} employee(s) assigned${res.failed.length > 0 ? `, ${res.failed.length} failed` : ''}`);
-    // Only this page's rows are loaded here — a failure for an employee selected on a different
+    // Only this page's rows are loaded here - a failure for an employee selected on a different
     // page falls back to showing their raw id, same convention MyTeamPage's failure list uses.
     await onAssigned(res, result?.content ?? []);
   }
@@ -541,7 +542,7 @@ function AddEmployeesModal({ token, policies, businessUnits, departments, locati
                       <div style={{ color: 'var(--txt)', fontWeight: 500 }}>{row.fullName}</div>
                       <div style={{ color: 'var(--txt-mut)', fontSize: 11 }}>{row.employeeCode} · {row.email}</div>
                     </td>
-                    <td style={{ padding: '8px 10px', color: 'var(--txt-mut)' }}>{row.departmentName ?? '–'}</td>
+                    <td style={{ padding: '8px 10px', color: 'var(--txt-mut)' }}>{row.departmentName ?? '-'}</td>
                     <td style={{ padding: '8px 10px', color: 'var(--txt-mut)' }}>{row.resolvedPolicyName ?? 'No Penalization Policy'}</td>
                   </tr>
                 ))}
@@ -600,7 +601,7 @@ export default function PenalizationPolicyAllocationSection({ token, initialPoli
   const [loadError, setLoadError] = useState('');
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
-  // Each lookup dropdown fails/succeeds independently — one bad lookup must not blank the other
+  // Each lookup dropdown fails/succeeds independently - one bad lookup must not blank the other
   // three, and must never be silently swallowed into an empty "All X" dropdown.
   const [lookupErrors, setLookupErrors] = useState<{ businessUnits?: string; departments?: string; locations?: string; policies?: string }>({});
 
@@ -621,7 +622,7 @@ export default function PenalizationPolicyAllocationSection({ token, initialPoli
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialPolicyFilter]);
 
-  // Promise.allSettled, not Promise.all — one lookup failing (e.g. a transient 5xx) must not
+  // Promise.allSettled, not Promise.all - one lookup failing (e.g. a transient 5xx) must not
   // wipe out the other three dropdowns, and must never be masked as "no data" (an empty,
   // silently-succeeded-looking dropdown). Each lookup keeps whatever it last successfully loaded
   // and reports its own failure independently.
@@ -647,7 +648,7 @@ export default function PenalizationPolicyAllocationSection({ token, initialPoli
     // Dynamic dropdowns: a filter selection that no longer resolves to a live, active
     // option (renamed away, deactivated, or removed) is cleared automatically rather than
     // silently continuing to filter against a stale id. Only clears against a lookup that
-    // actually loaded successfully — a failed lookup's stale-but-still-displayed options are
+    // actually loaded successfully - a failed lookup's stale-but-still-displayed options are
     // left alone rather than being wiped by an incomplete fetch.
     if (bu.status === 'fulfilled' && businessUnitId && !bu.value.some(x => x.id === businessUnitId && x.active)) setBusinessUnitId('');
     if (deps.status === 'fulfilled' && departmentId && !deps.value.some(x => x.id === departmentId && x.active)) setDepartmentId('');
@@ -670,7 +671,7 @@ export default function PenalizationPolicyAllocationSection({ token, initialPoli
       setResult(res);
       setSelected(new Set());
     } catch (e) {
-      // A failed fetch must never be rendered as "zero employees" — clear any stale result so
+      // A failed fetch must never be rendered as "zero employees" - clear any stale result so
       // the error state (not the empty state) is what actually shows.
       setResult(null);
       setLoadError(e instanceof Error ? e.message : 'Unable to load employees.');
@@ -686,7 +687,7 @@ export default function PenalizationPolicyAllocationSection({ token, initialPoli
   useEffect(() => { if (token) fetchLookups(); }, [token]);
   useEffect(() => { if (token) fetchEmployees(); }, [token, businessUnitId, departmentId, locationId, penalisationPolicyId]);
 
-  // Debounced search-text filtering — avoids firing a request on every keystroke.
+  // Debounced search-text filtering - avoids firing a request on every keystroke.
   useEffect(() => {
     if (searchDebounce.current) clearTimeout(searchDebounce.current);
     searchDebounce.current = setTimeout(() => { fetchEmployees(); }, 350);
@@ -941,13 +942,13 @@ export default function PenalizationPolicyAllocationSection({ token, initialPoli
                     </td>
                     <td style={{ padding: '10px 14px' }}>
                       <div style={{ color: 'var(--txt)', fontWeight: 500 }}>{row.fullName}</div>
-                      <div style={{ color: 'var(--txt-mut)', fontSize: 11 }}>{row.designationTitle ?? '–'}</div>
+                      <div style={{ color: 'var(--txt-mut)', fontSize: 11 }}>{row.designationTitle ?? '-'}</div>
                     </td>
                     <td style={{ padding: '10px 14px', color: 'var(--txt-mut)', fontFamily: 'Inter, sans-serif', fontSize: 11.5 }}>{row.employeeCode}</td>
-                    <td style={{ padding: '10px 14px', color: 'var(--txt-mut)' }}>{row.departmentName ?? '–'}</td>
-                    <td style={{ padding: '10px 14px', color: 'var(--txt-mut)' }}>{row.locationName ?? '–'}</td>
-                    <td style={{ padding: '10px 14px', color: 'var(--txt-mut)' }}>{row.businessUnitName ?? '–'}</td>
-                    <td style={{ padding: '10px 14px', color: 'var(--txt-mut)' }}>{row.reportingManagerName ?? '–'}</td>
+                    <td style={{ padding: '10px 14px', color: 'var(--txt-mut)' }}>{row.departmentName ?? '-'}</td>
+                    <td style={{ padding: '10px 14px', color: 'var(--txt-mut)' }}>{row.locationName ?? '-'}</td>
+                    <td style={{ padding: '10px 14px', color: 'var(--txt-mut)' }}>{row.businessUnitName ?? '-'}</td>
+                    <td style={{ padding: '10px 14px', color: 'var(--txt-mut)' }}>{row.reportingManagerName ?? '-'}</td>
                     <td style={{ padding: '10px 14px' }}>
                       {row.resolvedPolicyName ? (
                         <div style={{ color: 'var(--txt)' }}>{row.resolvedPolicyName} <SourceBadge source={row.resolvedPolicySource} /></div>
@@ -968,9 +969,9 @@ export default function PenalizationPolicyAllocationSection({ token, initialPoli
                         </div>
                       )}
                     </td>
-                    <td style={{ padding: '10px 14px', color: 'var(--txt-mut)' }}>{row.currentAllocation ? fmtDate(row.currentAllocation.effectiveFrom) : '–'}</td>
-                    <td style={{ padding: '10px 14px', color: 'var(--txt-mut)' }}>{row.currentAllocation?.effectiveTo ? fmtDate(row.currentAllocation.effectiveTo) : row.currentAllocation ? 'No End Date' : '–'}</td>
-                    <td style={{ padding: '10px 14px' }}>{row.currentAllocation ? <StatusPill status={row.currentAllocation.status} /> : '–'}</td>
+                    <td style={{ padding: '10px 14px', color: 'var(--txt-mut)' }}>{row.currentAllocation ? fmtDate(row.currentAllocation.effectiveFrom) : '-'}</td>
+                    <td style={{ padding: '10px 14px', color: 'var(--txt-mut)' }}>{row.currentAllocation?.effectiveTo ? fmtDate(row.currentAllocation.effectiveTo) : row.currentAllocation ? 'No End Date' : '-'}</td>
+                    <td style={{ padding: '10px 14px' }}>{row.currentAllocation ? <StatusPill status={row.currentAllocation.status} /> : '-'}</td>
                     <td style={{ padding: '10px 14px', textAlign: 'right' }} onClick={e => e.stopPropagation()}>
                       <KebabMenu items={kebabItems(row)} />
                     </td>
@@ -982,7 +983,7 @@ export default function PenalizationPolicyAllocationSection({ token, initialPoli
         </div>
       </div>
 
-      {/* All matching employees are shown above — no pagination on this table. */}
+      {/* All matching employees are shown above - no pagination on this table. */}
       {result && result.totalElements > 0 && (
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', fontSize: 12, color: 'var(--txt-mut)' }}>
           <span>{result.totalElements} employee{result.totalElements === 1 ? '' : 's'}</span>

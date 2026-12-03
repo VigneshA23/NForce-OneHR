@@ -21,7 +21,7 @@ import './RequestsPage.css';
 import { ApprovalSteps } from '../components/leave/ApprovalSteps';
 
 // Every notification type the backend emits for a decision on one of this page's request types
-// (see NotificationService) — mirrors the LEAVE_APPROVED/LEAVE_REJECTED pattern LeavePage already
+// (see NotificationService) - mirrors the LEAVE_APPROVED/LEAVE_REJECTED pattern LeavePage already
 // uses to react to the app-wide notification poll (Shell's bell) instead of running its own
 // separate polling loop. WFH/PARTIAL_DAY are both decided through AttendanceRequestService, which
 // emits ATTENDANCE_REQUEST_APPROVED/REJECTED for either.
@@ -40,7 +40,7 @@ const TYPE_LABELS: Record<RequestType, string> = {
   OVERTIME: 'Overtime',
 };
 
-// Presentational only — icon + tone class per request type (see RequestsPage.css).
+// Presentational only - icon + tone class per request type (see RequestsPage.css).
 const TYPE_ICONS: Record<RequestType, LucideIcon> = {
   LEAVE: CalendarDays,
   REGULARIZATION: ClockAlert,
@@ -57,7 +57,7 @@ const TYPE_TONES: Record<RequestType, string> = {
   OVERTIME: 'tone-rose',
 };
 
-// Second line under the Type column's main label — the request's own specific flavor. Leave has
+// Second line under the Type column's main label - the request's own specific flavor. Leave has
 // a real one (the leave type); the rest don't carry a further subtype in the data model, so this
 // is just a fixed, short descriptor matching how the reference design labels them.
 function typeSubLabel(item: MyRequestItem): string {
@@ -68,7 +68,7 @@ function typeSubLabel(item: MyRequestItem): string {
   return 'Regular';
 }
 
-// Where "+ New Request" / the Quick Actions sidebar send each request type — Leave has its own
+// Where "+ New Request" / the Quick Actions sidebar send each request type - Leave has its own
 // page; WFH/Partial Day/Overtime are all submitted from the Attendance page's own insight-tile
 // buttons (no deep-link query param exists for those yet, so this lands the employee on the page
 // rather than auto-opening the modal).
@@ -121,7 +121,7 @@ function StatusBadge({ status }: { status: string }) {
 
 // `s` is either a plain date ("2026-10-20", from leaveStartDate/attendanceDate) or a full ISO
 // instant ("2026-10-06T08:03:54...", from createdAt/decidedAt). A plain date has no timezone, so
-// `new Date("2026-10-20")` parses it as UTC midnight — displaying it in a negative-offset zone
+// `new Date("2026-10-20")` parses it as UTC midnight - displaying it in a negative-offset zone
 // rolls it back a day. Parsing its Y/M/D into a *local* Date avoids that; a real timestamp already
 // carries its own offset/Z, so it's left to parse normally.
 function fmtDate(s?: string | null) {
@@ -137,7 +137,7 @@ function fmtTime(s?: string | null) {
   return new Date(s).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
 }
 
-/** Overtime's requested duration ("Overtime Hours") — derived from requestedCheckIn/Out rather
+/** Overtime's requested duration ("Overtime Hours") - derived from requestedCheckIn/Out rather
  * than shown as raw clock times, since the employee-facing concept is hours claimed, not when. */
 function fmtOvertimeHours(startIso?: string | null, endIso?: string | null) {
   if (!startIso || !endIso) return '-';
@@ -148,7 +148,7 @@ function fmtOvertimeHours(startIso?: string | null, endIso?: string | null) {
   return h > 0 ? `${h}h ${m}m` : `${m}m`;
 }
 
-// The single date that makes a request "happen on" a day — leave uses its start date, everything
+// The single date that makes a request "happen on" a day - leave uses its start date, everything
 // else (regularization/WFH/partial day/overtime) is already a single-day attendance record.
 function itemDate(item: MyRequestItem): string | undefined {
   return item.requestType === 'LEAVE' ? item.leaveStartDate : item.attendanceDate;
@@ -213,7 +213,7 @@ function ItemDetail({ item }: { item: MyRequestItem }) {
 
 // ── Request Overview (ring stats) ─────────────────────────
 // Clickable: picking a ring filters the table below to that status group (click the active one
-// again, or "Total", to clear it) — makes the overview a real shortcut instead of a static summary.
+// again, or "Total", to clear it) - makes the overview a real shortcut instead of a static summary.
 
 export type StatusFilter = 'ALL' | 'PENDING' | 'APPROVED' | 'REJECTED';
 
@@ -273,11 +273,11 @@ function RequestOverviewCard({ items, statusFilter, onFilter }: {
 
 // ── Next Request (soonest upcoming approved request) ──────
 
-// Small flat-style palm-tree-on-island illustration — decorative only (aria-hidden), colors are
+// Small flat-style palm-tree-on-island illustration - decorative only (aria-hidden), colors are
 // fixed rather than theme-driven since it's meant to read as a little vacation/time-off scene
 // regardless of the user's chosen accent color.
 // Carries its own sky background (a gradient tile, clipped to rounded corners) rather than
-// floating bare shapes on the panel — those light pastel cloud/sun colors had no readable
+// floating bare shapes on the panel - those light pastel cloud/sun colors had no readable
 // backdrop against a dark-theme panel before, just loose washed-out blobs. Self-contained like a
 // little postcard, it now reads the same way in both themes regardless of --panel's own color.
 function PalmIslandIllustration() {
@@ -311,7 +311,7 @@ function PalmIslandIllustration() {
 }
 
 function computeNextRequest(items: MyRequestItem[]): MyRequestItem | null {
-  // Local calendar date, not toISOString's UTC one — late evening in a negative-offset zone would
+  // Local calendar date, not toISOString's UTC one - late evening in a negative-offset zone would
   // otherwise compare against tomorrow's UTC date and could drop today's own approved request.
   const now = new Date();
   const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -370,7 +370,7 @@ function NewRequestMenu() {
 
   // Portaled to <body> (see below): .nf-rq-header is `overflow: hidden` (to round its own
   // corners), which clips a plain absolutely-positioned child the instant it extends past the
-  // header's own edge — same class of bug EditModal had with .nf-profile-card's hover transform.
+  // header's own edge - same class of bug EditModal had with .nf-profile-card's hover transform.
   // Button and menu live in different DOM subtrees once portaled, so the outside-click check
   // tests both refs rather than one ancestor `contains()`.
   useEffect(() => {
@@ -696,7 +696,7 @@ export default function MyRequestsPage() {
       .finally(() => setLoading(false));
   }, [token]);
 
-  // Re-fetch without disturbing `loading` (no full-page skeleton flash on a background refresh) —
+  // Re-fetch without disturbing `loading` (no full-page skeleton flash on a background refresh) -
   // same pattern as LeavePage's refreshLeaveData. Overlap-safe: a refresh that arrives while one
   // is already in flight is coalesced into a single trailing re-run rather than firing a second
   // concurrent request.
@@ -719,8 +719,8 @@ export default function MyRequestsPage() {
   // React to this employee's own request decisions as the app-wide notification poll (Shell)
   // detects them, so the table/badges here don't stay stale for the rest of the session when a
   // manager acts on a request while this page remains open. Notifications for other employees
-  // never reach this listener — the backend's /api/notifications endpoints are scoped to the
-  // authenticated caller — and unrelated notification types (expense/asset/help-content/...) are
+  // never reach this listener - the backend's /api/notifications endpoints are scoped to the
+  // authenticated caller - and unrelated notification types (expense/asset/help-content/...) are
   // filtered out and never trigger a refresh. Unsubscribes on unmount.
   useEffect(() => {
     return subscribeToNewNotifications(items => {
@@ -842,7 +842,7 @@ export default function MyRequestsPage() {
                 </thead>
                 <tbody>
                   {/* No row-level onClick (unlike HelpDeskAdminPage's own table, which shares this
-                      CSS) — the details view opens only from "View Details" now, so the inherited
+                      CSS) - the details view opens only from "View Details" now, so the inherited
                       row cursor/hover styling is overridden to not imply the whole row is clickable. */}
                   {reqPaged.pageRows.map(item => (
                     <tr key={`${item.requestType}:${item.id}`} style={{ cursor: 'default' }}>

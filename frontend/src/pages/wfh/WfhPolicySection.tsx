@@ -6,9 +6,9 @@
  * fixed rules (2 days a month, 2 days' notice). `forceEditable` is only for the design-review mock page.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { Ban, CalendarClock, CalendarOff, Check, Clock, Gauge, ShieldCheck, Sparkles } from 'lucide-react';
+import { Ban, CalendarClock, CalendarOff, Check, Clock, Gauge, ShieldCheck, Sparkles, Timer } from 'lucide-react';
 import { wfhPolicyApi } from '../../api/wfhPolicy';
-import type { WfhApprovalMode, WfhDayMode, WfhOverLimitBehaviour, WfhPolicy, WfhWeekday } from '../../api/attendanceRequests';
+import type { PartialDayMode, WfhApprovalMode, WfhDayMode, WfhOverLimitBehaviour, WfhPolicy, WfhWeekday } from '../../api/attendanceRequests';
 import { useToast } from '../../context/ToastContext';
 import { useAuthStore } from '../../store/authStore';
 import { hasPermission } from '../../lib/permissions';
@@ -41,7 +41,22 @@ export const NEW_POLICY: WfhPolicy = {
   name: '', limitPerWeek: null, limitPerMonth: 2, limitPerYear: null, noticeDays: 2, noticeDayType: 'CALENDAR', backDatedDays: 0,
   allowedModes: ['FULL_DAY', 'FIRST_HALF', 'SECOND_HALF'], approvalMode: 'MANAGER_APPROVAL', restrictedWeekdays: [],
   restrictDayBeforeHoliday: false, restrictDayAfterHoliday: false, overLimitBehaviour: 'BLOCK',
+  partialDayMonthlyMinutes: 120, partialDayAllowedModes: ['LATE_ARRIVE', 'INTERVENING_TIMEOFF', 'LEAVING_EARLY'], partialDayNoticeDays: 0,
 };
+
+const PD_MODES: { key: PartialDayMode; label: string }[] = [
+  { key: 'LATE_ARRIVE', label: 'Late Arrival' },
+  { key: 'INTERVENING_TIMEOFF', label: 'Intervening Time-off' },
+  { key: 'LEAVING_EARLY', label: 'Leaving Early' },
+];
+
+/** 90 becomes "1 hr 30 min", 120 "2 hrs", 45 "45 min". */
+export function minutesLabel(m: number): string {
+  const h = Math.floor(m / 60), r = m % 60;
+  const hp = h > 0 ? `${h} hr${h === 1 ? '' : 's'}` : '';
+  const mp = r > 0 || h === 0 ? `${r} min` : '';
+  return [hp, mp].filter(Boolean).join(' ');
+}
 
 const num = (v: string): number | null => (v.trim() === '' ? null : Number(v));
 const days = (n: number | null) => (n == null ? null : String(Math.round(n * 100) / 100));
@@ -58,6 +73,7 @@ export function policyFacts(p: WfhPolicy): { k: string; v: string }[] {
     { k: 'Notice', v: p.noticeDays > 0 ? `${p.noticeDays} ${p.noticeDayType === 'WORKING' ? 'working' : 'calendar'} day${p.noticeDays === 1 ? '' : 's'}` : 'None' },
     { k: 'Approval', v: p.approvalMode === 'AUTO_APPROVE' ? 'Automatic' : p.approvalMode === 'AUTO_APPROVE_WITHIN_LIMITS' ? 'Automatic within limits' : 'Manager approves' },
     { k: 'Over limit', v: p.overLimitBehaviour === 'BLOCK' ? 'Blocked' : 'Needs a reason' },
+    { k: 'Partial Day', v: p.partialDayMonthlyMinutes == null ? 'Unlimited' : `${minutesLabel(p.partialDayMonthlyMinutes)} a month` },
   ];
   if (p.backDatedDays > 0) out.splice(2, 0, { k: 'Back-dating', v: `${p.backDatedDays} day${p.backDatedDays === 1 ? '' : 's'}` });
   const restricted = [
@@ -138,6 +154,9 @@ export function policyErrors(p: WfhPolicy): string[] {
   if (p.allowedModes.length === 0) errs.push('Allow at least one duration.');
   if (p.restrictedWeekdays.length >= 7) errs.push('Restricting every day of the week would block all Work From Home.');
   if (p.noticeDays < 0 || p.backDatedDays < 0) errs.push('Notice and the back-dated window cannot be negative.');
+  if (p.partialDayAllowedModes.length === 0) errs.push('Allow at least one Partial Day mode.');
+  if (p.partialDayMonthlyMinutes != null && (Number.isNaN(p.partialDayMonthlyMinutes) || p.partialDayMonthlyMinutes < 0)) errs.push('Partial Day minutes must be zero or more.');
+  if (p.partialDayNoticeDays < 0) errs.push('Partial Day notice cannot be negative.');
   return errs;
 }
 
@@ -163,6 +182,7 @@ export default function WfhPolicyEditor({ token, policy, template, forceEditable
   const errors = useMemo(() => policyErrors(form), [form]);
 
   const set = (patch: Partial<WfhPolicy>) => setForm((f) => ({ ...f, ...patch }));
+  const togglePdMode = (m: PartialDayMode) => set({ partialDayAllowedModes: form.partialDayAllowedModes.includes(m) ? form.partialDayAllowedModes.filter((x) => x !== m) : PD_MODES.map((x) => x.key).filter((k) => k === m || form.partialDayAllowedModes.includes(k)) });
   const toggleMode = (m: WfhDayMode) => set({ allowedModes: form.allowedModes.includes(m) ? form.allowedModes.filter((x) => x !== m) : MODES.map((x) => x.key).filter((k) => k === m || form.allowedModes.includes(k)) });
   const toggleDay = (d: WfhWeekday) => set({ restrictedWeekdays: form.restrictedWeekdays.includes(d) ? form.restrictedWeekdays.filter((x) => x !== d) : WEEKDAYS.map((w) => w.key).filter((k) => k === d || form.restrictedWeekdays.includes(k)) });
 
@@ -183,8 +203,8 @@ export default function WfhPolicyEditor({ token, policy, template, forceEditable
 
   const limitField = (title: string, hint: string, value: number | null, key: 'limitPerWeek' | 'limitPerMonth' | 'limitPerYear') => (
     <div style={{ minWidth: 0 }}>
-      <span style={label}>{title}</span>
-      <input aria-label={title} type="number" min={0} step={0.5} placeholder="Unlimited" disabled={!canEdit} style={input}
+      <label htmlFor={`wp-${title.toLowerCase().replace(/ /g, '-')}`} style={label}>{title}</label>
+      <input id={`wp-${title.toLowerCase().replace(/ /g, '-')}`} aria-label={title} type="number" min={0} step={0.5} placeholder="Unlimited" disabled={!canEdit} style={input}
         value={value ?? ''} onChange={(e) => set({ [key]: num(e.target.value) } as Partial<WfhPolicy>)} />
       <span style={{ display: 'block', fontSize: 11, color: 'var(--txt-dim)', marginTop: 4 }}>{hint}</span>
     </div>
@@ -201,8 +221,8 @@ export default function WfhPolicyEditor({ token, policy, template, forceEditable
           </p>
         </div>
         <div style={{ minWidth: 220, flex: '0 1 280px' }}>
-          <span style={label}>Policy name</span>
-          <input aria-label="Policy name" style={input} value={form.name} disabled={!canEdit} onChange={(e) => set({ name: e.target.value })} maxLength={150} />
+          <label htmlFor="wp-policy-name" style={label}>Policy name</label>
+          <input id="wp-policy-name" aria-label="Policy name" style={input} value={form.name} disabled={!canEdit} onChange={(e) => set({ name: e.target.value })} maxLength={150} />
         </div>
       </div>
 
@@ -226,21 +246,21 @@ export default function WfhPolicyEditor({ token, policy, template, forceEditable
           <Head icon={Clock} title="Notice and back-dating" hint="How far ahead a request must be made, and whether a past day can be requested." />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 10 }}>
             <div style={{ minWidth: 0 }}>
-              <span style={label}>Minimum notice (days)</span>
-              <input aria-label="Minimum notice in days" type="number" min={0} step={1} disabled={!canEdit} style={input} value={form.noticeDays}
+              <label htmlFor="wp-minimum-notice-in-days" style={label}>Minimum notice (days)</label>
+              <input id="wp-minimum-notice-in-days" aria-label="Minimum notice in days" type="number" min={0} step={1} disabled={!canEdit} style={input} value={form.noticeDays}
                 onChange={(e) => set({ noticeDays: Math.max(0, Math.floor(Number(e.target.value) || 0)) })} />
             </div>
             <div style={{ minWidth: 0 }}>
-              <span style={label}>Counted as</span>
-              <select aria-label="Notice counted as" disabled={!canEdit} style={input} value={form.noticeDayType} onChange={(e) => set({ noticeDayType: e.target.value as WfhPolicy['noticeDayType'] })}>
+              <label htmlFor="wp-notice-counted-as" style={label}>Counted as</label>
+              <select id="wp-notice-counted-as" aria-label="Notice counted as" disabled={!canEdit} style={input} value={form.noticeDayType} onChange={(e) => set({ noticeDayType: e.target.value as WfhPolicy['noticeDayType'] })}>
                 <option value="CALENDAR">Calendar days</option>
                 <option value="WORKING">Working days</option>
               </select>
             </div>
           </div>
           <div style={{ minWidth: 0 }}>
-            <span style={label}>Back-dated window (days)</span>
-            <input aria-label="Back-dated window in days" type="number" min={0} step={1} disabled={!canEdit} style={{ ...input, maxWidth: 160 }} value={form.backDatedDays}
+            <label htmlFor="wp-back-dated-window-in-days" style={label}>Back-dated window (days)</label>
+            <input id="wp-back-dated-window-in-days" aria-label="Back-dated window in days" type="number" min={0} step={1} disabled={!canEdit} style={{ ...input, maxWidth: 160 }} value={form.backDatedDays}
               onChange={(e) => set({ backDatedDays: Math.max(0, Math.floor(Number(e.target.value) || 0)) })} />
             <span style={{ display: 'block', fontSize: 11, color: 'var(--txt-dim)', marginTop: 4 }}>0 means a request cannot be dated in the past.</span>
           </div>
@@ -259,6 +279,42 @@ export default function WfhPolicyEditor({ token, policy, template, forceEditable
                 </button>
               );
             })}
+          </div>
+        </div>
+
+        <div style={card} data-testid="partial-day-policy">
+          <Head icon={Timer} title="Partial Day" hint="Late arrival, time off in between and leaving early. Leave the minutes blank for no limit." />
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 10 }}>
+            <div style={{ minWidth: 0 }}>
+              <label htmlFor="wp-partial-day-minutes-per-month" style={label}>Minutes per month</label>
+              <input id="wp-partial-day-minutes-per-month" aria-label="Partial Day minutes per month" type="number" min={0} step={1} disabled={!canEdit} style={input} placeholder="Unlimited"
+                value={form.partialDayMonthlyMinutes ?? ''}
+                onChange={(e) => set({ partialDayMonthlyMinutes: e.target.value.trim() === '' ? null : Math.max(0, Math.floor(Number(e.target.value) || 0)) })} />
+              <span style={{ display: 'block', fontSize: 11, color: 'var(--txt-dim)', marginTop: 4 }}>
+                {form.partialDayMonthlyMinutes == null ? 'No monthly limit.' : minutesLabel(form.partialDayMonthlyMinutes) + ' a month.'}
+              </span>
+            </div>
+            <div style={{ minWidth: 0 }}>
+              <label htmlFor="wp-partial-day-minimum-notice-in-days" style={label}>Minimum notice (days)</label>
+              <input id="wp-partial-day-minimum-notice-in-days" aria-label="Partial Day minimum notice in days" type="number" min={0} step={1} disabled={!canEdit} style={input} value={form.partialDayNoticeDays}
+                onChange={(e) => set({ partialDayNoticeDays: Math.max(0, Math.floor(Number(e.target.value) || 0)) })} />
+              <span style={{ display: 'block', fontSize: 11, color: 'var(--txt-dim)', marginTop: 4 }}>0 means no notice rule.</span>
+            </div>
+          </div>
+          <div>
+            <span style={label}>Allowed modes</span>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {PD_MODES.map((m) => {
+                const on = form.partialDayAllowedModes.includes(m.key);
+                return (
+                  <button key={m.key} type="button" aria-pressed={on} disabled={!canEdit} onClick={() => togglePdMode(m.key)}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '7px 12px', borderRadius: 999, fontSize: 12.5, fontWeight: 600, cursor: canEdit ? 'pointer' : 'default',
+                      background: on ? 'var(--brand)' : 'var(--raised)', color: on ? '#fff' : 'var(--txt-mut)', border: '1px solid ' + (on ? 'var(--brand)' : 'var(--line2)') }}>
+                    {on && <Check size={13} />}{m.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
 
