@@ -128,12 +128,27 @@ public final class LeaveConfigDtos {
     }
 
     /**
-     * LV-03 dry run: one credit a run would post. {@code months} 1-12 credited together; {@code status} CREDIT, or
-     * PAUSED with {@code reason}.
+     * LV-03 dry run: what one employee would be credited for one leave type in one leave year, every credit due in the
+     * period together. {@code months}: the leave-year months covered (1-12); {@code days}: the total credited (paused
+     * months excluded); {@code firstCreditDate} / {@code creditDate}: the first and last credit dates; {@code status}
+     * CREDIT, PAUSED (every credit withheld) or PARTLY_PAUSED, with the pause {@code reason}; {@code period}: the months
+     * as a range, "Jan – Mar 2027" or "Dec 2026 – Feb 2027".
      */
     public record AccrualPreviewLine(UUID employeeUserId, String employeeName, String employeeCode, UUID leaveTypeId,
                                      String leaveTypeName, int year, List<Integer> months, BigDecimal days, LocalDate creditDate,
-                                     String frequency, String status, String reason, String period) {
+                                     String frequency, String status, String reason, String period, LocalDate firstCreditDate) {
+
+        public static final String CREDIT = "CREDIT";
+        public static final String PAUSED = "PAUSED";
+        public static final String PARTLY_PAUSED = "PARTLY_PAUSED";
+
+        /** One credit date only. */
+        public AccrualPreviewLine(UUID employeeUserId, String employeeName, String employeeCode, UUID leaveTypeId,
+                                  String leaveTypeName, int year, List<Integer> months, BigDecimal days, LocalDate creditDate,
+                                  String frequency, String status, String reason, String period) {
+            this(employeeUserId, employeeName, employeeCode, leaveTypeId, leaveTypeName, year, months, days, creditDate,
+                    frequency, status, reason, period, creditDate);
+        }
 
         /** {@code period}: the calendar months credited, "Apr 2026" or "Apr 2026 – Jun 2026" (YE-06). */
         public AccrualPreviewLine(UUID employeeUserId, String employeeName, String employeeCode, UUID leaveTypeId,
@@ -144,8 +159,18 @@ public final class LeaveConfigDtos {
         }
     }
 
-    /** {@code employees}: employees with something due; {@code creditDays}: days that would be credited (paused excluded). */
-    public record AccrualPreview(LocalDate asOf, int employees, BigDecimal creditDays, int paused, List<AccrualPreviewLine> lines) {}
+    /**
+     * {@code employees}: employees with something due; {@code creditDays}: days that would be credited (paused excluded);
+     * {@code paused}: credits withheld; {@code period}: from the first month still due to the month of {@code asOf}, e.g.
+     * "Dec 2026 – Feb 2027" (null when nothing is due).
+     */
+    public record AccrualPreview(LocalDate asOf, int employees, BigDecimal creditDays, int paused, List<AccrualPreviewLine> lines,
+                                 String period) {
+
+        public AccrualPreview(LocalDate asOf, int employees, BigDecimal creditDays, int paused, List<AccrualPreviewLine> lines) {
+            this(asOf, employees, creditDays, paused, lines, null);
+        }
+    }
 
     /** {@code failedEmployees}: codes of the employees whose carry-forward or expiry failed (retried on the next run). */
     public record YearEndRunResult(Integer fromYear, int balancesChecked, int transfersCreated,

@@ -821,10 +821,13 @@ export interface AccrualPreviewLine {
   days: number;
   creditDate: string;
   frequency: CreditFrequency;
-  status: 'CREDIT' | 'PAUSED';
+  /** PAUSED: every credit in the period withheld; PARTLY_PAUSED: some of them (the reason names which). */
+  status: 'CREDIT' | 'PAUSED' | 'PARTLY_PAUSED';
   reason: string | null;
-  /** "Apr 2026" or "Jan 2027 – Mar 2027": the calendar months credited (YE-06). */
+  /** The months covered as a range: "Jan – Mar 2027" or "Dec 2026 – Feb 2027". */
   period?: string;
+  /** First and last credit date of the period (creditDate is the last). */
+  firstCreditDate?: string | null;
 }
 
 export interface AccrualPreview {
@@ -834,6 +837,8 @@ export interface AccrualPreview {
   creditDays: number;
   paused: number;
   lines: AccrualPreviewLine[];
+  /** From the first month still due to the month of asOf, e.g. "Dec 2026 – Feb 2027"; null when nothing is due. */
+  period?: string | null;
 }
 
 /** YE-02: one employee x leave type row of the opening-balance template. */

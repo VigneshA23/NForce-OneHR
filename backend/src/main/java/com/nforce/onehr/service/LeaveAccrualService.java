@@ -726,15 +726,20 @@ public class LeaveAccrualService {
     }
 
     /**
-     * LV-03 dry run: what a crediting run on {@code asOf} (default today) would post, without writing anything. One line
-     * per credit: credited, or paused with the reason. In January it includes what is still due for the previous year.
+     * LV-03 dry run: what crediting up to {@code asOf} (default today) would post, without writing anything. One line per
+     * employee, leave type and leave year, with every credit due in the period added up (paused credits listed in the
+     * reason). It covers each leave year from the current one to that of {@code asOf}, and in a leave year's first month
+     * what is still due for the previous one (as a run then does).
      */
     @Transactional(readOnly = true)
     public AccrualPreview preview(LocalDate asOf) {
         LocalDate on = asOf != null ? asOf : today();
         int year = LeaveBalanceService.leaveYearOf(on);
-        List<Posting> postings = new ArrayList<>(plans(year, on));
-        if (LeaveYear.monthIndex(on) == 1) postings.addAll(plans(year - 1, on));
+        java.util.TreeSet<Integer> years = new java.util.TreeSet<>(List.of(year));
+        if (LeaveYear.monthIndex(on) == 1) years.add(year - 1);
+        for (int y = LeaveBalanceService.leaveYearOf(today()); y < year; y++) years.add(y);
+        List<Posting> postings = new ArrayList<>();
+        for (int y : years) postings.addAll(plans(y, on));
         Set<UUID> ids = new HashSet<>();
         postings.forEach(p -> ids.add(p.employeeUserId()));
         Map<UUID, String> names = new HashMap<>(), codes = new HashMap<>();
@@ -745,19 +750,63 @@ public class LeaveAccrualService {
         List<AccrualPreviewLine> lines = new ArrayList<>();
         BigDecimal credited = ZERO;
         int pausedCount = 0;
+        java.time.YearMonth firstMonth = null;
         for (Posting p : postings) {
-            for (Due d : p.dues()) {
-                lines.add(new AccrualPreviewLine(p.employeeUserId(), names.get(p.employeeUserId()), codes.get(p.employeeUserId()),
-                        p.type().getId(), p.type().getName(), p.year(), d.months(), d.days(), d.credit().creditDate(),
-                        d.credit().rule().freq(), d.paused() ? "PAUSED" : "CREDIT", d.pauseReason(), periodLabel(p.year(), d.months())));
-                if (d.paused()) pausedCount++;
-                else credited = credited.add(d.days());
-            }
+            if (p.dues().isEmpty()) continue;
+            AccrualPreviewLine line = previewLine(p, names.get(p.employeeUserId()), codes.get(p.employeeUserId()));
+            lines.add(line);
+            credited = credited.add(line.days());
+            pausedCount += (int) p.dues().stream().filter(Due::paused).count();
+            java.time.YearMonth first = LeaveYear.yearMonth(p.year(), line.months().get(0));
+            if (firstMonth == null || first.isBefore(firstMonth)) firstMonth = first;
         }
         lines.sort(java.util.Comparator.comparing((AccrualPreviewLine l) -> l.employeeName() == null ? "" : l.employeeName())
-                .thenComparing(AccrualPreviewLine::leaveTypeName).thenComparing(AccrualPreviewLine::year)
-                .thenComparing(l -> l.months().get(0)));
-        return new AccrualPreview(on, ids.size(), credited, pausedCount, lines);
+                .thenComparing(AccrualPreviewLine::leaveTypeName).thenComparing(AccrualPreviewLine::year));
+        java.time.YearMonth lastMonth = java.time.YearMonth.from(on);
+        String period = firstMonth == null ? null : rangeLabel(firstMonth, firstMonth.isAfter(lastMonth) ? firstMonth : lastMonth);
+        return new AccrualPreview(on, (int) lines.stream().map(AccrualPreviewLine::employeeUserId).distinct().count(),
+                credited, pausedCount, lines, period);
+    }
+
+    /** One employee's credits of one type and leave year in the period, added up (paused months not counted). */
+    static AccrualPreviewLine previewLine(Posting p, String employeeName, String employeeCode) {
+        List<Integer> months = new ArrayList<>();
+        BigDecimal days = ZERO;
+        List<String> pauses = new ArrayList<>();
+        LocalDate firstDate = null, lastDate = null;
+        int creditedDues = 0, pausedDues = 0;
+        for (Due d : p.dues()) {
+            months.addAll(d.months());
+            LocalDate date = d.credit().creditDate();
+            if (firstDate == null || date.isBefore(firstDate)) firstDate = date;
+            if (lastDate == null || date.isAfter(lastDate)) lastDate = date;
+            if (d.paused()) {
+                pausedDues++;
+                pauses.add(periodLabel(p.year(), d.months()) + ": " + d.pauseReason());
+            } else {
+                creditedDues++;
+                days = days.add(d.days());
+            }
+        }
+        months.sort(Integer::compare);
+        String status = pausedDues == 0 ? AccrualPreviewLine.CREDIT
+                : creditedDues == 0 ? AccrualPreviewLine.PAUSED : AccrualPreviewLine.PARTLY_PAUSED;
+        String reason = pauses.isEmpty() ? null
+                : pauses.size() == 1 && creditedDues == 0 ? p.dues().get(0).pauseReason() : String.join("; ", pauses);
+        Due last = p.dues().get(p.dues().size() - 1);
+        return new AccrualPreviewLine(p.employeeUserId(), employeeName, employeeCode, p.type().getId(), p.type().getName(),
+                p.year(), months, days, lastDate, last.credit().rule().freq(), status, reason,
+                rangeLabel(LeaveYear.yearMonth(p.year(), months.get(0)), LeaveYear.yearMonth(p.year(), months.get(months.size() - 1))),
+                firstDate);
+    }
+
+    /** "Jan – Mar 2027", "Jan – Jan 2027" or, across calendar years, "Dec 2026 – Feb 2027". */
+    static String rangeLabel(java.time.YearMonth from, java.time.YearMonth to) {
+        java.time.format.DateTimeFormatter month = java.time.format.DateTimeFormatter.ofPattern("MMM", java.util.Locale.ENGLISH);
+        java.time.format.DateTimeFormatter monthYear = java.time.format.DateTimeFormatter.ofPattern("MMM yyyy", java.util.Locale.ENGLISH);
+        return from.getYear() == to.getYear()
+                ? from.format(month) + " – " + to.format(monthYear)
+                : from.format(monthYear) + " – " + to.format(monthYear);
     }
 
     static List<Integer> sortedMonths(Set<Integer> months) {

@@ -7,7 +7,7 @@ import { useCan } from '../../lib/access';
 import { useToast } from '../../context/ToastContext';
 import {
   leaveConfigApi,
-  type AccrualCredit, type AccrualPreview, type DirectoryEmployee,
+  type AccrualCredit, type AccrualPreview, type AccrualPreviewLine, type DirectoryEmployee,
   type LeaveBalance, type LeaveType, type LeaveTypeClassification,
   type LeaveJobRun, type OpeningBalanceUploadRow, type OpeningBalanceValidation, type LeaveRequestRecord,
   type LedgerMismatch, type LedgerUploadRow, type LedgerUploadValidation,
@@ -804,23 +804,28 @@ function CreditingRun({ token, canConfigure }: { token: string; canConfigure: bo
   );
 }
 
-/** LV-03 dry run: what a crediting run on a date would post, credited or paused. Nothing is written. */
+/**
+ * LV-03 dry run: what crediting up to a date would post, one line per employee and leave type for the whole period
+ * (per leave year). Nothing is written.
+ */
 function CreditingPreview({ preview, onClose }: { preview: AccrualPreview; onClose(): void }) {
   const paged = usePaged(preview.lines, [preview]);
   const periodOf = (m: number[]) => m.length === 1 ? MONTHS[m[0] - 1] : `${MONTHS[m[0] - 1]}–${MONTHS[m[m.length - 1] - 1]}`;
+  const creditDates = (l: AccrualPreviewLine) => l.firstCreditDate && l.firstCreditDate !== l.creditDate
+    ? `${fmtDate(l.firstCreditDate)} – ${fmtDate(l.creditDate)}` : fmtDate(l.creditDate);
   return (
     <div style={{ marginTop: 14 }} data-testid="accrual-preview">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
         <p style={{ ...hintS, margin: '0 0 8px' }}>
-          Dry run for {fmtDate(preview.asOf)}: {days(preview.creditDays)} day(s) would be credited
+          Dry run{preview.period ? ` for ${preview.period}` : ''} (credits due up to {fmtDate(preview.asOf)}): {days(preview.creditDays)} day(s) would be credited
           {preview.paused > 0 ? `, ${preview.paused} credit(s) paused` : ''}, for {preview.employees} employee(s). Nothing has been posted.
         </p>
         <button type="button" style={secondaryBtn} onClick={onClose}>Close preview</button>
       </div>
-      <Table head={['Employee', 'Leave type', 'Period', 'Days', 'Credit date', 'Result']}
+      <Table head={['Employee', 'Leave type', 'Period', 'Days', 'Credit dates', 'Result']}
         empty={preview.lines.length === 0 && 'Nothing is due: every credit up to this date has been posted.'}>
         {paged.pageRows.map((l, i) => (
-          <tr key={`${l.employeeUserId}-${l.leaveTypeId}-${l.year}-${l.months[0]}-${i}`}>
+          <tr key={`${l.employeeUserId}-${l.leaveTypeId}-${l.year}-${i}`}>
             <td style={tdS}>
               <span style={{ color: 'var(--txt)' }}>{l.employeeName ?? l.employeeUserId}</span>
               {l.employeeCode && <span style={{ color: 'var(--txt-dim)' }}> · {l.employeeCode}</span>}
@@ -828,11 +833,13 @@ function CreditingPreview({ preview, onClose }: { preview: AccrualPreview; onClo
             <td style={tdS}>{l.leaveTypeName}</td>
             <td style={tdS}>{l.period || `${periodOf(l.months)} ${l.year}`} <span style={{ color: 'var(--txt-dim)' }}>({frequencyLabel(l.frequency).toLowerCase()})</span></td>
             <td style={{ ...tdS, color: 'var(--txt)' }}>{days(l.days)}</td>
-            <td style={tdS}>{fmtDate(l.creditDate)}</td>
+            <td style={tdS}>{creditDates(l)}</td>
             <td style={tdS}>
               {l.status === 'PAUSED'
                 ? <><Badge tone="warn">Paused</Badge> <span style={{ fontSize: 11.5 }}>{l.reason}</span></>
-                : <Badge tone="ok">Credit</Badge>}
+                : l.status === 'PARTLY_PAUSED'
+                  ? <><Badge tone="ok">Credit</Badge> <Badge tone="warn">Partly paused</Badge> <span style={{ fontSize: 11.5 }}>{l.reason}</span></>
+                  : <Badge tone="ok">Credit</Badge>}
             </td>
           </tr>
         ))}
