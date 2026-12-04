@@ -181,6 +181,15 @@ pages:
         route: /payroll-reports
         description: "Current CTC Report (every employee's current salary structure and CTC) and Salary Revision Report (every compensation assignment or revision ever made)."
 
+  - pageId: payroll-lop-reversal
+    module: payroll
+    permissions: ["payroll:VIEW:ALL"]
+    variants:
+      - roles: [HR_ADMIN, SUPER_ADMIN]
+        label: "LOP Reversal"
+        route: /payroll-lop-reversal
+        description: "Raise and review loss-of-pay reversal requests, with supporting documents and an event history, so wrongly deducted LOP days can be reversed in payroll."
+
   - pageId: my-documents
     module: documents
     variants:
