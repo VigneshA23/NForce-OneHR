@@ -13,6 +13,8 @@ import './auditTable.css';
 // surfacing the underlying action string's own naming.
 const ACTION_LABEL_OVERRIDES: Record<string, string> = {
   EMPLOYEE_UPDATED: 'User Updated',
+  // A leave crediting run (by hand from Organization Masters → Leave → Balances, or the nightly job).
+  LEAVE_ACCRUAL_PROCESSED: 'Leave Credit Run',
 };
 
 // A penalization policy version carries ~30 rule-configuration fields (see
@@ -23,6 +25,9 @@ const ACTION_LABEL_OVERRIDES: Record<string, string> = {
 const SNAPSHOT_FIELD_ALLOWLIST: Record<string, string[]> = {
   PENALIZATION_POLICY_CREATED: ['version', 'effectiveFrom'],
   PENALIZATION_POLICY_UPDATED: ['version', 'effectiveFrom'],
+  // A leave credit run: how it ran and ended, what it credited, and who failed (the raw counts are for the "last run" line).
+  LEAVE_ACCRUAL_PROCESSED: ['runType', 'status', 'period', 'leaveTypes', 'employeesCredited', 'daysCredited', 'creditsPaused',
+    'failures', 'failedEmployees'],
 };
 
 function humanizeAction(action: string): string {
@@ -35,6 +40,7 @@ function humanizeAction(action: string): string {
 // splitting on case boundaries instead of underscores since snapshot keys are camelCase.
 function humanizeKey(key: string): string {
   if (key === 'durationDays') return 'Bench Duration (days)';
+  if (key === 'creditsPaused') return 'Months Paused';
   const spaced = key.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/^./, c => c.toUpperCase());
   return spaced.replace(/\bId\b/g, 'ID');
 }

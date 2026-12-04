@@ -60,7 +60,8 @@ class LeaveConfigEndpointsSecurityTest {
             when(users.findByEmail(any())).thenReturn(Optional.of(User.builder().id(UUID.randomUUID()).email("user@test.com").build()));
             return new LeaveConfigController(mock(LeaveTypeService.class), mock(LeaveYearEndService.class), mock(com.nforce.onehr.service.LeaveAccrualService.class), users,
                     mock(com.nforce.onehr.service.LeaveJobMonitor.class), mock(com.nforce.onehr.service.LeaveOpeningBalanceService.class),
-                    mock(com.nforce.onehr.service.LeaveService.class), mock(com.nforce.onehr.service.LeaveYearSettingsService.class));
+                    mock(com.nforce.onehr.service.LeaveService.class), mock(com.nforce.onehr.service.LeaveYearSettingsService.class),
+                    mock(com.nforce.onehr.service.LeaveBalanceService.class));
         }
 
         @Bean com.nforce.onehr.controller.LeavePlanController leavePlanController() {
