@@ -822,7 +822,7 @@ function CreditingPreview({ preview, onClose }: { preview: AccrualPreview; onClo
         </p>
         <button type="button" style={secondaryBtn} onClick={onClose}>Close preview</button>
       </div>
-      <Table head={['Employee', 'Leave type', 'Period', 'Days', 'Credit dates', 'Result']}
+      <Table head={['Employee', 'Leave type', 'Period', 'Days', 'Balance now', 'After balance', 'Credit dates', 'Result']}
         empty={preview.lines.length === 0 && 'Nothing is due: every credit up to this date has been posted.'}>
         {paged.pageRows.map((l, i) => (
           <tr key={`${l.employeeUserId}-${l.leaveTypeId}-${l.year}-${i}`}>
@@ -833,6 +833,10 @@ function CreditingPreview({ preview, onClose }: { preview: AccrualPreview; onClo
             <td style={tdS}>{l.leaveTypeName}</td>
             <td style={tdS}>{l.period || `${periodOf(l.months)} ${l.year}`} <span style={{ color: 'var(--txt-dim)' }}>({frequencyLabel(l.frequency).toLowerCase()})</span></td>
             <td style={{ ...tdS, color: 'var(--txt)' }}>{days(l.days)}</td>
+            <td style={tdS}>{l.balanceNow != null ? days(l.balanceNow) : '–'}</td>
+            <td style={{ ...tdS, color: 'var(--txt)', fontWeight: 600 }} data-testid="accrual-after-balance">
+              {l.balanceAfter != null ? days(l.balanceAfter) : '–'}
+            </td>
             <td style={tdS}>{creditDates(l)}</td>
             <td style={tdS}>
               {l.status === 'PAUSED'

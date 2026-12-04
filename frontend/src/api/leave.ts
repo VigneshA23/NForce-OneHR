@@ -828,6 +828,9 @@ export interface AccrualPreviewLine {
   period?: string;
   /** First and last credit date of the period (creditDate is the last). */
   firstCreditDate?: string | null;
+  /** The employee's balance of this type and leave year today, and once the period is credited. */
+  balanceNow?: number | null;
+  balanceAfter?: number | null;
 }
 
 export interface AccrualPreview {

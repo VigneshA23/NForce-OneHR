@@ -418,4 +418,35 @@ class LeaveBalanceServiceTest {
         LocalDate day = LocalDate.of(Y, 6, 1);
         assertThrows(IllegalArgumentException.class, () -> s.requireAvailable(emp, annual, day, day, BigDecimal.ONE, null));
     }
+
+    // ── crediting dry run: balance after the credit ──
+
+    @Test
+    void creditingPreview_showsTheBalanceNow_andAfterTheCredit() {
+        LeaveAccrualService accrual = mock(LeaveAccrualService.class);
+        LeaveBalanceService s = new LeaveBalanceService(typeRepo, balanceRepo, requestRepo,
+                TestLeaveBalances.plansFromPolicies(policyRepo, typeRepo), occurrenceRepo, new AttendanceProperties(), accrual,
+                TestLeaveBalances.everyoneEligible(), mock(LeaveLedger.class));
+        when(accrual.project(any(), any(), anyInt())).thenReturn(LeaveAccrualService.Projection.NONE);
+        when(typeRepo.findAll()).thenReturn(List.of(annual));
+        put(annual, Y, "10", "4");                                     // 6 left today
+        UUID nobody = UUID.randomUUID();                                // no balance row for that year yet
+        var withRow = new com.nforce.onehr.dto.LeaveConfigDtos.AccrualPreviewLine(emp, "Asha", "E1", annual.getId(), "Annual Leave",
+                Y, List.of(1, 2, 3), new BigDecimal("3.75"), LocalDate.of(Y, 3, 1), "MONTHLY", "CREDIT", null, "Jan – Mar " + Y,
+                LocalDate.of(Y, 1, 1));
+        var noRow = new com.nforce.onehr.dto.LeaveConfigDtos.AccrualPreviewLine(nobody, "Ravi", "E2", annual.getId(), "Annual Leave",
+                Y + 1, List.of(1), new BigDecimal("1.25"), LocalDate.of(Y + 1, 1, 1), "MONTHLY", "CREDIT", null, "Jan – Jan " + (Y + 1),
+                LocalDate.of(Y + 1, 1, 1));
+        when(accrual.preview(any())).thenReturn(new com.nforce.onehr.dto.LeaveConfigDtos.AccrualPreview(LocalDate.of(Y, 3, 1), 2,
+                new BigDecimal("5"), 0, List.of(withRow, noRow), "Jan " + Y + " – Mar " + Y));
+
+        var preview = s.creditingPreview(LocalDate.of(Y, 3, 1));
+
+        assertDays("6", preview.lines().get(0).balanceNow());
+        assertDays("9.75", preview.lines().get(0).balanceAfter());
+        assertDays("0", preview.lines().get(1).balanceNow());
+        assertDays("1.25", preview.lines().get(1).balanceAfter());
+        verify(balanceRepo, never()).save(any());
+        verify(balanceRepo, never()).insertIfAbsent(any(), any(), anyInt(), any());
+    }
 }

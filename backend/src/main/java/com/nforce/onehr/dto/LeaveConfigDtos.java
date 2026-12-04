@@ -132,11 +132,28 @@ public final class LeaveConfigDtos {
      * period together. {@code months}: the leave-year months covered (1-12); {@code days}: the total credited (paused
      * months excluded); {@code firstCreditDate} / {@code creditDate}: the first and last credit dates; {@code status}
      * CREDIT, PAUSED (every credit withheld) or PARTLY_PAUSED, with the pause {@code reason}; {@code period}: the months
-     * as a range, "Jan – Mar 2027" or "Dec 2026 – Feb 2027".
+     * as a range, "Jan – Mar 2027" or "Dec 2026 – Feb 2027". {@code balanceNow}: the employee's balance of that type and
+     * leave year today, as their Leave page shows it; {@code balanceAfter}: that plus {@code days}, the balance once the
+     * period is credited (null when not worked out).
      */
     public record AccrualPreviewLine(UUID employeeUserId, String employeeName, String employeeCode, UUID leaveTypeId,
                                      String leaveTypeName, int year, List<Integer> months, BigDecimal days, LocalDate creditDate,
-                                     String frequency, String status, String reason, String period, LocalDate firstCreditDate) {
+                                     String frequency, String status, String reason, String period, LocalDate firstCreditDate,
+                                     BigDecimal balanceNow, BigDecimal balanceAfter) {
+
+        /** Without the balances. */
+        public AccrualPreviewLine(UUID employeeUserId, String employeeName, String employeeCode, UUID leaveTypeId,
+                                  String leaveTypeName, int year, List<Integer> months, BigDecimal days, LocalDate creditDate,
+                                  String frequency, String status, String reason, String period, LocalDate firstCreditDate) {
+            this(employeeUserId, employeeName, employeeCode, leaveTypeId, leaveTypeName, year, months, days, creditDate,
+                    frequency, status, reason, period, firstCreditDate, null, null);
+        }
+
+        /** This line with the balance today and after the credit. */
+        public AccrualPreviewLine withBalance(BigDecimal now) {
+            return new AccrualPreviewLine(employeeUserId, employeeName, employeeCode, leaveTypeId, leaveTypeName, year, months,
+                    days, creditDate, frequency, status, reason, period, firstCreditDate, now, now.add(days));
+        }
 
         public static final String CREDIT = "CREDIT";
         public static final String PAUSED = "PAUSED";

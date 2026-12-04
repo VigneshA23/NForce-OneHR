@@ -524,6 +524,33 @@ public class LeaveBalanceService {
         return row.isPresent();
     }
 
+    // ── Crediting dry run ───────────────────────────────────────────────────────────────────────
+
+    /**
+     * The crediting dry run ({@link LeaveAccrualService#preview}) with each line's balance today and after the credit:
+     * the balance the employee's Leave page shows for that type and leave year (credited − used + usable carried
+     * forward − pending), plus the days the period would credit. A leave year with no balance row yet starts at 0
+     * (less any leave already requested in it). Nothing is written.
+     */
+    @Transactional(readOnly = true)
+    public com.nforce.onehr.dto.LeaveConfigDtos.AccrualPreview creditingPreview(LocalDate asOf) {
+        com.nforce.onehr.dto.LeaveConfigDtos.AccrualPreview p = accrualService.preview(asOf);
+        Map<UUID, LeaveType> types = leaveTypeRepository.findAll().stream()
+                .collect(Collectors.toMap(LeaveType::getId, Function.identity(), (a, b) -> a));
+        List<com.nforce.onehr.dto.LeaveConfigDtos.AccrualPreviewLine> lines = p.lines().stream()
+                .map(l -> {
+                    LeaveType type = types.get(l.leaveTypeId());
+                    if (type == null) return l;
+                    LeaveBalance b = leaveBalanceRepository.findByEmployeeUserIdAndLeaveTypeIdAndYear(l.employeeUserId(), type.getId(), l.year())
+                            .orElseGet(() -> LeaveBalance.builder().employeeUserId(l.employeeUserId()).leaveType(type).year(l.year())
+                                    .totalDays(ZERO).usedDays(ZERO).carriedForwardDays(ZERO).carriedForwardUsedDays(ZERO)
+                                    .carriedForwardExpiredDays(ZERO).build());
+                    return l.withBalance(position(b, null).remaining());
+                })
+                .toList();
+        return new com.nforce.onehr.dto.LeaveConfigDtos.AccrualPreview(p.asOf(), p.employees(), p.creditDays(), p.paused(), lines, p.period());
+    }
+
     // ── Display ─────────────────────────────────────────────────────────────────────────────────
 
     /**
