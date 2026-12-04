@@ -4,6 +4,7 @@ import { Users, CalendarCheck, Clock, Package, Shield, Tag, X, ChevronRight, Cal
 import type { LucideIcon } from 'lucide-react';
 import type { ActionGroup, AuditLogEntry } from '../../api/audit';
 import { EmployeeAvatar } from '../EmployeeAvatar';
+import { fmtDateTime, fmtSnapshotValue, plain } from './auditFormat';
 import './auditTable.css';
 
 // EMPLOYEE_UPDATED and USER_UPDATED both land under the Employee Management group (see
@@ -38,11 +39,6 @@ function humanizeKey(key: string): string {
   return spaced.replace(/\bId\b/g, 'ID');
 }
 
-function fmtDateTime(iso: string): string {
-  const d = new Date(iso);
-  return d.toLocaleString(undefined, { year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' });
-}
-
 /** Snapshot maps only ever hold strings/numbers/booleans/null (see AuditSnapshotSerializer) — never throws on malformed JSON, just degrades to no detail rows. */
 function parseState(state: string | null): Record<string, unknown> | null {
   if (!state) return null;
@@ -52,30 +48,6 @@ function parseState(state: string | null): Record<string, unknown> | null {
   } catch {
     return null;
   }
-}
-
-/** Text that comes from the server can contain long dashes or arrows; show plain wording instead. */
-function plain(text: string): string {
-  return text.replace(/\s*[→]\s*/g, ' to ').replace(/\s*[—–]\s*/g, ' - ').replace(/^\s*-\s*$/, '-');
-}
-
-function fmtValue(v: unknown): string {
-  if (v === null || v === undefined || v === '') return '-';
-  if (typeof v === 'boolean') return v ? 'Yes' : 'No';
-  return plain(String(v));
-}
-
-// "effectiveFrom" always means "the point this configuration starts governing behavior from" —
-// a previous version's own effective date isn't a "before" state worth comparing against (it's
-// simply when the SUPERSEDED version took effect, not something this change moved from), so this
-// renders just the new date rather than the generic key's "before → after" arrow. Formatted like
-// the Timestamp row above rather than left as the raw "2026-10-01T00:00:00" the backend sends.
-function fmtSnapshotValue(key: string, beforeVal: unknown, afterVal: unknown): string {
-  if (key === 'effectiveFrom') {
-    const raw = afterVal ?? beforeVal;
-    return typeof raw === 'string' ? fmtDateTime(raw) : fmtValue(raw);
-  }
-  return `${fmtValue(beforeVal)} to ${fmtValue(afterVal)}`;
 }
 
 // Icons/colors copied verbatim from AuditStatCards.tsx's CardDef[] (that file is not touched —

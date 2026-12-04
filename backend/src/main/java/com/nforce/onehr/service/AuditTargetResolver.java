@@ -1,15 +1,23 @@
 package com.nforce.onehr.service;
 
 import com.nforce.onehr.dto.audit.AffectedUserDto;
+import com.nforce.onehr.entity.ApprovalDelegation;
 import com.nforce.onehr.entity.Attendance;
 import com.nforce.onehr.entity.Employee;
 import com.nforce.onehr.entity.ExpenseClaim;
+import com.nforce.onehr.entity.LeaveBalance;
+import com.nforce.onehr.entity.LeaveCarryForwardTransfer;
 import com.nforce.onehr.entity.LeaveRequest;
+import com.nforce.onehr.entity.LeaveYearEndRunLine;
 import com.nforce.onehr.entity.PenalizationPolicyVersion;
+import com.nforce.onehr.repository.ApprovalDelegationRepository;
 import com.nforce.onehr.repository.AttendanceRepository;
 import com.nforce.onehr.repository.EmployeeRepository;
 import com.nforce.onehr.repository.ExpenseClaimRepository;
+import com.nforce.onehr.repository.LeaveBalanceRepository;
+import com.nforce.onehr.repository.LeaveCarryForwardTransferRepository;
 import com.nforce.onehr.repository.LeaveRequestRepository;
+import com.nforce.onehr.repository.LeaveYearEndRunLineRepository;
 import com.nforce.onehr.repository.PenalizationPolicyVersionRepository;
 import com.nforce.onehr.repository.RegularizationRequestRepository;
 import com.nforce.onehr.repository.UserRepository;
@@ -63,6 +71,22 @@ public class AuditTargetResolver {
     private final RegularizationRequestRepository regularizationRequestRepository;
     private final PenalizationPolicyVersionRepository penalizationPolicyVersionRepository;
     private final PenalizationPolicyService penalizationPolicyService;
+    private final LeaveBalanceRepository leaveBalanceRepository;
+    private final LeaveCarryForwardTransferRepository leaveCarryForwardTransferRepository;
+    private final LeaveYearEndRunLineRepository leaveYearEndRunLineRepository;
+    private final ApprovalDelegationRepository approvalDelegationRepository;
+
+    /**
+     * Leave configuration actions whose {@code target_id} is a leave type, leave plan, year-end run or location:
+     * a setting, not a person. They have no affected user, so the label is "—" rather than a shortened raw id.
+     * (The per-employee plan allocations ASSIGNED / UPDATED / REMOVED do pass the employee's id.)
+     */
+    private boolean hasNoAffectedUser(String action) {
+        if (action == null) return false;
+        if (action.startsWith("LEAVE_PLAN_ALLOCATION_")) return action.startsWith("LEAVE_PLAN_ALLOCATION_BULK_");
+        return action.startsWith("LEAVE_TYPE_") || action.startsWith("LEAVE_PLAN_")
+                || action.startsWith("LEAVE_YEAR_END_RUN_") || action.equals("OPTIONAL_HOLIDAY_SETTINGS_UPDATED");
+    }
 
     /**
      * Actions whose {@code target_id} is a domain-record id (a {@link PenalizationPolicyVersion})
@@ -83,6 +107,7 @@ public class AuditTargetResolver {
             int count = resolveAffectedUsers(action, targetId).size();
             return count == 1 ? "1 employee" : count + " employees";
         }
+        if (hasNoAffectedUser(action)) return "—";
         try {
             UUID affectedUserId = resolveAffectedUserId(action, targetId);
             return employeeNameOrEmail(affectedUserId).orElseGet(() -> shortId(affectedUserId));
@@ -120,7 +145,7 @@ public class AuditTargetResolver {
      * export, which must never show a raw UUID. Empty string (never a UUID) when unresolvable.
      */
     public String resolveEmployeeCode(String action, UUID targetId) {
-        if (targetId == null) return "";
+        if (targetId == null || hasNoAffectedUser(action)) return "";
         try {
             UUID affectedUserId = resolveAffectedUserId(action, targetId);
             return employeeRepository.findById(affectedUserId).map(Employee::getEmployeeCode).orElse("");
@@ -140,6 +165,29 @@ public class AuditTargetResolver {
         if (action.startsWith("LEAVE_REQUEST_")) {
             return leaveRequestRepository.findById(targetId)
                     .map(LeaveRequest::getEmployeeUserId).orElse(targetId);
+        }
+        // Leave actions whose target_id is a leave request, though not named LEAVE_REQUEST_*.
+        if (action.startsWith("LEAVE_CANCELLATION_") || action.startsWith("LEAVE_APPROVAL_")) {
+            return leaveRequestRepository.findById(targetId)
+                    .map(LeaveRequest::getEmployeeUserId).orElse(targetId);
+        }
+        // target_id is the employee's leave balance (manual / bulk / opening-balance adjustments, expiries).
+        if (action.equals("LEAVE_BALANCE_ADJUSTED") || action.equals("LEAVE_CARRY_FORWARD_EXPIRED")) {
+            return leaveBalanceRepository.findById(targetId)
+                    .map(LeaveBalance::getEmployeeUserId).orElse(targetId);
+        }
+        if (action.equals("LEAVE_CARRY_FORWARD_TOPPED_UP")) {
+            return leaveCarryForwardTransferRepository.findById(targetId)
+                    .map(LeaveCarryForwardTransfer::getEmployeeUserId).orElse(targetId);
+        }
+        if (action.equals("LEAVE_YEAR_END_LINE_ADJUSTED")) {
+            return leaveYearEndRunLineRepository.findById(targetId)
+                    .map(LeaveYearEndRunLine::getEmployeeUserId).orElse(targetId);
+        }
+        // The approver whose leave approvals were handed over.
+        if (action.startsWith("APPROVAL_DELEGATION_")) {
+            return approvalDelegationRepository.findById(targetId)
+                    .map(ApprovalDelegation::getDelegatorUserId).orElse(targetId);
         }
         if (action.startsWith("EXPENSE_")) {
             return expenseClaimRepository.findById(targetId)
