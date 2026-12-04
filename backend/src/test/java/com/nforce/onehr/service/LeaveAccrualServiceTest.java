@@ -366,6 +366,34 @@ class LeaveAccrualServiceTest {
     }
 
     @Test
+    void runDetails_sayHowTheRunRanWhatItCreditedAndHowItEnded() {
+        LeaveAccrualService.RunTally tally = new LeaveAccrualService.RunTally();
+        LeaveAccrualService.Credit credit = new LeaveAccrualService.Credit(List.of(11), null, LocalDate.of(2026, 11, 1), null, null);
+        LeaveAccrualService.Credit credit2 = new LeaveAccrualService.Credit(List.of(12), null, LocalDate.of(2026, 12, 1), null, null);
+        tally.credited(new LeaveAccrualService.Posting(emp, paid, 2026, Map.of(), List.of(
+                new LeaveAccrualService.Due(credit, List.of(11), new BigDecimal("1.25"), null),
+                new LeaveAccrualService.Due(credit2, List.of(12), new BigDecimal("1.25"), null))), new BigDecimal("2.5"));
+
+        Map<String, Object> manual = LeaveAccrualService.runDetails(false,
+                new com.nforce.onehr.dto.LeaveConfigDtos.AccrualRunResult(2026, 5, 1, 0, List.of(), 0), tally);
+        assertEquals(List.of("runType", "status", "period", "leaveTypes", "employeesCredited", "daysCredited", "year",
+                "employeesChecked", "creditsAdded", "creditsPaused", "failures"), List.copyOf(manual.keySet()));
+        assertEquals("Manual", manual.get("runType"));
+        assertEquals("Completed", manual.get("status"));
+        assertEquals("Nov – Dec 2026", manual.get("period"));
+        assertEquals(paid.getName(), manual.get("leaveTypes"));
+        assertEquals(1, manual.get("employeesCredited"));
+        assertEquals("2.5", manual.get("daysCredited"));
+
+        Map<String, Object> nightly = LeaveAccrualService.runDetails(true,
+                new com.nforce.onehr.dto.LeaveConfigDtos.AccrualRunResult(2026, 5, 0, 2, List.of(), 0), new LeaveAccrualService.RunTally());
+        assertEquals("Nightly job", nightly.get("runType"));
+        assertEquals("Failed", nightly.get("status"));
+        assertEquals("Nothing was due", nightly.get("period"));
+        assertEquals("None", nightly.get("leaveTypes"));
+    }
+
+    @Test
     void preview_rangeLabels() {
         assertEquals("Jan – Jan 2027", LeaveAccrualService.rangeLabel(java.time.YearMonth.of(2027, 1), java.time.YearMonth.of(2027, 1)));
         assertEquals("Jan – Mar 2027", LeaveAccrualService.rangeLabel(java.time.YearMonth.of(2027, 1), java.time.YearMonth.of(2027, 3)));
