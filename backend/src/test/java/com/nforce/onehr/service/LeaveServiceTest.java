@@ -662,20 +662,67 @@ class LeaveServiceTest {
         verify(leaveRequestRepository, never()).save(any());
     }
 
+    /** Fixes the balance engine's "today" so the YE-04 viewing window doesn't depend on when the test runs. */
+    private void todayIs(LocalDate today) {
+        LeaveBalanceService real = (LeaveBalanceService) org.springframework.test.util.ReflectionTestUtils
+                .getField(leaveService, "leaveBalanceService");
+        LeaveBalanceService fixed = spy(real);
+        lenient().doReturn(today).when(fixed).today();
+        org.springframework.test.util.ReflectionTestUtils.setField(leaveService, "leaveBalanceService", fixed);
+    }
+
     @Test
     void listMyBalances_nextYear_isTheReadOnlyExpectedView_andOtherYearsAreRefused() {
+        todayIs(LocalDate.of(2026, 11, 15));
         when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
         when(leaveTypeRepository.findByActiveTrueOrderByNameAsc()).thenReturn(List.of(annual));
-        int current = LocalDate.now().getYear();
 
-        List<LeaveBalanceResponse> next = leaveService.listMyBalances(employeeEmail, current + 1);
+        List<LeaveBalanceResponse> next = leaveService.listMyBalances(employeeEmail, 2027);
         assertEquals(1, next.size());
         assertTrue(next.get(0).isExpected());
         verify(leaveBalanceRepository, never()).insertIfAbsent(any(), any(), anyInt(), any());
 
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
-                () -> leaveService.listMyBalances(employeeEmail, current + 2));
-        assertEquals("Leave balances can be viewed for " + current + " or " + (current + 1) + " only.", ex.getMessage());
+                () -> leaveService.listMyBalances(employeeEmail, 2028));
+        assertEquals("Leave balances can be viewed for 2026 or 2027 only.", ex.getMessage());
+    }
+
+    /** YE-04 gap: next year's expected balance is not served before 1 November, even when the API is called directly. */
+    @Test
+    void nextYearsBalances_areRefusedBefore1November_forTheEmployeeAndForMyTeam() {
+        todayIs(LocalDate.of(2026, 6, 15));
+        lenient().when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
+        lenient().when(userRepository.findByEmail(managerEmail)).thenReturn(Optional.of(managerUser));
+
+        IllegalArgumentException mine = assertThrows(IllegalArgumentException.class,
+                () -> leaveService.listMyBalances(employeeEmail, 2027));
+        assertEquals("Leave balances for 2027 can be viewed from 1 November 2026.", mine.getMessage());
+        IllegalArgumentException team = assertThrows(IllegalArgumentException.class,
+                () -> leaveService.listTeamBalances(managerEmail, 2027));
+        assertEquals("Leave balances for 2027 can be viewed from 1 November 2026.", team.getMessage());
+        verify(historyRepository, never()).findCurrentDirectReportIds(any());
+
+        IllegalArgumentException other = assertThrows(IllegalArgumentException.class,
+                () -> leaveService.listMyBalances(employeeEmail, 2025));
+        assertEquals("Leave balances can be viewed for 2026 only.", other.getMessage());
+    }
+
+    @Test
+    void requireViewableYear_opensNextYearOn1November_andFollowsTheConfiguredLeaveYear() {
+        assertThrows(IllegalArgumentException.class, () -> LeaveService.requireViewableYear(2027, LocalDate.of(2026, 10, 31)));
+        assertEquals(2027, LeaveService.requireViewableYear(2027, LocalDate.of(2026, 11, 1)));
+        assertEquals(2026, LeaveService.requireViewableYear(null, LocalDate.of(2026, 6, 15)));
+        assertEquals(2026, LeaveService.requireViewableYear(2026, LocalDate.of(2026, 6, 15)));
+
+        LeaveYear.setStartMonth(4); // April-March: FY 2026-27 ends 31 March 2027, so FY 2027-28 opens on 1 February 2027
+        try {
+            IllegalArgumentException early = assertThrows(IllegalArgumentException.class,
+                    () -> LeaveService.requireViewableYear(2027, LocalDate.of(2027, 1, 31)));
+            assertEquals("Leave balances for FY 2027-28 can be viewed from 1 February 2027.", early.getMessage());
+            assertEquals(2027, LeaveService.requireViewableYear(2027, LocalDate.of(2027, 2, 1)));
+        } finally {
+            LeaveYear.setStartMonth(1);
+        }
     }
 
     @Test

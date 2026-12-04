@@ -407,6 +407,12 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
   useEffect(() => {
     for (const y of segments.keys()) {
       if (balancesByYear[y] !== undefined) continue;
+      // Next year's balance can only be looked at from 1 November (the last two months of the leave year, YE-04);
+      // the server refuses it before then, so don't ask. The request is still checked by the backend on submit.
+      if (!viewableBalanceYears().includes(y)) {
+        setBalancesByYear(prev => ({ ...prev, [y]: 'error' }));
+        continue;
+      }
       leaveApi.listBalances(token, y)
         .then(b => setBalancesByYear(prev => ({ ...prev, [y]: b })))
         .catch(() => setBalancesByYear(prev => ({ ...prev, [y]: 'error' })));

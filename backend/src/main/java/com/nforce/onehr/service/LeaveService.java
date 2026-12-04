@@ -211,21 +211,34 @@ public class LeaveService {
     @Transactional
     public List<LeaveBalanceResponse> listMyBalances(String actorEmail, Integer year) {
         User actor = requireActor(actorEmail);
-        int current = LeaveBalanceService.leaveYearOf(leaveBalanceService.today());
-        int y = requireViewableYear(year, current);
+        LocalDate today = leaveBalanceService.today();
+        int current = LeaveBalanceService.leaveYearOf(today);
+        int y = requireViewableYear(year, today);
         return y == current
                 ? leaveBalanceService.balancesFor(actor.getId(), y)
                 : leaveBalanceService.expectedBalancesFor(actor.getId(), y);
     }
 
-    /** Balances can be viewed for the current leave year or the next one only. */
-    private static int requireViewableYear(Integer year, int current) {
-        if (year == null) return current;
-        if (year != current && year != current + 1) {
-            throw new IllegalArgumentException("Leave balances can be viewed for " + LeaveBalanceService.yearLabel(current) + " or "
-                    + LeaveBalanceService.yearLabel(current + 1) + " only.");
+    /**
+     * Balances can be viewed for the current leave year, and the next one only from the start of the current year's
+     * last two months (1 November for a January leave year), the same rule as the year switcher ({@link LeaveYear#viewable}).
+     * Enforced here so the next year's expected balance can't be read earlier by calling the API directly.
+     */
+    static int requireViewableYear(Integer year, LocalDate today) {
+        int current = LeaveYear.of(today);
+        if (year == null || year == current) return current;
+        LocalDate nextFrom = LeaveYear.nextYearViewableFrom(current);
+        if (year == current + 1) {
+            if (today.isBefore(nextFrom)) {
+                throw new IllegalArgumentException("Leave balances for " + LeaveBalanceService.yearLabel(year) + " can be viewed from "
+                        + nextFrom.format(DateTimeFormatter.ofPattern("d MMMM yyyy", java.util.Locale.ENGLISH)) + ".");
+            }
+            return year;
         }
-        return year;
+        throw new IllegalArgumentException(today.isBefore(nextFrom)
+                ? "Leave balances can be viewed for " + LeaveBalanceService.yearLabel(current) + " only."
+                : "Leave balances can be viewed for " + LeaveBalanceService.yearLabel(current) + " or "
+                        + LeaveBalanceService.yearLabel(current + 1) + " only.");
     }
 
     /**
@@ -242,8 +255,9 @@ public class LeaveService {
     @Transactional(readOnly = true)
     public List<LeaveBalanceResponse> listTeamBalances(String actorEmail, Integer year) {
         User actor = requireActor(actorEmail);
-        int current = LeaveBalanceService.leaveYearOf(leaveBalanceService.today());
-        int y = requireViewableYear(year, current);
+        LocalDate today = leaveBalanceService.today();
+        int current = LeaveBalanceService.leaveYearOf(today);
+        int y = requireViewableYear(year, today);
         List<UUID> reportIds = historyRepository.findCurrentDirectReportIds(actor.getId());
         if (reportIds.isEmpty()) {
             return List.of();
