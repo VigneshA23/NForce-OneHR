@@ -981,7 +981,7 @@ export default function LeavePage({ optionalHolidayId, onOptionalHolidayHandled 
           )}
           {balanceYear !== currentYear && shownBalances.length > 0 && (
             <div style={{ fontSize: 12, color: 'var(--txt-mut)', marginBottom: 10 }}>
-              {leaveYearLabel(balanceYear)} hasn&apos;t started yet: these are the days you are expected to receive, less leave you have already requested for {leaveYearLabel(balanceYear)}. If your leave policy carries unused {leaveYearLabel(currentYear)} days forward, they are added when {leaveYearLabel(balanceYear)} starts{leaveYear?.viewable.find(y => y.year === balanceYear) ? ` on ${shortDate(leaveYear.viewable.find(y => y.year === balanceYear)!.start)}` : ''}.
+              {leaveYearLabel(balanceYear)} hasn&apos;t started yet: these are the days you are expected to receive, less leave you have already requested for {leaveYearLabel(balanceYear)}. If your leave policy carries unused {leaveYearLabel(currentYear)} days forward, they are added once HR closes {leaveYearLabel(currentYear)}.
             </div>
           )}
           {shownBalances.length === 0 ? (

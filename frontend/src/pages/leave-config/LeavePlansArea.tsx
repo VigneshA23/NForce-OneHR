@@ -14,11 +14,12 @@ import {
 } from '../../api/leave';
 import { AppliesToEditor, appliesToSummary } from './AppliesTo';
 import {
-  Badge, ConfirmDialog, Dialog, DialogActions, FormError, Table, days, errMsg, fmtDate, hintS, inputS, labelS,
+  Badge, ConfirmDialog, currentLeaveYear, Dialog, DialogActions, FormError, Table, days, errMsg, fmtDate, hintS, inputS, labelS,
   primaryBtn, secondaryBtn, tdS, type Confirm,
 } from './leaveConfigUi';
+import { leaveYearStartIso } from '../../utils/leaveDays';
 import {
-  accrualSummary, firstOfNextMonth, formsFor, isoDate, limitsPayload, modeFor, negativeBalanceAllowed, prorationExample, ruleLines, summaryOf, toPayload,
+  accrualSummary, firstOfNextMonth, formsFor, limitsPayload, modeFor, negativeBalanceAllowed, prorationExample, ruleLines, summaryOf, toPayload,
   yearEndSummary, type AccrualForm, type LimitsForm, type RuleForm, type YearEndForm,
 } from './planRules';
 import type { Lookups } from './LeaveConfigSection';
@@ -415,14 +416,15 @@ function PlanEditor({ planId, types, token, canConfigure, lookups, onClose, onSa
   }, [creating, planId, token, showVersion]);
 
   const readOnly = !canConfigure;
-  const thisYear = new Date().getFullYear();
+  // YE-06: the current leave year's first day (1 January unless another start month is configured).
+  const yearStartIso = leaveYearStartIso(currentLeaveYear());
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!name.trim()) { setError('Name is required'); return; }
     const { rules, error: invalid } = toPayload(forms, types);
     if (invalid) { setError(invalid); return; }
-    if (!creating && effectiveFrom < `${thisYear}-01-01`) { setError(`Changes can't take effect before 1 Jan ${thisYear}: earlier leave years are closed.`); return; }
+    if (!creating && effectiveFrom < yearStartIso) { setError(`Changes can't take effect before ${fmtDate(yearStartIso)}: earlier leave years are closed.`); return; }
     setBusy(true);
     setError('');
     try {
@@ -515,7 +517,7 @@ function PlanEditor({ planId, types, token, canConfigure, lookups, onClose, onSa
           <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 14 }}>
             <div style={{ width: 170 }}>
               <label style={labelS} htmlFor="lp-from">Changes take effect from *</label>
-              <input id="lp-from" type="date" style={inputS} value={effectiveFrom} min={`${thisYear}-01-01`} onChange={e => setEffectiveFrom(e.target.value)} />
+              <input id="lp-from" type="date" style={inputS} value={effectiveFrom} min={yearStartIso} onChange={e => setEffectiveFrom(e.target.value)} />
             </div>
             <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 12.5, maxWidth: 520, color: 'var(--txt-mut)' }}>
               <input type="checkbox" checked={recredit} onChange={e => setRecredit(e.target.checked)} style={{ marginTop: 3 }} />
@@ -525,7 +527,7 @@ function PlanEditor({ planId, types, token, canConfigure, lookups, onClose, onSa
         )}
         {creating && (
           <p style={{ ...hintS, fontSize: 11.5 }}>
-            The plan applies from {fmtDate(isoDate(new Date(new Date().getFullYear(), 0, 1)))} for anyone assigned to it. Assign
+            The plan applies from {fmtDate(yearStartIso)} for anyone assigned to it. Assign
             employees on the Assignment tab.
           </p>
         )}

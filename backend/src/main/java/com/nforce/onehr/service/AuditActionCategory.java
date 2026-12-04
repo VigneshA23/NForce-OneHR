@@ -113,6 +113,13 @@ public enum AuditActionCategory {
             // LeaveTypeService / LeaveLedgerService — LV-11 manual credits / debits of a leave balance (single,
             // bulk upload or opening balance); the reason is in the after-state and the ledger.
             "LEAVE_BALANCE_ADJUSTED",
+            // LeaveJobMonitor - YE-07 a crediting / carried-forward-expiry run (counts and failed employees). Shown to
+            // the person who clicked Run now; nightly runs have no actor (their status is the "Last run" line).
+            "LEAVE_ACCRUAL_PROCESSED", "LEAVE_YEAR_END_PROCESSED",
+            // LeaveYearEndNoticeService - YE-05 year-end reminders / digests / new-year summaries sent (scheduler).
+            "LEAVE_YEAR_END_NOTICES_SENT",
+            // LeaveYearSettingsService - YE-06 the leave-year start month changed.
+            "LEAVE_YEAR_START_MONTH_CHANGED",
             // LeaveApprovalChainService / ApprovalDelegationService - LV-12 a level of a multi-level leave approval
             // approved or escalated past its SLA, and approvers handing their leave approvals to someone else.
             "LEAVE_APPROVAL_LEVEL_APPROVED", "LEAVE_APPROVAL_ESCALATED",

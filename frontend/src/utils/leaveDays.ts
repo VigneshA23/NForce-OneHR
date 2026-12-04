@@ -59,6 +59,11 @@ export function leaveYearOf(iso: string): number {
   return leaveYearOfMonth(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1);
 }
 
+/** The first day (yyyy-mm-dd) of leave year `year`. */
+export function leaveYearStartIso(year: number): string {
+  return `${year}-${String(leaveYearStartMonth).padStart(2, '0')}-01`;
+}
+
 /** "2026" for a January leave year; "FY 2026-27" otherwise (the backend's FiscalYear label). */
 export function leaveYearLabel(year: number): string {
   if (leaveYearStartMonth === 1) return String(year);
