@@ -28,6 +28,8 @@ public class ApprovalItemDto {
     private Instant createdAt;
 
     // ── Leave ────────────────────────────────────────────
+    /** Leave type code (e.g. COMP_OFF) so the UI can group Comp-Off requests apart from other leave. */
+    private String leaveTypeCode;
     private String leaveTypeName;
     private LocalDate leaveStartDate;
     private LocalDate leaveEndDate;

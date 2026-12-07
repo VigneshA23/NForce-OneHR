@@ -163,6 +163,7 @@ public class ApprovalCenterService {
                 .employeeName(r.getEmployeeName())
                 .createdAt(r.getCreatedAt() != null
                         ? r.getCreatedAt().atZone(ZoneId.of("UTC")).toInstant() : null)
+                .leaveTypeCode(r.getLeaveTypeCode())
                 .leaveTypeName(r.getLeaveTypeName())
                 .leaveStartDate(r.getStartDate())
                 .leaveEndDate(r.getEndDate())
