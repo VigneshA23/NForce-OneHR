@@ -43,6 +43,7 @@ class AttendancePenaltyEvaluationServiceTest {
     @Mock private EmployeeRepository employeeRepository;
     @Mock private EmailService emailService;
     @Mock private AuditService auditService;
+    @Mock private com.nforce.onehr.service.revert.RevertJournal revertJournal;
     @Spy private AuditSnapshotSerializer auditSnapshot = new AuditSnapshotSerializer(new ObjectMapper());
 
     @InjectMocks private AttendancePenaltyEvaluationService service;

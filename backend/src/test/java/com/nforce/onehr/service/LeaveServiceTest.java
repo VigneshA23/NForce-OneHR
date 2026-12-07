@@ -113,6 +113,9 @@ class LeaveServiceTest {
     @Mock private OptionalHolidayService optionalHolidays;
     @InjectMocks private LeaveService leaveService;
 
+    @Mock private com.nforce.onehr.service.revert.RevertJournal revertJournal;
+
+
     private final UUID employeeId = UUID.randomUUID();
     private final UUID managerId = UUID.randomUUID();
     private final UUID strangerId = UUID.randomUUID();
@@ -3243,5 +3246,97 @@ class LeaveServiceTest {
         twoDays.setEndDate(twoDays.getStartDate().plusDays(1));
         assertEquals("A quarter day must use the same start and end date",
                 assertThrows(IllegalArgumentException.class, () -> leaveService.submitRequest(twoDays, employeeEmail)).getMessage());
+    }
+    // ── HR Revert / Undo ─────────────────────────────────────────────────────────────────────────
+
+    @Test
+    void approve_journalsTheDecision_forLeaveRevertAndForApprovalRecall() {
+        LeaveRequest pending = LeaveRequest.builder().id(UUID.randomUUID()).employeeUserId(employeeId)
+                .leaveType(annual).startDate(LocalDate.now()).endDate(LocalDate.now())
+                .totalDays(new BigDecimal("4")).status("PENDING").employeeReason("Trip").build();
+        when(userRepository.findByEmail(managerEmail)).thenReturn(Optional.of(managerUser));
+        when(leaveRequestRepository.findById(pending.getId())).thenReturn(Optional.of(pending));
+        when(historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(employeeId))
+                .thenReturn(Optional.of(EmployeeManagerHistory.builder().employeeUserId(employeeId).managerUserId(managerId).build()));
+        when(leaveBalanceRepository.findByEmployeeUserIdAndLeaveTypeIdAndYear(eq(employeeId), eq(annual.getId()), any()))
+                .thenReturn(Optional.of(balanceOf(new BigDecimal("20"), BigDecimal.ZERO)));
+        when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        leaveService.approve(pending.getId(), managerEmail);
+
+        ArgumentCaptor<com.nforce.onehr.service.revert.RevertJournal.Entry> e =
+                ArgumentCaptor.forClass(com.nforce.onehr.service.revert.RevertJournal.Entry.class);
+        verify(revertJournal, times(2)).record(e.capture());
+        assertEquals(List.of("leave/LEAVE_APPROVED", "approvals/LEAVE_DECISION"),
+                e.getAllValues().stream().map(x -> x.module() + "/" + x.operationType()).toList());
+        for (var x : e.getAllValues()) {
+            assertEquals(pending.getId().toString(), x.targetId());
+            assertEquals(employeeId, x.subjectUserId());
+            assertEquals("PENDING", x.before().get("status"));
+            assertEquals("APPROVED", x.after().get("status"));
+            assertEquals(managerId, x.after().get("decidedBy"));
+            assertFalse(x.redoable());
+        }
+    }
+
+    @Test
+    void reject_journalsARecallableDecision_only() {
+        LeaveRequest pending = LeaveRequest.builder().id(UUID.randomUUID()).employeeUserId(employeeId)
+                .leaveType(annual).startDate(LocalDate.now().plusDays(3)).endDate(LocalDate.now().plusDays(3))
+                .totalDays(BigDecimal.ONE).status("PENDING").employeeReason("Trip").build();
+        when(userRepository.findByEmail(managerEmail)).thenReturn(Optional.of(managerUser));
+        when(leaveRequestRepository.findById(pending.getId())).thenReturn(Optional.of(pending));
+        when(historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(employeeId))
+                .thenReturn(Optional.of(EmployeeManagerHistory.builder().employeeUserId(employeeId).managerUserId(managerId).build()));
+        when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        leaveService.reject(pending.getId(), "Team is short that week", managerEmail);
+
+        ArgumentCaptor<com.nforce.onehr.service.revert.RevertJournal.Entry> e =
+                ArgumentCaptor.forClass(com.nforce.onehr.service.revert.RevertJournal.Entry.class);
+        verify(revertJournal).record(e.capture());
+        assertEquals("approvals/LEAVE_DECISION", e.getValue().module() + "/" + e.getValue().operationType());
+        assertEquals("REJECTED", e.getValue().after().get("status"));
+        assertEquals("Team is short that week", e.getValue().after().get("decisionReason"));
+    }
+
+    @Test
+    void recallDecision_givesTheDaysBack_clearsTheDecision_andRoutesTheRequestAgain() {
+        LeaveBalanceService balances = mock(LeaveBalanceService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(leaveService, "leaveBalanceService", balances);
+        java.util.TreeMap<LocalDate, BigDecimal> days = new java.util.TreeMap<>();
+        days.put(LocalDate.of(2026, 12, 30), BigDecimal.ONE);
+        days.put(LocalDate.of(2026, 12, 31), BigDecimal.ONE);
+        LeaveRequest approved = LeaveRequest.builder().id(UUID.randomUUID()).employeeUserId(employeeId)
+                .leaveType(annual).startDate(LocalDate.of(2026, 12, 30)).endDate(LocalDate.of(2026, 12, 31))
+                .totalDays(new BigDecimal("2")).dayCounts(new LeaveDayCounts(days, new java.util.TreeMap<>()).toJson())
+                .status("APPROVED").decidedBy(managerId).decisionReason(null).build();
+        when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        leaveService.recallDecision(approved, managerUser, "Approved against the wrong team calendar");
+
+        verify(balances).release(eq(employeeId), eq(annual), eq(LocalDate.of(2026, 12, 30)), any(), eq(approved.getId()), eq(managerId));
+        assertEquals("PENDING", approved.getStatus());
+        assertNull(approved.getDecidedBy());
+        assertNull(approved.getDecidedAt());
+        verify(approvalChain).route(approved, managerUser, true);
+        verify(leaveYearEndService).refreshTransfers(employeeId, annual, approved.getStartDate(), approved.getEndDate());
+        verify(auditService).log(eq(managerId), eq("LEAVE_REQUEST_RECALLED"), eq(approved.getId()), any(), any());
+    }
+
+    @Test
+    void recallDecision_ofARejection_givesNothingBack() {
+        LeaveBalanceService balances = mock(LeaveBalanceService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(leaveService, "leaveBalanceService", balances);
+        LeaveRequest rejected = LeaveRequest.builder().id(UUID.randomUUID()).employeeUserId(employeeId)
+                .leaveType(annual).startDate(LocalDate.now().plusDays(5)).endDate(LocalDate.now().plusDays(5))
+                .totalDays(BigDecimal.ONE).status("REJECTED").decidedBy(managerId).decisionReason("No cover").build();
+        when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        leaveService.recallDecision(rejected, managerUser, "Cover has been arranged since");
+
+        verifyNoInteractions(balances);
+        assertEquals("PENDING", rejected.getStatus());
+        assertNull(rejected.getDecisionReason());
     }
 }

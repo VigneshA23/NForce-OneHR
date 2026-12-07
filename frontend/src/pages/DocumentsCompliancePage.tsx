@@ -12,6 +12,7 @@ import { useAuthStore } from '../store/authStore';
 import { useCan } from '../lib/access';
 import { useToast } from '../context/ToastContext';
 import { TabBar } from '../components/TabBar';
+import { RecentChangesButton, useRecordRevert } from '../components/revert/RevertActions';
 import {
   listAllDocuments, listPendingDocuments, verifyDocument, getAdminKpis, fetchDocumentFile, listMissingDocuments, remindMissingDocument,
   documentHistory,
@@ -439,6 +440,8 @@ export default function DocumentsCompliancePage() {
 
   const activeRows = tab === 'pending' ? filteredPending : tab === 'verified' ? filteredVerified : filteredMissing;
   const safePage = clampPage(page, activeRows.length, pageSize);
+  const docRevert = useRecordRevert('documents', 'DOCUMENT',
+    tab === 'missing' ? [] : paginate(activeRows as EmployeeDocument[], safePage, pageSize).map(d => d.id), () => load(false));
   const pagination = (
     <TablePagination
       page={safePage} pageSize={pageSize} total={activeRows.length}
@@ -468,7 +471,8 @@ export default function DocumentsCompliancePage() {
       <td><span className="nf-dc-date">{dateLabel === 'uploaded' ? fmtDate(d.uploadedAt) : fmtDate(d.verifiedAt)}</span></td>
       <td><ExpiryCell iso={d.expiryDate} /></td>
       <td style={{ width: 150 }}>
-        <KebabMenu items={[{ label: actionLabel, onClick: () => setDetailDoc(d) }]} />
+        <KebabMenu items={[{ label: actionLabel, onClick: () => setDetailDoc(d) },
+          ...[docRevert.item(d.id, `${d.documentTypeName} — ${d.employeeName ?? 'employee'}`)].filter((i): i is NonNullable<typeof i> => i !== null)]} />
       </td>
     </tr>
   ));
@@ -501,6 +505,7 @@ export default function DocumentsCompliancePage() {
       <PageTitleBlock card icon={ShieldCheck}>
         <h1 style={{ fontSize: 22, fontWeight: 800, marginBottom: 4, color: 'var(--txt)', fontFamily: 'Inter, sans-serif' }}>Documents & Compliance</h1>
         <p style={{ color: 'var(--txt-dim)', fontSize: 13, marginBottom: 0 }}>Verify employee documents and track compliance.</p>
+        <RecentChangesButton module="documents" title="Recent document changes" onChanged={() => load(false)} style={{ display: 'inline-block', marginTop: 10 }} />
       </PageTitleBlock>
 
       {/* KPI row */}
@@ -596,6 +601,7 @@ export default function DocumentsCompliancePage() {
         <MissingTab missing={paginate(filteredMissing, safePage, pageSize)} searchEmpty={filtering} footer={pagination} />
       )}
 
+      {docRevert.modal}
       {detailDoc && (
         <DetailModal
           key={detailDoc.id}

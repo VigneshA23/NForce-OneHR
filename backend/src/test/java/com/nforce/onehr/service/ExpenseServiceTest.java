@@ -61,6 +61,8 @@ class ExpenseServiceTest {
             "CUSTOM_TEAM_APPROVER", Map.of("expenses:APPROVE", "TEAM", "expenses:VIEW", "TEAM"),
             "CUSTOM_ROLES_ONLY", Map.of("roles:VIEW", "ALL")));
 
+    @Mock com.nforce.onehr.service.revert.RevertJournal revertJournal;
+
     @InjectMocks
     private ExpenseService expenseService;
 

@@ -43,7 +43,7 @@ public class LeavePayrollLocks {
         return out;
     }
 
-    static String describe(List<String> cycles) {
+    public static String describe(List<String> cycles) {
         return "Payroll for " + String.join(", ", cycles) + (cycles.size() == 1 ? " is" : " are") + " already processed";
     }
 }

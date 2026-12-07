@@ -55,6 +55,7 @@ class EmployeeServiceCreateTest {
     @Mock private AttendanceProperties attendanceProperties;
 
     @Mock private org.springframework.context.ApplicationEventPublisher applicationEventPublisher;
+    @Mock com.nforce.onehr.service.revert.RevertJournal revertJournal;
     @InjectMocks private EmployeeService employeeService;
 
     private final String actorEmail = "hradmin@test.com";

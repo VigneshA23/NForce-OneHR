@@ -21,6 +21,7 @@ import {
   type PenaltyRow, type PenaltyFilters, type AttendancePenaltyStatus, type RegularizationRecord,
 } from '../api/attendance';
 import { KebabMenu } from '../components/KebabMenu';
+import { RecentChangesButton, useRecordRevert } from '../components/revert/RevertActions';
 import { TablePagination, PAGE_SIZE_OPTIONS, clampPage, paginate } from '../components/TablePagination';
 import { leaveApi, type LeaveBalance, type LeaveRequestRecord } from '../api/leave';
 import { attendanceRequestApi, type AttendanceRequestRecord } from '../api/attendanceRequests';
@@ -2640,6 +2641,9 @@ export function PenaltiesTab({ token }: { token: string }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { reload(); }, [token, filters]);
 
+  // HR Revert (penalization:REVERT:ALL): waive an applied penalty / reinstate a cancelled one, from its recorded state.
+  const penaltyRevert = useRecordRevert('penalization', 'PENALTY', rows.map(r => r.id), () => { void reload(); });
+
   function toggleSelect(id: string) {
     setSelected(prev => {
       const next = new Set(prev);
@@ -2735,6 +2739,7 @@ export function PenaltiesTab({ token }: { token: string }) {
         <span style={{ fontSize: 11.5, color: 'var(--txt-mut)' }}>
           Total: <b style={{ color: 'var(--txt)' }}>{rows.length}</b>{selected.size > 0 && <> · {selected.size} selected</>}
         </span>
+        <RecentChangesButton module="penalization" title="Recent penalty changes" onChanged={() => { void reload(); }} style={{ marginLeft: 'auto' }} />
       </div>
 
       {lastResult && (
@@ -2790,7 +2795,8 @@ export function PenaltiesTab({ token }: { token: string }) {
                 <td style={assignmentCellStyle}>{r.departmentName ?? '-'}</td>
                 <td style={assignmentCellStyle}>{DISCREPANCY_TYPE_LABEL[r.discrepancyType] ?? r.discrepancyType}</td>
                 <td style={{ padding: '4px 8px', borderBottom: '1px solid var(--line)', textAlign: 'right' }}>
-                  <KebabMenu items={[{ label: 'View Regularization History', onClick: () => setHistoryFor(r) }]} />
+                  <KebabMenu items={[{ label: 'View Regularization History', onClick: () => setHistoryFor(r) },
+                    ...[penaltyRevert.item(r.id, `${r.fullName} · ${fmtDateShort(r.incidentDate)}`)].filter((i): i is NonNullable<typeof i> => i !== null)]} />
                 </td>
               </tr>
             ))}
@@ -2828,6 +2834,7 @@ export function PenaltiesTab({ token }: { token: string }) {
         </div>
       )}
 
+      {penaltyRevert.modal}
       {historyFor && (
         <RegularizationHistoryModal
           employeeUserId={historyFor.employeeUserId}

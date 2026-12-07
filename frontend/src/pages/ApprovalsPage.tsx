@@ -30,6 +30,8 @@ import { profileChangeRequestApi } from '../api/profileChangeRequests';
 import { useToast } from '../context/ToastContext';
 import { formatDurationMinutes } from '../context/TimeFormatContext';
 import './ApprovalsPage.css';
+import { RecentChangesButton } from '../components/revert/RevertActions';
+import { revertApi } from '../api/revert';
 
 const overlayStyle: React.CSSProperties = { position: 'fixed', inset: 0, background: 'rgba(0,0,0,.65)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 500 };
 const modalStyle: React.CSSProperties = { background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 12, width: '94vw', maxWidth: 520, boxShadow: '0 24px 64px rgba(0,0,0,.55)', maxHeight: '90vh', overflowY: 'auto' };
@@ -963,6 +965,10 @@ export default function ApprovalsPage() {
               Delegate my leave approvals
             </button>
           )}
+          {/* Approvals REVERT (approvals:REVERT:ALL): send a decided request back to Pending; the approval chain runs again. */}
+          <RecentChangesButton module="approvals" label="Recall a decision" title="Decided in the last 30 days"
+            subtitle="Recalling sends a decision back to Pending and re-runs its approval chain (an approval's balance or penalty effects are undone first). Your own requests aren't listed."
+            load={t => revertApi.decided(t)} onChanged={reloadQueue} style={{ display: 'block', marginTop: 10 }} />
       </PageTitleBlock>
       {delegating && <DelegationDialog token={token} onClose={() => { setDelegating(false); reloadQueue(); }} />}
 

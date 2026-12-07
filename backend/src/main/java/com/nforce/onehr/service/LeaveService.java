@@ -123,6 +123,8 @@ public class LeaveService {
     private final LeaveShiftHours shiftHours;
     // LV-14: optional holidays are taken with the built-in Optional Holiday type, outside leave plans.
     private final OptionalHolidayService optionalHolidays;
+    // HR Revert/Undo: approvals and rejections are journaled with their exact prior state.
+    private final com.nforce.onehr.service.revert.RevertJournal revertJournal;
     private static final ObjectMapper PENALTY_JSON = new ObjectMapper();
     // @Lazy breaks a genuine construction-time cycle: LeaveService -> ExceptionService ->
     // AttendancePenaltyEvaluationService -> EmployeeService -> LeaveService (EmployeeService has
@@ -1142,6 +1144,7 @@ public class LeaveService {
         if (!"PENDING".equals(request.getStatus())) {
             throw new IllegalStateException("Leave request has already been decided");
         }
+        Map<String, Object> revertBefore = revertState(request);
         // LV-12: in a multi-level chain this approves the current level; the leave itself is approved below only
         // when no level is left.
         if (decider != null && !approvalChain.approve(request, actor, decider)) {
@@ -1193,10 +1196,74 @@ public class LeaveService {
         if (!lockedCycles.isEmpty()) afterMap.put("lockedPayrollCycles", lockedCycles);
         String after = auditSnapshot.toJson(afterMap);
         auditService.log(actor.getId(), "LEAVE_REQUEST_APPROVED", request.getId(), before, after);
+        journalDecision(request, actor, revertBefore, true);
 
         notifyDecision(request, "LEAVE_APPROVED", "Leave Request Approved", "approved", null, actor);
         reevaluatePenaltiesForApprovedLeave(request, actor);
         return toRequestResponse(request);
+    }
+
+    // ── HR Revert / Undo ─────────────────────────────────────────────────────────────────────────
+
+    /** The fields a decision changes, as the revert journal records them (and the revert handlers read them back). */
+    public static Map<String, Object> revertState(LeaveRequest r) {
+        return com.nforce.onehr.service.revert.RevertStates.state("status", r.getStatus(), "startDate", r.getStartDate(),
+                "endDate", r.getEndDate(), "totalDays", r.getTotalDays(), "decidedBy", r.getDecidedBy(),
+                "decisionReason", r.getDecisionReason());
+    }
+
+    /**
+     * Journals a final decision: an approval can be reverted by HR (leave:REVERT — the leave is cancelled) or recalled
+     * (approvals:REVERT — back to Pending); a rejection can be recalled. Neither is redoable (the decision is made again).
+     */
+    private void journalDecision(LeaveRequest request, User actor, Map<String, Object> before, boolean approved) {
+        Map<String, Object> after = revertState(request);
+        String summary = describe(request) + (approved ? " approved" : " rejected") + " for " + employeeName(request.getEmployeeUserId());
+        if (approved) {
+            revertJournal.record(com.nforce.onehr.service.revert.RevertJournal.entry("leave", "LEAVE_APPROVED", "LEAVE_REQUEST", request.getId())
+                    .subject(request.getEmployeeUserId()).actor(actor.getId()).summary(summary).before(before).after(after));
+        }
+        revertJournal.record(com.nforce.onehr.service.revert.RevertJournal.entry("approvals", "LEAVE_DECISION", "LEAVE_REQUEST", request.getId())
+                .subject(request.getEmployeeUserId()).actor(actor.getId()).summary(summary).before(before).after(after));
+    }
+
+    /**
+     * HR Revert (approvals:REVERT): a decided request goes back to Pending and its approval workflow runs again —
+     * an approved request's days go back to the balance (or comp-off credits) first, the levels are routed again
+     * (multi-level rules notify the first level), and a closed year's carry-forward is refreshed. Runs inside the
+     * revert transaction; the caller has checked payroll locks and conflicts.
+     */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void recallDecision(LeaveRequest r, User actor, String reason) {
+        String before = auditSnapshot.toJson(Map.of("status", r.getStatus()));
+        if ("APPROVED".equals(r.getStatus())) {
+            if (CompOffService.isCompOffType(r.getLeaveType())) {
+                compOffService.releaseForCancelledLeave(r, r.getTotalDays(), actor.getId());
+            } else {
+                LeaveDayCounts counts = LeaveDayCounts.parse(r.getDayCounts());
+                if (counts == null) throw new IllegalStateException("This leave has no recorded day counts, so its balance can't be restored.");
+                leaveBalanceService.release(r.getEmployeeUserId(), r.getLeaveType(), r.getStartDate(), counts.byYear(), r.getId(), actor.getId());
+            }
+        }
+        r.setStatus("PENDING");
+        r.setDecidedBy(null);
+        r.setDecidedAt(null);
+        r.setDecisionReason(null);
+        leaveRequestRepository.save(r);
+        leaveYearEndService.refreshTransfers(r.getEmployeeUserId(), r.getLeaveType(), r.getStartDate(), r.getEndDate());
+        if (superAdminRouting(r.getEmployeeUserId()).isEmpty()) approvalChain.route(r, actor, true);
+        auditService.log(actor.getId(), "LEAVE_REQUEST_RECALLED", r.getId(), before,
+                auditSnapshot.toJson(Map.of("status", "PENDING", "reason", reason)));
+    }
+
+    /** Whether a pending request is routed through multi-level approval (whose first level route() already notified). */
+    public boolean isChained(UUID requestId) {
+        return approvalChain.isChained(requestId);
+    }
+
+    /** LV-09: locked payroll cycles overlapping the request's dates, whatever its status. */
+    public List<String> lockedPayrollCycles(LeaveRequest r) {
+        return payrollLocks.lockedCycles(r.getEmployeeUserId(), r.getStartDate(), r.getEndDate());
     }
 
     /**
@@ -1236,6 +1303,7 @@ public class LeaveService {
         if (!"PENDING".equals(request.getStatus())) {
             throw new IllegalStateException("Leave request has already been decided");
         }
+        Map<String, Object> revertBefore = revertState(request);
         // LV-12: a rejection at any level rejects the request; the levels still to come are closed.
         if (decider != null) approvalChain.reject(request, actor, decider, reason.trim());
 
@@ -1252,6 +1320,7 @@ public class LeaveService {
 
         String after = auditSnapshot.toJson(Map.of("status", "REJECTED", "decisionReason", request.getDecisionReason()));
         auditService.log(actor.getId(), "LEAVE_REQUEST_REJECTED", request.getId(), before, after);
+        journalDecision(request, actor, revertBefore, false);
         recountSandwichedNeighbours(request, actor);
 
         notifyDecision(request, "LEAVE_REJECTED", "Leave Request Rejected", "rejected", request.getDecisionReason(), actor);
@@ -1338,7 +1407,7 @@ public class LeaveService {
      * Who an employee's leave requests route to: a Super Admin's eligible manager or every other active Super
      * Admin (see {@link #superAdminRouting}); otherwise the current reporting manager (none = nobody).
      */
-    List<UUID> approverRecipients(UUID employeeUserId) {
+    public List<UUID> approverRecipients(UUID employeeUserId) {
         Optional<SuperAdminRouting> routing = superAdminRouting(employeeUserId);
         if (routing.isPresent()) {
             UUID routed = routing.get().approverId();
@@ -1361,7 +1430,7 @@ public class LeaveService {
     }
 
     /** LV-12: who a pending request waits for now — its current level (multi-level), else {@link #approverRecipients}. */
-    List<UUID> currentApproverRecipients(LeaveRequest r) {
+    public List<UUID> currentApproverRecipients(LeaveRequest r) {
         return approvalChain.isChained(r.getId()) ? approvalChain.currentRecipients(r) : approverRecipients(r.getEmployeeUserId());
     }
 
@@ -1371,7 +1440,7 @@ public class LeaveService {
     }
 
     /** "Paid Leave from 3 Dec 2026 to 5 Dec 2026 (3 days)" — the request as notifications describe it. */
-    static String describe(LeaveRequest r) {
+    public static String describe(LeaveRequest r) {
         return r.getLeaveType().getName() + " from " + r.getStartDate().format(NOTIFICATION_DATE_FMT) + " to "
                 + r.getEndDate().format(NOTIFICATION_DATE_FMT) + " (" + dayLabel(r.getTotalDays()) + ")";
     }
@@ -1519,7 +1588,7 @@ public class LeaveService {
                 .orElseThrow(() -> new IllegalStateException("Actor not found"));
     }
 
-    String employeeName(UUID userId) {
+    public String employeeName(UUID userId) {
         return employeeRepository.findById(userId)
                 .map(Employee::getFullName)
                 .orElseGet(() -> userRepository.findById(userId).map(User::getEmail).orElse("Unknown"));

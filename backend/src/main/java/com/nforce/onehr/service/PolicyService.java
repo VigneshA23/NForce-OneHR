@@ -40,6 +40,13 @@ public class PolicyService {
     private final NotificationService notificationService;
     private final EffectivePermissionService effectivePermissionService;
 
+    // Field-injected (like DocumentService's audit) so existing constructor call sites keep working; null in unit tests.
+    // PolicyService wrote no audit at all before HR Revert (D7); success rows are written after commit.
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AuditService auditService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.nforce.onehr.service.revert.RevertJournal revertJournal;
+
     // ── Employee: my policies (filtered by audience) ──
 
     @Transactional(readOnly = true)
@@ -120,6 +127,7 @@ public class PolicyService {
 
         seedAcknowledgmentsAndNotify(p, "New Policy: " + p.getTitle(),
                 "Please review and acknowledge version " + p.getVersion() + ".");
+        audit(actor.getId(), "POLICY_PUBLISHED", p, null, Map.of("title", p.getTitle(), "version", p.getVersion()));
 
         return PolicyResponse.from(p);
     }
@@ -158,13 +166,18 @@ public class PolicyService {
     @Transactional
     public PolicyResponse uploadAttachment(String actorEmail, Long policyId, MultipartFile file) throws IOException {
         requireAuthority(actorEmail, "policies:EDIT:ALL");
+        UUID actorId = requireUser(actorEmail).getId();
         Policy p = policyRepo.findById(policyId)
                 .orElseThrow(() -> new NoSuchElementException("Policy not found: " + policyId));
         AttachmentValidator.validate(file);
         p.setAttachmentName(file.getOriginalFilename());
         p.setAttachmentType(file.getContentType());
         p.setAttachmentSize(file.getSize());
+        String previous = p.getAttachmentName();
         p.setAttachmentData(file.getBytes());
+        // Not revertible: the previous file's bytes are not kept.
+        audit(actorId, "POLICY_ATTACHMENT_REPLACED", p, previous == null ? null : Map.of("attachment", previous),
+                Map.of("attachment", String.valueOf(p.getAttachmentName())));
         return PolicyResponse.from(policyRepo.save(p));
     }
 
@@ -188,6 +201,7 @@ public class PolicyService {
         // required for correctness here (no uniqueness constraint spans policy rows), but keeps
         // the write order explicit and matches the document-versioning supersede-then-insert
         // pattern.
+        boolean previousWasActive = current.isActive();
         current.setActive(false);
         policyRepo.saveAndFlush(current);
 
@@ -223,6 +237,11 @@ public class PolicyService {
 
         seedAcknowledgmentsAndNotify(p, "Updated Policy: " + p.getTitle(),
                 "A new version (" + p.getVersion() + ") has been published. Please review and acknowledge again.");
+        audit(actor.getId(), "POLICY_VERSION_PUBLISHED", p, Map.of("previousVersionId", current.getId(), "version", current.getVersion()),
+                Map.of("version", p.getVersion(), "versionNumber", p.getVersionNumber()));
+        journal(actor.getId(), com.nforce.onehr.service.revert.PolicyRevertHandler.VERSION_PUBLISHED, p, "Version " + p.getVersion() + " of " + p.getTitle() + " published",
+                com.nforce.onehr.service.revert.RevertStates.state("active", false, "previousActive", previousWasActive),
+                com.nforce.onehr.service.revert.PolicyRevertHandler.versionState(p, current));
 
         return PolicyResponse.from(p);
     }
@@ -314,44 +333,98 @@ public class PolicyService {
     @Transactional
     public PolicyResponse editPolicy(String actorEmail, Long policyId, UpdatePolicyRequest req) {
         requireAuthority(actorEmail, "policies:EDIT:ALL");
+        UUID actorId = requireUser(actorEmail).getId();
         Policy p = policyRepo.findById(policyId)
                 .orElseThrow(() -> new NoSuchElementException("Policy not found: " + policyId));
+        requireNotArchived(p);
+        Map<String, Object> before = com.nforce.onehr.service.revert.PolicyRevertHandler.metadata(p);
         if (req.getTitle() != null && !req.getTitle().isBlank()) p.setTitle(req.getTitle());
         if (req.getDescription() != null && !req.getDescription().isBlank()) p.setDescription(req.getDescription());
         if (req.getAudience() != null && !req.getAudience().isBlank()) p.setAudience(req.getAudience());
-        return PolicyResponse.from(policyRepo.save(p));
+        p = policyRepo.save(p);
+        Map<String, Object> after = com.nforce.onehr.service.revert.PolicyRevertHandler.metadata(p);
+        Map<String, Object> changedBefore = new LinkedHashMap<>();
+        Map<String, Object> changedAfter = new LinkedHashMap<>();
+        for (String k : after.keySet()) {
+            if (!Objects.equals(before.get(k), after.get(k))) {
+                changedBefore.put(k, before.get(k));
+                changedAfter.put(k, after.get(k));
+            }
+        }
+        if (!changedAfter.isEmpty()) {
+            audit(actorId, "POLICY_EDITED", p, changedBefore, changedAfter);
+            journal(actorId, com.nforce.onehr.service.revert.PolicyRevertHandler.EDITED, p, p.getTitle() + ": " + String.join(", ", changedAfter.keySet()) + " edited",
+                    changedBefore, changedAfter);
+        }
+        return PolicyResponse.from(p);
     }
 
     // ── HR/SA: deactivate policy (soft) ──
 
     @Transactional
     public PolicyResponse deactivatePolicy(String actorEmail, Long policyId) {
-        requireAuthority(actorEmail, "policies:EDIT:ALL");
-        Policy p = policyRepo.findById(policyId)
-                .orElseThrow(() -> new NoSuchElementException("Policy not found: " + policyId));
-        p.setActive(false);
-        return PolicyResponse.from(policyRepo.save(p));
+        return setActive(actorEmail, policyId, false);
     }
 
     // ── HR/SA: reactivate policy ──
 
     @Transactional
     public PolicyResponse reactivatePolicy(String actorEmail, Long policyId) {
-        requireAuthority(actorEmail, "policies:EDIT:ALL");
-        Policy p = policyRepo.findById(policyId)
-                .orElseThrow(() -> new NoSuchElementException("Policy not found: " + policyId));
-        p.setActive(true);
-        return PolicyResponse.from(policyRepo.save(p));
+        return setActive(actorEmail, policyId, true);
     }
 
-    // ── HR/SA: delete policy (hard delete) ──
+    private PolicyResponse setActive(String actorEmail, Long policyId, boolean active) {
+        requireAuthority(actorEmail, "policies:EDIT:ALL");
+        UUID actorId = requireUser(actorEmail).getId();
+        Policy p = policyRepo.findById(policyId)
+                .orElseThrow(() -> new NoSuchElementException("Policy not found: " + policyId));
+        requireNotArchived(p);
+        boolean was = p.isActive();
+        p.setActive(active);
+        p = policyRepo.save(p);
+        if (was != active) {
+            audit(actorId, active ? "POLICY_REACTIVATED" : "POLICY_DEACTIVATED", p, Map.of("active", was), Map.of("active", active));
+            journal(actorId, active ? com.nforce.onehr.service.revert.PolicyRevertHandler.REACTIVATED : com.nforce.onehr.service.revert.PolicyRevertHandler.DEACTIVATED, p,
+                    p.getTitle() + (active ? " reactivated" : " deactivated"), Map.of("active", was), Map.of("active", active));
+        }
+        return PolicyResponse.from(p);
+    }
+
+    // ── HR/SA: delete policy — archives it (D7) ──
+    // The row and its acknowledgments are kept; it disappears from every list and from employees' policies, stops
+    // counting as pending, and HR Revert (policies:REVERT) can bring it back.
 
     @Transactional
     public void deletePolicy(String actorEmail, Long policyId) {
+        deletePolicy(actorEmail, policyId, null);
+    }
+
+    @Transactional
+    public void deletePolicy(String actorEmail, Long policyId, String reason) {
         requireAuthority(actorEmail, "policies:DELETE:ALL");
-        if (!policyRepo.existsById(policyId)) throw new NoSuchElementException("Policy not found: " + policyId);
-        ackRepo.deleteByPolicyId(policyId);
-        policyRepo.deleteById(policyId);
+        UUID actorId = requireUser(actorEmail).getId();
+        Policy p = policyRepo.findById(policyId)
+                .orElseThrow(() -> new NoSuchElementException("Policy not found: " + policyId));
+        requireNotArchived(p);
+        Map<String, Object> before = com.nforce.onehr.service.revert.PolicyRevertHandler.archiveState(p);
+        p.setArchivedAt(Instant.now());
+        p.setArchivedBy(actorId);
+        p.setArchiveReason(reason == null || reason.isBlank() ? null : reason.trim());
+        p.setActive(false);
+        p = policyRepo.save(p);
+        audit(actorId, "POLICY_ARCHIVED", p, before, Map.of("archived", true, "reason", String.valueOf(p.getArchiveReason())));
+        journal(actorId, com.nforce.onehr.service.revert.PolicyRevertHandler.ARCHIVED, p, p.getTitle() + " (v" + p.getVersion() + ") deleted (archived)",
+                before, com.nforce.onehr.service.revert.PolicyRevertHandler.archiveState(p));
+    }
+
+    // ── HR/SA: archived (deleted) policies ──
+
+    @Transactional(readOnly = true)
+    public List<PolicyResponse> listArchived(String actorEmail) {
+        requireAuthority(actorEmail, "policies:VIEW:ALL");
+        return policyRepo.findArchivedListItems().stream()
+                .map(p -> PolicyResponse.from(p, null, null))
+                .collect(Collectors.toList());
     }
 
     // ── HR/SA: acknowledgment status for a policy ──
@@ -386,8 +459,12 @@ public class PolicyService {
         requireAuthority(actorEmail, "policies:EDIT:ALL");
         PolicyAcknowledgment ack = ackRepo.findByPolicyIdAndEmployeeUserId(policyId, employeeUserId)
                 .orElseThrow(() -> new NoSuchElementException("Acknowledgment not found"));
+        Instant was = ack.getAcknowledgedAt();
         ack.setAcknowledgedAt(null);
         ackRepo.save(ack);
+        UUID actorId = requireUser(actorEmail).getId();
+        audit(actorId, "POLICY_ACKNOWLEDGMENT_RESET", ack.getPolicy(), Map.of("employeeUserId", employeeUserId.toString(),
+                "acknowledgedAt", String.valueOf(was)), Map.of("employeeUserId", employeeUserId.toString(), "acknowledgedAt", "null"));
     }
 
     // ── HR/SA: remind employee about pending policy ──
@@ -404,6 +481,29 @@ public class PolicyService {
     }
 
     // ── Helpers ──
+
+    private static void requireNotArchived(Policy p) {
+        if (p.getArchivedAt() != null) throw new NoSuchElementException("Policy not found: " + p.getId());
+    }
+
+    /** Written after commit, so a change that rolls back leaves no success row. */
+    private void audit(UUID actorId, String action, Policy p, Map<String, ?> before, Map<String, ?> after) {
+        if (auditService == null) return;
+        Map<String, Object> b = before == null ? null : new LinkedHashMap<>(before);
+        Map<String, Object> a = new LinkedHashMap<>(after);
+        a.put("policyId", p.getId());
+        a.put("title", p.getTitle());
+        String bj = b == null ? null : com.nforce.onehr.service.revert.RevertStates.write(b);
+        String aj = com.nforce.onehr.service.revert.RevertStates.write(a);
+        AuditService.afterCommit(() -> auditService.log(actorId, action, null, bj, aj));
+    }
+
+    /** HR Revert (policies:REVERT): the operation and its exact prior state, in this transaction. */
+    private void journal(UUID actorId, String type, Policy p, String summary, Map<String, ?> before, Map<String, ?> after) {
+        if (revertJournal == null) return;
+        revertJournal.record(com.nforce.onehr.service.revert.RevertJournal.entry("policies", type, "POLICY", p.getId())
+                .actor(actorId).summary(summary).before(before).after(after).redoable(true));
+    }
 
     private Set<String> parseAudienceToRoleCodes(String audience) {
         if (audience == null || audience.isBlank()

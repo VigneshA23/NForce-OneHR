@@ -29,6 +29,7 @@ public class MeController {
     private final UserRepository userRepository;
     private final EffectivePermissionService effectivePermissionService;
     private final PermissionCatalogue permissionCatalogue;
+    private final com.nforce.onehr.security.GovernanceFenceService governanceFenceService;
     private final com.nforce.onehr.repository.EmployeeRepository employeeRepository;
 
     /**
@@ -58,8 +59,11 @@ public class MeController {
         String primaryRole = RoleUtils.primaryRoleCode(user.getRoles(), "EMPLOYEE");
 
         return new MyPermissionsResponse(primaryRole, roleCodes,
-                effectivePermissionService.effectivePermissions(user.getRoles()),
+                effectivePermissionService.effectivePermissionsOf(user),
                 effectivePermissionService.effectivePermissions(
-                        user.getRoles().stream().filter(r -> !r.isSystem()).toList()));
+                        user.getRoles().stream().filter(r -> !r.isSystem()).toList()),
+                governanceFenceService.isOwner(user.getId()),
+                governanceFenceService.rules().keySet().stream().sorted().toList(),
+                new java.util.TreeMap<>(governanceFenceService.delegationScopes(user.getId())));
     }
 }

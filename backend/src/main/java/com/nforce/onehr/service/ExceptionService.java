@@ -108,7 +108,7 @@ public class ExceptionService {
      * retract — see detectExceptions' own javadoc on why that type is never gated the same way as
      * the other four).
      */
-    static final Set<String> REGULARIZATION_REEVALUATION_TYPES = Set.of(
+    public static final Set<String> REGULARIZATION_REEVALUATION_TYPES = Set.of(
             ExceptionType.LATE_ARRIVAL, ExceptionType.MISSING_PUNCH,
             ExceptionType.WORK_HOURS_SHORTAGE, ExceptionType.NO_ATTENDANCE,
             // PN-05: a corrected check-out / punch set can also clear an early-going or excess-break day.

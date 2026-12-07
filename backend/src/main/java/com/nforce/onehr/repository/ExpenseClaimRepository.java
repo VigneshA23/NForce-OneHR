@@ -112,4 +112,9 @@ public interface ExpenseClaimRepository extends JpaRepository<ExpenseClaim, UUID
            "AND c.status IN ('CLEARED_FOR_PAYROLL', 'PAID') " +
            "AND c.expenseDate >= :from AND c.expenseDate < :to")
     long countApprovedThisMonth(UUID userId, LocalDate from, LocalDate to);
+
+    /** HR Revert: the claim locked for the rest of the transaction. */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT c FROM ExpenseClaim c WHERE c.id = :id")
+    java.util.Optional<ExpenseClaim> findLockedById(@Param("id") UUID id);
 }

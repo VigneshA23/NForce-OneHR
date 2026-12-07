@@ -100,7 +100,8 @@ class AttendanceRequestServiceTest {
                 .thenAnswer(inv -> new WfhPolicyResolver.Resolution(wfhPolicy, WfhPolicyResolver.SOURCE_DEFAULT, null));
         service = new AttendanceRequestService(requestRepository, historyRepository, userRepository, employeeRepository,
                 attendanceProps, auditService, auditSnapshot, notificationService, effectivePermissionService, exceptionService,
-                wfhPolicyService, new WfhRequestRules(requestRepository, holidayRepository, workingDayService));
+                wfhPolicyService, new WfhRequestRules(requestRepository, holidayRepository, workingDayService),
+                mock(com.nforce.onehr.service.revert.RevertJournal.class), mock(com.nforce.onehr.service.revert.PenaltyReversalTracker.class));
     }
 
     private CreateAttendanceRequest partialDayRequest(LocalDate date, double hours) {

@@ -21,7 +21,11 @@ public final class RoleDtos {
     public record CreateRoleRequest(
             @NotBlank @Size(min = 2, max = 50) String name,
             @Size(max = 255) String description,
-            @Valid List<Grant> grants) {}
+            @Valid List<Grant> grants,
+            @Size(max = 500) String reason,
+            Boolean confirmHighRisk) {
+        public CreateRoleRequest(String name, String description, List<Grant> grants) { this(name, description, grants, null, null); }
+    }
 
     /** {@code version}: the RoleSummary.version the client loaded — a stale one is rejected (409). */
     public record UpdateRoleRequest(
@@ -34,8 +38,9 @@ public final class RoleDtos {
 
     /** {@code reason} is optional everywhere: it is kept on the role's version and in the audit entry when given. */
     public record UpdateRolePermissionsRequest(@NotNull @Valid List<Grant> grants, @NotNull Integer version,
-                                               @Size(max = 500) String reason) {
-        public UpdateRolePermissionsRequest(List<Grant> grants, Integer version) { this(grants, version, null); }
+                                               @Size(max = 500) String reason, Boolean confirmHighRisk) {
+        public UpdateRolePermissionsRequest(List<Grant> grants, Integer version) { this(grants, version, null, null); }
+        public UpdateRolePermissionsRequest(List<Grant> grants, Integer version, String reason) { this(grants, version, reason, null); }
     }
 
     public record UpdateRoleStatusRequest(@NotNull Boolean active, @NotNull Integer version, @Size(max = 500) String reason) {
@@ -43,17 +48,32 @@ public final class RoleDtos {
     }
 
     /** Restore a role to one of its saved versions. {@code version}: the RoleSummary.version loaded (stale is rejected). */
-    public record RestoreRoleVersionRequest(@NotNull Integer version, @Size(max = 500) String reason) {}
+    public record RestoreRoleVersionRequest(@NotNull Integer version, @Size(max = 500) String reason, Boolean confirmHighRisk) {
+        public RestoreRoleVersionRequest(Integer version, String reason) { this(version, reason, null); }
+    }
+
+    /*
+     * High-risk confirmation (V346): on any request below, {@code reason} + {@code confirmHighRisk: true} are
+     * required when the change touches a HIGH-sensitivity or Account-Owner-fenced permission, or the Super Admin
+     * role — otherwise 428 HIGH_RISK_CONFIRMATION_REQUIRED lists what needs confirming and nothing is written.
+     */
 
     /** {@code skipped}: authorities in the restored version that no longer exist or can no longer be configured. */
     public record RoleRestoreResult(RoleDetail role, List<String> skipped) {}
 
-    public record UpdateUserRolesRequest(@NotNull List<Integer> roleIds) {}
+    public record UpdateUserRolesRequest(@NotNull List<Integer> roleIds, @Size(max = 500) String reason, Boolean confirmHighRisk) {
+        public UpdateUserRolesRequest(List<Integer> roleIds) { this(roleIds, null, null); }
+    }
 
-    public record AddRoleMemberRequest(@NotNull UUID userId) {}
+    public record AddRoleMemberRequest(@NotNull UUID userId, @Size(max = 500) String reason, Boolean confirmHighRisk) {
+        public AddRoleMemberRequest(UUID userId) { this(userId, null, null); }
+    }
 
     /** Add ({@code remove=false}) or remove one role for up to 100 users in one call. */
-    public record BulkRoleMembersRequest(@NotNull @Size(min = 1, max = 100) List<UUID> userIds, boolean remove) {}
+    public record BulkRoleMembersRequest(@NotNull @Size(min = 1, max = 100) List<UUID> userIds, boolean remove,
+                                         @Size(max = 500) String reason, Boolean confirmHighRisk) {
+        public BulkRoleMembersRequest(List<UUID> userIds, boolean remove) { this(userIds, remove, null, null); }
+    }
 
     /** Per-user outcome of a bulk membership change — one failure never blocks the others. */
     public record BulkMemberResult(UUID userId, String name, boolean ok, String message) {}

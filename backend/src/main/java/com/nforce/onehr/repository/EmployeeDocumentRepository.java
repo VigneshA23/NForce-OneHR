@@ -46,4 +46,12 @@ public interface EmployeeDocumentRepository extends JpaRepository<EmployeeDocume
     List<Object[]> findAllEmployeeDocTypePairs();
 
     List<EmployeeDocument> findByEmployeeUserIdAndStatus(UUID employeeUserId, String status);
+
+    /** HR Revert: the document row locked for the rest of the transaction. */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT d FROM EmployeeDocument d WHERE d.id = :id")
+    Optional<EmployeeDocument> findLockedById(@Param("id") UUID id);
+
+    /** The version that superseded this one, if any (the chain's forward link). */
+    Optional<EmployeeDocument> findFirstByPreviousVersionId(UUID previousVersionId);
 }
