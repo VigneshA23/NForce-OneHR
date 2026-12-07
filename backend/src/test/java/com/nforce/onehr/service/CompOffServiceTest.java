@@ -86,6 +86,10 @@ class CompOffServiceTest {
         assertEquals(new BigDecimal("0.5"), CompOffService.creditFor(settings, 240));
         assertEquals(new BigDecimal("0.5"), CompOffService.creditFor(settings, 479));
         assertEquals(BigDecimal.ONE, CompOffService.creditFor(settings, 480));
+        // beyond a full day: whole days plus a half day for a remainder of at least the half-day minimum
+        assertEquals(BigDecimal.ONE, CompOffService.creditFor(settings, 719));
+        assertEquals(new BigDecimal("1.5"), CompOffService.creditFor(settings, 720)); // 12 h
+        assertEquals(new BigDecimal("2"), CompOffService.creditFor(settings, 960));
     }
 
     @Test

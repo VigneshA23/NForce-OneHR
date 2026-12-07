@@ -50,11 +50,11 @@ public class CompOffController {
         return compOffService.mine(principal.getName());
     }
 
-    public record RequestForDate(@jakarta.validation.constraints.NotNull LocalDate workDate) {}
+    public record RequestForDate(@jakarta.validation.constraints.NotNull LocalDate workDate, java.math.BigDecimal hours) {}
 
     @PostMapping("/request")
     public DetectResult requestCompOff(@Valid @RequestBody RequestForDate req, Principal principal) {
-        return compOffService.requestForDate(req.workDate(), principal.getName());
+        return compOffService.requestForDate(req.workDate(), req.hours(), principal.getName());
     }
 
     @PostMapping("/claims/{id}/choose")

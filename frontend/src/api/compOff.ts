@@ -74,7 +74,9 @@ const qs = (f: ReportFilter) => {
 export const compOffApi = {
   policy: (token: string) => get<CompOffPolicy>('/policy', token),
   mine: (token: string) => get<MyCompOff>('/me', token),
-  requestForDate: (token: string, workDate: string) => send<CompOffDetectResult>('POST', '/request', token, { workDate }),
+  /** `hours` (optional): how many of the eligible hours on that day to raise the Comp-Off for. */
+  requestForDate: (token: string, workDate: string, hours?: number) =>
+    send<CompOffDetectResult>('POST', '/request', token, { workDate, hours: hours ?? null }),
   choose: (token: string, claimId: string, choice: 'OT' | 'COMP_OFF') =>
     send<CompOffClaim>('POST', `/claims/${claimId}/choose`, token, { choice }),
 
