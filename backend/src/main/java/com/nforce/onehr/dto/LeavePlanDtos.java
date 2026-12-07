@@ -92,7 +92,9 @@ public final class LeavePlanDtos {
     /**
      * LV-02: how a type may be requested under the plan. Null numbers = no limit. {@code entitlementMode}: QUOTA
      * (the days above), UNLIMITED (paid, nothing deducted) or EARNED_ONLY (nothing credited automatically).
-     * {@code attachmentAllowedTypes}: file extensions, e.g. "pdf,jpg"; blank = any. {@code notNextToTypeIds}: leave
+     * {@code attachmentAllowedTypes}: file extensions out of pdf, doc, docx, jpg, jpeg, png, xls, xlsx, e.g. "pdf,jpg";
+     * blank = any. {@code maxRequestsPerYear} and {@code attachmentMaxMb} are ignored (no yearly request cap; attachments
+     * are always limited to 10 MB) and returned as null; they stay in the shape for older clients. {@code notNextToTypeIds}: leave
      * types that may not be taken directly before or after this one (only weekly offs/holidays in between).
      * LV-07 sandwich: {@code sandwichEnabled} counts weekly offs / holidays between leave days;
      * {@code sandwichAppliesTo} HOLIDAYS, WEEK_OFFS or BOTH; {@code sandwichMinDays} only when the leave covers at

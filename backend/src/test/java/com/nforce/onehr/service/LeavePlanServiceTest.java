@@ -380,4 +380,30 @@ class LeavePlanServiceTest {
         assertEquals(1, service.validateRules(List.of(
                 new TypeRuleRequest(paid.getId(), BigDecimal.TEN, null, false, null, null, null, null, negative))).size());
     }
+
+    @Test
+    void rules_aPlanNeedsAtLeastOneLeaveType() {
+        // Employees on a plan can only apply for its types; create and save-version both validate through here.
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> service.validateRules(List.of()));
+        assertEquals("Select at least one leave type for this plan.", e.getMessage());
+        assertThrows(IllegalArgumentException.class, () -> service.validateRules(null));
+        when(planRepo.existsByNameIgnoreCase("Test Plan")).thenReturn(false);
+        assertEquals("Select at least one leave type for this plan.", assertThrows(IllegalArgumentException.class,
+                () -> service.create(new CreatePlanRequest("Test Plan", null, 1, List.of()), "hr@test.com")).getMessage());
+        verify(planRepo, never()).save(any());
+    }
+
+    @Test
+    void rules_attachmentFileTypes_onlyTheSupportedOnes() {
+        java.util.function.Function<String, List<TypeRuleRequest>> paidWith = types -> List.of(
+                new TypeRuleRequest(paid.getId(), BigDecimal.TEN, null, false, null, null, null, null,
+                        limits(null, null, null, null, null, false, types)));
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> service.validateRules(paidWith.apply("abc, xyz")));
+        assertTrue(e.getMessage().contains("\"abc\" isn't a supported file type"), e.getMessage());
+        assertThrows(IllegalArgumentException.class, () -> service.validateRules(paidWith.apply("pdf, exe")));
+        assertEquals(1, service.validateRules(paidWith.apply("PDF, .docx,jpeg,png,xlsx")).size());
+        // Older free-text values: unknown extensions are dropped when read back; none left = any file.
+        assertEquals("pdf,jpg", LeavePlanService.supportedExtensions(" PDF, abc, .jpg"));
+        assertNull(LeavePlanService.supportedExtensions("abc, xyz"));
+    }
 }
