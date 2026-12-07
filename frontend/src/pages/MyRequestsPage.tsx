@@ -9,7 +9,7 @@ import DashTile from '../components/DashTile';
 import { createPortal } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
-  AlertCircle, CheckCircle2, CalendarDays, ClipboardList, ClockAlert, Eye, House, Hourglass, Inbox, Layers, Timer, X,
+  AlertCircle, CheckCircle2, CalendarClock, CalendarDays, ClipboardList, ClockAlert, Eye, House, Hourglass, Inbox, Layers, Timer, X,
   Plus, ChevronDown, Search, ArrowRight, Send, Smile, Clock, XCircle, UserCheck, Sun, type LucideIcon,
 } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
@@ -33,7 +33,12 @@ const REQUEST_DECISION_NOTIFICATION_TYPES = new Set([
   'OVERTIME_APPROVED', 'OVERTIME_REJECTED',
 ]);
 
-const TYPE_LABELS: Record<RequestType, string> = {
+/** Tabs / badges: a request type, plus Comp-Off (a leave request of type COMP_OFF shown as its own kind). */
+type Tab = RequestType | 'COMP_OFF';
+const tabOf = (i: MyRequestItem): Tab => i.requestType === 'LEAVE' && i.leaveTypeCode === 'COMP_OFF' ? 'COMP_OFF' : i.requestType;
+
+const TYPE_LABELS: Record<Tab, string> = {
+  COMP_OFF: 'Comp-Off',
   LEAVE: 'Leave',
   REGULARIZATION: 'Attendance Reg.',
   WFH: 'Work From Home',
@@ -42,7 +47,8 @@ const TYPE_LABELS: Record<RequestType, string> = {
 };
 
 // Presentational only — icon + tone class per request type (see RequestsPage.css).
-const TYPE_ICONS: Record<RequestType, LucideIcon> = {
+const TYPE_ICONS: Record<Tab, LucideIcon> = {
+  COMP_OFF: CalendarClock,
   LEAVE: CalendarDays,
   REGULARIZATION: ClockAlert,
   WFH: House,
@@ -50,7 +56,8 @@ const TYPE_ICONS: Record<RequestType, LucideIcon> = {
   OVERTIME: Timer,
 };
 
-const TYPE_TONES: Record<RequestType, string> = {
+const TYPE_TONES: Record<Tab, string> = {
+  COMP_OFF: 'tone-teal',
   LEAVE: 'tone-indigo',
   REGULARIZATION: 'tone-warn',
   WFH: 'tone-info',
@@ -73,14 +80,15 @@ function typeSubLabel(item: MyRequestItem): string {
 // page; WFH/Partial Day/Overtime are all submitted from the Attendance page's own insight-tile
 // buttons (no deep-link query param exists for those yet, so this lands the employee on the page
 // rather than auto-opening the modal).
-const NEW_REQUEST_LINKS: { type: RequestType; label: string; path: string; hint: string }[] = [
+const NEW_REQUEST_LINKS: { type: Tab; label: string; path: string; hint: string }[] = [
   { type: 'LEAVE', label: 'Apply Leave', path: '/leave', hint: 'Time off for one or more days' },
+  { type: 'COMP_OFF', label: 'Comp-Off Request', path: '/comp-off', hint: 'Leave against extra hours worked' },
   { type: 'WFH', label: 'WFH Request', path: '/attendance', hint: 'Work from home for a day' },
   { type: 'PARTIAL_DAY', label: 'Partial Day', path: '/attendance', hint: 'A few hours, not a full day' },
   { type: 'OVERTIME', label: 'Overtime', path: '/attendance', hint: 'Claim extra hours worked' },
 ];
 
-function TypeIcon({ type, size = 17 }: { type: RequestType; size?: number }) {
+function TypeIcon({ type, size = 17 }: { type: Tab; size?: number }) {
   const Icon = TYPE_ICONS[type];
   return <span className={`nf-rq-type-icon ${TYPE_TONES[type]}`}><Icon size={size} /></span>;
 }
@@ -88,9 +96,9 @@ function TypeIcon({ type, size = 17 }: { type: RequestType; size?: number }) {
 function TypeBadge({ item }: { item: MyRequestItem }) {
   return (
     <div className="nf-rq-type">
-      <TypeIcon type={item.requestType} />
+      <TypeIcon type={tabOf(item)} />
       <div>
-        <div className="nf-rq-type-label">{TYPE_LABELS[item.requestType]}</div>
+        <div className="nf-rq-type-label">{TYPE_LABELS[tabOf(item)]}</div>
         <div className="nf-rq-type-sub">{typeSubLabel(item)}</div>
       </div>
     </div>
@@ -191,7 +199,7 @@ function ItemDetail({ item }: { item: MyRequestItem }) {
   if (item.requestType === 'WFH' || item.requestType === 'PARTIAL_DAY') {
     return (
       <div className="nf-rq-summary">
-        <div className="nf-rq-strong">{TYPE_LABELS[item.requestType]}</div>
+        <div className="nf-rq-strong">{TYPE_LABELS[tabOf(item)]}</div>
         <SummaryLine>
           {item.attendanceDate}
           {item.requestType === 'PARTIAL_DAY' && item.partialDayHours != null && ` (${formatDurationMinutes(Math.round(item.partialDayHours * 60))})`}
@@ -671,7 +679,7 @@ function CancelRequestModal({ item, token, onClose, onDone }: {
 
 // ── Main page ─────────────────────────────────────────────
 
-const ALL_TYPES: RequestType[] = ['LEAVE', 'REGULARIZATION', 'WFH', 'PARTIAL_DAY', 'OVERTIME'];
+const ALL_TYPES: Tab[] = ['LEAVE', 'COMP_OFF', 'REGULARIZATION', 'WFH', 'PARTIAL_DAY', 'OVERTIME'];
 const SKELETON_ROWS = 5;
 type SortOrder = 'latest' | 'oldest';
 
@@ -680,9 +688,9 @@ export default function MyRequestsPage() {
   const [searchParams] = useSearchParams();
   const [items, setItems] = useState<MyRequestItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [typeFilter, setTypeFilter] = useState<RequestType | 'ALL'>(() => {
+  const [typeFilter, setTypeFilter] = useState<Tab | 'ALL'>(() => {
     const t = searchParams.get('type');
-    return (ALL_TYPES as string[]).includes(t ?? '') ? (t as RequestType) : 'ALL';
+    return (ALL_TYPES as string[]).includes(t ?? '') ? (t as Tab) : 'ALL';
   });
   const [search, setSearch] = useState('');
   const [sortOrder, setSortOrder] = useState<SortOrder>('latest');
@@ -731,7 +739,7 @@ export default function MyRequestsPage() {
     });
   }, [refreshItems]);
 
-  const byType = typeFilter === 'ALL' ? items : items.filter(i => i.requestType === typeFilter);
+  const byType = typeFilter === 'ALL' ? items : items.filter(i => tabOf(i) === typeFilter);
   const byStatus = statusFilter === 'ALL' ? byType
     : statusFilter === 'PENDING' ? byType.filter(i => i.status === 'PENDING' || i.status === 'PARTIALLY_APPROVED')
     : byType.filter(i => i.status === statusFilter);
@@ -740,7 +748,7 @@ export default function MyRequestsPage() {
     const q = search.trim().toLowerCase();
     if (!q) return byStatus;
     return byStatus.filter(i => {
-      const haystack = [TYPE_LABELS[i.requestType], i.leaveTypeName, i.leaveReason, i.regularizationReason, i.attendanceDate, i.status]
+      const haystack = [TYPE_LABELS[tabOf(i)], i.leaveTypeName, i.leaveReason, i.regularizationReason, i.attendanceDate, i.status]
         .filter(Boolean).join(' ').toLowerCase();
       return haystack.includes(q);
     });
@@ -754,7 +762,7 @@ export default function MyRequestsPage() {
   const reqPaged = usePaged(filtered);
 
   const counts: Record<string, number> = { ALL: items.length };
-  ALL_TYPES.forEach(t => { counts[t] = items.filter(i => i.requestType === t).length; });
+  ALL_TYPES.forEach(t => { counts[t] = items.filter(i => tabOf(i) === t).length; });
 
   const nextRequest = useMemo(() => computeNextRequest(items), [items]);
 

@@ -72,6 +72,7 @@ public class MyRequestsController {
                 .decidedByName(r.getDecidedByName())
                 .decidedAt(r.getDecidedAt() != null
                         ? r.getDecidedAt().atZone(ZoneId.of("UTC")).toInstant() : null)
+                .leaveTypeCode(r.getLeaveTypeCode())
                 .leaveTypeName(r.getLeaveTypeName())
                 .leaveStartDate(r.getStartDate())
                 .leaveEndDate(r.getEndDate())
