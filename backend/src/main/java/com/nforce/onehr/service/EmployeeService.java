@@ -57,6 +57,7 @@ public class EmployeeService {
     // clock (see AttendanceProperties.zone's own Javadoc), never the JVM default (UTC on Railway).
     private final AttendanceProperties attendanceProperties;
     private final org.springframework.context.ApplicationEventPublisher applicationEventPublisher; // PN-04
+    private final com.nforce.onehr.service.revert.RevertJournal revertJournal;
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -289,6 +290,9 @@ public class EmployeeService {
         }
 
         String before = auditSnapshot.toJson(employeeSnapshot(emp));
+        UUID managerId = historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(userId)
+                .map(EmployeeManagerHistory::getManagerUserId).orElse(null);
+        Map<String, Object> revertBefore = com.nforce.onehr.service.revert.EmployeeRevertHandler.fields(emp, emp.getUser(), managerId);
 
         if (req.getFullName() != null && !req.getFullName().isBlank())
             emp.setFullName(req.getFullName().trim());
@@ -346,6 +350,16 @@ public class EmployeeService {
         applicationEventPublisher.publishEvent(new com.nforce.onehr.service.assignment.EmployeeAttributesChangedEvent(emp.getUserId())); // PN-04
         String after = auditSnapshot.toJson(employeeSnapshot(emp));
         auditService.log(actor.getId(), "EMPLOYEE_UPDATED", userId, before, after);
+        // HR Revert (employees:REVERT): the fields this edit actually changed, with their prior values.
+        List<Map<String, Object>> diff = com.nforce.onehr.service.revert.EmployeeRevertHandler.changed(revertBefore,
+                com.nforce.onehr.service.revert.EmployeeRevertHandler.fields(emp, emp.getUser(), managerId));
+        if (!diff.get(0).isEmpty()) {
+            revertJournal.record(com.nforce.onehr.service.revert.RevertJournal.entry("employees",
+                            com.nforce.onehr.service.revert.EmployeeRevertHandler.FIELDS_UPDATED, "EMPLOYEE", userId)
+                    .subject(userId).actor(actor.getId())
+                    .summary(emp.getFullName() + ": " + String.join(", ", diff.get(1).keySet()) + " changed")
+                    .before(diff.get(0)).after(diff.get(1)).redoable(true));
+        }
         return toResponse(emp, findCurrentManager(userId), emp.getUser(), null);
     }
 

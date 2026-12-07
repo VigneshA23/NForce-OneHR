@@ -62,7 +62,7 @@ public class ApprovalCenterService {
     public List<ApprovalItemDto> pendingApprovals(String email) {
         User actor = userRepo.findByEmail(email)
                 .orElseThrow(() -> new IllegalStateException("Actor not found"));
-        Set<String> granted = effectivePermissionService.coverage(actor.getRoles());
+        Set<String> granted = effectivePermissionService.coverageOf(actor);
 
         List<ApprovalItemDto> items = new ArrayList<>();
         // Show only what the company has configured: Comp-Off leave when Comp-Off is on, Overtime when OT is on.

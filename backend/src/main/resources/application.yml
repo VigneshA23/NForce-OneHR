@@ -105,6 +105,10 @@ app:
   # SuperAdminRecoveryRunner). Leave unset normally.
   recovery:
     super-admin-email: ${ONEHR_RECOVERY_SUPER_ADMIN_EMAIL:}
+  # Sets the FIRST Account Owner (an active Super Admin's email) ONLY when no Account Owner exists (see
+  # AccountOwnerBootstrapRunner). Leave unset normally.
+  governance:
+    bootstrap-owner-email: ${ONEHR_BOOTSTRAP_ACCOUNT_OWNER_EMAIL:}
   jwt:
     secret: ${JWT_SECRET}
   cors:

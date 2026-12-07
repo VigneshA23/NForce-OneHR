@@ -8,6 +8,7 @@ import { Archive, Check, ExternalLink, FileSpreadsheet, Paperclip, Plus, Package
 import { PersonAvatar } from '../components/PersonCell';
 import { ActionDock } from '../components/ActionDock';
 import { TabBar } from '../components/TabBar';
+import { RecentChangesButton, useRecordRevert } from '../components/revert/RevertActions';
 import { useAuthStore } from '../store/authStore';
 import { assetsExpensesView } from '../lib/permissions';
 import { useCan } from '../lib/access';
@@ -744,6 +745,8 @@ export function HRView({ token, hideTiles }: { token: string; hideTiles?: boolea
   const catPaged = usePaged(expCategories);
   const filteredPayroll = payrollClaims.filter(c => !payrollSearch || c.employeeName.toLowerCase().includes(payrollSearch.toLowerCase()));
   const payPaged = usePaged(filteredPayroll, [payrollSearch]);
+  // HR Revert (expenses:REVERT:ALL): a cleared claim's final decision can go back to its approval stage.
+  const claimRevert = useRecordRevert('expenses', 'EXPENSE_CLAIM', payPaged.pageRows.map(c => c.id), reload);
 
   async function handleRetire(assetId: number) {
     try {
@@ -948,8 +951,9 @@ This can only be done for an asset that was never assigned. An asset with assign
 
       {/* Payroll-Ready Claims tab */}
       {activeTab === 'payroll' && (<div>
-        <div style={{ marginBottom: 10 }}>
+        <div style={{ marginBottom: 10, display: 'flex', gap: 10, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
           <input value={payrollSearch} onChange={e => setPayrollSearch(e.target.value)} placeholder="Search employee…" style={{ ...inputStyle, width: 200, fontSize: 12, padding: '6px 10px' }} />
+          <RecentChangesButton module="expenses" title="Recent expense decisions" onChanged={reload} />
         </div>
         <div style={{ ...panelStyle, padding: '14px 18px', marginBottom: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
           <div style={{ fontSize: 13, color: 'var(--txt-dim)' }}>
@@ -991,11 +995,18 @@ This can only be done for an asset that was never assigned. An asset with assign
                       )}
                     </td>
                     <td style={{ ...tdStyle, padding: '8px 10px' }}>
-                      {canPayExpenses && (
-                        <button type="button" className="nf-act-btn nf-act-btn--primary" onClick={() => handleMarkPaid(c.id)}>
-                          Mark as Paid
-                        </button>
-                      )}
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        {canPayExpenses && (
+                          <button type="button" className="nf-act-btn nf-act-btn--primary" onClick={() => handleMarkPaid(c.id)}>
+                            Mark as Paid
+                          </button>
+                        )}
+                        {claimRevert.has(c.id) && (
+                          <button type="button" className="nf-act-btn" onClick={() => claimRevert.open(c.id, `${c.employeeName} · ${c.categoryName} · ${fmtCurrency(c.amount)}`)}>
+                            <Undo2 size={12} style={{ verticalAlign: -2, marginRight: 4 }} />Revert…
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -1004,6 +1015,7 @@ This can only be done for an asset that was never assigned. An asset with assign
           </div>
           <TablePagination {...payPaged.pagerProps} noun="claims" />
         </div>
+        {claimRevert.modal}
       </div>)}
 
       {/* Modals — always rendered regardless of active tab */}

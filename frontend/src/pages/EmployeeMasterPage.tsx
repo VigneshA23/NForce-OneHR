@@ -4,7 +4,8 @@ import { createPortal } from 'react-dom';
 import './employeeEdit.css';
 import PageTitleBlock from '../components/PageTitleBlock';
 import { X, ChevronDown, ChevronUp, Search, Users, AlertCircle, Contact, UserCog, User, Building2, Briefcase, MapPin, Lock, Info } from 'lucide-react';
-import { KebabMenu } from '../components/KebabMenu';
+import { KebabMenu, type KebabItem } from '../components/KebabMenu';
+import { RecentChangesButton, useRecordRevert } from '../components/revert/RevertActions';
 import { useAuthStore } from '../store/authStore';
 import { useCan } from '../lib/access';
 import { employeesApi, type EmployeeRecord, type UpdateEmployeePayload } from '../api/employees';
@@ -351,6 +352,9 @@ export default function EmployeeMasterPage() {
 
   const totalPages = Math.max(1, Math.ceil(sorted.length / PAGE_SIZE));
   const paginated = sorted.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  // HR Revert (employees:REVERT:ALL): rows with a recorded edit / deactivation to revert or redo; deleted employees
+  // are reached through "Recent changes".
+  const employeeRevert = useRecordRevert('employees', 'EMPLOYEE', paginated.map(e => e.userId), loadEmployees);
 
   useEffect(() => { setPage(1); }, [search, deptFilter, modeFilter, statusFilter]);
 
@@ -372,6 +376,7 @@ export default function EmployeeMasterPage() {
                 : `${employees.length} employee${employees.length !== 1 ? 's' : ''}`} · New hires, role and access are added from Super Admin, User Management.
           </p>
         </PageTitleBlock>
+        <RecentChangesButton module="employees" title="Recent Employee Master changes" onChanged={loadEmployees} />
       </div>
 
       {/* Search + Filters */}
@@ -482,9 +487,10 @@ export default function EmployeeMasterPage() {
                       </td>
                       <td style={tdStyle}><StatusBadge active={emp.active} /></td>
                       <td style={{ ...tdStyle, padding: '8px 12px', width: 44 }}>
-                        {can('employees', 'EDIT') && <KebabMenu items={[
-                          { label: 'Edit', onClick: () => setEditing(emp) },
-                        ]} />}
+                        <KebabMenu items={[
+                          ...(can('employees', 'EDIT') ? [{ label: 'Edit', onClick: () => setEditing(emp) }] : []),
+                          ...[employeeRevert.item(emp.userId, `Changes to ${emp.fullName}`)].filter((i): i is KebabItem => i !== null),
+                        ]} />
                       </td>
                     </tr>
                   ))}

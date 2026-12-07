@@ -63,6 +63,8 @@ public class OvertimeRequestService {
     private final UserRepository userRepository;
     private final EmployeeRepository employeeRepository;
     private final AuditService auditService;
+    // HR Revert/Undo: decisions are journaled so approvals:REVERT can recall them to Pending.
+    private final com.nforce.onehr.service.revert.RevertJournal revertJournal;
     private final AuditSnapshotSerializer auditSnapshot;
     private final NotificationService notificationService;
     private final EffectivePermissionService effectivePermissionService;
@@ -206,6 +208,7 @@ public class OvertimeRequestService {
         User actor = requireActor(actorEmail);
         OvertimeRequest req = requirePending(requestId);
         assertCanReview(req, actor);
+        java.util.Map<String, Object> revertBefore = com.nforce.onehr.service.revert.RevertSnapshots.decision(req);
 
         req.setStatus(STATUS_APPROVED);
         req.setReviewedBy(actor.getId());
@@ -214,6 +217,7 @@ public class OvertimeRequestService {
         requestRepository.save(req);
 
         auditService.log(actor.getId(), "OVERTIME_APPROVED", req.getEmployeeUserId());
+        journalDecision(req, actor, revertBefore);
         notificationService.send(req.getEmployeeUserId(), "OVERTIME_APPROVED",
                 "Overtime Request Approved",
                 "Your overtime request for " + req.getWorkDate() + " has been approved by " + employeeName(actor.getId()) + ".",
@@ -226,6 +230,7 @@ public class OvertimeRequestService {
         User actor = requireActor(actorEmail);
         OvertimeRequest req = requirePending(requestId);
         assertCanReview(req, actor);
+        java.util.Map<String, Object> revertBefore = com.nforce.onehr.service.revert.RevertSnapshots.decision(req);
 
         req.setStatus(STATUS_REJECTED);
         req.setReviewedBy(actor.getId());
@@ -235,6 +240,7 @@ public class OvertimeRequestService {
 
         String after = auditSnapshot.toJson(Map.of("status", STATUS_REJECTED, "reviewComment", comment != null ? comment : ""));
         auditService.log(actor.getId(), "OVERTIME_REJECTED", req.getEmployeeUserId(), null, after);
+        journalDecision(req, actor, revertBefore);
         notificationService.send(req.getEmployeeUserId(), "OVERTIME_REJECTED",
                 "Overtime Request Rejected",
                 "Your overtime request for " + req.getWorkDate() + " has been rejected by " + employeeName(actor.getId())
@@ -280,7 +286,7 @@ public class OvertimeRequestService {
     }
 
     private void assertCanReview(OvertimeRequest req, User actor) {
-        ApprovalGuards.assertCanDecide(actor, effectivePermissionService.coverage(actor.getRoles()), "overtime",
+        ApprovalGuards.assertCanDecide(actor, effectivePermissionService.coverageOf(actor), "overtime",
                 req.getEmployeeUserId(), req.getAssignedApproverId(),
                 () -> isCurrentManagerOf(actor.getId(), req.getEmployeeUserId()),
                 "overtime request", "You are not authorized to review this request");
@@ -296,6 +302,15 @@ public class OvertimeRequestService {
     private User requireActor(String email) {
         return userRepository.findByEmail(email)
                 .orElseThrow(() -> new IllegalStateException("Actor not found"));
+    }
+
+    /** HR Revert: an overtime decision can be recalled to Pending (approvals:REVERT); not redoable. */
+    private void journalDecision(OvertimeRequest req, User actor, Map<String, Object> before) {
+        revertJournal.record(com.nforce.onehr.service.revert.RevertJournal.entry("approvals", "OVERTIME_DECISION", "OVERTIME_REQUEST", req.getId())
+                .subject(req.getEmployeeUserId()).actor(actor.getId())
+                .summary("Overtime request for " + req.getWorkDate() + " " + req.getStatus().toLowerCase(java.util.Locale.ROOT)
+                        + " for " + employeeName(req.getEmployeeUserId()))
+                .before(before).after(com.nforce.onehr.service.revert.RevertSnapshots.decision(req)));
     }
 
     private String employeeName(UUID userId) {

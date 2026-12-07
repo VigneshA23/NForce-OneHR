@@ -66,6 +66,9 @@ class OvertimeRequestServiceTest {
 
     @InjectMocks private OvertimeRequestService service;
 
+    @Mock private com.nforce.onehr.service.revert.RevertJournal revertJournal;
+
+
     private final UUID employeeId = UUID.randomUUID();
     private final UUID hrAdminId = UUID.randomUUID();
     private final String hrAdminEmail = "hr@test.com";

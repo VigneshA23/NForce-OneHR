@@ -3,7 +3,8 @@ import { createPortal } from 'react-dom';
 import { usePaged } from '../components/usePaged';
 import { TablePagination } from '../components/TablePagination';
 import PageTitleBlock from '../components/PageTitleBlock';
-import { Plus, Megaphone, CheckCircle, Clock, Search, X, Users, Info, Paperclip, FileCheck2, ClipboardCheck, CopyPlus, Pencil, Power, PowerOff, Send, Trash2, FileSpreadsheet } from 'lucide-react';
+import { Plus, Megaphone, CheckCircle, Clock, Search, X, Users, Info, Paperclip, FileCheck2, ClipboardCheck, CopyPlus, Pencil, Power, PowerOff, Send, Trash2, FileSpreadsheet, Undo2 } from 'lucide-react';
+import { RecentChangesButton, useRecordRevert } from '../components/revert/RevertActions';
 import { BulkAddPoliciesModal } from './policies/BulkAddPoliciesModal';
 import DashTile from '../components/DashTile';
 import { KebabMenu } from '../components/KebabMenu';
@@ -16,7 +17,7 @@ import { useCan } from '../lib/access';
 import { useToast } from '../context/ToastContext';
 import { TabBar } from '../components/TabBar';
 import {
-  listAllPolicies, publishPolicy, editPolicy, publishPolicyVersion, policyVersionHistory,
+  listAllPolicies, listArchivedPolicies, publishPolicy, editPolicy, publishPolicyVersion, policyVersionHistory,
   deactivatePolicy, reactivatePolicy, deletePolicy,
   listAcknowledgments, listAllAnnouncements, createAnnouncement, publishAnnouncement,
   updateAnnouncement, deactivateAnnouncement, reactivateAnnouncement, deleteAnnouncement,
@@ -643,6 +644,9 @@ export default function PoliciesPage() {
   const [annSearch, setAnnSearch] = useState('');
   const [annStatusFilter, setAnnStatusFilter] = useState<'all' | 'published' | 'draft'>('all');
   const [annAudienceFilter, setAnnAudienceFilter] = useState('');
+  // D7: delete archives. "Deleted" lists archived policies (read-only; HR Revert can restore them).
+  const [policyView, setPolicyView] = useState<'current' | 'archived'>('current');
+  const [archived, setArchived] = useState<Policy[] | null>(null);
 
   useEffect(() => {
     setLoading(true);
@@ -651,6 +655,18 @@ export default function PoliciesPage() {
       .catch(e => showToast('error', e instanceof Error ? e.message : 'Load failed'))
       .finally(() => setLoading(false));
   }, [token]);
+
+  function reloadPolicies() {
+    listAllPolicies(token).then(setPolicies).catch(e => showToast('error', e instanceof Error ? e.message : 'Load failed'));
+    if (policyView === 'archived') listArchivedPolicies(token).then(setArchived).catch(() => setArchived([]));
+    refreshPendingAckTotal();
+  }
+
+  useEffect(() => {
+    if (policyView !== 'archived') return;
+    setArchived(null);
+    listArchivedPolicies(token).then(setArchived).catch(e => { setArchived([]); showToast('error', e instanceof Error ? e.message : 'Load failed'); });
+  }, [policyView, token]);
 
   function refreshPendingAckTotal() {
     globalPendingAckCount(token)
@@ -735,7 +751,8 @@ export default function PoliciesPage() {
   const uniqueAudiences = [...new Set(announcements.map(a => a.audience))];
 
   const pq = policySearch.trim().toLowerCase();
-  const filteredPolicies = policies.filter(p => {
+  const policyRows = policyView === 'archived' ? (archived ?? []) : policies;
+  const filteredPolicies = policyRows.filter(p => {
     if (policyFilter === 'required' && !p.required) return false;
     if (policyFilter === 'optional' && p.required) return false;
     if (policyAudienceFilter) {
@@ -754,7 +771,8 @@ export default function PoliciesPage() {
     if (aq && !a.title.toLowerCase().includes(aq)) return false;
     return true;
   });
-  const polPaged = usePaged(filteredPolicies, [policySearch, policyFilter, policyAudienceFilter]);
+  const polPaged = usePaged(filteredPolicies, [policySearch, policyFilter, policyAudienceFilter, policyView]);
+  const policyRevert = useRecordRevert('policies', 'POLICY', polPaged.pageRows.map(p => String(p.id)), reloadPolicies);
   const annPaged = usePaged(filteredAnn, [annSearch, annStatusFilter, annAudienceFilter]);
 
   if (loading) return <p style={{ color: 'var(--txt-dim)', padding: 20 }}>Loading…</p>;
@@ -767,6 +785,7 @@ export default function PoliciesPage() {
           <p style={{ color: 'var(--txt-dim)', fontSize: 13, marginTop: 4 }}>Publish company policies and broadcast announcements.</p>
         </PageTitleBlock>
         <div className="nf-policy-actions" style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+          <RecentChangesButton module="policies" title="Recent policy changes" onChanged={reloadPolicies} />
           {can('announcements', 'CREATE') && <button onClick={() => setShowAnnounce(true)}
             style={{ display: 'flex', alignItems: 'center', gap: 7, padding: '9px 18px', background: 'var(--panel)', border: '1px solid var(--line2)', borderRadius: 10, color: 'var(--txt)', cursor: 'pointer', fontSize: 13, fontWeight: 700 }}>
             <Megaphone size={14} /> New Announcement
@@ -814,6 +833,10 @@ export default function PoliciesPage() {
               <option value="">All audiences</option>
               {AUDIENCE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
+            <select className="nf-filter-select" aria-label="Current or deleted policies" value={policyView} onChange={e => setPolicyView(e.target.value as 'current' | 'archived')}>
+              <option value="current">Current policies</option>
+              <option value="archived">Deleted (archived)</option>
+            </select>
           </div>
           <div style={card}>
             <div className="nf-doc-table-scroll">
@@ -832,7 +855,9 @@ export default function PoliciesPage() {
                 <tbody>
                   {filteredPolicies.length === 0 ? (
                     <tr><td colSpan={7} style={{ ...tdS, textAlign: 'center', padding: 28 }}>
-                      {pq || policyFilter !== 'all' || policyAudienceFilter ? 'No policies match the filter.' : 'No policies yet.'}
+                      {policyView === 'archived' && archived === null ? 'Loading…'
+                        : pq || policyFilter !== 'all' || policyAudienceFilter ? 'No policies match the filter.'
+                        : policyView === 'archived' ? 'No deleted policies.' : 'No policies yet.'}
                     </td></tr>
                   ) : polPaged.pageRows.map(p => (
                     <tr key={p.id}>
@@ -850,7 +875,7 @@ export default function PoliciesPage() {
                       <td style={tdS}><span className="nf-aud-chip">{audienceLabel(p.audience)}</span></td>
                       <td style={{ ...tdS, color: 'var(--txt)', whiteSpace: 'nowrap' }}>{new Date(p.publishedAt).toLocaleDateString()}</td>
                       <td style={tdS}>
-                        <span className={`nf-rep-pill${p.active ? '' : ' is-off'}`}>{p.active ? 'Active' : 'Inactive'}</span>
+                        <span className={`nf-rep-pill${p.active ? '' : ' is-off'}`}>{policyView === 'archived' ? 'Deleted' : p.active ? 'Active' : 'Inactive'}</span>
                       </td>
                       <td style={tdS}>
                         {p.required && (
@@ -861,12 +886,13 @@ export default function PoliciesPage() {
                       </td>
                       <td className="nf-dock-cell" style={tdS}>
                         <ActionDock items={[
-                          ...(can('policies', 'EDIT') ? [
+                          ...(policyView === 'current' && can('policies', 'EDIT') ? [
                             { label: 'Edit', icon: Pencil, onClick: () => setEditPolicyTarget(p) },
                             { label: 'Publish New Version', icon: CopyPlus, onClick: () => setPublishVersionTarget(p) },
                             ...(p.active ? [{ label: 'Deactivate', icon: PowerOff, onClick: () => doDeactivatePolicy(p.id) }] : [{ label: 'Reactivate', icon: Power, onClick: () => doReactivatePolicy(p.id) }]),
                           ] : []),
-                          ...(can('policies', 'DELETE') ? [{ label: 'Delete', icon: Trash2, onClick: () => doDeletePolicy(p.id), danger: true }] : []),
+                          ...(policyView === 'current' && can('policies', 'DELETE') ? [{ label: 'Delete', icon: Trash2, onClick: () => doDeletePolicy(p.id), danger: true }] : []),
+                          ...(policyRevert.has(String(p.id)) ? [{ label: 'Revert…', icon: Undo2, onClick: () => policyRevert.open(String(p.id), `${p.title} (v${p.version})`) }] : []),
                         ]} />
                       </td>
                     </tr>
@@ -876,6 +902,7 @@ export default function PoliciesPage() {
             </div>
             <TablePagination {...polPaged.pagerProps} noun="policies" />
           </div>
+          {policyRevert.modal}
         </>
       )}
 

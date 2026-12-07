@@ -53,4 +53,9 @@ public interface AttendanceRequestRepository extends JpaRepository<AttendanceReq
     // The AI assistant's organisation-wide "who is working from home" for HR/Super Admin.
     List<AttendanceRequest> findByRequestTypeAndStatusAndRequestDateBetween(
             String requestType, String status, LocalDate from, LocalDate to);
+
+    /** HR Revert: the request row locked for the rest of the transaction. */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("SELECT r FROM AttendanceRequest r WHERE r.id = :id")
+    java.util.Optional<AttendanceRequest> findLockedById(@org.springframework.data.repository.query.Param("id") java.util.UUID id);
 }

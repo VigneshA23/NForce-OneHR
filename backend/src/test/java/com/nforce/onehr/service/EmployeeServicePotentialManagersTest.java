@@ -43,6 +43,8 @@ class EmployeeServicePotentialManagersTest {
             "CUSTOM_TEAM_LEAD", Map.of("employees:VIEW", "TEAM"),
             "CUSTOM_ROLES_ONLY", Map.of("roles:VIEW", "ALL", "user_roles:VIEW", "ALL")));
 
+    @Mock com.nforce.onehr.service.revert.RevertJournal revertJournal;
+
     @InjectMocks private EmployeeService employeeService;
 
     private static User user(String email, Role... roles) {

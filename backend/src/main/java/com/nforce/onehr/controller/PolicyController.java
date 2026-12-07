@@ -133,8 +133,15 @@ public class PolicyController {
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasAuthority('policies:DELETE:ALL')")
-    public void delete(Principal principal, @PathVariable Long id) {
-        service.deletePolicy(principal.getName(), id);
+    public void delete(Principal principal, @PathVariable Long id, @RequestParam(required = false) String reason) {
+        // D7: archives the policy (kept with its acknowledgments; HR Revert can restore it).
+        service.deletePolicy(principal.getName(), id, reason);
+    }
+
+    @GetMapping("/archived")
+    @PreAuthorize("hasAuthority('policies:VIEW:ALL')")
+    public List<PolicyResponse> archived(Principal principal) {
+        return service.listArchived(principal.getName());
     }
 
     @GetMapping("/{id}/acknowledgments")

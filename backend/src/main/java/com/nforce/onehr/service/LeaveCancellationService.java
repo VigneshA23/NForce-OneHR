@@ -147,18 +147,17 @@ public class LeaveCancellationService {
             throw new IllegalStateException("This leave has already started. Ask HR to cancel it.");
         }
 
-        LeaveCancellation c = cancellationRepository.save(LeaveCancellation.builder()
-                .leaveRequestId(r.getId()).cancelFrom(from).cancelTo(to)
-                .days(chargedWithin(r, from, to)).reason(req.reason().trim())
-                .byHr(!own).requestedBy(actor.getId()).requestedAt(now())
-                .build());
-
         if (!own) {
-            apply(c, r, actor, null);
+            LeaveCancellation c = applyHrCancellation(r, from, to, req.reason().trim(), actor);
             notifyEmployee(c, r, actor, "LEAVE_CANCELLED", "Leave Cancelled", "cancelled by " + leaveService.employeeName(actor.getId())
                     + ". Reason: " + c.getReason());
             return leaveService.toRequestResponse(r);
         }
+        LeaveCancellation c = cancellationRepository.save(LeaveCancellation.builder()
+                .leaveRequestId(r.getId()).cancelFrom(from).cancelTo(to)
+                .days(chargedWithin(r, from, to)).reason(req.reason().trim())
+                .byHr(false).requestedBy(actor.getId()).requestedAt(now())
+                .build());
         auditService.log(actor.getId(), "LEAVE_CANCELLATION_REQUESTED", r.getId(), null, auditSnapshot.toJson(snapshot(c)));
         String who = leaveService.employeeName(actor.getId());
         if (autoApproves(r)) {
@@ -261,6 +260,60 @@ public class LeaveCancellationService {
     }
 
     // ── Applying a cancellation ──────────────────────────────────────────────────────────────────
+
+    /**
+     * An HR cancellation of [from, to], applied at once: the same path {@link #cancel} takes for HR, also used by
+     * HR Revert (leave:REVERT) to cancel a wrongly approved leave as a whole. The caller notifies.
+     */
+    public LeaveCancellation applyHrCancellation(LeaveRequest r, LocalDate from, LocalDate to, String reason, User actor) {
+        LeaveCancellation c = cancellationRepository.save(LeaveCancellation.builder()
+                .leaveRequestId(r.getId()).cancelFrom(from).cancelTo(to)
+                .days(chargedWithin(r, from, to)).reason(reason)
+                .byHr(true).requestedBy(actor.getId()).requestedAt(now())
+                .build());
+        apply(c, r, actor, null);
+        return c;
+    }
+
+    /** Payroll consequences of cancelling the whole of {@code r} now, for a revert preview. */
+    public record PayrollImpact(List<String> blockers, List<String> notes) {}
+
+    /**
+     * What {@link #flagPayroll} would do for the whole request, without doing it: unpaid days in a submitted run block
+     * (the run must be rolled back or approved first), unpaid days in an approved / disbursed run become arrears in the
+     * next payroll (a compensating entry; the processed payroll is never edited), paid days never change pay.
+     */
+    public PayrollImpact payrollImpactOfCancelling(LeaveRequest r) {
+        NavigableMap<LocalDate, BigDecimal> days = countsOf(r).all();
+        if (days.isEmpty()) return new PayrollImpact(List.of(), List.of());
+        List<String> blockers = new ArrayList<>();
+        List<String> notes = new ArrayList<>();
+        Set<String> cycles = new HashSet<>();
+        for (Payslip slip : payslipRepository.findVisibleForEmployeeBetween(r.getEmployeeUserId(), days.firstKey(),
+                days.lastKey().plusDays(62), LOCKED_RUNS)) {
+            LocalDate start = slip.getPayrollRun().getCycleStart();
+            LocalDate end = slip.getPayrollRun().getCycleEnd();
+            if (!cycles.add(start + "|" + end)) continue;
+            BigDecimal n = days.subMap(start, true, end, true).values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
+            if (n.signum() == 0) continue;
+            String cycle = LeaveService.date(start) + " to " + LeaveService.date(end);
+            if (r.getLeaveType().isPaid()) {
+                notes.add(LeaveBalanceService.formatDays(n) + " paid day(s) fall in the processed " + cycle + " payroll: pay is not affected.");
+            } else if (PayrollRunStatus.SUBMITTED.equals(slip.getPayrollRun().getStatus())) {
+                blockers.add(LeaveBalanceService.formatDays(n) + " unpaid day(s) fall in the submitted " + cycle
+                        + " payroll. Roll the run back or approve it first.");
+            } else {
+                notes.add(LeaveBalanceService.formatDays(n) + " unpaid day(s) fall in the processed " + cycle
+                        + " payroll: the loss of pay will be returned as arrears in the next payroll.");
+            }
+        }
+        return new PayrollImpact(blockers, notes);
+    }
+
+    /** Whether a cancellation of this leave is waiting for approval. */
+    public boolean hasPendingCancellation(UUID leaveRequestId) {
+        return cancellationRepository.findByLeaveRequestIdAndStatus(leaveRequestId, LeaveCancellation.PENDING).isPresent();
+    }
 
     /**
      * Gives the cancelled days back and shortens the request (or marks it CANCELLED when no day is left). The days

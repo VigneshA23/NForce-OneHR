@@ -85,6 +85,8 @@ public class NotificationService {
         m.put("KUDOS",                            "MEDIUM");
         m.put("BIRTHDAY_WISH",                    "MEDIUM");
         m.put("ACCOUNT",                          "MEDIUM");
+        m.put("GOVERNANCE",                       "HIGH");    // V346: Account Owner / Super Admin boundary changes
+        m.put("REVERT",                           "MEDIUM");  // HR revert/undo of a record that concerns you
         // LOW — purely informational
         m.put("BIRTHDAY",                         "LOW");  // to the birthday person themselves: celebratory, not actionable
         m.put("BIRTHDAY_TODAY_HR",                "LOW");  // to HR/Super Admin: awareness, not actionable

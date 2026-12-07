@@ -5,7 +5,8 @@ import { usePaged } from '../components/usePaged';
 import { TablePagination } from '../components/TablePagination';
 import PageTitleBlock from '../components/PageTitleBlock';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, X, ClipboardCheck } from 'lucide-react';
+import { ArrowLeft, X, ClipboardCheck, Undo2 } from 'lucide-react';
+import { RecentChangesButton, useRecordRevert } from '../components/revert/RevertActions';
 import { useAuthStore } from '../store/authStore';
 import { useToast } from '../context/ToastContext';
 import {
@@ -24,7 +25,7 @@ const selectStyle: React.CSSProperties = { background: 'var(--raised)', color: '
 const overlayStyle: React.CSSProperties = { position: 'fixed', inset: 0, background: 'rgba(0,0,0,.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 500 };
 const modalStyle: React.CSSProperties = { background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 12, width: '94vw', maxWidth: 520, maxHeight: '88vh', overflowY: 'auto', boxShadow: '0 20px 60px rgba(0,0,0,.5)' };
 
-const STATUS_COLOR: Record<string, string> = { PENDING: '#E0A93B', PARTIALLY_APPROVED: '#3B82C4', APPROVED: '#2FB67C', REJECTED: '#E4373D' };
+const STATUS_COLOR: Record<string, string> = { PENDING: '#E0A93B', PARTIALLY_APPROVED: '#3B82C4', APPROVED: '#2FB67C', REJECTED: '#E4373D', REVERTED: '#9BA1AC' };
 
 function StatusPill({ status }: { status: string }) {
   return (
@@ -100,7 +101,7 @@ function AuditDetailModal({ request, onClose }: { request: RegularizationRecord;
                 {request.approvalHistory.map((h, i) => (
                   <div key={i} style={{ background: 'var(--raised)', border: '1px solid var(--line)', borderRadius: 8, padding: '10px 12px' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
-                      <span style={{ fontWeight: 700, color: h.actionType === 'APPROVED' ? '#2FB67C' : '#E4373D' }}>{h.actionType}</span>
+                      <span style={{ fontWeight: 700, color: h.actionType === 'APPROVED' || h.actionType === 'REDONE' ? '#2FB67C' : h.actionType === 'REVERTED' ? '#9BA1AC' : '#E4373D' }}>{h.actionType}</span>
                       <span style={{ color: 'var(--txt-dim)' }}>{fmtDateTime(h.actionDate)}</span>
                     </div>
                     <div style={{ fontSize: 13, color: 'var(--txt)', marginTop: 4 }}>
@@ -118,7 +119,12 @@ function AuditDetailModal({ request, onClose }: { request: RegularizationRecord;
   );
 }
 
-const STATUSES: RegularizationStatus[] = ['PENDING', 'PARTIALLY_APPROVED', 'APPROVED', 'REJECTED'];
+const revertBtn: React.CSSProperties = {
+  display: 'inline-flex', alignItems: 'center', gap: 4, padding: '5px 10px', borderRadius: 7, fontSize: 12, fontWeight: 600,
+  border: '1px solid var(--line2)', background: 'transparent', color: 'var(--txt)', cursor: 'pointer',
+};
+
+const STATUSES: RegularizationStatus[] = ['PENDING', 'PARTIALLY_APPROVED', 'APPROVED', 'REJECTED', 'REVERTED'];
 
 export default function SuperAdminRegularizationPage() {
   const token = useAuthStore(s => s.token)!;
@@ -136,6 +142,13 @@ export default function SuperAdminRegularizationPage() {
   const [departmentId, setDepartmentId] = useState('');
   const [month, setMonth] = useState('');
   const [status, setStatus] = useState<RegularizationStatus | ''>('');
+  const [reloadTick, setReloadTick] = useState(0);
+  const reloadRows = () => setReloadTick(t => t + 1);
+  // HR Revert: an approval (attendance:REVERT, restores the attendance record) or a rejection (approvals:REVERT,
+  // back to Pending). Each row only offers what the journal says can be done now.
+  const pageIds = regPaged.pageRows.map(r => r.id);
+  const approvalRevert = useRecordRevert('attendance', 'REGULARIZATION', pageIds, reloadRows);
+  const rejectionRecall = useRecordRevert('approvals', 'REGULARIZATION_REQUEST', pageIds, reloadRows);
 
   useEffect(() => {
     Promise.all([employeesApi.list(token), orgApi.listDepartments(token)])
@@ -162,7 +175,7 @@ export default function SuperAdminRegularizationPage() {
       .then(setRows)
       .catch((err) => showToast('error', err instanceof Error ? err.message : 'Failed to load regularization requests'))
       .finally(() => setLoading(false));
-  }, [employeeUserId, approverUserId, departmentId, month, status, token, showToast]);
+  }, [employeeUserId, approverUserId, departmentId, month, status, token, showToast, reloadTick]);
 
   return (
     <div>
@@ -178,6 +191,9 @@ export default function SuperAdminRegularizationPage() {
           Org-wide history across every employee, manager, and status, with full approval/rejection audit trail.
         </p>
 </PageTitleBlock>
+        <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+          <RecentChangesButton module="attendance" title="Recent regularization approvals" onChanged={reloadRows} />
+        </div>
       </div>
 
       <div style={{ display: 'flex', gap: 10, marginBottom: 16, flexWrap: 'wrap' }}>
@@ -211,7 +227,7 @@ export default function SuperAdminRegularizationPage() {
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead>
-                <tr>{['Employee', 'Department', 'Date', 'Total Hours', 'Status', 'Assigned Approver', 'Reviewed By', 'Submitted'].map(h => <th key={h} style={thStyle}>{h}</th>)}</tr>
+                <tr>{['Employee', 'Department', 'Date', 'Total Hours', 'Status', 'Assigned Approver', 'Reviewed By', 'Submitted', ''].map(h => <th key={h} style={thStyle}>{h}</th>)}</tr>
               </thead>
               <tbody>
                 {regPaged.pageRows.map(r => (
@@ -228,6 +244,18 @@ export default function SuperAdminRegularizationPage() {
                     <td style={tdStyle}>{r.assignedApproverName ?? '–'}</td>
                     <td style={tdStyle}>{r.reviewedByName ?? '–'}</td>
                     <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}>{fmtDateTime(r.createdAt)}</td>
+                    <td style={{ ...tdStyle, whiteSpace: 'nowrap' }} onClick={e => e.stopPropagation()}>
+                      {approvalRevert.has(r.id) && (
+                        <button type="button" style={revertBtn} onClick={() => approvalRevert.open(r.id, `${r.employeeName} · ${r.attendanceDate}`)}>
+                          <Undo2 size={12} /> Revert…
+                        </button>
+                      )}
+                      {rejectionRecall.has(r.id) && (
+                        <button type="button" style={revertBtn} onClick={() => rejectionRecall.open(r.id, `${r.employeeName} · ${r.attendanceDate}`)}>
+                          <Undo2 size={12} /> Recall…
+                        </button>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -237,6 +265,8 @@ export default function SuperAdminRegularizationPage() {
         )}
       </div>
 
+      {approvalRevert.modal}
+      {rejectionRecall.modal}
       {detail && <AuditDetailModal request={detail} onClose={() => setDetail(null)} />}
     </div>
   );

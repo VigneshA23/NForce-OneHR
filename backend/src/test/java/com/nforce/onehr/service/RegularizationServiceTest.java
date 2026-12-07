@@ -256,7 +256,8 @@ class RegularizationServiceTest {
         regularizationService = new RegularizationService(regularizationRepository, regularizationApprovalRepository,
                 attendanceRepository, historyRepository, userRepository, employeeRepository, auditService,
                 auditSnapshot, notificationService, exceptionService, attendanceInterpretationService,
-                attendanceRulesService, clock, effectivePermissionService);
+                attendanceRulesService, clock, effectivePermissionService, mock(com.nforce.onehr.service.revert.RevertJournal.class),
+                mock(com.nforce.onehr.service.revert.PenaltyReversalTracker.class));
 
         // @Value-injected fields — never populated outside a Spring container.
         Field employeeLookback = RegularizationService.class.getDeclaredField("employeeLookbackDays");

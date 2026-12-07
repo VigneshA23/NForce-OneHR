@@ -462,6 +462,15 @@ pages:
         route: /roles
         description: "Define what each role can do: create custom roles, configure role permissions, and see or change who holds each role."
 
+  - pageId: governance
+    module: access
+    variants:
+      # Owner-only: the sidebar shows it only to the 1-2 Account Owners, and every API behind it is owner-only.
+      - roles: [SUPER_ADMIN]
+        label: "Account Governance"
+        route: /governance
+        description: "Account Owners only: nominate or remove the (at most two) Account Owners, set which fenced permissions Super Admins may use (payroll, policy configuration, HR reversals), grant exemptions and delegation grants, and review the governance history."
+
   - pageId: workflows
     module: administration
     permissions: ["approval_rules:VIEW:ALL"]

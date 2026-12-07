@@ -51,6 +51,7 @@ class RoleAdminServiceTest {
     // The real catalogue file: scope validation must be exercised against what production loads.
     @Spy private com.nforce.onehr.security.PermissionCatalogue permissionCatalogue = com.nforce.onehr.security.PermissionCatalogue.loaded();
 
+    @Mock private com.nforce.onehr.service.GovernanceGuard governanceGuard;
     @InjectMocks private RoleAdminService service;
 
     private final PermissionFixture f = new PermissionFixture();
@@ -189,7 +190,7 @@ class RoleAdminServiceTest {
         // Same path as Manage Roles: guards, sign-out and ROLE_CHANGED audit per holder.
         order.verify(userManagementService).setUserRoles(eq(holder.getId()),
                 argThat(ids -> ids.containsAll(List.of(f.employee.getId(), f.manager.getId())) && !ids.contains(custom.getId())),
-                eq("sa@test.com"));
+                isNull(), isNull(), eq("sa@test.com"));
         order.verify(roleRepository).delete(custom);
     }
 
@@ -217,7 +218,7 @@ class RoleAdminServiceTest {
     @Test
     void unregisteredPermission_isRejected() {
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
-                () -> service.setPermissions(custom.getId(), List.of(new Grant("payroll", "VIEW", "ALL")), 0, "sa@test.com"));
+                () -> service.setPermissions(custom.getId(), List.of(new Grant("compensation", "VIEW", "ALL")), 0, "sa@test.com"));
         assertTrue(e.getMessage().contains("Unknown permission"));
     }
 
@@ -458,7 +459,7 @@ class RoleAdminServiceTest {
 
         service.addMember(custom.getId(), target.getId(), "sa@test.com");
 
-        verify(userManagementService).setUserRoles(target.getId(), new LinkedHashSet<>(List.of(f.employee.getId(), custom.getId())), "sa@test.com");
+        verify(userManagementService).setUserRoles(eq(target.getId()), eq(new LinkedHashSet<>(List.of(f.employee.getId(), custom.getId()))), isNull(), isNull(), eq("sa@test.com"));
     }
 
     // ─── History, reverse lookup, bulk membership ──────────────────────────────
@@ -672,7 +673,7 @@ class RoleAdminServiceTest {
         when(employeeRepository.findNamesByUserIds(any())).thenReturn(List.<Object[]>of(
                 new Object[]{ok.getId(), "Ok"}, new Object[]{refused.getId(), "Refused"}, new Object[]{already.getId(), "Already"}));
         lenient().doThrow(new IllegalArgumentException("You can only assign or remove roles whose permissions you hold yourself."))
-                .when(userManagementService).setUserRoles(eq(refused.getId()), any(), eq("ua@test.com"));
+                .when(userManagementService).setUserRoles(eq(refused.getId()), any(), any(), any(), eq("ua@test.com"));
 
         var results = service.bulkMembers(custom.getId(), List.of(ok.getId(), refused.getId(), already.getId(), ok.getId()), false, "ua@test.com");
 
@@ -683,7 +684,7 @@ class RoleAdminServiceTest {
         assertTrue(results.get(1).message().contains("permissions you hold"));
         assertTrue(results.get(2).ok());
         assertEquals("Already held this role", results.get(2).message());
-        verify(userManagementService, times(2)).setUserRoles(any(), any(), eq("ua@test.com"));
+        verify(userManagementService, times(2)).setUserRoles(any(), any(), any(), any(), eq("ua@test.com"));
     }
 
     @Test
@@ -694,7 +695,7 @@ class RoleAdminServiceTest {
 
         var results = service.bulkMembers(custom.getId(), List.of(holder.getId()), true, "ua@test.com");
         assertEquals("Removed", results.get(0).message());
-        verify(userManagementService).setUserRoles(eq(holder.getId()), eq(new LinkedHashSet<Integer>()), eq("ua@test.com"));
+        verify(userManagementService).setUserRoles(eq(holder.getId()), eq(new LinkedHashSet<Integer>()), any(), any(), eq("ua@test.com"));
 
         assertThrows(IllegalArgumentException.class,
                 () -> service.bulkMembers(f.employee.getId(), List.of(holder.getId()), false, "ua@test.com"));

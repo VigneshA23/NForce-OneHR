@@ -56,6 +56,7 @@ public class AttendancePenaltyEvaluationService {
     private final EmailService emailService;
     private final AuditService auditService;
     private final AuditSnapshotSerializer auditSnapshot;
+    private final com.nforce.onehr.service.revert.RevertJournal revertJournal;
 
     @Transactional
     public Optional<AttendancePenalty> evaluate(PolicyEvaluationContext context) {
@@ -104,6 +105,14 @@ public class AttendancePenaltyEvaluationService {
         // penalty row, never once per re-evaluation of an already-recorded discrepancy.
         notifyPenaltyApplied(saved);
         auditPenaltyCreated(saved);
+        // HR Revert (penalization:REVERT): a wrongly applied penalty can be waived (and the waiver redone once).
+        revertJournal.record(com.nforce.onehr.service.revert.RevertJournal.entry("penalization",
+                        com.nforce.onehr.service.revert.PenaltyRevertHandler.PENALTY_APPLIED, "PENALTY", saved.getId())
+                .subject(saved.getEmployeeUserId())
+                .summary(saved.getDiscrepancyType() + " penalty for " + saved.getIncidentDate().format(NOTIFICATION_DATE_FMT))
+                .before(com.nforce.onehr.service.revert.RevertStates.state("status", null))
+                .after(com.nforce.onehr.service.revert.PenaltyRevertHandler.state(saved))
+                .redoable(true));
         return Optional.of(saved);
     }
 

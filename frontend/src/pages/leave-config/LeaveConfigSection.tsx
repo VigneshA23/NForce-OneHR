@@ -14,6 +14,7 @@ import {
 } from '../../api/leave';
 import { CancelLeaveDialog } from '../../components/leave/CancelLeaveDialog';
 import { LedgerDialog } from '../../components/leave/LedgerDialog';
+import { RecentChangesButton, useRecordRevert } from '../../components/revert/RevertActions';
 import { ADJUSTMENT_HEADERS, ADJUSTMENT_INSTRUCTIONS, ADJUSTMENT_SHEET, parseAdjustmentRows, signedDays } from '../../utils/leaveLedger';
 import { cancellationLine, hrCanCancel, shownStatus } from '../../utils/leaveCancel';
 import { orgApi } from '../../api/org';
@@ -414,10 +415,18 @@ function EmployeeBalances({ token, canAdjust }: { token: string; canAdjust: bool
   useEffect(() => { void load(); }, [load]);
 
   const label = (e: DirectoryEmployee) => (e.employeeCode ? `${e.name} (${e.employeeCode})` : e.name);
+  // HR Revert: an approved leave (leave:REVERT, cancelled with the balance released) or a decision recalled to
+  // Pending (approvals:REVERT). Rows only offer what the journal says can be done now.
+  const requestIds = (requests ?? []).map(r => r.id);
+  const leaveRevert = useRecordRevert('leave', 'LEAVE_REQUEST', requestIds, () => { void load(); });
+  const leaveRecall = useRecordRevert('approvals', 'LEAVE_REQUEST', requestIds, () => { void load(); });
 
   return (
     <div style={{ marginTop: 28 }}>
-      <h2 style={{ margin: '0 0 4px', fontSize: 15, fontWeight: 700 }}>Employee balances</h2>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
+        <h2 style={{ margin: '0 0 4px', fontSize: 15, fontWeight: 700 }}>Employee balances</h2>
+        <RecentChangesButton module="leave" title="Recent leave approvals" onChanged={() => { void load(); }} />
+      </div>
       <p style={hintS}>Look up one employee's balances for a leave year and correct them if needed.</p>
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 14, alignItems: 'flex-end' }}>
         <div style={{ flex: '1 1 260px', maxWidth: 420 }}>
@@ -526,13 +535,19 @@ function EmployeeBalances({ token, canAdjust }: { token: string; canAdjust: bool
                   ))}
                 </td>
                 <td style={{ ...tdS, textAlign: 'right' }}>
-                  {canCancel && hrCanCancel(r) && <button style={secondaryBtn} onClick={() => setCancelling(r)}>Cancel leave</button>}
+                  <div style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                    {canCancel && hrCanCancel(r) && <button style={secondaryBtn} onClick={() => setCancelling(r)}>Cancel leave</button>}
+                    {leaveRevert.has(r.id) && <button style={secondaryBtn} onClick={() => leaveRevert.open(r.id, `${r.leaveTypeName} · ${fmtDate(r.startDate)}`)}>Revert…</button>}
+                    {leaveRecall.has(r.id) && <button style={secondaryBtn} onClick={() => leaveRecall.open(r.id, `${r.leaveTypeName} · ${fmtDate(r.startDate)}`)}>Recall…</button>}
+                  </div>
                 </td>
               </tr>
             ))}
           </Table>
         </div>
       )}
+      {leaveRevert.modal}
+      {leaveRecall.modal}
       {showLedger && selected && (
         <LedgerDialog title={`Leave ledger — ${label(selected)}`} years={[currentLeaveYear() - 2, currentLeaveYear() - 1, currentLeaveYear(), currentLeaveYear() + 1]}
           initialYear={year} load={loadLedger} fileStem={`leave-ledger-${selected.employeeCode ?? selected.userId}`}

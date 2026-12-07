@@ -49,7 +49,7 @@ const EXPECTED: Outline = [
   ]],
   ['Requests & Approvals', [
     ['Requests', [['My Requests'], ['HR Service Requests']]],
-    ['Approval Center'],
+    ['Approval Center', [['Approval Recall']]],
   ]],
   ['Insights', [['Reports & Analytics'], ['Audit History'], ['Audit & Security'], ['API Usage']]],
   ['Employee Services', [

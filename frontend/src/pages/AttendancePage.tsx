@@ -46,6 +46,7 @@ import { leaveApi, type LeaveRequestRecord } from '../api/leave';
 import { profileApi } from '../api/profile';
 import { useAuthStore } from '../store/authStore';
 import { useToast } from '../context/ToastContext';
+import { useRecordRevert } from '../components/revert/RevertActions';
 import { toShellRole, type Role } from '../lib/nav.config';
 import { hasPermission } from '../lib/permissions';
 import { useCan } from '../lib/access';
@@ -5948,7 +5949,12 @@ const RegularizationSection = forwardRef<RegularizationSectionHandle, { token: s
   const approvalsTotalPages = Math.ceil(datedFilteredPending.length / APPROVALS_PAGE_SIZE);
   const approvalsPaged = datedFilteredPending.slice(approvalsPage * APPROVALS_PAGE_SIZE, (approvalsPage + 1) * APPROVALS_PAGE_SIZE);
   // Same rule as Leave history: the Actions column only exists when a row on this page can be acted on.
-  const approvalsHaveActions = approvalsPaged.some(r => isActionableRequest(r, isManager));
+  // HR Revert: a regularization approval (attendance:REVERT) or a rejection recalled to Pending (approvals:REVERT).
+  const revertIds = isPreview ? [] : approvalsPaged.map(r => r.id);
+  const regApprovalRevert = useRecordRevert('attendance', 'REGULARIZATION', revertIds, () => { void loadAll(); });
+  const regRejectionRecall = useRecordRevert('approvals', 'REGULARIZATION_REQUEST', revertIds, () => { void loadAll(); });
+  const revertableRow = (id: string) => regApprovalRevert.has(id) || regRejectionRecall.has(id);
+  const approvalsHaveActions = approvalsPaged.some(r => isActionableRequest(r, isManager) || revertableRow(r.id));
 
   // Exposed to the page header's "Request Regularization" button — opens the exact same
   // create-mode modal the section's own flow uses.
@@ -6134,7 +6140,12 @@ const RegularizationSection = forwardRef<RegularizationSectionHandle, { token: s
                         <td data-label="Status" style={reqTdStyle}><RegularizationStatusPill status={r.status} /></td>
                         <td data-label="Reviewer" style={reqTdStyle}><ReviewerCell r={r} /></td>
                         {approvalsHaveActions && <td data-label="Actions" style={reqTdStyle}>
-                          {isActionableRequest(r, isManager) ? (
+                          {revertableRow(r.id) ? (
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }} onClick={e => e.stopPropagation()}>
+                              {regApprovalRevert.has(r.id) && <button onClick={() => regApprovalRevert.open(r.id, `${r.employeeName} · ${r.attendanceDate}`)} style={{ background: 'transparent', border: '1px solid var(--line2)', borderRadius: 5, padding: '4px 0', width: 76, textAlign: 'center', fontSize: 10.5, color: 'var(--txt)', cursor: 'pointer' }}>Revert…</button>}
+                              {regRejectionRecall.has(r.id) && <button onClick={() => regRejectionRecall.open(r.id, `${r.employeeName} · ${r.attendanceDate}`)} style={{ background: 'transparent', border: '1px solid var(--line2)', borderRadius: 5, padding: '4px 0', width: 76, textAlign: 'center', fontSize: 10.5, color: 'var(--txt)', cursor: 'pointer' }}>Recall…</button>}
+                            </div>
+                          ) : isActionableRequest(r, isManager) ? (
                             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }} onClick={e => e.stopPropagation()}>
                               <button onClick={() => setApproving(r)} style={{ background: 'rgba(47,182,124,.1)', border: '1px solid rgba(47,182,124,.25)', borderRadius: 5, padding: '4px 0', width: 76, textAlign: 'center', fontSize: 10.5, color: '#2FB67C', cursor: 'pointer' }}>Approve</button>
                               <button onClick={() => setRejecting(r)} style={{ background: 'rgba(228,55,61,.1)', border: '1px solid rgba(228,55,61,.25)', borderRadius: 5, padding: '4px 0', width: 76, textAlign: 'center', fontSize: 10.5, color: '#E4373D', cursor: 'pointer' }}>Reject</button>
@@ -6210,6 +6221,8 @@ const RegularizationSection = forwardRef<RegularizationSectionHandle, { token: s
           onSaved={updated => setMyRequests(prev => prev.map(r => (r.id === updated.id ? updated : r)))}
         />
       )}
+      {regApprovalRevert.modal}
+      {regRejectionRecall.modal}
       {approving && (
         <ConfirmApproveModal
           request={approving}

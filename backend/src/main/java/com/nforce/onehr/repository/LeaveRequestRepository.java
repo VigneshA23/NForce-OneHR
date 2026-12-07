@@ -115,4 +115,9 @@ public interface LeaveRequestRepository extends JpaRepository<LeaveRequest, UUID
             @Param("status") String status,
             @Param("startDate") LocalDate startDate,
             @Param("endDate") LocalDate endDate);
+
+    /** HR Revert: the request row locked for the rest of the transaction. */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("SELECT r FROM LeaveRequest r WHERE r.id = :id")
+    java.util.Optional<LeaveRequest> findLockedById(@org.springframework.data.repository.query.Param("id") java.util.UUID id);
 }

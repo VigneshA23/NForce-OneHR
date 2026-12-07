@@ -45,4 +45,10 @@ public class UpdateUserRequest {
     private boolean confirmInactiveEdit;
 
     // Deliberately NO timezone field — see UpdateEmployeeRequest's identical comment.
+
+    // High-risk confirmation (V346): when the role picked here gains or removes Super Admin, or HIGH-sensitivity /
+    // Account-Owner-fenced permissions, the request must carry confirmHighRisk=true and a reason (else 428).
+    @jakarta.validation.constraints.Size(max = 500)
+    private String reason;
+    private Boolean confirmHighRisk;
 }

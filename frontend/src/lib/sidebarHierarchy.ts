@@ -81,7 +81,10 @@ const SIDEBAR: Spec[] = [
       { label: 'My Requests', note: EVERYONE },
       { label: 'HR Service Requests', leaves: ['helpdesk'] },
     ] },
-    { label: 'Approval Center', note: 'Opens for anyone who holds an Approve permission (leave, regularization, WFH, overtime, expenses, assets, FAQs & Guides)' },
+    { label: 'Approval Center', note: 'Opens for anyone who holds an Approve permission (leave, regularization, WFH, overtime, expenses, assets, FAQs & Guides)', children: [
+      // HR Revert: recall a decided request to Pending (Recall a decision, in the Approval Center).
+      { label: 'Approval Recall', leaves: ['approvals'] },
+    ] },
   ] },
   { label: 'Insights', children: [
     { label: 'Reports & Analytics', leaves: ['reports'] },
