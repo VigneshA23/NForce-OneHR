@@ -1105,6 +1105,7 @@ export default function LeavePage({ optionalHolidayId, onOptionalHolidayHandled 
                     </td>
                     <td style={{ ...tdStyle, maxWidth: 220 }}>
                       <div style={{ overflowWrap: 'anywhere' }} title={r.employeeReason}>{r.employeeReason}</div>
+                      {r.otHours != null && <div style={{ fontSize: 11, color: 'var(--txt-mut)' }}>OT hours worked: {r.otHours} h</div>}
                       {r.attachmentName && (
                         <button type="button" onClick={() => leaveApi.downloadAttachment(r.id, r.attachmentName!, token).catch(() => undefined)}
                           style={{ marginTop: 4, display: 'inline-flex', alignItems: 'center', gap: 4, background: 'none', border: 'none', padding: 0, color: 'var(--brand)', fontSize: 12, cursor: 'pointer' }}>

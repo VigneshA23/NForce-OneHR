@@ -121,7 +121,7 @@ export default function CompOffPage() {
 
       {data.policy.compOffEnabled && (
         <Section title="Apply for Comp-Off leave">
-          <ApplyForm token={token} available={b.available} allowPartial={data.policy.allowPartialDay} onDone={load} fail={fail} />
+          <ApplyForm token={token} available={b.available} maxOtHours={Math.max(0, ...data.claims.map(c => c.workedMinutes)) / 60} allowPartial={data.policy.allowPartialDay} onDone={load} fail={fail} />
           <RequestsTable rows={requests} />
         </Section>
       )}
@@ -182,11 +182,12 @@ function RequestsTable({ rows }: { rows: LeaveRequestRecord[] }) {
   if (rows.length === 0) return null;
   return (
     <table style={{ borderCollapse: 'collapse', width: '100%', marginTop: 14 }}>
-      <thead><tr>{['From', 'To', 'Days', 'Reason', 'Status', 'Decision'].map(h => <th key={h} style={th}>{h}</th>)}</tr></thead>
+      <thead><tr>{['From', 'To', 'Days', 'OT hours', 'Reason', 'Status', 'Decision'].map(h => <th key={h} style={th}>{h}</th>)}</tr></thead>
       <tbody>{rows.map(r => (
         <tr key={r.id}>
           <td style={td}>{r.startDate}</td><td style={td}>{r.endDate}</td>
           <td style={td}>{days(Number(r.totalDays))}{r.halfDay ? ' (half)' : r.hours ? ` (${r.hours} h)` : ''}</td>
+          <td style={td}>{r.otHours != null ? `${r.otHours} h` : '—'}</td>
           <td style={{ ...td, whiteSpace: 'normal' }}>{r.employeeReason}</td>
           <td style={td}><Badge text={r.status} /></td>
           <td style={{ ...td, whiteSpace: 'normal' }}>{r.decisionReason ?? (r.decidedByName ? `By ${r.decidedByName}` : '—')}</td>
@@ -196,8 +197,8 @@ function RequestsTable({ rows }: { rows: LeaveRequestRecord[] }) {
   );
 }
 
-function ApplyForm({ token, available, allowPartial, onDone, fail }:
-  { token: string; available: number; allowPartial: boolean; onDone: () => void; fail: (e: unknown) => void }) {
+function ApplyForm({ token, available, maxOtHours, allowPartial, onDone, fail }:
+  { token: string; available: number; maxOtHours: number; allowPartial: boolean; onDone: () => void; fail: (e: unknown) => void }) {
   const { showToast } = useToast();
   const today = iso(new Date());
   const [start, setStart] = useState(today);
@@ -217,6 +218,10 @@ function ApplyForm({ token, available, allowPartial, onDone, fail }:
       setMinHours(r?.allowHourly ? r.minHours ?? null : null);
     }).catch(() => undefined);
   }, [token]);
+  const [otText, setOtText] = useState('');
+  const otHours = Number(otText);
+  const maxOt = Math.floor(maxOtHours * 100) / 100;
+  const otValid = otText.trim() !== '' && Number.isFinite(otHours) && otHours > 0 && otHours <= maxOt;
   const [session, setSession] = useState<'FIRST_HALF' | 'SECOND_HALF'>('FIRST_HALF');
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
@@ -228,12 +233,16 @@ function ApplyForm({ token, available, allowPartial, onDone, fail }:
     e.preventDefault();
     if (!reason.trim()) { showToast('error', 'A reason is required'); return; }
     if (byHours && !hoursValid) { showToast('error', `Enter hours of at least ${minHours ?? 0.25} and less than ${hoursPerDay}`); return; }
+    if (!otValid) {
+      showToast('error', maxOt > 0 ? `Enter OT hours greater than 0 and up to ${maxOt} h (the hours you worked)` : 'You have no worked hours on a weekly off or holiday to declare OT against');
+      return;
+    }
     setSaving(true);
     leaveApi.submit({
       leaveTypeCode: 'COMP_OFF', startDate: start, endDate: half || byHours ? start : end, halfDay: half,
-      halfDaySession: half ? session : undefined, hours: byHours ? hours : undefined, reason: reason.trim(),
+      halfDaySession: half ? session : undefined, hours: byHours ? hours : undefined, otHours, reason: reason.trim(),
     }, token)
-      .then(() => { showToast('success', 'Comp-Off leave submitted for approval'); setReason(''); onDone(); })
+      .then(() => { showToast('success', 'Comp-Off leave submitted for approval'); setReason(''); setOtText(''); onDone(); })
       .catch(fail).finally(() => setSaving(false));
   };
 
@@ -260,6 +269,10 @@ function ApplyForm({ token, available, allowPartial, onDone, fail }:
           </select>
         </div>
       )}
+      <div><label style={label}>OT hours worked</label>
+        <input type="number" required style={{ ...input, width: 110 }} min={0.25} max={maxOt || undefined} step={0.25} value={otText} placeholder={maxOt ? `max ${maxOt}` : ''} onChange={e => setOtText(e.target.value)} />
+        {otText !== '' && !otValid && <div style={{ fontSize: 11, color: '#E5534B', marginTop: 3 }}>{maxOt > 0 ? `0 – ${maxOt} h` : 'No worked hours found'}</div>}
+      </div>
       <div style={{ flex: '1 1 220px' }}><label style={label}>Reason</label><input style={{ ...input, width: '100%' }} value={reason} onChange={e => setReason(e.target.value)} /></div>
       <button type="submit" style={btn} disabled={saving || exceeds || requested === 0}>Request {byHours && hoursValid ? `${hours} h (${days(requested)} day)` : `${days(requested)} day(s)`}</button>
       {exceeds && <span style={{ fontSize: 12, color: '#E5534B' }}>You have {days(available)} day(s) available.</span>}

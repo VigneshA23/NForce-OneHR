@@ -96,6 +96,7 @@ public class LeaveService {
     // V310: every balance read/write (per-type balances, carried-forward, occurrences) goes through here.
     private final LeaveBalanceService leaveBalanceService;
     private final CompOffService compOffService;
+    private final com.nforce.onehr.repository.CompOffClaimRepository compOffClaimRepository;
     private final LeaveEligibilityService leaveEligibilityService;
     private final LeaveYearEndService leaveYearEndService;
     private final AuditService auditService;
@@ -315,6 +316,7 @@ public class LeaveService {
             throw new IllegalArgumentException("A half-day request must specify First Half or Second Half");
         }
         requireValidHours(req, actor.getId());
+        BigDecimal otHours = validatedOtHours(req, type, actor.getId());
         LeaveDayCalculator.Edges edges = edgesOf(req);
         if (type.isOptionalHoliday()) requireWholeSingleDay(req);
 
@@ -363,6 +365,7 @@ public class LeaveService {
                 // is_half_day stays authoritative for half days; HOURLY (LV-02) keeps its hours in leave_hours.
                 .durationType(durationTypeOf(req))
                 .leaveHours(partialHours(req, actor.getId()))
+                .otHours(otHours)
                 .dayCounts(count.counts().toJson())
                 .holidayId(holidayId)
                 .build();
@@ -572,6 +575,25 @@ public class LeaveService {
         LocalDate today = LocalDate.now(ZoneId.of(attendanceProperties.getZone()));
         if (!"PENDING".equals(r.getStatus()) || r.getStartDate() == null || !r.getStartDate().isBefore(today)) return List.of();
         return payrollLocks.lockedCycles(r.getEmployeeUserId(), r.getStartDate(), r.getEndDate());
+    }
+
+    /**
+     * Comp-Off requests must declare the overtime hours worked: more than 0 and no more than the longest day the
+     * employee has actually worked on a weekly off / holiday (their comp-off claims). Null for every other type.
+     */
+    private BigDecimal validatedOtHours(CreateLeaveRequestRequest req, LeaveType type, UUID employeeUserId) {
+        if (!CompOffService.isCompOffType(type)) return null;
+        BigDecimal ot = req.getOtHours();
+        if (ot == null || ot.signum() <= 0) {
+            throw new IllegalArgumentException("Enter the overtime (OT) hours you worked, greater than 0.");
+        }
+        int maxWorked = compOffClaimRepository.findByEmployeeUserIdOrderByWorkDateDesc(employeeUserId).stream()
+                .mapToInt(com.nforce.onehr.entity.CompOffClaim::getWorkedMinutes).max().orElse(0);
+        BigDecimal maxHours = BigDecimal.valueOf(maxWorked).divide(BigDecimal.valueOf(60), 2, java.math.RoundingMode.DOWN);
+        if (ot.compareTo(maxHours) > 0) {
+            throw new IllegalArgumentException("OT hours cannot exceed the hours you actually worked (" + maxHours.stripTrailingZeros().toPlainString() + " h).");
+        }
+        return ot;
     }
 
     /**
@@ -1616,6 +1638,7 @@ public class LeaveService {
                 .sandwichedDays(sandwichedOf(r))
                 .durationType(r.getDurationType())
                 .hours(hoursOf(r))
+                .otHours(r.getOtHours())
                 .holidayName(holidayNameOf(r))
                 .attachmentName(r.getId() == null ? null
                         : attachmentRepository.findNamesByRequestIds(List.of(r.getId())).stream()
@@ -1661,6 +1684,7 @@ public class LeaveService {
                 .sandwichedDays(sandwichedOf(r))
                 .durationType(r.getDurationType())
                 .hours(hoursOf(r))
+                .otHours(r.getOtHours())
                 .holidayName(holidayNameOf(r))
                 .daysByYear(yearBreakdown(r))
                 .status(r.getStatus())
