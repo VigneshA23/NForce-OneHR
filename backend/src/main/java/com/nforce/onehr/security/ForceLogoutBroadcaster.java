@@ -73,9 +73,15 @@ public class ForceLogoutBroadcaster {
             try {
                 emitter.send(SseEmitter.event().name("FORCE_LOGOUT").data("profile-updated"));
                 emitter.complete();
-            } catch (IOException e) {
+            } catch (IOException | IllegalStateException e) {
+                // A tab that already went away leaves an emitter whose async context has errored; send() then throws
+                // IllegalStateException. It must not fail the request that changed the user (role change, deactivate).
                 log.debug("Failed to push FORCE_LOGOUT to {}: {}", userId, e.getMessage());
-                emitter.completeWithError(e);
+                try {
+                    emitter.completeWithError(e);
+                } catch (RuntimeException ignored) {
+                    // already completed
+                }
             }
         }
     }
