@@ -370,8 +370,12 @@ public class LeavePlanService {
 
     // ── Rules ───────────────────────────────────────────────────────────────────────────────────
 
-    /** Checks the rules and returns their leave types by id. */
+    /** Checks the rules and returns their leave types by id. A plan needs at least one leave type. */
     Map<UUID, LeaveType> validateRules(List<TypeRuleRequest> rules) {
+        if (rules == null || rules.isEmpty()) {
+            // Employees on a plan can only apply for its types, so an empty plan would leave them nothing.
+            throw new IllegalArgumentException("Select at least one leave type for this plan.");
+        }
         Map<UUID, LeaveType> types = new HashMap<>();
         Set<UUID> seen = new HashSet<>();
         for (TypeRuleRequest r : rules) {
@@ -426,7 +430,7 @@ public class LeavePlanService {
                     .minDaysPerRequest(l.minDaysPerRequest())
                     .maxDaysPerRequest(l.maxDaysPerRequest())
                     .maxRequestsPerMonth(l.maxRequestsPerMonth())
-                    .maxRequestsPerYear(l.maxRequestsPerYear())
+                    .maxRequestsPerYear(null) // no yearly cap: the leave year and its balance limit a year
                     .maxConsecutiveDays(l.maxConsecutiveDays())
                     .noticeDays(l.noticeDays())
                     .noticeAppliesOverDays(l.noticeDays() == null ? null : l.noticeAppliesOverDays())
@@ -435,7 +439,7 @@ public class LeavePlanService {
                     .minHours(l.allowHourly() ? l.minHours() : null)
                     .attachmentRequiredOverDays(l.attachmentRequiredOverDays())
                     .attachmentAllowedTypes(normalizedExtensions(l.attachmentAllowedTypes()))
-                    .attachmentMaxMb(l.attachmentMaxMb())
+                    .attachmentMaxMb(null) // always LeaveRuleValidator.ATTACHMENT_MAX_MB
                     .sandwichEnabled(sandwichOn(type, l))
                     .sandwichAppliesTo(sandwichAppliesTo(l))
                     .sandwichMinDays(sandwichOn(type, l) ? l.sandwichMinDays() : null)
@@ -499,9 +503,6 @@ public class LeavePlanService {
         if (l.maxDaysPerRequest() != null && l.maxConsecutiveDays() != null && l.maxConsecutiveDays().compareTo(l.maxDaysPerRequest()) < 0) {
             throw new IllegalArgumentException(n + "the maximum days in a row can't be less than the maximum days per request.");
         }
-        if (l.maxRequestsPerMonth() != null && l.maxRequestsPerYear() != null && l.maxRequestsPerMonth() > l.maxRequestsPerYear()) {
-            throw new IllegalArgumentException(n + "the requests allowed a month can't be more than a year.");
-        }
         if (l.minHours() != null && !l.allowHourly()) {
             throw new IllegalArgumentException(n + "minimum hours only applies when leave by the hour is allowed.");
         }
@@ -516,8 +517,9 @@ public class LeavePlanService {
         if (ext != null && !ext.isBlank()) {
             for (String e : ext.split(",")) {
                 String x = e.trim().toLowerCase(Locale.ROOT).replaceFirst("^\\.", "");
-                if (!x.isEmpty() && !x.matches("[a-z0-9]{1,10}")) {
-                    throw new IllegalArgumentException(n + "\"" + e.trim() + "\" isn't a file extension (e.g. pdf, jpg).");
+                if (!x.isEmpty() && !ATTACHMENT_EXTENSIONS.contains(x)) {
+                    throw new IllegalArgumentException(n + "\"" + e.trim() + "\" isn't a supported file type. Choose from "
+                            + "PDF, Word documents (DOC, DOCX), images (JPG, JPEG, PNG) or Excel sheets (XLS, XLSX).");
                 }
             }
         }
@@ -540,6 +542,20 @@ public class LeavePlanService {
         return l.sandwichAppliesTo() == null ? LeavePlanTypeRule.SANDWICH_BOTH : l.sandwichAppliesTo();
     }
 
+    /**
+     * The attachment file types a plan can allow (the editor's PDF / Word / Images / Excel checkboxes). None = any file.
+     */
+    static final List<String> ATTACHMENT_EXTENSIONS = List.of("pdf", "doc", "docx", "jpg", "jpeg", "png", "xls", "xlsx");
+
+    /** A stored extension list without anything outside {@link #ATTACHMENT_EXTENSIONS} (older free-text values); null when none is left. */
+    static String supportedExtensions(String csv) {
+        String n = normalizedExtensions(csv);
+        if (n == null) return null;
+        String out = java.util.Arrays.stream(n.split(",")).filter(ATTACHMENT_EXTENSIONS::contains)
+                .collect(java.util.stream.Collectors.joining(","));
+        return out.isEmpty() ? null : out;
+    }
+
     /** "PDF, .jpg " -> "pdf,jpg"; null when blank. */
     static String normalizedExtensions(String csv) {
         if (csv == null) return null;
@@ -551,9 +567,9 @@ public class LeavePlanService {
     /** The stored rule's limits in request/response form. */
     private RuleLimits limitsDto(LeavePlanTypeRule r) {
         return new RuleLimits(r.getEntitlementMode(), r.getMinDaysPerRequest(), r.getMaxDaysPerRequest(),
-                r.getMaxRequestsPerMonth(), r.getMaxRequestsPerYear(), r.getMaxConsecutiveDays(), r.getNoticeDays(),
+                r.getMaxRequestsPerMonth(), null, r.getMaxConsecutiveDays(), r.getNoticeDays(),
                 r.getNoticeAppliesOverDays(), r.isAllowHalfDay(), r.isAllowHourly(), r.getMinHours(),
-                r.getAttachmentRequiredOverDays(), r.getAttachmentAllowedTypes(), r.getAttachmentMaxMb(),
+                r.getAttachmentRequiredOverDays(), supportedExtensions(r.getAttachmentAllowedTypes()), null,
                 planRuleService.clubbingOf(r.getId()), r.isSandwichEnabled(),
                 r.getSandwichAppliesTo() == null ? LeavePlanTypeRule.SANDWICH_BOTH : r.getSandwichAppliesTo(),
                 r.getSandwichMinDays(), r.isSandwichAcrossRequests(), r.getBackdateWindowDays(),
@@ -618,7 +634,6 @@ public class LeavePlanService {
             m.put("minDaysPerRequest", plain(l.minDaysPerRequest()));
             m.put("maxDaysPerRequest", plain(l.maxDaysPerRequest()));
             m.put("maxRequestsPerMonth", l.maxRequestsPerMonth());
-            m.put("maxRequestsPerYear", l.maxRequestsPerYear());
             m.put("maxConsecutiveDays", plain(l.maxConsecutiveDays()));
             m.put("noticeDays", l.noticeDays());
             m.put("noticeAppliesOverDays", l.noticeDays() == null ? null : plain(l.noticeAppliesOverDays()));
@@ -627,7 +642,6 @@ public class LeavePlanService {
             m.put("minHours", l.allowHourly() ? plain(l.minHours()) : null);
             m.put("attachmentRequiredOverDays", plain(l.attachmentRequiredOverDays()));
             m.put("attachmentAllowedTypes", normalizedExtensions(l.attachmentAllowedTypes()));
-            m.put("attachmentMaxMb", l.attachmentMaxMb());
             m.put("notNextTo", nullSafe(l.notNextToTypeIds()).stream().map(UUID::toString).distinct().sorted().toList());
             boolean sandwich = sandwichOn(t, l);
             m.put("sandwichEnabled", sandwich);

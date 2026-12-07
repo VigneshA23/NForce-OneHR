@@ -106,15 +106,6 @@ public class LeaveRuleValidator {
                         + month.format(MONTH) + " already has " + count + ".");
             }
         }
-        if (l.maxRequestsPerYear() != null) {
-            // YE-06: per leave year.
-            int year = LeaveBalanceService.leaveYearOf(c.start());
-            long count = sameType.stream().filter(r -> LeaveBalanceService.leaveYearOf(r.getStartDate()) == year).count();
-            if (count + 1 > l.maxRequestsPerYear()) {
-                return Optional.of("You can make at most " + l.maxRequestsPerYear() + " " + name + " request(s) a year; "
-                        + LeaveBalanceService.yearLabel(year) + " already has " + count + ".");
-            }
-        }
         if (l.maxConsecutiveDays() != null) {
             BigDecimal run = requested.add(adjacentRun(sameType, c.start(), c.end(), days));
             if (run.compareTo(l.maxConsecutiveDays()) > 0) {
@@ -172,14 +163,17 @@ public class LeaveRuleValidator {
         return total;
     }
 
-    /** " (PDF, JPG, max 5 MB)" from the rule's allowed types and size, or "". */
+    /** Every attachment is limited to this size; plans can't change it. */
+    static final int ATTACHMENT_MAX_MB = 10;
+
+    /** " (PDF, JPG, max 10 MB)" from the rule's allowed types and the fixed size. */
     static String attachmentHint(LeavePlanCatalog.Limits l) {
         List<String> parts = new ArrayList<>();
         if (l.attachmentAllowedTypes() != null && !l.attachmentAllowedTypes().isBlank()) {
             parts.add(String.join(", ", allowedExtensions(l).stream().map(e -> e.toUpperCase(Locale.ROOT)).toList()));
         }
-        if (l.attachmentMaxMb() != null) parts.add("max " + l.attachmentMaxMb() + " MB");
-        return parts.isEmpty() ? "" : " (" + String.join(", ", parts) + ")";
+        parts.add("max " + ATTACHMENT_MAX_MB + " MB");
+        return " (" + String.join(", ", parts) + ")";
     }
 
     static List<String> allowedExtensions(LeavePlanCatalog.Limits l) {
@@ -195,7 +189,7 @@ public class LeaveRuleValidator {
         if (!allowed.isEmpty() && !allowed.contains(ext)) {
             return typeName + " attachments must be " + String.join(", ", allowed.stream().map(e -> e.toUpperCase(Locale.ROOT)).toList()) + ".";
         }
-        long max = (l.attachmentMaxMb() != null ? l.attachmentMaxMb() : 10) * 1024L * 1024L;
+        long max = ATTACHMENT_MAX_MB * 1024L * 1024L;
         if (sizeBytes > max) {
             return typeName + " attachments can be at most " + (max / (1024 * 1024)) + " MB.";
         }

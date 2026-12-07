@@ -19,7 +19,7 @@ import { subscribeToNewNotifications } from '../lib/notificationEvents';
 import { allowanceLine, approvalNote, choiceLabel, firstAvailable, isOptionalHolidayType } from '../utils/optionalHolidays';
 import { advanceImpact, backdateEarliest, daysAsHours, daysByYear, fmtHours, halfDayEdgesLabel, leaveYearLabel, leaveYearOf, partialDayLabel, quarterDayHours, roundDays, viewableBalanceYears, withHalfDayEdges, yearBreakdownLabel } from '../utils/leaveDays';
 import { useLeaveYear } from '../hooks/useLeaveYear';
-import { attachmentProblem, hourlyDays, previewNotes, ruleLines } from './leave-config/planRules';
+import { ATTACHMENT_MAX_MB, attachmentProblem, hourlyDays, previewNotes, ruleLines } from './leave-config/planRules';
 
 // Notification types that mean "this employee's own leave balance/status may have changed" —
 // mirrors the backend's LeaveService notification events (LEAVE_APPROVED/LEAVE_REJECTED). Every
@@ -740,7 +740,7 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
                 {editingRequest?.attachmentName && !file ? `Attached: ${editingRequest.attachmentName}. Choose a file to replace it. ` : ''}
                 {attachmentNeeded ? `Needed for ${selectedType?.name ?? 'this leave'} over ${rules!.attachmentRequiredOverDays} day(s). ` : ''}
                 {rules?.attachmentAllowedTypes.length ? `${rules.attachmentAllowedTypes.map(e => e.toUpperCase()).join(', ')}, ` : ''}
-                max {rules?.attachmentMaxMb ?? 10} MB.
+                max {ATTACHMENT_MAX_MB} MB.
               </div>
             </section>}
 

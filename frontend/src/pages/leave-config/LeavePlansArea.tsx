@@ -19,7 +19,7 @@ import {
 } from './leaveConfigUi';
 import { leaveYearStartIso } from '../../utils/leaveDays';
 import {
-  accrualSummary, firstOfNextMonth, formsFor, limitsPayload, modeFor, negativeBalanceAllowed, prorationExample, ruleLines, summaryOf, toPayload,
+  accrualSummary, ATTACHMENT_FILE_TYPES, ATTACHMENT_MAX_MB, firstOfNextMonth, formsFor, limitsPayload, modeFor, negativeBalanceAllowed, prorationExample, ruleLines, summaryOf, toPayload,
   yearEndSummary, type AccrualForm, type LimitsForm, type RuleForm, type YearEndForm,
 } from './planRules';
 import type { Lookups } from './LeaveConfigSection';
@@ -50,7 +50,6 @@ function RequestRules({ type, limits, onChange, allTypes, readOnly }: {
         {field('maxDaysPerRequest', 'Max days / request', 'None')}
         {field('maxConsecutiveDays', 'Max days in a row', 'None')}
         {field('maxRequestsPerMonth', 'Requests / month', 'Any', 1)}
-        {field('maxRequestsPerYear', 'Requests / year', 'Any', 1)}
       </div>
       <div style={row}>
         {field('noticeDays', 'Notice (days)', 'None', 1)}
@@ -71,13 +70,29 @@ function RequestRules({ type, limits, onChange, allTypes, readOnly }: {
       </div>
       <div style={row}>
         {field('attachmentRequiredOverDays', 'Attachment needed over (days)', 'Never')}
-        <div>
+        <div role="group" aria-label={`${type.name} attachment file types`}>
           <label style={labelS}>File types</label>
-          <input style={{ ...inputS, width: 150 }} value={limits.attachmentAllowedTypes} placeholder="Any, e.g. pdf, jpg"
-            disabled={readOnly} aria-label={`${type.name} attachment file types`}
-            onChange={e => set({ attachmentAllowedTypes: e.target.value })} />
+          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', minHeight: 34, alignItems: 'center' }}>
+            {ATTACHMENT_FILE_TYPES.map(c => (
+              <label key={c.key} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 }}
+                title={c.exts.map(e => e.toUpperCase()).join(', ')}>
+                <input type="checkbox" checked={limits.attachmentFileTypes.includes(c.key)} disabled={readOnly}
+                  onChange={e => set({
+                    attachmentFileTypes: e.target.checked
+                      ? [...limits.attachmentFileTypes, c.key]
+                      : limits.attachmentFileTypes.filter(k => k !== c.key),
+                  })} />
+                {c.label}
+                {c.exts.join() !== c.label.toLowerCase() && (
+                  <span style={{ color: 'var(--txt-dim)', fontSize: 11 }}>({c.exts.map(e => e.toUpperCase()).join(', ')})</span>
+                )}
+              </label>
+            ))}
+          </div>
+          <div style={{ ...hintS, marginTop: 4 }}>
+            {limits.attachmentFileTypes.length ? '' : 'None ticked = any file type. '}Maximum file size: {ATTACHMENT_MAX_MB} MB.
+          </div>
         </div>
-        {field('attachmentMaxMb', 'Max size (MB)', '10', 1)}
       </div>
       {type.entitlementBasis !== 'PER_OCCURRENCE' && (
         <div style={row}>
