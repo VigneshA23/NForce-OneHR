@@ -480,7 +480,12 @@ class AttendanceRequestServiceTest {
     }
 
     /** A Monday to Friday, far enough ahead that notice is never the issue. */
-    private LocalDate monday() { return next(java.time.DayOfWeek.MONDAY).plusDays(7); }
+    /** A Monday whose week, and the week before it, stay inside one calendar month (the monthly limit is counted per month). */
+    private LocalDate monday() {
+        LocalDate mon = next(java.time.DayOfWeek.MONDAY).plusDays(7);
+        while (mon.minusDays(7).getMonth() != mon.plusDays(6).getMonth()) mon = mon.plusDays(7);
+        return mon;
+    }
 
     @Test
     void aWeek_isOneRequest_withARowPerWorkingDaySharingAGroup() {
