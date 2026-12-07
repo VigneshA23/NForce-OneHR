@@ -7308,14 +7308,18 @@ function OvertimeRequestModal({ onClose, onSaved, token, existingRequests }: {
 function CompOffRequestModal({ onClose, token }: { onClose: () => void; token: string }) {
   const { showToast } = useToast();
   const [workDate, setWorkDate] = useState(todayIsoDate());
+  const [hoursText, setHoursText] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const hours = Number(hoursText);
+  const hoursOk = hoursText.trim() !== '' && Number.isFinite(hours) && hours > 0 && hours <= 24;
 
   async function handleSubmit() {
     setError(null);
+    if (!hoursOk) { setError('Enter the hours to raise the Comp-Off for (greater than 0)'); return; }
     setSubmitting(true);
     try {
-      const res = await compOffApi.requestForDate(token, workDate);
+      const res = await compOffApi.requestForDate(token, workDate, hours);
       showToast('success', res.autoCredited > 0
         ? 'Comp-Off requested - it will be credited once approved (see My Comp-Off)'
         : 'Comp-Off request created - choose Comp-Off in My Comp-Off to claim it');
@@ -7338,6 +7342,9 @@ function CompOffRequestModal({ onClose, token }: { onClose: () => void; token: s
           <Field label="Date worked (additional working day, weekly off or holiday)">
             <input type="date" value={workDate} max={todayIsoDate()} onChange={(e) => setWorkDate(e.target.value)} style={inputStyle} />
           </Field>
+          <Field label="Enter hours (hours to raise the Comp-Off for)">
+            <input type="number" min={0.25} max={24} step={0.25} value={hoursText} placeholder="e.g. 12" onChange={(e) => setHoursText(e.target.value)} style={inputStyle} />
+          </Field>
           <div style={{ background: 'rgba(224,169,59,.12)', border: '1px solid rgba(224,169,59,.35)', borderRadius: 7, padding: '8px 10px', fontSize: 11.5, color: 'var(--txt-mut)' }}>
             Eligibility and credit (full or half day) are worked out from your attendance for that date under the company Comp-Off policy.
           </div>
@@ -7345,7 +7352,7 @@ function CompOffRequestModal({ onClose, token }: { onClose: () => void; token: s
             <button onClick={onClose} style={{ background: 'var(--raised2)', color: 'var(--txt-mut)', border: '1px solid var(--line2)', borderRadius: 7, padding: '9px 16px', fontSize: 12.5, cursor: 'pointer' }}>Cancel</button>
             <button
               onClick={handleSubmit}
-              disabled={submitting || !workDate}
+              disabled={submitting || !workDate || !hoursOk}
               style={{ background: 'var(--brand)', color: '#fff', border: 'none', borderRadius: 7, padding: '9px 18px', fontSize: 12.5, fontWeight: 600, cursor: submitting ? 'not-allowed' : 'pointer', opacity: submitting ? 0.6 : 1 }}
             >
               {submitting ? 'Submitting…' : 'Submit Request'}

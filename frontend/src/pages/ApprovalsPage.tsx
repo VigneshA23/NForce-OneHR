@@ -38,7 +38,12 @@ const modalStyle: React.CSSProperties = { background: 'var(--panel)', border: '1
 const inputStyle: React.CSSProperties = { width: '100%', background: 'var(--shell)', border: '1px solid var(--line2)', borderRadius: 6, padding: '9px 11px', color: 'var(--txt)', fontSize: 13, boxSizing: 'border-box', outline: 'none' };
 const labelStyle: React.CSSProperties = { display: 'block', fontSize: 11, fontWeight: 600, color: 'var(--txt-mut)', marginBottom: 5, textTransform: 'uppercase', letterSpacing: '.06em' };
 
-const TYPE_LABELS: Record<RequestType, string> = {
+/** Filter chips / badges: a request type, plus Comp-Off (a leave request of type COMP_OFF shown as its own kind). */
+type Tab = RequestType | 'COMP_OFF';
+const tabOf = (i: ApprovalItem): Tab => i.requestType === 'LEAVE' && i.leaveTypeCode === 'COMP_OFF' ? 'COMP_OFF' : i.requestType;
+
+const TYPE_LABELS: Record<Tab, string> = {
+  COMP_OFF: 'Comp-Off',
   LEAVE: 'Leave',
   REGULARIZATION: 'Attendance Reg.',
   EXPENSE: 'Expense',
@@ -53,12 +58,13 @@ const TYPE_LABELS: Record<RequestType, string> = {
 // Full-length labels for the "No pending ... requests" empty state, which has room to spell
 // things out — everywhere else (tab pills, badges, aria-labels) keeps using TYPE_LABELS'
 // abbreviated forms since those are space-constrained.
-const EMPTY_STATE_TYPE_LABELS: Record<RequestType, string> = {
+const EMPTY_STATE_TYPE_LABELS: Record<Tab, string> = {
   ...TYPE_LABELS,
   REGULARIZATION: 'Attendance Regularization',
 };
 
-const TYPE_COLORS: Record<RequestType, string> = {
+const TYPE_COLORS: Record<Tab, string> = {
+  COMP_OFF: 'rgba(20,184,166,.18)',
   LEAVE: 'rgba(99,102,241,.18)',
   REGULARIZATION: 'rgba(245,158,11,.18)',
   EXPENSE: 'rgba(16,185,129,.18)',
@@ -70,7 +76,8 @@ const TYPE_COLORS: Record<RequestType, string> = {
   PROFILE_CHANGE: 'rgba(234,88,12,.18)',
 };
 
-const TYPE_TEXT: Record<RequestType, string> = {
+const TYPE_TEXT: Record<Tab, string> = {
+  COMP_OFF: '#14B8A6',
   LEAVE: '#818CF8',
   REGULARIZATION: '#F59E0B',
   EXPENSE: '#10B981',
@@ -82,7 +89,8 @@ const TYPE_TEXT: Record<RequestType, string> = {
   PROFILE_CHANGE: '#EA580C',
 };
 
-const TYPE_ICONS: Record<RequestType, LucideIcon> = {
+const TYPE_ICONS: Record<Tab, LucideIcon> = {
+  COMP_OFF: CalendarClock,
   LEAVE: CalendarDays,
   REGULARIZATION: CalendarClock,
   EXPENSE: Wallet,
@@ -148,7 +156,7 @@ function rejectItem(item: ApprovalItem, reason: string, token: string) {
   return helpContentApprovalApi.reject(item.id, reason, token);
 }
 
-function TypeBadge({ type }: { type: RequestType }) {
+function TypeBadge({ type }: { type: Tab }) {
   return (
     <span style={{ fontSize: 10.5, fontWeight: 700, padding: '3px 8px', borderRadius: 20, background: TYPE_COLORS[type], color: TYPE_TEXT[type], whiteSpace: 'nowrap' }}>
       {TYPE_LABELS[type]}
@@ -450,7 +458,7 @@ export function ReviewModal({ item, mode, onClose, onApproved, onRejected, token
           <div style={{ minWidth: 0, flex: 1 }}>
             <div className="apv-head-name">{item.employeeName}</div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 5, flexWrap: 'wrap' }}>
-              <TypeBadge type={item.requestType} />
+              <TypeBadge type={tabOf(item)} />
               {item.leaveCancellation && (
                 <span style={{ fontSize: 10.5, fontWeight: 700, padding: '3px 8px', borderRadius: 20, background: 'rgba(239,68,68,.15)', color: '#EF4444' }}>
                   Cancellation
@@ -827,10 +835,11 @@ function Row({ label, value, span }: { label: string; value?: string | null; spa
   );
 }
 
-const ALL_TYPES: RequestType[] = ['LEAVE', 'REGULARIZATION', 'EXPENSE', 'ASSET_REQUEST', 'WFH', 'PARTIAL_DAY', 'OVERTIME', 'HELP_CONTENT', 'PROFILE_CHANGE'];
+const ALL_TYPES: Tab[] = ['LEAVE', 'COMP_OFF', 'REGULARIZATION', 'EXPENSE', 'ASSET_REQUEST', 'WFH', 'PARTIAL_DAY', 'OVERTIME', 'HELP_CONTENT', 'PROFILE_CHANGE'];
 
 // The permission that lets a user approve each request type (TEAM scope or wider).
-const APPROVE_PERMISSION: Record<RequestType, [string, string]> = {
+const APPROVE_PERMISSION: Record<Tab, [string, string]> = {
+  COMP_OFF: ['leave', 'APPROVE'],
   LEAVE: ['leave', 'APPROVE'],
   REGULARIZATION: ['regularization', 'APPROVE'],
   EXPENSE: ['expenses', 'APPROVE'],
@@ -850,9 +859,9 @@ export default function ApprovalsPage() {
   const [items, setItems] = useState<ApprovalItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [delegating, setDelegating] = useState(false);
-  const [typeFilter, setTypeFilter] = useState<RequestType | 'ALL'>(() => {
+  const [typeFilter, setTypeFilter] = useState<Tab | 'ALL'>(() => {
     const t = searchParams.get('type');
-    return (ALL_TYPES as string[]).includes(t ?? '') ? (t as RequestType) : 'ALL';
+    return (ALL_TYPES as string[]).includes(t ?? '') ? (t as Tab) : 'ALL';
   });
   const [employeeSearch, setEmployeeSearch] = useState('');
   const [reviewing, setReviewing] = useState<{ item: ApprovalItem; mode: ReviewModalMode } | null>(null);
@@ -881,7 +890,7 @@ export default function ApprovalsPage() {
   // switching categories compose instead of one silently overriding the other.
   const searchTerm = employeeSearch.trim().toLowerCase();
   const searched = searchTerm ? items.filter(i => i.employeeName.toLowerCase().includes(searchTerm)) : items;
-  const filtered = typeFilter === 'ALL' ? searched : searched.filter(i => i.requestType === typeFilter);
+  const filtered = typeFilter === 'ALL' ? searched : searched.filter(i => tabOf(i) === typeFilter);
 
   // Display paging only: the queue, search, category filter and "select all" still work over the whole
   // filtered list; this just limits how many rows are drawn at once.
@@ -896,7 +905,7 @@ export default function ApprovalsPage() {
   // `searched`/`filtered` subsets — typing in the employee search box should narrow the visible
   // list below without making the "ALL"/per-type badge numbers shift.
   const counts: Record<string, number> = { ALL: items.length };
-  ALL_TYPES.forEach(t => { counts[t] = items.filter(i => i.requestType === t).length; });
+  ALL_TYPES.forEach(t => { counts[t] = items.filter(i => tabOf(i) === t).length; });
 
   // "Select all" only ever governs the currently-filtered/searched rows, not the whole queue —
   // selecting under one category filter and switching to another leaves that selection intact

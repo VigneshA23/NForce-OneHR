@@ -48,6 +48,7 @@ class ApprovalCenterServiceTest {
     @Mock private AssetService assetService;
     @Mock private AttendanceRequestService attendanceRequestService;
     @Mock private OvertimeRequestService overtimeRequestService;
+    @Mock private CompOffPolicyService compOffPolicyService;
     @Mock private HelpContentService helpContentService;
     @Mock private ProfileChangeRequestService profileChangeRequestService;
     @Mock private UserRepository userRepo;
@@ -61,6 +62,12 @@ class ApprovalCenterServiceTest {
             "CUSTOM_PROFILE_APPROVER", Map.of("employee_sensitive:APPROVE", "ALL")));
 
     @InjectMocks private ApprovalCenterService service;
+
+    @org.junit.jupiter.api.BeforeEach
+    void policyDefaults() {
+        lenient().when(compOffPolicyService.compOffEnabled()).thenReturn(true);
+        lenient().when(compOffPolicyService.overtimeEnabled()).thenReturn(true);
+    }
 
     private void actorWith(String... codes) {
         int[] customId = {100};
@@ -77,6 +84,23 @@ class ApprovalCenterServiceTest {
         verify(regularizationService, times(regularization ? 1 : 0)).listPendingForApprover(EMAIL);
         verify(attendanceRequestService, times(wfh ? 1 : 0)).listPendingForApprover(EMAIL);
         verify(overtimeRequestService, times(overtime ? 1 : 0)).listPendingForApprover(EMAIL);
+    }
+
+    @Test
+    void compOffLeave_isHiddenWhenCompOffIsOff_andOvertimeQueueWhenOvertimeIsOff() {
+        actorWith("EMPLOYEE", "MANAGER");
+        when(compOffPolicyService.compOffEnabled()).thenReturn(false);
+        when(compOffPolicyService.overtimeEnabled()).thenReturn(false);
+        when(leaveService.listPendingApprovals(EMAIL)).thenReturn(List.of(
+                LeaveRequestResponse.builder().id(UUID.randomUUID()).employeeUserId(UUID.randomUUID()).employeeName("Emp")
+                        .leaveTypeCode("COMP_OFF").leaveTypeName("Comp-Off").startDate(LocalDate.of(2026, 12, 1)).endDate(LocalDate.of(2026, 12, 1)).totalDays(BigDecimal.ONE).build(),
+                LeaveRequestResponse.builder().id(UUID.randomUUID()).employeeUserId(UUID.randomUUID()).employeeName("Emp")
+                        .leaveTypeCode("PAID").leaveTypeName("Paid Leave").startDate(LocalDate.of(2026, 12, 2)).endDate(LocalDate.of(2026, 12, 2)).totalDays(BigDecimal.ONE).build()));
+
+        List<ApprovalItemDto> items = service.pendingApprovals(EMAIL);
+
+        assertEquals(List.of("Paid Leave"), items.stream().map(ApprovalItemDto::getLeaveTypeName).toList());
+        verify(overtimeRequestService, never()).listPendingForApprover(EMAIL);
     }
 
     @Test

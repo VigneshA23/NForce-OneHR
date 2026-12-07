@@ -36,6 +36,7 @@ export interface ApprovalItem {
   createdAt: string;
 
   // Leave
+  leaveTypeCode?: string;
   leaveTypeName?: string;
   leaveStartDate?: string;
   leaveEndDate?: string;
