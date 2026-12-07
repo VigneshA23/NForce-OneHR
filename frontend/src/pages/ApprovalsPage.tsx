@@ -857,7 +857,7 @@ export default function ApprovalsPage() {
   const [items, setItems] = useState<ApprovalItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [delegating, setDelegating] = useState(false);
-  const [typeFilter, setTypeFilter] = useState<Tab | 'ALL'>(()| 'ALL'>(() => {
+  const [typeFilter, setTypeFilter] = useState<Tab | 'ALL'>(() => {
     const t = searchParams.get('type');
     return (ALL_TYPES as string[]).includes(t ?? '') ? (t as Tab) : 'ALL';
   });
