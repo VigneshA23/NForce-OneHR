@@ -394,6 +394,21 @@ class LeaveAccrualServiceTest {
     }
 
     @Test
+    void preview_ofAPlanWithMonthlyAndYearlyTypes_givesALinePerType() {
+        LeaveType sick = LeaveType.builder().id(UUID.randomUUID()).code("SICK").name("Sick Leave").build();
+        LeaveEmployeeProfile p = new LeaveEmployeeProfile(emp, "Female", null, null, "FULL_TIME", LocalDate.of(2020, 1, 1), null, true, null);
+        when(employeeRepo.findLeaveProfiles()).thenReturn(List.of(p));
+        when(typeRepo.findByActiveTrueOrderByNameAsc()).thenReturn(List.of(paid, sick));
+        when(employeeRepo.findNamesByUserIds(Set.of(emp))).thenReturn(List.<Object[]>of(new Object[] {emp, "Asha"}));
+        when(employeeRepo.findCodesByUserIds(Set.of(emp))).thenReturn(List.<Object[]>of(new Object[] {emp, "E1"}));
+        plans.with(paid, "12", M).with(sick, "6", LeaveEntitlementPolicy.YEARLY);
+
+        var preview = service.preview(LocalDate.of(2025, 3, 15));
+
+        assertEquals(2, preview.lines().size(), preview.lines().toString());
+    }
+
+    @Test
     void preview_rangeLabels() {
         assertEquals("Jan – Jan 2027", LeaveAccrualService.rangeLabel(java.time.YearMonth.of(2027, 1), java.time.YearMonth.of(2027, 1)));
         assertEquals("Jan – Mar 2027", LeaveAccrualService.rangeLabel(java.time.YearMonth.of(2027, 1), java.time.YearMonth.of(2027, 3)));
