@@ -97,6 +97,11 @@ public interface LeaveRequestRepository extends JpaRepository<LeaveRequest, UUID
                                               @Param("from") LocalDate from,
                                               @Param("to") LocalDate to);
 
+    // The same for every employee and leave type at once: the crediting preview works out the balance of every
+    // line from one query instead of one per (employee, type).
+    @Query("SELECT r FROM LeaveRequest r WHERE r.status = 'PENDING' AND r.startDate <= :to AND r.endDate >= :from")
+    List<LeaveRequest> findAllPendingOverlapping(@Param("from") LocalDate from, @Param("to") LocalDate to);
+
     // Backs ExpectedWorkHoursService#loadPartialHourLeaveByEmployeeDate: approved HOURLY/
     // QUARTER_DAY leave overlapping [from, to] for a set of employees.
     List<LeaveRequest> findByEmployeeUserIdInAndStatusAndDurationTypeInAndStartDateLessThanEqualAndEndDateGreaterThanEqual(

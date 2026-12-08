@@ -202,11 +202,22 @@ public class LeaveBalanceService {
 
     public AnnualPosition position(LeaveBalance b, UUID excludeRequestId) {
         int year = b.getYear();
+        List<LeaveRequest> pendings = leaveRequestRepository.findPendingOverlapping(
+                b.getEmployeeUserId(), b.getLeaveType().getId(), yearStart(year), yearEnd(year));
+        return position(b, pendings, excludeRequestId, accrualService.project(b.getEmployeeUserId(), b.getLeaveType(), year));
+    }
+
+    /**
+     * {@link #position(LeaveBalance, UUID)} from already loaded facts: {@code pendings} the balance's PENDING requests
+     * (any that don't overlap its leave year count 0), {@code projection} its credits still to come.
+     */
+    AnnualPosition position(LeaveBalance b, Collection<LeaveRequest> pendings, UUID excludeRequestId,
+                            LeaveAccrualService.Projection projection) {
+        int year = b.getYear();
         LocalDate cutoff = b.getCarriedForwardExpiresOn();
         BigDecimal pending = ZERO;
         BigDecimal pendingEligible = ZERO;
-        for (LeaveRequest r : leaveRequestRepository.findPendingOverlapping(
-                b.getEmployeeUserId(), b.getLeaveType().getId(), yearStart(year), yearEnd(year))) {
+        for (LeaveRequest r : pendings) {
             if (r.getId().equals(excludeRequestId)) continue;
             LeaveDayCounts counts = LeaveDayCounts.parse(r.getDayCounts());
             pending = pending.add(daysByYear(r.getStartDate(), r.getEndDate(), r.getTotalDays(), counts).getOrDefault(year, ZERO));
@@ -218,7 +229,7 @@ public class LeaveBalanceService {
                 pending,
                 pendingEligible,
                 cutoff == null || !today().isAfter(cutoff),
-                accrualService.project(b.getEmployeeUserId(), b.getLeaveType(), year));
+                projection);
     }
 
     static BigDecimal carriedForwardAvailable(LeaveBalance b) {
@@ -531,24 +542,50 @@ public class LeaveBalanceService {
      * the balance the employee's Leave page shows for that type and leave year (credited − used + usable carried
      * forward − pending), plus the days the period would credit. A leave year with no balance row yet starts at 0
      * (less any leave already requested in it). Nothing is written.
+     *
+     * <p>The balances and pending requests of every line are loaded in two queries, not per line: a preview covers every
+     * employee for every type (two types and 760 employees on a hosted database ran past the 30-second transaction
+     * limit when each line looked its own up).
      */
     @Transactional(readOnly = true)
     public com.nforce.onehr.dto.LeaveConfigDtos.AccrualPreview creditingPreview(LocalDate asOf) {
         com.nforce.onehr.dto.LeaveConfigDtos.AccrualPreview p = accrualService.preview(asOf);
+        if (p.lines().isEmpty()) return p;
         Map<UUID, LeaveType> types = leaveTypeRepository.findAll().stream()
                 .collect(Collectors.toMap(LeaveType::getId, Function.identity(), (a, b) -> a));
+        int minYear = p.lines().stream().mapToInt(com.nforce.onehr.dto.LeaveConfigDtos.AccrualPreviewLine::year).min().orElseThrow();
+        int maxYear = p.lines().stream().mapToInt(com.nforce.onehr.dto.LeaveConfigDtos.AccrualPreviewLine::year).max().orElseThrow();
+        Map<String, LeaveBalance> balances = new java.util.HashMap<>();
+        for (LeaveBalance b : leaveBalanceRepository.findByYearGreaterThanEqual(minYear)) {
+            if (b.getYear() <= maxYear) balances.put(balanceKey(b.getEmployeeUserId(), b.getLeaveType().getId(), b.getYear()), b);
+        }
+        Map<String, List<LeaveRequest>> pendings = new java.util.HashMap<>();
+        for (LeaveRequest r : leaveRequestRepository.findAllPendingOverlapping(yearStart(minYear), yearEnd(maxYear))) {
+            if (r.getLeaveType() == null) continue;
+            pendings.computeIfAbsent(r.getEmployeeUserId() + "|" + r.getLeaveType().getId(), k -> new ArrayList<>()).add(r);
+        }
         List<com.nforce.onehr.dto.LeaveConfigDtos.AccrualPreviewLine> lines = p.lines().stream()
                 .map(l -> {
                     LeaveType type = types.get(l.leaveTypeId());
                     if (type == null) return l;
-                    LeaveBalance b = leaveBalanceRepository.findByEmployeeUserIdAndLeaveTypeIdAndYear(l.employeeUserId(), type.getId(), l.year())
-                            .orElseGet(() -> LeaveBalance.builder().employeeUserId(l.employeeUserId()).leaveType(type).year(l.year())
-                                    .totalDays(ZERO).usedDays(ZERO).carriedForwardDays(ZERO).carriedForwardUsedDays(ZERO)
-                                    .carriedForwardExpiredDays(ZERO).build());
-                    return l.withBalance(position(b, null).remaining());
+                    LeaveBalance b = balances.get(balanceKey(l.employeeUserId(), type.getId(), l.year()));
+                    if (b == null) {
+                        b = LeaveBalance.builder().employeeUserId(l.employeeUserId()).leaveType(type).year(l.year())
+                                .totalDays(ZERO).usedDays(ZERO).carriedForwardDays(ZERO).carriedForwardUsedDays(ZERO)
+                                .carriedForwardExpiredDays(ZERO).build();
+                    }
+                    LocalDate from = yearStart(l.year()), to = yearEnd(l.year());
+                    List<LeaveRequest> inYear = pendings.getOrDefault(l.employeeUserId() + "|" + type.getId(), List.of()).stream()
+                            .filter(r -> !r.getStartDate().isAfter(to) && !r.getEndDate().isBefore(from)).toList();
+                    // the balance shown is what is left of credited days; credits still to come don't enter it
+                    return l.withBalance(position(b, inYear, null, LeaveAccrualService.Projection.NONE).remaining());
                 })
                 .toList();
         return new com.nforce.onehr.dto.LeaveConfigDtos.AccrualPreview(p.asOf(), p.employees(), p.creditDays(), p.paused(), lines, p.period());
+    }
+
+    private static String balanceKey(UUID employeeUserId, UUID leaveTypeId, int year) {
+        return employeeUserId + "|" + leaveTypeId + "|" + year;
     }
 
     // ── Display ─────────────────────────────────────────────────────────────────────────────────
