@@ -108,7 +108,7 @@ public class ExceptionService {
      * retract — see detectExceptions' own javadoc on why that type is never gated the same way as
      * the other four).
      */
-    static final Set<String> REGULARIZATION_REEVALUATION_TYPES = Set.of(
+    public static final Set<String> REGULARIZATION_REEVALUATION_TYPES = Set.of(
             ExceptionType.LATE_ARRIVAL, ExceptionType.MISSING_PUNCH,
             ExceptionType.WORK_HOURS_SHORTAGE, ExceptionType.NO_ATTENDANCE,
             // PN-05: a corrected check-out / punch set can also clear an early-going or excess-break day.
@@ -624,6 +624,7 @@ public class ExceptionService {
             return Map.of();
         }
         return holidayRepository.findByLocation_IdInAndActiveTrue(locationIds).stream()
+                .filter(h -> !h.isOptional()) // LV-14: an optional holiday is a working day unless taken (approved leave)
                 .filter(h -> !h.getHolidayDate().isBefore(from.minusDays(7)) && !h.getHolidayDate().isAfter(to.plusDays(7)))
                 .collect(Collectors.groupingBy(h -> h.getLocation().getId(),
                         Collectors.mapping(com.nforce.onehr.entity.Holiday::getHolidayDate, Collectors.toSet())));
@@ -646,7 +647,7 @@ public class ExceptionService {
                 continue;
             }
             start.datesUntil(end.plusDays(1)).forEach(date ->
-                    result.put(leave.getEmployeeUserId() + "|" + date, leave.isHalfDay()));
+                    result.put(leave.getEmployeeUserId() + "|" + date, leave.isHalfOn(date)));
         }
         return result;
     }

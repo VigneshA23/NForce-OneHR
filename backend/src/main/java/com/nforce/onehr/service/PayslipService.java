@@ -269,7 +269,7 @@ public class PayslipService {
         if (settings == null) return PayslipExtras.none();
 
         List<LeaveLine> leaveSummary = settings.isIncludeLeaveSummary()
-                ? leaveBalanceRepository.findByEmployeeUserIdAndYear(payslip.getEmployeeId(), payslip.getPayrollRun().getCycleEnd().getYear())
+                ? leaveBalanceRepository.findByEmployeeUserIdAndYear(payslip.getEmployeeId(), LeaveBalanceService.leaveYearOf(payslip.getPayrollRun().getCycleEnd()))
                         .stream()
                         .filter(b -> b.getLeaveType().isAnnualBalance())
                         .map(b -> new LeaveLine(b.getLeaveType().getName(),

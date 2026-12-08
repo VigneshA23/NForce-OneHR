@@ -1,13 +1,17 @@
 package com.nforce.onehr.controller;
 
+import com.nforce.onehr.dto.CancelLeaveRequest;
 import com.nforce.onehr.dto.CreateLeaveRequestRequest;
+import com.nforce.onehr.dto.LeaveDecisionReasonRequest;
 import com.nforce.onehr.dto.LeaveBalanceResponse;
 import com.nforce.onehr.dto.LeavePreviewResponse;
 import com.nforce.onehr.dto.LeaveRequestResponse;
 import com.nforce.onehr.dto.LeaveTypeResponse;
 import com.nforce.onehr.dto.RejectLeaveRequestRequest;
 import com.nforce.onehr.entity.LeaveRequestAttachment;
+import com.nforce.onehr.service.LeaveCancellationService;
 import com.nforce.onehr.service.LeaveService;
+import com.nforce.onehr.service.LeaveYearSettingsService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -31,6 +35,14 @@ import java.util.UUID;
 public class LeaveController {
 
     private final LeaveService leaveService;
+    private final LeaveCancellationService cancellationService;
+    private final LeaveYearSettingsService leaveYearSettingsService;
+
+    /** YE-06: the leave year (start month, current year and its label, the years whose balances can be viewed now). */
+    @GetMapping("/leave-year")
+    public LeaveYearSettingsService.LeaveYearView leaveYear() {
+        return leaveYearSettingsService.view();
+    }
 
     /** Active leave types for the leave request form. Configuration lives at /api/leave-config. */
     @GetMapping("/types")
@@ -166,5 +178,49 @@ public class LeaveController {
                                         @Valid @RequestBody RejectLeaveRequestRequest req,
                                         Principal principal) {
         return leaveService.reject(id, req.getReason(), principal.getName());
+    }
+
+    // ── LV-08: withdraw / cancel ──
+
+    /** The caller withdraws their own pending request. */
+    @PostMapping("/requests/{id}/withdraw")
+    public LeaveRequestResponse withdraw(@PathVariable UUID id, Principal principal) {
+        return cancellationService.withdraw(id, principal.getName());
+    }
+
+    /**
+     * Cancel all or part of an approved request: the caller's own leave starting after today (goes to the manager
+     * unless the plan approves it automatically), or as HR (leave:APPROVE:ALL, checked in the service) any approved leave.
+     */
+    @PostMapping("/requests/{id}/cancel")
+    public LeaveRequestResponse cancel(@PathVariable UUID id, @Valid @RequestBody CancelLeaveRequest req, Principal principal) {
+        return cancellationService.cancel(id, req, principal.getName());
+    }
+
+    /** The caller takes back their own pending cancellation request. */
+    @PostMapping("/cancellations/{id}/withdraw")
+    public LeaveRequestResponse withdrawCancellation(@PathVariable UUID id, Principal principal) {
+        return cancellationService.withdrawCancellation(id, principal.getName());
+    }
+
+    @PreAuthorize("hasAuthority('leave:APPROVE:TEAM')")
+    @GetMapping("/cancellations/approvals")
+    public List<LeaveCancellationService.PendingCancellation> pendingCancellations(Principal principal) {
+        return cancellationService.listPendingApprovals(principal.getName());
+    }
+
+    @PreAuthorize("hasAuthority('leave:APPROVE:TEAM')")
+    @PostMapping("/cancellations/{id}/approve")
+    public LeaveRequestResponse approveCancellation(@PathVariable UUID id,
+                                                    @Valid @RequestBody(required = false) LeaveDecisionReasonRequest req,
+                                                    Principal principal) {
+        return cancellationService.approveCancellation(id, req == null ? null : req.reason(), principal.getName());
+    }
+
+    @PreAuthorize("hasAuthority('leave:APPROVE:TEAM')")
+    @PostMapping("/cancellations/{id}/reject")
+    public LeaveRequestResponse rejectCancellation(@PathVariable UUID id,
+                                                   @Valid @RequestBody LeaveDecisionReasonRequest req, Principal principal) {
+        return cancellationService.rejectCancellation(id, req.reason(), principal.getName());
     }
 }

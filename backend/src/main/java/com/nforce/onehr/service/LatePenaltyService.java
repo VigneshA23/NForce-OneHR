@@ -47,6 +47,7 @@ public class LatePenaltyService {
     private final AuditSnapshotSerializer auditSnapshot;
     private final NotificationService notificationService;
     private final PenalizationPolicyResolutionService penalizationPolicyResolutionService;
+    private final LeaveLedger ledger;
 
     /**
      * Only call for a genuine new late arrival — never for a lunch-break/session resume, since
@@ -77,10 +78,10 @@ public class LatePenaltyService {
             return;
         }
         Optional<LeaveBalance> balanceOpt = leaveBalanceRepository.findByEmployeeUserIdAndLeaveTypeIdAndYear(
-                employee.getUserId(), leaveType.get().getId(), workDate.getYear());
+                employee.getUserId(), leaveType.get().getId(), LeaveBalanceService.leaveYearOf(workDate));
         if (balanceOpt.isEmpty()) {
             log.warn("Late-arrival penalty skipped for employee {}: no {} balance configured for {}",
-                    employee.getUserId(), LATE_PENALTY_LEAVE_TYPE, workDate.getYear());
+                    employee.getUserId(), LATE_PENALTY_LEAVE_TYPE, LeaveBalanceService.yearLabel(LeaveBalanceService.leaveYearOf(workDate)));
             return;
         }
 
@@ -88,6 +89,9 @@ public class LatePenaltyService {
         String before = auditSnapshot.toJson(Map.of("usedDays", balance.getUsedDays()));
         balance.setUsedDays(balance.getUsedDays().add(LATE_PENALTY_DAYS));
         leaveBalanceRepository.save(balance);
+        ledger.record(employee.getUserId(), leaveType.get(), balance.getYear(), workDate,
+                com.nforce.onehr.entity.LeaveLedgerEntry.PENALTY, com.nforce.onehr.entity.LeaveLedgerEntry.CURRENT,
+                LATE_PENALTY_DAYS.negate(), "LATE_ARRIVAL", null, "Late arrivals: " + lateCountThisMonth + " this month", null);
         String after = auditSnapshot.toJson(Map.of("usedDays", balance.getUsedDays(), "lateCountThisMonth", lateCountThisMonth));
         auditService.log(employee.getUserId(), "LATE_ARRIVAL_PENALTY_APPLIED", balance.getId(), before, after);
 

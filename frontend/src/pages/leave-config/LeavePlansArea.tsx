@@ -4,7 +4,8 @@
  * on the Assignment tab. Rule changes are saved as a version from a chosen date; earlier versions stay
  * as history. One plan is the organization default, used for anyone not assigned another plan.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { isOptionalHolidayType } from '../../utils/optionalHolidays';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { KebabMenu, type KebabItem } from '../../components/KebabMenu';
 import { useToast } from '../../context/ToastContext';
@@ -13,11 +14,12 @@ import {
 } from '../../api/leave';
 import { AppliesToEditor, appliesToSummary } from './AppliesTo';
 import {
-  Badge, ConfirmDialog, Dialog, DialogActions, FormError, Table, days, errMsg, fmtDate, hintS, inputS, labelS,
+  Badge, ConfirmDialog, currentLeaveYear, Dialog, DialogActions, FormError, Table, days, errMsg, fmtDate, hintS, inputS, labelS,
   primaryBtn, secondaryBtn, tdS, type Confirm,
 } from './leaveConfigUi';
+import { leaveYearStartIso } from '../../utils/leaveDays';
 import {
-  accrualSummary, firstOfNextMonth, formsFor, isoDate, limitsPayload, modeFor, prorationExample, ruleLines, summaryOf, toPayload,
+  accrualSummary, ATTACHMENT_FILE_TYPES, ATTACHMENT_MAX_MB, firstOfNextMonth, formsFor, limitsPayload, modeFor, negativeBalanceAllowed, prorationExample, ruleLines, summaryOf, toPayload,
   yearEndSummary, type AccrualForm, type LimitsForm, type RuleForm, type YearEndForm,
 } from './planRules';
 import type { Lookups } from './LeaveConfigSection';
@@ -48,11 +50,13 @@ function RequestRules({ type, limits, onChange, allTypes, readOnly }: {
         {field('maxDaysPerRequest', 'Max days / request', 'None')}
         {field('maxConsecutiveDays', 'Max days in a row', 'None')}
         {field('maxRequestsPerMonth', 'Requests / month', 'Any', 1)}
-        {field('maxRequestsPerYear', 'Requests / year', 'Any', 1)}
       </div>
       <div style={row}>
         {field('noticeDays', 'Notice (days)', 'None', 1)}
         {field('noticeAppliesOverDays', 'Notice only over (days)', 'Always', 0.5, limits.noticeDays.trim() === '')}
+        {field('backdateWindowDays', 'Back-dated up to (days)', 'Not allowed', 1)}
+        {field('negativeBalanceLimitDays', 'Below zero up to (days)', 'Not allowed', 0.5,
+          limits.entitlementMode !== 'QUOTA' || !negativeBalanceAllowed(type))}
         <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 13 }}>
           <input type="checkbox" checked={limits.allowHalfDay} disabled={readOnly} onChange={e => set({ allowHalfDay: e.target.checked })} />
           Half days allowed
@@ -66,13 +70,29 @@ function RequestRules({ type, limits, onChange, allTypes, readOnly }: {
       </div>
       <div style={row}>
         {field('attachmentRequiredOverDays', 'Attachment needed over (days)', 'Never')}
-        <div>
+        <div role="group" aria-label={`${type.name} attachment file types`}>
           <label style={labelS}>File types</label>
-          <input style={{ ...inputS, width: 150 }} value={limits.attachmentAllowedTypes} placeholder="Any, e.g. pdf, jpg"
-            disabled={readOnly} aria-label={`${type.name} attachment file types`}
-            onChange={e => set({ attachmentAllowedTypes: e.target.value })} />
+          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', minHeight: 34, alignItems: 'center' }}>
+            {ATTACHMENT_FILE_TYPES.map(c => (
+              <label key={c.key} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 }}
+                title={c.exts.map(e => e.toUpperCase()).join(', ')}>
+                <input type="checkbox" checked={limits.attachmentFileTypes.includes(c.key)} disabled={readOnly}
+                  onChange={e => set({
+                    attachmentFileTypes: e.target.checked
+                      ? [...limits.attachmentFileTypes, c.key]
+                      : limits.attachmentFileTypes.filter(k => k !== c.key),
+                  })} />
+                {c.label}
+                {c.exts.join() !== c.label.toLowerCase() && (
+                  <span style={{ color: 'var(--txt-dim)', fontSize: 11 }}>({c.exts.map(e => e.toUpperCase()).join(', ')})</span>
+                )}
+              </label>
+            ))}
+          </div>
+          <div style={{ ...hintS, marginTop: 4 }}>
+            {limits.attachmentFileTypes.length ? '' : 'None ticked = any file type. '}Maximum file size: {ATTACHMENT_MAX_MB} MB.
+          </div>
         </div>
-        {field('attachmentMaxMb', 'Max size (MB)', '10', 1)}
       </div>
       {type.entitlementBasis !== 'PER_OCCURRENCE' && (
         <div style={row}>
@@ -387,6 +407,8 @@ function PlanEditor({ planId, types, token, canConfigure, lookups, onClose, onSa
   const [description, setDescription] = useState('');
   // LV-04: the plan's proration of part-year entitlements (joiners, leavers).
   const [proration, setProration] = useState<PlanProration>(DEFAULT_PRORATION);
+  // LV-08: employees' cancellations of future approved leave are approved straight away.
+  const [autoCancel, setAutoCancel] = useState(false);
   const [effectiveFrom, setEffectiveFrom] = useState(firstOfNextMonth(new Date()));
   const [recredit, setRecredit] = useState(false);
   const [error, setError] = useState('');
@@ -403,30 +425,32 @@ function PlanEditor({ planId, types, token, canConfigure, lookups, onClose, onSa
     Promise.all([leaveConfigApi.plan(planId, token), leaveConfigApi.currentPlanVersion(planId, token)])
       .then(([d, v]) => {
         setDetail(d); setName(d.plan.name); setDescription(d.plan.description ?? '');
-        setProration(d.plan.proration ?? DEFAULT_PRORATION); showVersion(v);
+        setProration(d.plan.proration ?? DEFAULT_PRORATION); setAutoCancel(!!d.plan.cancellationAutoApprove); showVersion(v);
       })
       .catch(e => setError(errMsg(e)));
   }, [creating, planId, token, showVersion]);
 
   const readOnly = !canConfigure;
-  const thisYear = new Date().getFullYear();
+  // YE-06: the current leave year's first day (1 January unless another start month is configured).
+  const yearStartIso = leaveYearStartIso(currentLeaveYear());
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!name.trim()) { setError('Name is required'); return; }
     const { rules, error: invalid } = toPayload(forms, types);
     if (invalid) { setError(invalid); return; }
-    if (!creating && effectiveFrom < `${thisYear}-01-01`) { setError(`Changes can't take effect before 1 Jan ${thisYear}: earlier leave years are closed.`); return; }
+    if (!creating && effectiveFrom < yearStartIso) { setError(`Changes can't take effect before ${fmtDate(yearStartIso)}: earlier leave years are closed.`); return; }
     setBusy(true);
     setError('');
     try {
       let saved: LeavePlanDetail;
       if (creating) {
-        saved = await leaveConfigApi.createPlan({ name: name.trim(), description: description.trim() || undefined, rules, proration }, token);
+        saved = await leaveConfigApi.createPlan({ name: name.trim(), description: description.trim() || undefined, rules, proration, cancellationAutoApprove: autoCancel }, token);
       } else {
         const prorationChanged = detail != null && JSON.stringify(proration) !== JSON.stringify(detail.plan.proration ?? DEFAULT_PRORATION);
-        if (detail && (prorationChanged || name.trim() !== detail.plan.name || (description.trim() || null) !== (detail.plan.description ?? null))) {
-          await leaveConfigApi.updatePlan(planId!, { name: name.trim(), description: description.trim() || undefined, proration }, token);
+        const autoChanged = detail != null && autoCancel !== !!detail.plan.cancellationAutoApprove;
+        if (detail && (prorationChanged || autoChanged || name.trim() !== detail.plan.name || (description.trim() || null) !== (detail.plan.description ?? null))) {
+          await leaveConfigApi.updatePlan(planId!, { name: name.trim(), description: description.trim() || undefined, proration, cancellationAutoApprove: autoCancel }, token);
         }
         saved = await leaveConfigApi.savePlanVersion(planId!, { effectiveFrom, rules, recreditCredited: recredit }, token);
       }
@@ -460,6 +484,16 @@ function PlanEditor({ planId, types, token, canConfigure, lookups, onClose, onSa
         </div>
 
         <ProrationFields value={proration} onChange={setProration} readOnly={readOnly} />
+        <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 13, margin: '0 0 12px' }}>
+          <input type="checkbox" checked={autoCancel} disabled={readOnly} onChange={e => setAutoCancel(e.target.checked)} style={{ marginTop: 3 }} />
+          <span>
+            Approve leave cancellations automatically
+            <span style={{ display: 'block', fontSize: 11.5, color: 'var(--txt-dim)' }}>
+              When an employee cancels approved leave that hasn't started, the days go straight back instead of waiting for
+              their manager. Leave already started can only be cancelled by HR.
+            </span>
+          </span>
+        </label>
 
         {!creating && detail && (
           <div style={{ marginBottom: 14 }}>
@@ -498,7 +532,7 @@ function PlanEditor({ planId, types, token, canConfigure, lookups, onClose, onSa
           <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 14 }}>
             <div style={{ width: 170 }}>
               <label style={labelS} htmlFor="lp-from">Changes take effect from *</label>
-              <input id="lp-from" type="date" style={inputS} value={effectiveFrom} min={`${thisYear}-01-01`} onChange={e => setEffectiveFrom(e.target.value)} />
+              <input id="lp-from" type="date" style={inputS} value={effectiveFrom} min={yearStartIso} onChange={e => setEffectiveFrom(e.target.value)} />
             </div>
             <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 12.5, maxWidth: 520, color: 'var(--txt-mut)' }}>
               <input type="checkbox" checked={recredit} onChange={e => setRecredit(e.target.checked)} style={{ marginTop: 3 }} />
@@ -508,7 +542,7 @@ function PlanEditor({ planId, types, token, canConfigure, lookups, onClose, onSa
         )}
         {creating && (
           <p style={{ ...hintS, fontSize: 11.5 }}>
-            The plan applies from {fmtDate(isoDate(new Date(new Date().getFullYear(), 0, 1)))} for anyone assigned to it. Assign
+            The plan applies from {fmtDate(yearStartIso)} for anyone assigned to it. Assign
             employees on the Assignment tab.
           </p>
         )}
@@ -548,9 +582,11 @@ function CloneDialog({ plan, token, onClose, onSaved }: { plan: LeavePlanSummary
 
 // ── Area ───────────────────────────────────────────────────────────────────────
 
-export default function LeavePlansArea({ types, token, canConfigure, lookups }: {
+export default function LeavePlansArea({ types: allTypes, token, canConfigure, lookups }: {
   types: LeaveType[]; token: string; canConfigure: boolean; lookups: Lookups;
 }) {
+  // LV-14: Optional Holiday isn't part of a plan (each location's allowance is set on the Holidays page).
+  const types = useMemo(() => allTypes.filter(t => !isOptionalHolidayType(t.code)), [allTypes]);
   const { showToast } = useToast();
   const [plans, setPlans] = useState<LeavePlanSummary[] | null>(null);
   const [error, setError] = useState('');

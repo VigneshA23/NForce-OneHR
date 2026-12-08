@@ -3,7 +3,14 @@ package com.nforce.onehr.service;
 import com.nforce.onehr.config.AttendanceProperties;
 import com.nforce.onehr.dto.attendance.AttendanceRequestResponse;
 import com.nforce.onehr.dto.attendance.CreateAttendanceRequest;
+import com.nforce.onehr.dto.attendance.WfhRangeDtos;
+import com.nforce.onehr.dto.attendance.WorkingDaySchedule;
 import com.nforce.onehr.entity.AttendanceRequest;
+import com.nforce.onehr.entity.Employee;
+import com.nforce.onehr.entity.Holiday;
+import com.nforce.onehr.entity.Location;
+import com.nforce.onehr.entity.WfhPolicy;
+import com.nforce.onehr.repository.HolidayRepository;
 import com.nforce.onehr.entity.EmployeeManagerHistory;
 import com.nforce.onehr.entity.Role;
 import com.nforce.onehr.entity.User;
@@ -18,6 +25,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
@@ -59,6 +67,9 @@ class AttendanceRequestServiceTest {
     @Mock private NotificationService notificationService;
     @Mock private AuditSnapshotSerializer auditSnapshot;
     @Mock private ExceptionService exceptionService;
+    @Mock private WfhPolicyService wfhPolicyService;
+    @Mock private HolidayRepository holidayRepository;
+    @Mock private WorkingDayService workingDayService;
     // The real seed, plus custom roles: one granted attendance_requests:APPROVE at TEAM, one at
     // ALL, and one granted only an unrelated module's APPROVE.
     @Spy private EffectivePermissionService effectivePermissionService = SeedMatrix.permissionService(Map.of(
@@ -66,7 +77,9 @@ class AttendanceRequestServiceTest {
             "CUSTOM_ALL", Map.of("attendance_requests:APPROVE", "ALL"),
             "CUSTOM_OTHER", Map.of("overtime:APPROVE", "ALL")));
 
-    @InjectMocks private AttendanceRequestService service;
+    private AttendanceRequestService service;
+    // WFH-01: the real rules, over mocked repositories, so the old behaviour tests prove the seeded default changes nothing.
+    private WfhPolicy wfhPolicy;
 
     private final UUID employeeId = UUID.randomUUID();
     private final String employeeEmail = "employee@test.com";
@@ -81,6 +94,14 @@ class AttendanceRequestServiceTest {
         lenient().when(employeeRepository.findById(any())).thenReturn(java.util.Optional.empty());
         lenient().when(userRepository.findById(any())).thenReturn(java.util.Optional.empty());
         lenient().when(attendanceProps.getZone()).thenReturn("Asia/Kolkata");
+        wfhPolicy = WfhPolicy.legacyDefault();
+        lenient().when(wfhPolicyService.effectivePolicyFor(any(), any())).thenReturn(wfhPolicy);
+        lenient().when(wfhPolicyService.resolutionFor(any(), any()))
+                .thenAnswer(inv -> new WfhPolicyResolver.Resolution(wfhPolicy, WfhPolicyResolver.SOURCE_DEFAULT, null));
+        service = new AttendanceRequestService(requestRepository, historyRepository, userRepository, employeeRepository,
+                attendanceProps, auditService, auditSnapshot, notificationService, effectivePermissionService, exceptionService,
+                wfhPolicyService, new WfhRequestRules(requestRepository, holidayRepository, workingDayService),
+                mock(com.nforce.onehr.service.revert.RevertJournal.class), mock(com.nforce.onehr.service.revert.PenaltyReversalTracker.class));
     }
 
     private CreateAttendanceRequest partialDayRequest(LocalDate date, double hours) {
@@ -158,6 +179,713 @@ class AttendanceRequestServiceTest {
         // (see wfhDaysUsedInMonth/partialDayHoursUsedInMonth) — it's called here for WFH's own
         // cap, just never with PARTIAL_DAY as the type.
         verify(requestRepository, never()).findByEmployeeUserIdAndRequestTypeAndRequestDateBetween(any(), eq("PARTIAL_DAY"), any(), any());
+    }
+
+    // ---------------------------------------------------------------- WFH-01: configurable policy
+
+    private LocalDate today() { return LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")); }
+
+    private AttendanceRequest wfhOn(LocalDate date, String mode, String fraction, String status) {
+        return AttendanceRequest.builder().id(UUID.randomUUID()).employeeUserId(employeeId).requestType("WFH")
+                .requestDate(date).partialDayMode(mode).wfhDayFraction(new BigDecimal(fraction)).status(status).build();
+    }
+
+    private void givenWfhUsed(AttendanceRequest... used) {
+        lenient().when(requestRepository.findByEmployeeUserIdAndRequestTypeAndRequestDateBetween(
+                eq(employeeId), eq("WFH"), any(), any())).thenReturn(List.of(used));
+    }
+
+    private CreateAttendanceRequest wfh(LocalDate date, String mode) {
+        return CreateAttendanceRequest.builder().requestType("WFH").requestDate(date).partialDayMode(mode).reason("test").build();
+    }
+
+    /** A date at least 10 days out on the given weekday, so notice never gets in the way. */
+    private LocalDate next(java.time.DayOfWeek dow) {
+        LocalDate d = today().plusDays(10);
+        while (d.getDayOfWeek() != dow) d = d.plusDays(1);
+        return d;
+    }
+
+    @Test
+    void seededDefault_keepsTheOldMonthlyCapOfTwoDays() {
+        LocalDate day = today().plusDays(10);
+        givenWfhUsed(wfhOn(day.withDayOfMonth(1), "FULL_DAY", "1.00", "APPROVED"), wfhOn(day.withDayOfMonth(2), "FULL_DAY", "1.00", "PENDING"));
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> service.submit(wfh(day, "FULL_DAY"), employeeEmail));
+
+        assertTrue(ex.getMessage().contains("balance of 0 day(s) for this month"), ex.getMessage());
+    }
+
+    @Test
+    void blankLimitsMeanUnlimited() {
+        wfhPolicy.setLimitPerMonth(null);
+        LocalDate day = today().plusDays(10);
+        givenWfhUsed(wfhOn(day.withDayOfMonth(1), "FULL_DAY", "1.00", "APPROVED"), wfhOn(day.withDayOfMonth(2), "FULL_DAY", "1.00", "APPROVED"),
+                wfhOn(day.withDayOfMonth(3), "FULL_DAY", "1.00", "APPROVED"));
+
+        assertEquals("WFH", service.submit(wfh(day, "FULL_DAY"), employeeEmail).getRequestType());
+    }
+
+    @Test
+    void weeklyLimit_isCheckedOverMondayToSunday() {
+        wfhPolicy.setLimitPerMonth(null);
+        wfhPolicy.setLimitPerWeek(new BigDecimal("1"));
+        LocalDate monday = next(java.time.DayOfWeek.MONDAY);
+        givenWfhUsed(wfhOn(monday, "FULL_DAY", "1.00", "APPROVED"));
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> service.submit(wfh(monday.plusDays(2), "FULL_DAY"), employeeEmail));
+        assertTrue(ex.getMessage().endsWith("for this week"), ex.getMessage());
+        // the following week is a fresh count
+        givenWfhUsed(wfhOn(monday, "FULL_DAY", "1.00", "APPROVED"));
+        assertEquals("WFH", service.submit(wfh(monday.plusDays(7), "FULL_DAY"), employeeEmail).getRequestType());
+    }
+
+    @Test
+    void yearlyLimit_isEnforced() {
+        wfhPolicy.setLimitPerMonth(null);
+        wfhPolicy.setLimitPerYear(new BigDecimal("1"));
+        LocalDate day = today().plusDays(10);
+        givenWfhUsed(wfhOn(day.withDayOfYear(5), "FULL_DAY", "1.00", "APPROVED"));
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> service.submit(wfh(day, "FULL_DAY"), employeeEmail));
+        assertTrue(ex.getMessage().endsWith("for this year"), ex.getMessage());
+    }
+
+    @Test
+    void aHalfDayCountsAsHalfADay() {
+        wfhPolicy.setLimitPerMonth(new BigDecimal("2"));
+        LocalDate day = today().plusDays(10);
+        givenWfhUsed(wfhOn(day.withDayOfMonth(1), "FULL_DAY", "1.00", "APPROVED"), wfhOn(day.withDayOfMonth(2), "FIRST_HALF", "0.50", "APPROVED"));
+
+        assertEquals("WFH", service.submit(wfh(day, "SECOND_HALF"), employeeEmail).getRequestType(), "1.5 + 0.5 = 2 is within the limit");
+        assertThrows(IllegalArgumentException.class, () -> service.submit(wfh(day.plusDays(1), "FULL_DAY"), employeeEmail), "1.5 + 1 is over");
+    }
+
+    @Test
+    void aRejectedRequestDoesNotCountTowardTheLimit() {
+        LocalDate day = today().plusDays(10);
+        givenWfhUsed(wfhOn(day.withDayOfMonth(1), "FULL_DAY", "1.00", "REJECTED"), wfhOn(day.withDayOfMonth(2), "FULL_DAY", "1.00", "REJECTED"));
+
+        assertEquals("WFH", service.submit(wfh(day, "FULL_DAY"), employeeEmail).getRequestType());
+    }
+
+    @Test
+    void noticeOfZero_allowsToday_andLongerNoticeIsEnforced() {
+        wfhPolicy.setNoticeDays(0);
+        assertEquals("WFH", service.submit(wfh(today(), "FULL_DAY"), employeeEmail).getRequestType());
+
+        wfhPolicy.setNoticeDays(5);
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> service.submit(wfh(today().plusDays(4), "FULL_DAY"), employeeEmail));
+        assertEquals("WFH request requires 5 day(s) of prior notice.", ex.getMessage());
+        assertEquals("WFH", service.submit(wfh(today().plusDays(5), "FULL_DAY"), employeeEmail).getRequestType());
+    }
+
+    @Test
+    void workingDayNotice_countsOnlyWorkingDays() {
+        wfhPolicy.setNoticeDays(2);
+        wfhPolicy.setNoticeDayType("WORKING");
+        Employee emp = Employee.builder().userId(employeeId).build();
+        when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(emp));
+        LocalDate day = today().plusDays(3);
+        // only one of the three days ahead is a working day: two working days of notice is not met
+        when(workingDayService.computeExpectedWorkingDays(eq(emp), any(), eq(day)))
+                .thenReturn(WorkingDaySchedule.builder().employeeUserId(employeeId).workingDates(Set.of(day)).build());
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> service.submit(wfh(day, "FULL_DAY"), employeeEmail));
+        assertEquals("WFH request requires 2 working day(s) of prior notice.", ex.getMessage());
+
+        when(workingDayService.computeExpectedWorkingDays(eq(emp), any(), eq(day)))
+                .thenReturn(WorkingDaySchedule.builder().employeeUserId(employeeId).workingDates(Set.of(day.minusDays(1), day)).build());
+        assertEquals("WFH", service.submit(wfh(day, "FULL_DAY"), employeeEmail).getRequestType());
+    }
+
+    @Test
+    void backDatedWindow_allowsRecentPastDatesOnly() {
+        wfhPolicy.setBackDatedDays(3);
+        assertEquals("WFH", service.submit(wfh(today().minusDays(3), "FULL_DAY"), employeeEmail).getRequestType());
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> service.submit(wfh(today().minusDays(4), "FULL_DAY"), employeeEmail));
+        assertEquals("A Work From Home request can be dated at most 3 day(s) back.", ex.getMessage());
+    }
+
+    @Test
+    void backDatedZero_meansNoPastDates() {
+        wfhPolicy.setNoticeDays(0);
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> service.submit(wfh(today().minusDays(1), "FULL_DAY"), employeeEmail));
+        assertEquals("A Work From Home request cannot be dated in the past.", ex.getMessage());
+    }
+
+    @Test
+    void disallowedDurationsAreRejected() {
+        wfhPolicy.setAllowFirstHalf(false);
+        wfhPolicy.setAllowSecondHalf(false);
+        LocalDate day = today().plusDays(10);
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> service.submit(wfh(day, "FIRST_HALF"), employeeEmail));
+        assertEquals("Your Work From Home policy does not allow a first half request.", ex.getMessage());
+        assertEquals("WFH", service.submit(wfh(day, "FULL_DAY"), employeeEmail).getRequestType());
+    }
+
+    @Test
+    void restrictedWeekday_isBlocked_otherDaysAreNot() {
+        wfhPolicy.setRestrictedWeekdaySet(java.util.EnumSet.of(java.time.DayOfWeek.MONDAY));
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> service.submit(wfh(next(java.time.DayOfWeek.MONDAY), "FULL_DAY"), employeeEmail));
+        assertEquals("Work From Home is not allowed on Mondays.", ex.getMessage());
+        assertEquals("WFH", service.submit(wfh(next(java.time.DayOfWeek.TUESDAY), "FULL_DAY"), employeeEmail).getRequestType());
+    }
+
+    private void givenHolidayOn(LocalDate holiday) {
+        Location location = Location.builder().id(UUID.randomUUID()).name("Hyderabad").build();
+        when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(Employee.builder().userId(employeeId).location(location).build()));
+        when(holidayRepository.findByLocation_IdInAndActiveTrue(any())).thenReturn(List.of(Holiday.builder().holidayDate(holiday).location(location).build()));
+    }
+
+    @Test
+    void antiSandwich_blocksTheDayBeforeAndAfterAHoliday() {
+        LocalDate holiday = today().plusDays(20);
+        givenHolidayOn(holiday);
+        wfhPolicy.setRestrictDayBeforeHoliday(true);
+        wfhPolicy.setRestrictDayAfterHoliday(true);
+
+        assertEquals("Work From Home is not allowed on the day before a holiday.",
+                assertThrows(IllegalArgumentException.class, () -> service.submit(wfh(holiday.minusDays(1), "FULL_DAY"), employeeEmail)).getMessage());
+        assertEquals("Work From Home is not allowed on the day after a holiday.",
+                assertThrows(IllegalArgumentException.class, () -> service.submit(wfh(holiday.plusDays(1), "FULL_DAY"), employeeEmail)).getMessage());
+        assertEquals("WFH", service.submit(wfh(holiday.plusDays(3), "FULL_DAY"), employeeEmail).getRequestType());
+    }
+
+    @Test
+    void antiSandwich_eachSideIsIndependent() {
+        LocalDate holiday = today().plusDays(20);
+        givenHolidayOn(holiday);
+        wfhPolicy.setRestrictDayBeforeHoliday(true); // only the day before
+
+        assertThrows(IllegalArgumentException.class, () -> service.submit(wfh(holiday.minusDays(1), "FULL_DAY"), employeeEmail));
+        assertEquals("WFH", service.submit(wfh(holiday.plusDays(1), "FULL_DAY"), employeeEmail).getRequestType());
+    }
+
+    @Test
+    void overLimit_allowWithJustification_needsAReason_andIsFlaggedToHr() {
+        wfhPolicy.setOverLimitBehaviour(WfhPolicy.OVER_LIMIT_ALLOW_WITH_JUSTIFICATION);
+        LocalDate day = today().plusDays(10);
+        givenWfhUsed(wfhOn(day.withDayOfMonth(1), "FULL_DAY", "1.00", "APPROVED"), wfhOn(day.withDayOfMonth(2), "FULL_DAY", "1.00", "APPROVED"));
+        UUID hrId = UUID.randomUUID();
+        when(userRepository.findActiveHrAdminUserIds()).thenReturn(Set.of(hrId));
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> service.submit(wfh(day, "FULL_DAY"), employeeEmail));
+        assertTrue(ex.getMessage().contains("Add a justification"), ex.getMessage());
+
+        CreateAttendanceRequest withReason = wfh(day, "FULL_DAY");
+        withReason.setOverLimitJustification("  Client site visit moved  ");
+        AttendanceRequestResponse response = service.submit(withReason, employeeEmail);
+
+        assertTrue(response.isOverLimit());
+        assertEquals("Client site visit moved", response.getOverLimitJustification());
+        assertEquals("PENDING", response.getStatus());
+        verify(notificationService).send(eq(hrId), eq("ATTENDANCE"), eq("Work From Home over limit"), contains("Client site visit moved"), any());
+    }
+
+    @Test
+    void withinLimits_theJustificationIsIgnoredAndNothingIsFlagged() {
+        wfhPolicy.setOverLimitBehaviour(WfhPolicy.OVER_LIMIT_ALLOW_WITH_JUSTIFICATION);
+        CreateAttendanceRequest r = wfh(today().plusDays(10), "FULL_DAY");
+        r.setOverLimitJustification("not needed");
+
+        AttendanceRequestResponse response = service.submit(r, employeeEmail);
+
+        assertFalse(response.isOverLimit());
+        assertNull(response.getOverLimitJustification());
+    }
+
+    @Test
+    void autoApprove_approvesImmediately_andTellsTheEmployee() {
+        wfhPolicy.setApprovalMode(WfhPolicy.APPROVAL_AUTO);
+
+        AttendanceRequestResponse response = service.submit(wfh(today().plusDays(10), "FULL_DAY"), employeeEmail);
+
+        assertEquals("APPROVED", response.getStatus());
+        assertTrue(response.isAutoApproved());
+        verify(notificationService).send(eq(employeeId), eq("ATTENDANCE_REQUEST_APPROVED"), any(), contains("approved automatically"), any());
+    }
+
+    @Test
+    void autoApproveWithinLimits_approvesInsideTheLimit_butSendsAnOverLimitRequestToAManager() {
+        wfhPolicy.setApprovalMode(WfhPolicy.APPROVAL_AUTO_WITHIN_LIMITS);
+        wfhPolicy.setOverLimitBehaviour(WfhPolicy.OVER_LIMIT_ALLOW_WITH_JUSTIFICATION);
+        LocalDate day = today().plusDays(10);
+
+        assertEquals("APPROVED", service.submit(wfh(day, "FULL_DAY"), employeeEmail).getStatus());
+
+        givenWfhUsed(wfhOn(day.withDayOfMonth(1), "FULL_DAY", "1.00", "APPROVED"), wfhOn(day.withDayOfMonth(2), "FULL_DAY", "1.00", "APPROVED"));
+        CreateAttendanceRequest over = wfh(day.plusDays(1), "FULL_DAY");
+        over.setOverLimitJustification("Urgent");
+        AttendanceRequestResponse response = service.submit(over, employeeEmail);
+        assertEquals("PENDING", response.getStatus());
+        assertFalse(response.isAutoApproved());
+        assertTrue(response.isOverLimit());
+    }
+
+    // WFH-02: the request is checked against the policy in effect on the day it is for.
+    @Test
+    void theRequestIsCheckedAgainstThePolicyInEffectOnItsOwnDate() {
+        LocalDate day = today().plusDays(20);
+        service.submit(wfh(day, "FULL_DAY"), employeeEmail);
+
+        verify(wfhPolicyService).effectivePolicyFor(employeeId, day);
+    }
+
+    @Test
+    void aDifferentPolicyOnADifferentDate_changesTheOutcome() {
+        WfhPolicy contractors = WfhPolicy.legacyDefault();
+        contractors.setName("Contractors");
+        contractors.setLimitPerMonth(null);   // unlimited
+        contractors.setNoticeDays(0);
+        LocalDate later = today().plusDays(40);
+        when(wfhPolicyService.effectivePolicyFor(any(), eq(later))).thenReturn(contractors);
+        givenWfhUsed(wfhOn(later.withDayOfMonth(1), "FULL_DAY", "1.00", "APPROVED"), wfhOn(later.withDayOfMonth(2), "FULL_DAY", "1.00", "APPROVED"),
+                wfhOn(later.withDayOfMonth(3), "FULL_DAY", "1.00", "APPROVED"));
+
+        // under the default policy (2 a month) this month is full; under the contractor policy it is not
+        assertEquals("WFH", service.submit(wfh(later, "FULL_DAY"), employeeEmail).getRequestType());
+        LocalDate soon = today().plusDays(10);
+        givenWfhUsed(wfhOn(soon.withDayOfMonth(1), "FULL_DAY", "1.00", "APPROVED"), wfhOn(soon.withDayOfMonth(2), "FULL_DAY", "1.00", "APPROVED"));
+        assertThrows(IllegalArgumentException.class, () -> service.submit(wfh(soon, "FULL_DAY"), employeeEmail));
+    }
+
+    @Test
+    void policyForEmployee_saysWhichPolicyAppliesAndWhy() {
+        when(wfhPolicyService.resolutionFor(any(), any()))
+                .thenReturn(new WfhPolicyResolver.Resolution(wfhPolicy, WfhPolicyResolver.SOURCE_RULE, "Contractors"));
+
+        var view = service.getWfhPolicyForEmployee(employeeEmail, today().plusDays(10));
+
+        assertEquals("RULE", view.getSource());
+        assertEquals("Contractors", view.getRuleName());
+    }
+
+    // ---------------------------------------------------------------- WFH-03: a date range as one request
+
+    private WfhRangeDtos.RangeRequest range(LocalDate from, LocalDate to) {
+        return new WfhRangeDtos.RangeRequest(from, to, null, null, null, "Working from home", null, null, null);
+    }
+
+    private WfhRangeDtos.RangeRequest range(LocalDate from, LocalDate to, String justification) {
+        return new WfhRangeDtos.RangeRequest(from, to, null, null, null, "Working from home", null, null, justification);
+    }
+
+    private List<AttendanceRequest> savedRows() {
+        ArgumentCaptor<AttendanceRequest> c = ArgumentCaptor.forClass(AttendanceRequest.class);
+        verify(requestRepository, atLeast(0)).save(c.capture());
+        return c.getAllValues();
+    }
+
+    /** A Monday to Friday, far enough ahead that notice is never the issue. */
+    /** A Monday whose week, and the week before it, stay inside one calendar month (the monthly limit is counted per month). */
+    private LocalDate monday() {
+        LocalDate mon = next(java.time.DayOfWeek.MONDAY).plusDays(7);
+        while (mon.minusDays(7).getMonth() != mon.plusDays(6).getMonth()) mon = mon.plusDays(7);
+        return mon;
+    }
+
+    @Test
+    void aWeek_isOneRequest_withARowPerWorkingDaySharingAGroup() {
+        LocalDate mon = monday();
+        wfhPolicy.setLimitPerMonth(null);
+
+        WfhRangeDtos.Result r = service.submitWfhRange(range(mon, mon.plusDays(4)), employeeEmail);
+
+        assertEquals(5, r.requests().size());
+        assertTrue(r.skipped().isEmpty());
+        assertEquals(1, r.requests().stream().map(AttendanceRequestResponse::getRequestGroupId).distinct().count(), "one group");
+        assertEquals(r.groupId(), r.requests().get(0).getRequestGroupId());
+        assertEquals(List.of(mon, mon.plusDays(1), mon.plusDays(2), mon.plusDays(3), mon.plusDays(4)),
+                r.requests().stream().map(AttendanceRequestResponse::getRequestDate).toList(), "each date is its own row, so the calendar shows each");
+        assertTrue(r.requests().stream().allMatch(x -> "PENDING".equals(x.getStatus())));
+    }
+
+    @Test
+    void weekendsAreSkippedAutomatically_andReported() {
+        LocalDate mon = monday();
+        wfhPolicy.setLimitPerMonth(null);
+
+        WfhRangeDtos.Result r = service.submitWfhRange(range(mon, mon.plusDays(6)), employeeEmail); // Monday to Sunday
+
+        assertEquals(5, r.requests().size());
+        assertEquals(List.of(mon.plusDays(5), mon.plusDays(6)), r.skipped().stream().map(WfhRangeDtos.Skipped::date).toList());
+        assertTrue(r.skipped().stream().allMatch(x -> "NON_WORKING".equals(x.reason())));
+    }
+
+    @Test
+    void aHolidayAndAWeekOffAreSkipped_usingTheEmployeesOwnSchedule() {
+        LocalDate mon = monday();
+        wfhPolicy.setLimitPerMonth(null);
+        Location location = Location.builder().id(UUID.randomUUID()).name("Hyderabad").build();
+        Employee emp = Employee.builder().userId(employeeId).location(location).build();
+        when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(emp));
+        when(holidayRepository.findByLocation_IdInAndActiveTrue(any())).thenReturn(List.of(Holiday.builder().holidayDate(mon.plusDays(2)).location(location).build()));
+        // the schedule leaves out the Wednesday holiday and the Friday (a week-off for this employee)
+        when(workingDayService.computeExpectedWorkingDays(eq(emp), any(), any())).thenReturn(WorkingDaySchedule.builder().employeeUserId(employeeId)
+                .workingDates(Set.of(mon, mon.plusDays(1), mon.plusDays(3))).build());
+
+        WfhRangeDtos.Result r = service.submitWfhRange(range(mon, mon.plusDays(4)), employeeEmail);
+
+        assertEquals(3, r.requests().size());
+        assertEquals("HOLIDAY", r.skipped().stream().filter(x -> x.date().equals(mon.plusDays(2))).findFirst().orElseThrow().reason());
+        assertEquals("NON_WORKING", r.skipped().stream().filter(x -> x.date().equals(mon.plusDays(4))).findFirst().orElseThrow().reason());
+    }
+
+    @Test
+    void aRangeWithNoWorkingDay_isRefused() {
+        LocalDate sat = next(java.time.DayOfWeek.SATURDAY);
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> service.submitWfhRange(range(sat, sat.plusDays(1)), employeeEmail));
+
+        assertTrue(ex.getMessage().contains("no working day"), ex.getMessage());
+    }
+
+    @Test
+    void theLimitIsCheckedAcrossTheWholeRange_andNothingIsSavedWhenItWouldBeExceeded() {
+        LocalDate mon = monday();
+        wfhPolicy.setLimitPerMonth(new BigDecimal("2"));
+        givenWfhUsed();
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> service.submitWfhRange(range(mon, mon.plusDays(4)), employeeEmail));
+
+        assertTrue(ex.getMessage().startsWith("This request is for 5 day(s), but only 2 day(s) are left for "), ex.getMessage());
+        assertTrue(ex.getMessage().contains("(limit 2)"), ex.getMessage());
+        assertTrue(savedRows().isEmpty(), "all or nothing: no day is left behind");
+    }
+
+    @Test
+    void theMessageCountsWhatIsAlreadyUsed() {
+        LocalDate mon = monday();
+        wfhPolicy.setLimitPerMonth(new BigDecimal("4"));
+        givenWfhUsed(wfhOn(mon.minusDays(7), "FULL_DAY", "1.00", "APPROVED"), wfhOn(mon.minusDays(6), "FULL_DAY", "1.00", "PENDING"));
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> service.submitWfhRange(range(mon, mon.plusDays(2)), employeeEmail));
+
+        // 3 days asked, 4 - 2 used (in the same month, if the earlier days share it)
+        assertTrue(ex.getMessage().contains("3 day(s)"), ex.getMessage());
+    }
+
+    @Test
+    void aWeeklyLimitIsCheckedPerWeek_soTwoWeeksEachGetTheirOwnAllowance() {
+        LocalDate mon = monday();
+        wfhPolicy.setLimitPerMonth(null);
+        wfhPolicy.setLimitPerWeek(new BigDecimal("3"));
+
+        // Monday to Wednesday of two consecutive weeks: three days in each week is fine
+        WfhRangeDtos.Preview two = service.previewWfhRange(range(mon, mon.plusDays(9)), employeeEmail);
+        assertNotNull(two.error(), "the days between (Thursday and Friday of week one) push week one to five");
+
+        WfhRangeDtos.Preview one = service.previewWfhRange(range(mon, mon.plusDays(2)), employeeEmail);
+        assertNull(one.error());
+        assertEquals(3, one.days().size());
+    }
+
+    @Test
+    void unlimitedMeansTheWholeRangeIsAllowed() {
+        LocalDate mon = monday();
+        wfhPolicy.setLimitPerWeek(null); wfhPolicy.setLimitPerMonth(null); wfhPolicy.setLimitPerYear(null);
+
+        assertEquals(10, service.submitWfhRange(range(mon, mon.plusDays(13)), employeeEmail).requests().size());
+    }
+
+    @Test
+    void aRangeAcrossTwoMonths_isCheckedPerMonth() {
+        wfhPolicy.setLimitPerMonth(new BigDecimal("3"));
+        LocalDate start = today().plusDays(40).withDayOfMonth(1).plusMonths(1);   // the 1st of a later month
+        while (start.getDayOfWeek() == java.time.DayOfWeek.SATURDAY || start.getDayOfWeek() == java.time.DayOfWeek.SUNDAY) start = start.plusDays(1);
+        LocalDate lastOfPrevious = start.minusDays(1);
+        // pick the last two working days of the previous month and the first two of this month: two in each, inside 3
+        LocalDate from = lastOfPrevious;
+        while (from.getDayOfWeek() == java.time.DayOfWeek.SATURDAY || from.getDayOfWeek() == java.time.DayOfWeek.SUNDAY) from = from.minusDays(1);
+        WfhRangeDtos.Preview p = service.previewWfhRange(range(from, from.plusDays(2)), employeeEmail);
+        assertNull(p.error(), "a few days, split across the two months, is within each month's limit");
+    }
+
+    @Test
+    void aSingleDayStillReadsTheMessageItAlwaysDid() {
+        LocalDate mon = monday();
+        wfhPolicy.setLimitPerMonth(new BigDecimal("1"));
+        givenWfhUsed(wfhOn(mon.withDayOfMonth(1), "FULL_DAY", "1.00", "APPROVED"));
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> service.submitWfhRange(range(mon, mon), employeeEmail));
+
+        assertTrue(ex.getMessage().contains("balance of 0 day(s) for this month"), ex.getMessage());
+    }
+
+    @Test
+    void overTheLimit_withJustificationAllowed_isFlaggedAsAWholeAndHrIsToldOnce() {
+        LocalDate mon = monday();
+        wfhPolicy.setLimitPerMonth(new BigDecimal("2"));
+        wfhPolicy.setOverLimitBehaviour(WfhPolicy.OVER_LIMIT_ALLOW_WITH_JUSTIFICATION);
+        UUID hrId = UUID.randomUUID();
+        when(userRepository.findActiveHrAdminUserIds()).thenReturn(Set.of(hrId));
+
+        IllegalArgumentException needs = assertThrows(IllegalArgumentException.class, () -> service.submitWfhRange(range(mon, mon.plusDays(4)), employeeEmail));
+        assertTrue(needs.getMessage().contains("Add a justification"), needs.getMessage());
+        assertTrue(savedRows().isEmpty());
+
+        WfhRangeDtos.Result r = service.submitWfhRange(range(mon, mon.plusDays(4), "  Offsite week  "), employeeEmail);
+
+        assertEquals(5, r.requests().size());
+        assertTrue(r.requests().stream().allMatch(x -> x.isOverLimit() && "Offsite week".equals(x.getOverLimitJustification())));
+        verify(notificationService, times(1)).send(eq(hrId), eq("ATTENDANCE"), eq("Work From Home over limit"), contains("Offsite week"), any());
+    }
+
+    @Test
+    void oneNotificationForTheWholeRange_notOnePerDay() {
+        LocalDate mon = monday();
+        wfhPolicy.setLimitPerMonth(null);
+        UUID hrId = UUID.randomUUID();
+        when(userRepository.findActiveHrAdminUserIds()).thenReturn(Set.of(hrId));
+
+        service.submitWfhRange(range(mon, mon.plusDays(4)), employeeEmail);
+
+        verify(notificationService, times(1)).send(eq(hrId), eq("ATTENDANCE"), eq("Attendance Request Submitted"), contains("5 days"), any());
+    }
+
+    @Test
+    void anExistingRequestOnAnyDay_refusesTheWholeRange_namingTheDate() {
+        LocalDate mon = monday();
+        wfhPolicy.setLimitPerMonth(null);
+        givenWfhUsed(wfhOn(mon.plusDays(2), "FULL_DAY", "1.00", "APPROVED"));
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> service.submitWfhRange(range(mon, mon.plusDays(4)), employeeEmail));
+
+        assertTrue(ex.getMessage().startsWith("You already have a Work From Home request"), ex.getMessage());
+        assertTrue(savedRows().isEmpty());
+    }
+
+    @Test
+    void aRejectedEarlierRequestDoesNotBlockTheDate() {
+        LocalDate mon = monday();
+        wfhPolicy.setLimitPerMonth(null);
+        givenWfhUsed(wfhOn(mon, "FULL_DAY", "1.00", "REJECTED"));
+
+        assertEquals(3, service.submitWfhRange(range(mon, mon.plusDays(2)), employeeEmail).requests().size());
+    }
+
+    @Test
+    void halfDaysAtEitherEnd_countAsHalf() {
+        LocalDate mon = monday();
+        wfhPolicy.setLimitPerMonth(null);
+
+        WfhRangeDtos.Result r = service.submitWfhRange(new WfhRangeDtos.RangeRequest(mon, mon.plusDays(4), "FULL_DAY", "SECOND_HALF", "FIRST_HALF",
+                "Travelling", null, null, null), employeeEmail);
+
+        assertEquals(List.of("SECOND_HALF", "FULL_DAY", "FULL_DAY", "FULL_DAY", "FIRST_HALF"), r.requests().stream().map(AttendanceRequestResponse::getPartialDayMode).toList());
+        assertEquals(0, new BigDecimal("4").compareTo(r.requests().stream().map(AttendanceRequestResponse::getWfhDayFraction).reduce(BigDecimal.ZERO, BigDecimal::add)));
+    }
+
+    @Test
+    void aRuleBrokenOnOneDay_namesThatDate_andSavesNothing() {
+        LocalDate mon = monday();
+        wfhPolicy.setLimitPerMonth(null);
+        wfhPolicy.setRestrictedWeekdaySet(java.util.EnumSet.of(java.time.DayOfWeek.WEDNESDAY));
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> service.submitWfhRange(range(mon, mon.plusDays(4)), employeeEmail));
+
+        assertTrue(ex.getMessage().endsWith(": Work From Home is not allowed on Wednesdays."), ex.getMessage());
+        assertTrue(ex.getMessage().startsWith(mon.plusDays(2).format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale.ENGLISH))), ex.getMessage());
+        assertTrue(savedRows().isEmpty());
+    }
+
+    @Test
+    void eachDayIsCheckedAgainstThePolicyInEffectOnThatDay() {
+        LocalDate mon = monday();
+        wfhPolicy.setLimitPerMonth(new BigDecimal("2"));      // the default allows 2 a month
+        WfhPolicy contractors = WfhPolicy.legacyDefault();
+        contractors.setId(UUID.randomUUID());
+        contractors.setName("Contractors");
+        contractors.setLimitPerMonth(null);
+        // the first two days fall under the default policy, the last three under the contractor policy
+        for (int i = 2; i < 5; i++) when(wfhPolicyService.effectivePolicyFor(any(), eq(mon.plusDays(i)))).thenReturn(contractors);
+        wfhPolicy.setId(UUID.randomUUID());
+
+        WfhRangeDtos.Preview p = service.previewWfhRange(range(mon, mon.plusDays(4)), employeeEmail);
+
+        assertNull(p.error(), "two days under a limit of 2, three under unlimited: each policy is checked for its own days");
+        assertEquals(5, p.days().size());
+    }
+
+    @Test
+    void autoApprovePolicy_approvesEveryDayAtOnce() {
+        LocalDate mon = monday();
+        wfhPolicy.setLimitPerMonth(null);
+        wfhPolicy.setApprovalMode(WfhPolicy.APPROVAL_AUTO);
+
+        WfhRangeDtos.Result r = service.submitWfhRange(range(mon, mon.plusDays(2)), employeeEmail);
+
+        assertTrue(r.autoApproved());
+        assertTrue(r.requests().stream().allMatch(x -> "APPROVED".equals(x.getStatus()) && x.isAutoApproved()));
+    }
+
+    @Test
+    void invalidRanges_areRefused() {
+        LocalDate mon = monday();
+        assertThrows(IllegalArgumentException.class, () -> service.submitWfhRange(range(mon.plusDays(3), mon), employeeEmail));
+        assertThrows(IllegalArgumentException.class, () -> service.submitWfhRange(range(mon, mon.plusDays(120)), employeeEmail));
+        assertThrows(IllegalArgumentException.class, () -> service.submitWfhRange(new WfhRangeDtos.RangeRequest(mon, mon, "QUARTER", null, null, "x", null, null, null), employeeEmail));
+    }
+
+    @Test
+    void preview_reportsInsteadOfThrowing_andSavesNothing() {
+        LocalDate mon = monday();
+        wfhPolicy.setLimitPerMonth(new BigDecimal("2"));
+
+        WfhRangeDtos.Preview bad = service.previewWfhRange(range(mon, mon.plusDays(4)), employeeEmail);
+        assertNotNull(bad.error());
+        assertTrue(bad.days().isEmpty());
+
+        wfhPolicy.setLimitPerMonth(null);
+        WfhRangeDtos.Preview good = service.previewWfhRange(range(mon, mon.plusDays(6)), employeeEmail);
+        assertNull(good.error());
+        assertEquals(5, good.days().size());
+        assertEquals(2, good.skipped().size());
+        assertEquals(0, new BigDecimal("5").compareTo(good.totalDays()));
+        assertTrue(savedRows().isEmpty(), "a preview never saves");
+    }
+
+    // ---- partial approval ----
+
+    private List<AttendanceRequest> pendingWeek(UUID groupId, LocalDate mon) {
+        List<AttendanceRequest> rows = new java.util.ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            AttendanceRequest r = wfhOn(mon.plusDays(i), "FULL_DAY", "1.00", "PENDING");
+            r.setRequestGroupId(groupId);
+            rows.add(r);
+        }
+        when(requestRepository.findByRequestGroupId(groupId)).thenReturn(rows);
+        return rows;
+    }
+
+    @Test
+    void theManagerCanApproveAllTheDays() {
+        stubHrAdmin();
+        UUID group = UUID.randomUUID();
+        List<AttendanceRequest> rows = pendingWeek(group, monday());
+
+        WfhRangeDtos.DecisionResult r = service.decideWfhRange(group,
+                new WfhRangeDtos.Decision(rows.stream().map(AttendanceRequest::getId).toList(), null), hrAdminEmail);
+
+        assertEquals(5, r.approved());
+        assertEquals(0, r.rejected());
+        assertTrue(rows.stream().allMatch(x -> "APPROVED".equals(x.getStatus())));
+        verify(notificationService, times(1)).send(eq(employeeId), eq("ATTENDANCE_REQUEST_APPROVED"), eq("Attendance Request Approved"), contains("approved"), any());
+    }
+
+    @Test
+    void theManagerCanApproveOnlySomeDays_theRestAreRejectedWithAReason() {
+        stubHrAdmin();
+        UUID group = UUID.randomUUID();
+        List<AttendanceRequest> rows = pendingWeek(group, monday());
+        List<UUID> approve = List.of(rows.get(0).getId(), rows.get(1).getId(), rows.get(4).getId());
+
+        WfhRangeDtos.DecisionResult r = service.decideWfhRange(group, new WfhRangeDtos.Decision(approve, "Team event on Wednesday and Thursday"), hrAdminEmail);
+
+        assertEquals(3, r.approved());
+        assertEquals(2, r.rejected());
+        assertEquals(List.of("APPROVED", "APPROVED", "REJECTED", "REJECTED", "APPROVED"), rows.stream().map(AttendanceRequest::getStatus).toList());
+        assertEquals("Team event on Wednesday and Thursday", rows.get(2).getReviewComment());
+        verify(notificationService, times(1)).send(eq(employeeId), eq("ATTENDANCE_REQUEST_APPROVED"), eq("Attendance Request Partly Approved"),
+                contains("approved 3 of 5 days"), any());
+    }
+
+    @Test
+    void notApprovingAnyDay_rejectsTheWholeRequest() {
+        stubHrAdmin();
+        UUID group = UUID.randomUUID();
+        List<AttendanceRequest> rows = pendingWeek(group, monday());
+
+        WfhRangeDtos.DecisionResult r = service.decideWfhRange(group, new WfhRangeDtos.Decision(List.of(), "Not this week"), hrAdminEmail);
+
+        assertEquals(0, r.approved());
+        assertEquals(5, r.rejected());
+        assertTrue(rows.stream().allMatch(x -> "REJECTED".equals(x.getStatus())));
+    }
+
+    @Test
+    void rejectingAnyDayNeedsAReason() {
+        stubHrAdmin();
+        UUID group = UUID.randomUUID();
+        List<AttendanceRequest> rows = pendingWeek(group, monday());
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> service.decideWfhRange(group, new WfhRangeDtos.Decision(List.of(rows.get(0).getId()), "  "), hrAdminEmail));
+
+        assertTrue(ex.getMessage().contains("reason"), ex.getMessage());
+        assertTrue(rows.stream().allMatch(x -> "PENDING".equals(x.getStatus())), "nothing changed");
+    }
+
+    @Test
+    void aDayThatIsNotPartOfTheRequestCannotBeApproved() {
+        stubHrAdmin();
+        UUID group = UUID.randomUUID();
+        pendingWeek(group, monday());
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.decideWfhRange(group, new WfhRangeDtos.Decision(List.of(UUID.randomUUID()), "x"), hrAdminEmail));
+    }
+
+    @Test
+    void daysAlreadyDecidedAreLeftAlone() {
+        stubHrAdmin();
+        UUID group = UUID.randomUUID();
+        List<AttendanceRequest> rows = pendingWeek(group, monday());
+        rows.get(0).setStatus("APPROVED");   // already decided earlier
+
+        WfhRangeDtos.DecisionResult r = service.decideWfhRange(group,
+                new WfhRangeDtos.Decision(rows.stream().skip(1).map(AttendanceRequest::getId).toList(), null), hrAdminEmail);
+
+        assertEquals(4, r.approved());
+        assertEquals("APPROVED", rows.get(0).getStatus());
+    }
+
+    @Test
+    void aGroupWithNothingPendingCannotBeDecided() {
+        stubHrAdmin();
+        UUID group = UUID.randomUUID();
+        when(requestRepository.findByRequestGroupId(group)).thenReturn(List.of());
+
+        assertThrows(IllegalArgumentException.class, () -> service.decideWfhRange(group, new WfhRangeDtos.Decision(List.of(), "x"), hrAdminEmail));
+    }
+
+    @Test
+    void managerApproval_staysPendingAsBefore() {
+        AttendanceRequestResponse response = service.submit(wfh(today().plusDays(10), "FULL_DAY"), employeeEmail);
+
+        assertEquals("PENDING", response.getStatus());
+        assertFalse(response.isAutoApproved());
+    }
+
+    @Test
+    void balance_reportsTheMonthlyLimit_andNullWhenUnlimited() {
+        assertEquals(0, new BigDecimal("2").compareTo(service.getWfhBalance(employeeEmail, today()).limitDays()));
+
+        wfhPolicy.setLimitPerMonth(null);
+        AttendanceRequestService.WfhBalance unlimited = service.getWfhBalance(employeeEmail, today());
+        assertNull(unlimited.limitDays());
+        assertNull(unlimited.remainingDays());
+    }
+
+    @Test
+    void policyForEmployee_reportsUsageRemainingAndTheEarliestDates() {
+        wfhPolicy.setLimitPerWeek(new BigDecimal("1"));
+        wfhPolicy.setLimitPerYear(null);
+        wfhPolicy.setBackDatedDays(2);
+        LocalDate day = today().plusDays(10);
+        givenWfhUsed(wfhOn(day, "FULL_DAY", "1.00", "APPROVED"));
+
+        var view = service.getWfhPolicyForEmployee(employeeEmail, day);
+
+        assertEquals(today().plusDays(2), view.getEarliestDate());
+        assertEquals(today().minusDays(2), view.getEarliestBackDate());
+        assertEquals(0, BigDecimal.ONE.compareTo(view.getUsedThisWeek()));
+        assertEquals(0, BigDecimal.ZERO.compareTo(view.getRemainingThisWeek()));
+        assertNull(view.getRemainingThisYear());
     }
 
     // ---------------------------------------------------------------- Partial Day duplicate-slot blocking
@@ -415,6 +1143,167 @@ class AttendanceRequestServiceTest {
 
         assertTrue(service.listPeerApprovedWfh(employeeEmail, day, day).isEmpty());
         verify(historyRepository, never()).findCurrentPeerIds(any());
+    }
+
+    // ---------------------------------------------------------------- WFH-04: withdraw / cancel
+
+    private final UUID managerId = UUID.randomUUID();
+
+    private AttendanceRequest requestFor(String type, LocalDate date, String status) {
+        return AttendanceRequest.builder().id(UUID.randomUUID()).employeeUserId(employeeId).assignedApproverId(managerId)
+                .requestType(type).requestDate(date).partialDayMode("WFH".equals(type) ? "FULL_DAY" : "LATE_ARRIVE")
+                .wfhDayFraction("WFH".equals(type) ? BigDecimal.ONE : null).reason("r").status(status).build();
+    }
+
+    private AttendanceRequest given(AttendanceRequest r) {
+        when(requestRepository.findById(r.getId())).thenReturn(Optional.of(r));
+        return r;
+    }
+
+    @Test
+    void cancel_pendingRequest_isWithdrawnAtOnce_andTheApproverIsTold() {
+        AttendanceRequest r = given(requestFor("WFH", today().plusDays(5), "PENDING"));
+
+        AttendanceRequestResponse out = service.cancel(r.getId(), null, employeeEmail);
+
+        assertEquals("WITHDRAWN", out.getStatus());
+        assertEquals("PENDING", out.getStatusBeforeCancel());
+        assertEquals(employeeId, r.getCancelledBy());
+        assertNotNull(r.getCancelledAt());
+        verify(notificationService).send(eq(managerId), eq("ATTENDANCE_REQUEST_WITHDRAWN"), any(), any(), any());
+        verify(auditService).log(eq(employeeId), eq("ATTENDANCE_REQUEST_WITHDRAWN"), eq(employeeId), any(), any());
+    }
+
+    @Test
+    void cancel_approvedFutureRequest_isCancelled_andTheManagerIsTold() {
+        AttendanceRequest r = given(requestFor("WFH", today().plusDays(5), "APPROVED"));
+
+        AttendanceRequestResponse out = service.cancel(r.getId(), "Plans changed", employeeEmail);
+
+        assertEquals("CANCELLED", out.getStatus());
+        assertEquals("APPROVED", out.getStatusBeforeCancel());
+        assertEquals("Plans changed", out.getCancelReason());
+        verify(notificationService).send(eq(managerId), eq("ATTENDANCE_REQUEST_CANCELLED"), any(), any(), any());
+        verify(auditService).log(eq(employeeId), eq("ATTENDANCE_REQUEST_CANCELLED"), eq(employeeId), any(), any());
+    }
+
+    @Test
+    void cancel_approvedRequestForToday_theEmployeeCanStillCancel() {
+        AttendanceRequest r = given(requestFor("WFH", today(), "APPROVED"));
+        assertEquals("CANCELLED", service.cancel(r.getId(), null, employeeEmail).getStatus());
+    }
+
+    @Test
+    void cancel_partialDayRequest_followsTheSameFlow() {
+        AttendanceRequest pending = given(requestFor("PARTIAL_DAY", today().plusDays(3), "PENDING"));
+        AttendanceRequest approved = given(requestFor("PARTIAL_DAY", today().plusDays(4), "APPROVED"));
+
+        assertEquals("WITHDRAWN", service.cancel(pending.getId(), null, employeeEmail).getStatus());
+        assertEquals("CANCELLED", service.cancel(approved.getId(), null, employeeEmail).getStatus());
+    }
+
+    @Test
+    void cancel_pastDate_theEmployeeCannot_evenWhenPending() {
+        AttendanceRequest approved = given(requestFor("WFH", today().minusDays(1), "APPROVED"));
+        AttendanceRequest pending = given(requestFor("WFH", today().minusDays(2), "PENDING"));
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> service.cancel(approved.getId(), "reason", employeeEmail));
+        assertTrue(e.getMessage().contains("Only HR can cancel"));
+        assertThrows(IllegalArgumentException.class, () -> service.cancel(pending.getId(), "reason", employeeEmail));
+        assertEquals("APPROVED", approved.getStatus());
+        verify(auditService, never()).log(any(), eq("ATTENDANCE_REQUEST_CANCELLED"), any(), any(), any());
+    }
+
+    @Test
+    void cancel_pastDate_hrNeedsAReason() {
+        stubHrAdmin();
+        AttendanceRequest r = given(requestFor("WFH", today().minusDays(3), "APPROVED"));
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> service.cancel(r.getId(), "  ", hrAdminEmail));
+        assertTrue(e.getMessage().contains("reason"));
+
+        AttendanceRequestResponse out = service.cancel(r.getId(), "Entered by mistake", hrAdminEmail);
+        assertEquals("CANCELLED", out.getStatus());
+        assertEquals(hrAdminId, r.getCancelledBy());
+        // the employee is told HR cancelled it, and so is the manager
+        verify(notificationService).send(eq(employeeId), eq("ATTENDANCE_REQUEST_CANCELLED"), any(), any(), any());
+        verify(notificationService).send(eq(managerId), eq("ATTENDANCE_REQUEST_CANCELLED"), any(), any(), any());
+    }
+
+    @Test
+    void cancel_someoneElsesFutureRequest_isHrOnly_andNeedsAReason() {
+        AttendanceRequest r = given(requestFor("WFH", today().plusDays(6), "APPROVED"));
+        User other = actorWith("MANAGER");
+        assertThrows(IllegalArgumentException.class, () -> service.cancel(r.getId(), "reason", "actor@test.com"));
+        assertEquals("APPROVED", r.getStatus());
+
+        stubHrAdmin();
+        assertThrows(IllegalArgumentException.class, () -> service.cancel(r.getId(), "", hrAdminEmail));
+        assertEquals("CANCELLED", service.cancel(r.getId(), "Policy change", hrAdminEmail).getStatus());
+        assertNotNull(other);
+    }
+
+    @Test
+    void cancel_aRequestThatIsAlreadyRejectedWithdrawnOrCancelled_isRefused() {
+        for (String status : List.of("REJECTED", "WITHDRAWN", "CANCELLED")) {
+            AttendanceRequest r = given(requestFor("WFH", today().plusDays(5), status));
+            assertThrows(IllegalArgumentException.class, () -> service.cancel(r.getId(), null, employeeEmail));
+        }
+    }
+
+    @Test
+    void cancel_unknownRequest_isRefused() {
+        UUID id = UUID.randomUUID();
+        when(requestRepository.findById(id)).thenReturn(Optional.empty());
+        assertThrows(IllegalArgumentException.class, () -> service.cancel(id, null, employeeEmail));
+    }
+
+    @Test
+    void cancel_restoresTheQuota_aWithdrawnOrCancelledRequestIsNotCounted() {
+        assertTrue(WfhRequestRules.isLive("PENDING"));
+        assertTrue(WfhRequestRules.isLive("APPROVED"));
+        assertFalse(WfhRequestRules.isLive("REJECTED"));
+        assertFalse(WfhRequestRules.isLive("WITHDRAWN"));
+        assertFalse(WfhRequestRules.isLive("CANCELLED"));
+    }
+
+    @Test
+    void cancel_freesTheDate_aNewWfhRequestForItIsAccepted() {
+        LocalDate day = next(java.time.DayOfWeek.WEDNESDAY);
+        lenient().when(requestRepository.findByEmployeeUserIdAndRequestTypeAndRequestDate(employeeId, "WFH", day))
+                .thenReturn(List.of(wfhOn(day, "FULL_DAY", "1", "WITHDRAWN"), wfhOn(day, "FULL_DAY", "1", "CANCELLED")));
+        givenWfhUsed(wfhOn(day, "FULL_DAY", "1", "WITHDRAWN"), wfhOn(day, "FULL_DAY", "1", "CANCELLED"));
+
+        AttendanceRequestResponse out = service.submit(wfh(day, "FULL_DAY"), employeeEmail);
+
+        assertEquals("PENDING", out.getStatus());
+    }
+
+    @Test
+    void cancelActivity_anApproverSeesTheirOwn_hrSeesAllAndTheCancellableOnes() {
+        AttendanceRequest mine = requestFor("WFH", today().plusDays(2), "CANCELLED");
+        mine.setCancelledAt(java.time.LocalDateTime.now().minusDays(1));
+        AttendanceRequest elsewhere = requestFor("WFH", today().plusDays(3), "WITHDRAWN");
+        elsewhere.setAssignedApproverId(UUID.randomUUID());
+        elsewhere.setCancelledAt(java.time.LocalDateTime.now().minusDays(2));
+        when(requestRepository.findByStatusAndCancelledAtAfter(eq("CANCELLED"), any())).thenReturn(List.of(mine));
+        when(requestRepository.findByStatusAndCancelledAtAfter(eq("WITHDRAWN"), any())).thenReturn(List.of(elsewhere));
+        AttendanceRequest approved = requestFor("WFH", today().minusDays(4), "APPROVED");
+        when(requestRepository.findByRequestDateGreaterThanEqualAndStatus(any(), eq("APPROVED"))).thenReturn(List.of(approved));
+
+        User manager = User.builder().id(managerId).email("mgr@test.com").roles(roles("MANAGER")).build();
+        when(userRepository.findByEmail("mgr@test.com")).thenReturn(Optional.of(manager));
+        AttendanceRequestService.WfhCancelActivity forManager = service.cancelActivity("mgr@test.com");
+        assertEquals(1, forManager.cancelled().size());
+        assertTrue(forManager.cancellable().isEmpty());
+        assertFalse(forManager.canCancelPast());
+
+        stubHrAdmin();
+        AttendanceRequestService.WfhCancelActivity forHr = service.cancelActivity(hrAdminEmail);
+        assertEquals(2, forHr.cancelled().size());
+        assertEquals(1, forHr.cancellable().size());
+        assertTrue(forHr.canCancelPast());
     }
 
     // ---------------------------------------------------------------- permission-based access (custom roles)

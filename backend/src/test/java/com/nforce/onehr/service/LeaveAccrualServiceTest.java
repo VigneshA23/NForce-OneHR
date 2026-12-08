@@ -62,7 +62,7 @@ class LeaveAccrualServiceTest {
     @BeforeEach
     void setUp() {
         service = new LeaveAccrualService(typeRepo, balanceRepo, creditRepo, employeeRepo, plans.service(),
-                new AttendanceProperties(), txManager, jobMonitor, pauseFacts);
+                new AttendanceProperties(), txManager, jobMonitor, pauseFacts, org.mockito.Mockito.mock(LeaveLedger.class));
         lenient().when(pauseFacts.of(any())).thenReturn(LeaveAccrualPauseFacts.Facts.NONE);
         lenient().when(creditRepo.insertPausedIfAbsent(any(), any(), any(), anyInt(), anyInt())).thenAnswer(inv -> {
             int year = inv.getArgument(3), month = inv.getArgument(4);
@@ -346,17 +346,94 @@ class LeaveAccrualServiceTest {
         unpaidLeave(Map.of(5, "4")); // Q2 over the limit
 
         var preview = service.preview(LocalDate.of(2025, 10, 1)); // Q1-Q3 are over
-        assertEquals(3, preview.lines().size());
-        assertEquals(List.of(4, 5, 6), preview.lines().get(1).months());
-        assertEquals("PAUSED", preview.lines().get(1).status());
-        assertTrue(preview.lines().get(1).reason().startsWith("Unpaid leave 4 day(s)"), preview.lines().get(1).reason());
-        assertEquals(LocalDate.of(2025, 7, 1), preview.lines().get(1).creditDate());
+        // One line for the employee and type: the three quarters added up, the paused one named in the reason.
+        assertEquals(1, preview.lines().size());
+        var line = preview.lines().get(0);
+        assertEquals(List.of(1, 2, 3, 4, 5, 6, 7, 8, 9), line.months());
+        assertEquals("Jan – Sep 2025", line.period());
+        assertDays("6", line.days());
+        assertEquals("PARTLY_PAUSED", line.status());
+        assertTrue(line.reason().startsWith("Apr 2025 – Jun 2025: Unpaid leave 4 day(s)"), line.reason());
+        assertEquals(LocalDate.of(2025, 4, 1), line.firstCreditDate());
+        assertEquals(LocalDate.of(2025, 10, 1), line.creditDate());
         assertDays("6", preview.creditDays());
         assertEquals(1, preview.paused());
-        assertEquals("Asha", preview.lines().get(0).employeeName());
+        assertEquals("Jan – Oct 2025", preview.period());
+        assertEquals("Asha", line.employeeName());
         assertTrue(ledger.isEmpty(), "a dry run writes nothing");
         verify(creditRepo, never()).insertIfAbsent(any(), any(), any(), anyInt(), anyInt(), any());
         verify(creditRepo, never()).insertPausedIfAbsent(any(), any(), any(), anyInt(), anyInt());
+    }
+
+    @Test
+    void runDetails_sayHowTheRunRanWhatItCreditedAndHowItEnded() {
+        LeaveAccrualService.RunTally tally = new LeaveAccrualService.RunTally();
+        LeaveAccrualService.Credit credit = new LeaveAccrualService.Credit(List.of(11), null, LocalDate.of(2026, 11, 1), null, null);
+        LeaveAccrualService.Credit credit2 = new LeaveAccrualService.Credit(List.of(12), null, LocalDate.of(2026, 12, 1), null, null);
+        tally.credited(new LeaveAccrualService.Posting(emp, paid, 2026, Map.of(), List.of(
+                new LeaveAccrualService.Due(credit, List.of(11), new BigDecimal("1.25"), null),
+                new LeaveAccrualService.Due(credit2, List.of(12), new BigDecimal("1.25"), null))), new BigDecimal("2.5"));
+
+        Map<String, Object> manual = LeaveAccrualService.runDetails(false,
+                new com.nforce.onehr.dto.LeaveConfigDtos.AccrualRunResult(2026, 5, 1, 0, List.of(), 0), tally);
+        assertEquals(List.of("runType", "status", "period", "leaveTypes", "employeesCredited", "daysCredited", "year",
+                "employeesChecked", "creditsAdded", "creditsPaused", "failures"), List.copyOf(manual.keySet()));
+        assertEquals("Manual", manual.get("runType"));
+        assertEquals("Completed", manual.get("status"));
+        assertEquals("Nov – Dec 2026", manual.get("period"));
+        assertEquals(paid.getName(), manual.get("leaveTypes"));
+        assertEquals(1, manual.get("employeesCredited"));
+        assertEquals("2.5", manual.get("daysCredited"));
+
+        Map<String, Object> nightly = LeaveAccrualService.runDetails(true,
+                new com.nforce.onehr.dto.LeaveConfigDtos.AccrualRunResult(2026, 5, 0, 2, List.of(), 0), new LeaveAccrualService.RunTally());
+        assertEquals("Nightly job", nightly.get("runType"));
+        assertEquals("Failed", nightly.get("status"));
+        assertEquals("Nothing was due", nightly.get("period"));
+        assertEquals("None", nightly.get("leaveTypes"));
+    }
+
+    @Test
+    void preview_ofAPlanWithMonthlyAndYearlyTypes_givesALinePerType() {
+        LeaveType sick = LeaveType.builder().id(UUID.randomUUID()).code("SICK").name("Sick Leave").build();
+        LeaveEmployeeProfile p = new LeaveEmployeeProfile(emp, "Female", null, null, "FULL_TIME", LocalDate.of(2020, 1, 1), null, true, null);
+        when(employeeRepo.findLeaveProfiles()).thenReturn(List.of(p));
+        when(typeRepo.findByActiveTrueOrderByNameAsc()).thenReturn(List.of(paid, sick));
+        when(employeeRepo.findNamesByUserIds(Set.of(emp))).thenReturn(List.<Object[]>of(new Object[] {emp, "Asha"}));
+        when(employeeRepo.findCodesByUserIds(Set.of(emp))).thenReturn(List.<Object[]>of(new Object[] {emp, "E1"}));
+        plans.with(paid, "12", M).with(sick, "6", LeaveEntitlementPolicy.YEARLY);
+
+        var preview = service.preview(LocalDate.of(2025, 3, 15));
+
+        assertEquals(2, preview.lines().size(), preview.lines().toString());
+    }
+
+    @Test
+    void preview_rangeLabels() {
+        assertEquals("Jan – Jan 2027", LeaveAccrualService.rangeLabel(java.time.YearMonth.of(2027, 1), java.time.YearMonth.of(2027, 1)));
+        assertEquals("Jan – Mar 2027", LeaveAccrualService.rangeLabel(java.time.YearMonth.of(2027, 1), java.time.YearMonth.of(2027, 3)));
+        assertEquals("Dec 2026 – Feb 2027", LeaveAccrualService.rangeLabel(java.time.YearMonth.of(2026, 12), java.time.YearMonth.of(2027, 2)));
+    }
+
+    @Test
+    void preview_ofMonthlyCrediting_givesOneLineForTheWholePeriod_notOnePerMonth() {
+        LeaveEmployeeProfile p = new LeaveEmployeeProfile(emp, "Female", null, null, "FULL_TIME", LocalDate.of(2020, 1, 1), null, true, null);
+        when(employeeRepo.findLeaveProfiles()).thenReturn(List.of(p));
+        when(typeRepo.findByActiveTrueOrderByNameAsc()).thenReturn(List.of(paid));
+        when(employeeRepo.findNamesByUserIds(Set.of(emp))).thenReturn(List.<Object[]>of(new Object[] {emp, "Asha"}));
+        when(employeeRepo.findCodesByUserIds(Set.of(emp))).thenReturn(List.<Object[]>of(new Object[] {emp, "E1"}));
+        policy("12", M);
+
+        var preview = service.preview(LocalDate.of(2025, 3, 15)); // Jan, Feb and Mar are due
+
+        assertEquals(1, preview.lines().size());
+        var line = preview.lines().get(0);
+        assertEquals(List.of(1, 2, 3), line.months());
+        assertDays("3", line.days());
+        assertEquals("Jan – Mar 2025", line.period());
+        assertEquals("CREDIT", line.status());
+        assertEquals(LocalDate.of(2025, 1, 1), line.firstCreditDate());
+        assertEquals(LocalDate.of(2025, 3, 1), line.creditDate());
     }
 
     // ── re-crediting after a plan change (LV-01) ──

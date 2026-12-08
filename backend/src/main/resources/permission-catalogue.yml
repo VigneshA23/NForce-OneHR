@@ -23,7 +23,7 @@ modules:
       - code: employees
         name: Employee Master
         description: The employee directory and employment records. Create and Edit expose personal and employment data.
-        actions: { VIEW: TEAM..ALL, CREATE: ALL, EDIT: ALL }
+        actions: { VIEW: TEAM..ALL, CREATE: ALL, EDIT: ALL, REVERT: ALL }
       - code: employee_assignments
         name: Employee Assignments
         description: Bulk shift, weekly-off and penalty-policy assignment (including import).
@@ -45,7 +45,7 @@ modules:
       - code: attendance
         name: Team & Organization Attendance
         description: Attendance of other people. Edit covers cancelling penalties.
-        actions: { VIEW: TEAM..ALL, EDIT: TEAM..ALL }
+        actions: { VIEW: TEAM..ALL, EDIT: TEAM..ALL, REVERT: ALL }
       - code: sub.attendance_requests
         name: Attendance Requests
         description: Requests employees raise about their attendance, and their review.
@@ -69,7 +69,7 @@ modules:
       - code: penalization
         name: Penalization Policy
         description: Penalty policies and their allocation to employees.
-        actions: { VIEW: ALL, CREATE: ALL, EDIT: ALL, DELETE: ALL }
+        actions: { VIEW: ALL, CREATE: ALL, EDIT: ALL, DELETE: ALL, REVERT: ALL }
 
   - code: mod.leave
     name: Leave & Holidays
@@ -77,8 +77,8 @@ modules:
     children:
       - code: leave
         name: Leave Administration
-        description: Team/organisation leave and approvals.
-        actions: { VIEW: TEAM..ALL, APPROVE: TEAM..ALL }
+        description: Team/organisation leave and approvals; ADJUST credits or debits leave balances by hand.
+        actions: { VIEW: TEAM..ALL, APPROVE: TEAM..ALL, ADJUST: ALL, REVERT: ALL }
       - code: holidays
         name: Holidays
         description: The holiday calendar.
@@ -105,6 +105,10 @@ modules:
         description: Approval routing rules (who approves an expense or payroll run, by amount).
         sensitivity: HIGH
         actions: { VIEW: ALL, CREATE: ALL, EDIT: ALL, DELETE: ALL, CONFIGURE: ALL }
+      - code: approvals
+        name: Approval Recall
+        description: Recall an already-decided request (leave, WFH, partial day, overtime, rejected regularization) to Pending so its approval workflow runs again. HR only.
+        actions: { REVERT: ALL }
 
   - code: mod.assets_expenses
     name: Assets & Expenses
@@ -121,7 +125,7 @@ modules:
           - code: expenses
             name: Expense Claims
             description: Claims, categories and payroll-ready claims.
-            actions: { VIEW: TEAM..ALL, APPROVE: TEAM..ALL, CONFIGURE: ALL }
+            actions: { VIEW: TEAM..ALL, APPROVE: TEAM..ALL, CONFIGURE: ALL, REVERT: ALL }
           - code: expenses_override
             name: Expense Final-Stage Override
             description: Decide an expense at the Super Admin stage regardless of the approval chain.
@@ -194,11 +198,11 @@ modules:
         name: Documents & Compliance
         description: Verifying employee documents and configuring document types. Contains identity documents.
         sensitivity: HIGH
-        actions: { VIEW: ALL, APPROVE: ALL, EXPORT: ALL, CONFIGURE: ALL }
+        actions: { VIEW: ALL, APPROVE: ALL, EXPORT: ALL, CONFIGURE: ALL, REVERT: ALL }
       - code: policies
         name: Policies
         description: Company policies and acknowledgements.
-        actions: { VIEW: ALL, CREATE: ALL, EDIT: ALL, DELETE: ALL }
+        actions: { VIEW: ALL, CREATE: ALL, EDIT: ALL, DELETE: ALL, REVERT: ALL }
       - code: announcements
         name: Announcements
         description: Company announcements. Configure lets someone manage announcements they did not create.
@@ -340,6 +344,8 @@ routes:
   - path: /statutory-compliance
     requires: [payroll:CONFIGURE:ALL]
   - path: /payroll-reports
+    requires: [payroll:VIEW:ALL]
+  - path: /payroll-lop-reversal
     requires: [payroll:VIEW:ALL]
   # /myfinances is deliberately absent — genuinely self-service (own CTC/payslips/statutory IDs
   # only), same as /attendance or /my-documents above.

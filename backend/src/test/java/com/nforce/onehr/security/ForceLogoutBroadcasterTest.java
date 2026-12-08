@@ -42,6 +42,17 @@ class ForceLogoutBroadcasterTest {
     }
 
     @Test
+    void forceLogout_toAConnectionThatAlreadyWentAway_doesNotFailTheCaller() {
+        // A closed tab leaves an emitter whose send() throws IllegalStateException; the role change or deactivation
+        // that triggers the logout must still succeed.
+        UUID userId = UUID.randomUUID();
+        broadcaster.register(userId).complete();
+
+        assertDoesNotThrow(() -> broadcaster.forceLogout(userId));
+        assertDoesNotThrow(() -> broadcaster.permissionsChanged(java.util.List.of(userId)));
+    }
+
+    @Test
     void register_supportsMultipleConnectionsForTheSameUser() {
         UUID userId = UUID.randomUUID();
         SseEmitter first = broadcaster.register(userId);

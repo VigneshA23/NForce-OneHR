@@ -32,7 +32,9 @@ class MigrationNoExpansionTest {
                     "leave_configuration:CONFIGURE:ALL",
                     "overtime:CONFIGURE:ALL",
                     // V328: exit_management (org-wide exit cases) is new; admin roles only.
-                    "exit_management:VIEW:ALL", "exit_management:APPROVE:ALL", "exit_management:CONFIGURE:ALL"),
+                    "exit_management:VIEW:ALL", "exit_management:APPROVE:ALL", "exit_management:CONFIGURE:ALL",
+                    // V331 (LV-11): leave:ADJUST, the manual credit / debit of leave balances, HR/SA only.
+                    "leave:ADJUST:ALL"),
             // V277 (projects:EDIT), V279 (audit_security — copied from user_management:VIEW:ALL, SA-only), V296 (employee_sensitive).
             // V306: finance:CONFIGURE splits the Employee Finances console out of payroll:CONFIGURE:ALL and is copied
             // from it (only SUPER_ADMIN holds that), so nothing new is reachable.
@@ -42,7 +44,13 @@ class MigrationNoExpansionTest {
                     "overtime:CONFIGURE:ALL",
                     // V319: compensation_policy:CONFIGURE (OT vs Comp-Off company policy) is new; Super Admin only.
                     "compensation_policy:CONFIGURE:ALL",
-                    "exit_management:VIEW:ALL", "exit_management:APPROVE:ALL", "exit_management:CONFIGURE:ALL"),
+                    "exit_management:VIEW:ALL", "exit_management:APPROVE:ALL", "exit_management:CONFIGURE:ALL",
+                    "leave:ADJUST:ALL",
+                    // V347: the eight REVERT permissions reach Super Admin only through V233's trigger (every permission
+                    // at ALL). They sit in the HR_REVERSALS governance fence, denied to Super Admins by default, so
+                    // nothing new is exercisable until an Account Owner opens the fence.
+                    "leave:REVERT:ALL", "attendance:REVERT:ALL", "penalization:REVERT:ALL", "expenses:REVERT:ALL",
+                    "employees:REVERT:ALL", "documents:REVERT:ALL", "policies:REVERT:ALL", "approvals:REVERT:ALL"),
             "MANAGER", Set.of(),
             "EMPLOYEE", Set.of());
 

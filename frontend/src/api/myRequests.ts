@@ -1,4 +1,5 @@
 import { API_ORIGIN } from './config';
+import type { LeaveApprovalStep, LeaveCancellation } from './leave';
 const BASE = `${API_ORIGIN}/api/my-requests`;
 
 function authHeaders(token: string) {
@@ -29,12 +30,27 @@ export interface MyRequestItem {
   decidedAt?: string;
 
   // Leave
+  leaveTypeCode?: string;
   leaveTypeName?: string;
   leaveStartDate?: string;
   leaveEndDate?: string;
   leaveTotalDays?: number;
+  /** Days charged per leave year for a cross-year request (they add up to leaveTotalDays); null for a single-year one. */
+  leaveDaysByYear?: Record<string, number> | null;
   leaveHalfDay?: boolean;
+  /** A multi-day leave that starts in the afternoon (SECOND_HALF) / ends at midday (FIRST_HALF). */
+  leaveStartSession?: 'SECOND_HALF' | null;
+  leaveEndSession?: 'FIRST_HALF' | null;
   leaveReason?: string;
+  /** LV-08: cancellations of this leave, oldest first; status is CANCEL_REQUESTED while one waits for the manager. */
+  leaveCancellations?: LeaveCancellation[] | null;
+  /** LV-13: hours of an hourly or quarter-day request (leaveTotalDays is the day equivalent), and its duration type. */
+  leaveHours?: number | null;
+  leaveDurationType?: string | null;
+  /** LV-14: the optional holiday an Optional Holiday request is for. */
+  leaveHolidayName?: string | null;
+  /** LV-12: the levels of a multi-level leave request (empty for a single-level one). */
+  leaveApprovalSteps?: LeaveApprovalStep[] | null;
 
   // Regularization / WFH / Partial Day / Overtime (shared — see backend MyRequestItemDto)
   attendanceDate?: string;
@@ -43,6 +59,9 @@ export interface MyRequestItem {
   regularizationReason?: string;
   /** PARTIAL_DAY only. */
   partialDayHours?: number;
+  /** WFH-04: WFH / Partial Day only. WITHDRAW (pending), CANCEL (approved, date not passed), HR_ONLY (date passed), or absent. */
+  cancelAction?: 'WITHDRAW' | 'CANCEL' | 'HR_ONLY' | null;
+  statusBeforeCancel?: 'PENDING' | 'APPROVED' | null;
 }
 
 export const myRequestsApi = {

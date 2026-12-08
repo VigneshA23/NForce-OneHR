@@ -3,6 +3,7 @@ package com.nforce.onehr.service;
 import com.nforce.onehr.dto.LeaveConfigDtos.CarryForwardTransferResponse;
 import com.nforce.onehr.dto.LeaveConfigDtos.YearEndRunResult;
 import com.nforce.onehr.entity.LeaveBalance;
+import com.nforce.onehr.entity.LeaveLedgerEntry;
 import com.nforce.onehr.entity.LeaveCarryForwardTransfer;
 import com.nforce.onehr.entity.LeaveRequest;
 import com.nforce.onehr.entity.LeaveType;
@@ -71,6 +72,7 @@ public class LeaveYearEndService {
     private final AuditSnapshotSerializer auditSnapshot;
     private final PlatformTransactionManager transactionManager;
     private final LeaveJobMonitor jobMonitor;
+    private final LeaveLedger ledger;
 
     /**
      * Nightly: applies carried-forward expiries. LV-05: it no longer closes the previous leave year by itself;
@@ -142,6 +144,7 @@ public class LeaveYearEndService {
             if (carried.compareTo(t.getCarriedDays()) <= 0) continue;
 
             BigDecimal delta = carried.subtract(t.getCarriedDays());
+            BigDecimal lapsedBefore = t.getLapsedDays() == null ? ZERO : t.getLapsedDays();
             Map<String, Object> before = Map.of("carriedDays", t.getCarriedDays(), "unusedDays", t.getUnusedDays());
             t.setUnusedDays(unused);
             t.setCarriedDays(carried);
@@ -151,6 +154,8 @@ public class LeaveYearEndService {
             next.setCarriedForwardDays(next.getCarriedForwardDays().add(delta));
             next.setCarriedForwardExpiresOn(t.getExpiresOn());
             leaveBalanceRepository.save(next);
+            // LV-11: the top-up leaves the closed year and joins the next one; the lapse changes with it.
+            ledger.yearEnd(employeeId, type, fromYear, delta, ZERO, t.getLapsedDays().subtract(lapsedBefore), t.getId(), null, false);
             Map<String, Object> after = new LinkedHashMap<>();
             after.put("employeeUserId", employeeId.toString());
             after.put("leaveTypeCode", type.getCode());
@@ -179,6 +184,9 @@ public class LeaveYearEndService {
         BigDecimal before = b.getCarriedForwardExpiredDays();
         b.setCarriedForwardExpiredDays(before.add(newlyExpired));
         leaveBalanceRepository.save(b);
+        ledger.record(b.getEmployeeUserId(), b.getLeaveType(), b.getYear(), cutoff.plusDays(1), LeaveLedgerEntry.LAPSE,
+                LeaveLedgerEntry.CARRIED, newlyExpired.negate(), "CARRY_FORWARD_EXPIRY", b.getId(),
+                "Carried-forward days expired after " + cutoff, actorId);
         Map<String, Object> after = new LinkedHashMap<>();
         after.put("employeeUserId", b.getEmployeeUserId().toString());
         after.put("leaveTypeCode", b.getLeaveType().getCode());
@@ -198,6 +206,18 @@ public class LeaveYearEndService {
         BigDecimal validCf = cutoff == null || cutoff.isAfter(LeaveBalanceService.yearEnd(b.getYear()).minusDays(1))
                 ? p.carriedForwardAvailable() : ZERO;
         return p.currentAvailable().add(validCf).subtract(p.pendingDays()).max(ZERO);
+    }
+
+    /**
+     * LV-15: how far below zero the balance ended the year (advance leave beyond the entitlement, carried-forward days
+     * still valid on 31 Dec counted); 0 when it didn't. Pending requests aren't counted: they haven't used anything.
+     */
+    BigDecimal advanceAtYearEnd(LeaveBalance b) {
+        LeaveBalanceService.AnnualPosition p = leaveBalanceService.position(b, null);
+        LocalDate cutoff = b.getCarriedForwardExpiresOn();
+        BigDecimal validCf = cutoff == null || cutoff.isAfter(LeaveBalanceService.yearEnd(b.getYear()).minusDays(1))
+                ? p.carriedForwardAvailable() : ZERO;
+        return p.currentAvailable().add(validCf).negate().max(ZERO);
     }
 
     /** The type's rules in the employee's plan on the last day of {@code fromYear}. */

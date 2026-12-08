@@ -63,6 +63,16 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class PayslipServiceTest {
 
+    /** payroll:VIEW:ALL for Super Admin and a custom "PAYROLL_TEAM" role; nobody else. */
+    private static final com.nforce.onehr.security.EffectivePermissionService PAYROLL_PERMISSIONS =
+            new com.nforce.onehr.security.EffectivePermissionService(org.mockito.Mockito.mock(com.nforce.onehr.repository.RolePermissionRepository.class)) {
+                @Override
+                public boolean hasAuthority(User user, String authority) {
+                    return "payroll:VIEW:ALL".equals(authority) && user.getRoles().stream()
+                            .anyMatch(r -> java.util.Set.of("SUPER_ADMIN", "PAYROLL_TEAM").contains(r.getCode()));
+                }
+            };
+
     @Mock private PayslipRepository payslipRepository;
     @Mock private PayslipLineItemRepository lineItemRepository;
     @Mock private EmployeeRepository employeeRepository;
@@ -82,7 +92,7 @@ class PayslipServiceTest {
     @BeforeEach
     void setUp() {
         service = new PayslipService(payslipRepository, lineItemRepository, employeeRepository, payGroupRepository,
-                userRepository, new PayslipAccessPolicy(), new PayslipPdfService(), payslipSettingsRepository,
+                userRepository, new PayslipAccessPolicy(PAYROLL_PERMISSIONS), new PayslipPdfService(), payslipSettingsRepository,
                 salaryComponentRepository, leaveBalanceRepository, arrearsRepository, emailService, 4);
         lenient().when(payslipSettingsRepository.findById(any())).thenReturn(Optional.empty());
     }
@@ -103,8 +113,8 @@ class PayslipServiceTest {
     }
 
     @Test
-    void hrAdmin_canDownloadAnotherEmployeesPayslip() {
-        stubUser("hr@x.com", UUID.randomUUID(), "HR_ADMIN");
+    void payrollViewer_canDownloadAnotherEmployeesPayslip() {
+        stubUser("hr@x.com", UUID.randomUUID(), "PAYROLL_TEAM");
         stubPayslip();
 
         assertDoesNotThrow(() -> service.getPayslipPdf("hr@x.com", employeeId, "2026-11"));
@@ -112,7 +122,7 @@ class PayslipServiceTest {
 
     @Test
     void sendPayslipEmail_rendersAndEmailsTheSamePdf_toTheEmployeesAddressOnFile() {
-        stubUser("hr@x.com", UUID.randomUUID(), "HR_ADMIN");
+        stubUser("hr@x.com", UUID.randomUUID(), "PAYROLL_TEAM");
         stubPayslip();
         Employee employee = employeeRepository.findById(employeeId).orElseThrow();
         User employeeUser = new User();
@@ -132,11 +142,20 @@ class PayslipServiceTest {
 
     @Test
     void sendPayslipEmail_employeeHasNoEmailOnFile_throws() {
-        stubUser("hr@x.com", UUID.randomUUID(), "HR_ADMIN");
+        stubUser("hr@x.com", UUID.randomUUID(), "PAYROLL_TEAM");
         stubPayslip(); // Employee stubbed with no `user` set — no email address on file.
 
         assertThrows(IllegalStateException.class, () -> service.sendPayslipEmail("hr@x.com", employeeId, "2026-11"));
         verify(emailService, never()).sendPayslipEmail(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void hrAdminWithoutPayrollPermission_isRefused() {
+        // V275 took payroll away from HR Admin; the role name alone no longer opens payslips (V346).
+        stubUser("hradmin@x.com", UUID.randomUUID(), "HR_ADMIN");
+
+        assertThrows(AccessDeniedException.class, () -> service.getPayslipPdf("hradmin@x.com", employeeId, "2026-11"));
+        verifyNoInteractions(payslipRepository);
     }
 
     @Test

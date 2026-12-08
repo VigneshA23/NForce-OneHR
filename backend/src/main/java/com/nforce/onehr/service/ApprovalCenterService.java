@@ -18,6 +18,7 @@ import org.springframework.stereotype.Service;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -35,11 +36,13 @@ import java.util.stream.Collectors;
 public class ApprovalCenterService {
 
     private final LeaveService leaveService;
+    private final LeaveCancellationService leaveCancellationService;
     private final RegularizationService regularizationService;
     private final ExpenseService expenseService;
     private final AssetService assetService;
     private final AttendanceRequestService attendanceRequestService;
     private final OvertimeRequestService overtimeRequestService;
+    private final CompOffPolicyService compOffPolicyService;
     private final HelpContentService helpContentService;
     private final ProfileChangeRequestService profileChangeRequestService;
     private final UserRepository userRepo;
@@ -59,14 +62,23 @@ public class ApprovalCenterService {
     public List<ApprovalItemDto> pendingApprovals(String email) {
         User actor = userRepo.findByEmail(email)
                 .orElseThrow(() -> new IllegalStateException("Actor not found"));
-        Set<String> granted = effectivePermissionService.coverage(actor.getRoles());
+        Set<String> granted = effectivePermissionService.coverageOf(actor);
 
         List<ApprovalItemDto> items = new ArrayList<>();
+        // Show only what the company has configured: Comp-Off leave when Comp-Off is on, Overtime when OT is on.
+        boolean compOffOn = compOffPolicyService.compOffEnabled();
+        boolean overtimeOn = compOffPolicyService.overtimeEnabled();
 
         // Leave — TEAM: own reports; ALL (HR/SA): all pending, regardless of direct-report relationship
         if (granted.contains("leave:APPROVE:TEAM")) {
             leaveService.listPendingApprovals(email).stream()
+                    .filter(r -> compOffOn || !"COMP_OFF".equals(r.getLeaveTypeCode()))
                     .map(this::leaveToApprovalItem).forEach(items::add);
+            // LV-08: cancellations of approved leave waiting for the same approver — LEAVE rows whose id is the
+            // cancellation's (approve / reject them at /api/leave/cancellations/{id}).
+            leaveCancellationService.listPendingApprovals(email).stream()
+                    .filter(p -> compOffOn || !"COMP_OFF".equals(p.request().getLeaveTypeCode()))
+                    .map(this::cancellationToApprovalItem).forEach(items::add);
         }
         // Regularization — TEAM: requests assigned to them; ALL (HR/SA): all pending
         if (granted.contains("regularization:APPROVE:TEAM")) {
@@ -115,11 +127,10 @@ public class ApprovalCenterService {
         }
         // WFH / Partial Day — TEAM: requests assigned to them; ALL (HR/SA): all pending
         if (granted.contains("attendance_requests:APPROVE:TEAM")) {
-            attendanceRequestService.listPendingForApprover(email).stream()
-                    .map(this::attendanceRequestToApprovalItem).forEach(items::add);
+            items.addAll(attendanceRequestItems(attendanceRequestService.listPendingForApprover(email)));
         }
         // Overtime — TEAM: requests assigned to them; ALL (HR/SA): all pending
-        if (granted.contains("overtime:APPROVE:TEAM")) {
+        if (overtimeOn && granted.contains("overtime:APPROVE:TEAM")) {
             overtimeRequestService.listPendingForApprover(email).stream()
                     .map(this::overtimeToApprovalItem).forEach(items::add);
         }
@@ -152,15 +163,39 @@ public class ApprovalCenterService {
                 .employeeName(r.getEmployeeName())
                 .createdAt(r.getCreatedAt() != null
                         ? r.getCreatedAt().atZone(ZoneId.of("UTC")).toInstant() : null)
+                .leaveTypeCode(r.getLeaveTypeCode())
                 .leaveTypeName(r.getLeaveTypeName())
                 .leaveStartDate(r.getStartDate())
                 .leaveEndDate(r.getEndDate())
                 .leaveTotalDays(r.getTotalDays())
+                .leaveDaysByYear(r.getDaysByYear())
                 .leaveHalfDay(r.isHalfDay())
+                .leaveStartSession(r.getStartSession())
+                .leaveEndSession(r.getEndSession())
                 .leaveReason(r.getEmployeeReason())
                 .leaveHours(r.getHours())
+                .leaveDurationType(r.getDurationType())
+                .leaveHolidayName(r.getHolidayName())
                 .leaveAttachmentName(r.getAttachmentName())
+                .leaveBackdated(r.isBackdated())
+                .leavePayrollLockNote(r.getPayrollLockNote())
+                .leaveApprovalSteps(r.getApprovalSteps())
+                .leaveApprovingFor(r.getApprovingForName())
                 .build();
+    }
+
+    private ApprovalItemDto cancellationToApprovalItem(LeaveCancellationService.PendingCancellation p) {
+        ApprovalItemDto item = leaveToApprovalItem(p.request());
+        item.setId(p.cancellation().id().toString());
+        item.setCreatedAt(p.cancellation().requestedAt() != null
+                ? p.cancellation().requestedAt().atZone(ZoneId.of("UTC")).toInstant() : null);
+        item.setLeaveCancellation(true);
+        item.setLeaveRequestId(p.request().getId());
+        item.setLeaveCancelFrom(p.cancellation().cancelFrom());
+        item.setLeaveCancelTo(p.cancellation().cancelTo());
+        item.setLeaveCancelDays(p.cancellation().days());
+        item.setLeaveCancelReason(p.cancellation().reason());
+        return item;
     }
 
     private ApprovalItemDto regularizationToApprovalItem(RegularizationResponse r) {
@@ -207,6 +242,38 @@ public class ApprovalCenterService {
                 .build();
     }
 
+    /**
+     * One item per request: the days of a multi-day Work From Home request (they share a group id) are shown as
+     * a single item the manager can approve whole or day by day; everything else is one item per row as before.
+     */
+    private List<ApprovalItemDto> attendanceRequestItems(List<AttendanceRequestResponse> pending) {
+        List<ApprovalItemDto> out = new java.util.ArrayList<>();
+        Map<java.util.UUID, List<AttendanceRequestResponse>> groups = new java.util.LinkedHashMap<>();
+        for (AttendanceRequestResponse r : pending) {
+            if ("WFH".equals(r.getRequestType()) && r.getRequestGroupId() != null) {
+                groups.computeIfAbsent(r.getRequestGroupId(), k -> new java.util.ArrayList<>()).add(r);
+            } else {
+                out.add(attendanceRequestToApprovalItem(r));
+            }
+        }
+        groups.forEach((groupId, rows) -> {
+            rows.sort(java.util.Comparator.comparing(AttendanceRequestResponse::getRequestDate));
+            AttendanceRequestResponse first = rows.get(0);
+            ApprovalItemDto item = attendanceRequestToApprovalItem(first);
+            item.setId(groupId.toString());
+            item.setWfhGroupId(groupId.toString());
+            item.setWfhDays(rows.stream()
+                    .map(r -> new ApprovalItemDto.WfhDayItem(r.getId().toString(), r.getRequestDate(), r.getPartialDayMode(), r.getWfhDayFraction()))
+                    .toList());
+            item.setWfhDayMode(rows.size() == 1 ? first.getPartialDayMode() : null);
+            item.setWfhOverLimit(rows.stream().anyMatch(AttendanceRequestResponse::isOverLimit));
+            rows.stream().map(AttendanceRequestResponse::getOverLimitJustification).filter(j -> j != null && !j.isBlank()).findFirst()
+                    .ifPresent(item::setWfhOverLimitJustification);
+            out.add(item);
+        });
+        return out;
+    }
+
     private ApprovalItemDto attendanceRequestToApprovalItem(AttendanceRequestResponse r) {
         return ApprovalItemDto.builder()
                 .id(r.getId().toString())
@@ -217,6 +284,9 @@ public class ApprovalCenterService {
                         ? r.getCreatedAt().atZone(ZoneId.of("UTC")).toInstant() : null)
                 .attendanceDate(r.getRequestDate())
                 .partialDayHours(r.getPartialDayHours())
+                .wfhDayMode("WFH".equals(r.getRequestType()) ? r.getPartialDayMode() : null)
+                .wfhOverLimit("WFH".equals(r.getRequestType()) ? r.isOverLimit() : null)
+                .wfhOverLimitJustification(r.getOverLimitJustification())
                 .regularizationReason(r.getReason())
                 .build();
     }

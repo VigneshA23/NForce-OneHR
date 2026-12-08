@@ -7,7 +7,8 @@ import { CalendarDays, ChevronLeft, ChevronRight, Pencil, Plus, Trash2, X, Calen
 import './holidaysPolish.css';
 import { useAuthStore } from '../store/authStore';
 import { hasPermission } from '../lib/permissions';
-import { holidaysApi, type HolidayRow } from '../api/holidays';
+import { holidaysApi, type HolidayRow, type OptionalHolidayOptions, type OptionalHolidaySettings } from '../api/holidays';
+import { allowanceLine, approvalNote, optionalStatusText, optionalStatusTone } from '../utils/optionalHolidays';
 import { orgApi, type LocationRow } from '../api/org';
 
 // Split out of LeavePage.tsx (formerly the "Company Holidays" section there) — same component
@@ -55,6 +56,18 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 const HOLIDAY_STATUS_BADGE = (active: boolean) => (
   <span className={`nf-hol-status${active ? '' : ' off'}`}>{active ? 'Active' : 'Inactive'}</span>
 );
+
+// LV-14: an optional holiday — a day off only for the employees who take it.
+const optionalBadgeStyle: React.CSSProperties = {
+  marginLeft: 8, fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.04em', padding: '2px 7px',
+  borderRadius: 999, border: '1px dashed color-mix(in srgb, var(--brand) 55%, var(--line2))', color: 'var(--brand)',
+  background: 'color-mix(in srgb, var(--brand) 6%, transparent)', whiteSpace: 'nowrap',
+};
+const OptionalBadge = ({ label = 'Optional' }: { label?: string }) => <span style={optionalBadgeStyle}>{label}</span>;
+
+const TONE_COLOR: Record<'ok' | 'warn' | 'info' | 'muted', string> = {
+  ok: 'var(--ok, #2FB67C)', warn: 'var(--warn, #D9A21B)', info: 'var(--brand)', muted: 'var(--txt-dim)',
+};
 
 function formatHolidayDate(iso: string) {
   const d = new Date(iso + 'T00:00:00');
@@ -194,8 +207,11 @@ export function HolidayMonthCalendar({ holidays }: { holidays: HolidayRow[] }) {
                 {c.day}
               </span>
               {visible.map(h => (
-                <span key={h.id} style={{
-                  fontSize: 9.5, fontWeight: 700, color: '#fff', background: 'var(--brand)',
+                <span key={h.id} title={h.optional ? `${h.holidayName} (optional)` : undefined} style={{
+                  fontSize: 9.5, fontWeight: 700,
+                  color: h.optional ? 'var(--brand)' : '#fff',
+                  background: h.optional ? 'color-mix(in srgb, var(--brand) 10%, var(--panel))' : 'var(--brand)',
+                  border: h.optional ? '1px dashed var(--brand)' : 'none',
                   borderRadius: 5, padding: '2px 5px', lineHeight: 1.4,
                   overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                   maxWidth: '100%', width: '100%', boxSizing: 'border-box', flexShrink: 0,
@@ -217,6 +233,11 @@ export function HolidayMonthCalendar({ holidays }: { holidays: HolidayRow[] }) {
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
           <span style={{ width: 10, height: 10, borderRadius: 3, background: 'var(--brand)' }} /> Holiday
         </span>
+        {holidays.some(h => h.optional) && (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <span style={{ width: 10, height: 10, borderRadius: 3, border: '1px dashed var(--brand)', boxSizing: 'border-box' }} /> Optional
+          </span>
+        )}
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
           <span style={{ width: 10, height: 10, borderRadius: 999, background: 'var(--brand)' }} /> Today
         </span>
@@ -232,6 +253,7 @@ function AddHolidayModal({ token, editing, onClose, onCreated }: { token: string
   const [holidayName, setHolidayName] = useState(editing?.holidayName ?? '');
   const [holidayDate, setHolidayDate] = useState(editing?.holidayDate ?? '');
   const [locationId, setLocationId] = useState(editing?.locationId ?? '');
+  const [optional, setOptional] = useState(!!editing?.optional);
   const [locations, setLocations] = useState<LocationRow[]>([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -260,9 +282,9 @@ function AddHolidayModal({ token, editing, onClose, onCreated }: { token: string
     setLoading(true);
     try {
       if (editing) {
-        await holidaysApi.updateHoliday(token, editing.id, { holidayName: name, holidayDate, locationId });
+        await holidaysApi.updateHoliday(token, editing.id, { holidayName: name, holidayDate, locationId, optional });
       } else {
-        await holidaysApi.createHoliday(token, { holidayName: name, holidayDate, locationId });
+        await holidaysApi.createHoliday(token, { holidayName: name, holidayDate, locationId, optional });
       }
       onCreated(locationId);
       onClose();
@@ -303,6 +325,15 @@ function AddHolidayModal({ token, editing, onClose, onCreated }: { token: string
                   </select>
                 </Field>
               </div>
+              <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', marginTop: 12, fontSize: 13, color: 'var(--txt)', cursor: 'pointer' }}>
+                <input type="checkbox" checked={optional} onChange={e => setOptional(e.target.checked)} style={{ marginTop: 3 }} />
+                <span>
+                  <b>Optional holiday</b>
+                  <span style={{ display: 'block', fontSize: 12, color: 'var(--txt-mut)', marginTop: 2 }}>
+                    Not a day off for everyone: employees choose it through a leave request, up to their location's yearly allowance.
+                  </span>
+                </span>
+              </label>
             </section>
           </div>
           <div className="nf-hm-foot">
@@ -315,7 +346,130 @@ function AddHolidayModal({ token, editing, onClose, onCreated }: { token: string
   );
 }
 
-export default function HolidaysPage() {
+/** LV-14: the employee's optional holidays — which are still open, requested or taken — and the allowance. */
+function MyOptionalHolidays({ options, onTake }: { options: OptionalHolidayOptions; onTake?: (holidayId: string) => void }) {
+  return (
+    <div className="nf-section-enter nf-hol-card" style={{ marginTop: 20 }} data-testid="my-optional-holidays">
+      <div className="nf-hol-card-hd">
+        <div className="nf-hol-sec">
+          <span className="nf-hol-sec-ico"><CalendarHeart size={17} /></span>
+          <h2>Optional holidays</h2>
+        </div>
+      </div>
+      <div style={{ padding: '0 16px 14px', fontSize: 12.5, color: 'var(--txt-mut)' }}>
+        <div>{allowanceLine(options)}</div>
+        <div style={{ marginTop: 3, color: 'var(--txt-dim)' }}>{approvalNote(options)} Choose one through a leave request.</div>
+      </div>
+      <div style={{ overflowX: 'auto' }}>
+        <table className="nf-hol-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <thead>
+            <tr>{['Holiday', 'Date', 'Status', ''].map(h => <th key={h || 'action'} style={h === 'Holiday' ? { ...holidayThStyle, textAlign: 'left', paddingLeft: 22 } : holidayThStyle}>{h}</th>)}</tr>
+          </thead>
+          <tbody>
+            {options.holidays.map(h => (
+              <tr key={h.holidayId} className={`nf-leave-row${h.status === 'PAST' ? ' is-past' : ''}`}>
+                <td style={{ ...holidayTdStyle, textAlign: 'left', paddingLeft: 22 }}><b>{h.name}</b></td>
+                <td style={holidayTdStyle}>{formatHolidayDate(h.date)}</td>
+                <td style={{ ...holidayTdStyle, color: TONE_COLOR[optionalStatusTone(h.status)], fontWeight: 600 }}>{optionalStatusText(h.status)}</td>
+                <td style={holidayTdStyle}>
+                  {h.status === 'AVAILABLE' && onTake && (
+                    <button type="button" onClick={() => onTake(h.holidayId)}
+                      style={{ background: 'var(--brand)', color: '#fff', border: 'none', borderRadius: 6, padding: '5px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+                      Take
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+/** LV-14: per location, how many optional holidays an employee may take a year and whether a manager approves them. */
+function OptionalSettingsPanel({ token, canEdit, rows, onSaved }: {
+  token: string; canEdit: boolean; rows: OptionalHolidaySettings[]; onSaved: (row: OptionalHolidaySettings) => void;
+}) {
+  const [drafts, setDrafts] = useState<Record<string, { perYear: string; needsApproval: boolean }>>({});
+  const [savingId, setSavingId] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const draftOf = (r: OptionalHolidaySettings) => drafts[r.locationId] ?? { perYear: String(r.perYear), needsApproval: r.needsApproval };
+
+  async function save(r: OptionalHolidaySettings) {
+    const d = draftOf(r);
+    const perYear = Number(d.perYear);
+    if (!Number.isInteger(perYear) || perYear < 0 || perYear > 366) { setError(`${r.locationName}: enter a whole number from 0 to 366.`); return; }
+    setError(''); setSavingId(r.locationId);
+    try {
+      onSaved(await holidaysApi.updateOptionalSettings(token, r.locationId, { perYear, needsApproval: d.needsApproval }));
+      setDrafts(prev => { const next = { ...prev }; delete next[r.locationId]; return next; });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to save');
+    } finally { setSavingId(null); }
+  }
+
+  return (
+    <div className="nf-section-enter nf-hol-card" style={{ marginTop: 20 }} data-testid="optional-holiday-settings">
+      <div className="nf-hol-card-hd">
+        <div className="nf-hol-sec">
+          <span className="nf-hol-sec-ico"><CalendarHeart size={17} /></span>
+          <h2>Optional holiday allowance</h2>
+        </div>
+      </div>
+      <p style={{ padding: '0 16px', margin: '0 0 10px', fontSize: 12.5, color: 'var(--txt-mut)' }}>
+        How many of a location's optional holidays each employee there may take per calendar year (requests waiting for approval count),
+        and whether their manager approves them. 0 = none.
+      </p>
+      {error && <div role="alert" style={{ margin: '0 16px 10px', color: 'var(--risk)', fontSize: 12.5 }}>{error}</div>}
+      <div style={{ overflowX: 'auto' }}>
+        <table className="nf-hol-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <thead>
+            <tr>{['Location', 'Optional holidays ahead', 'Per employee a year', 'Manager approval', ''].map(h => <th key={h || 'save'} style={h === 'Location' ? { ...holidayThStyle, textAlign: 'left', paddingLeft: 22 } : holidayThStyle}>{h}</th>)}</tr>
+          </thead>
+          <tbody>
+            {rows.map(r => {
+              const d = draftOf(r);
+              const dirty = d.perYear !== String(r.perYear) || d.needsApproval !== r.needsApproval;
+              return (
+                <tr key={r.locationId} className="nf-leave-row">
+                  <td style={{ ...holidayTdStyle, textAlign: 'left', paddingLeft: 22 }}><span className="nf-hol-loc"><MapPin size={12} /><span>{r.locationName}</span></span></td>
+                  <td style={holidayTdStyle}>{r.upcomingOptionalHolidays}</td>
+                  <td style={holidayTdStyle}>
+                    <input type="number" min={0} max={366} step={1} disabled={!canEdit} aria-label={`${r.locationName} optional holidays per year`}
+                      value={d.perYear} onChange={e => setDrafts(prev => ({ ...prev, [r.locationId]: { ...d, perYear: e.target.value } }))}
+                      style={{ ...inputStyle, width: 80, textAlign: 'center', padding: '6px 8px' }} />
+                  </td>
+                  <td style={holidayTdStyle}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: 'var(--txt)' }}>
+                      <input type="checkbox" disabled={!canEdit} checked={d.needsApproval} aria-label={`${r.locationName} needs manager approval`}
+                        onChange={e => setDrafts(prev => ({ ...prev, [r.locationId]: { ...d, needsApproval: e.target.checked } }))} />
+                      {d.needsApproval ? 'Needed' : 'Not needed'}
+                    </label>
+                  </td>
+                  <td style={holidayTdStyle}>
+                    {canEdit && (
+                      <button type="button" disabled={!dirty || savingId === r.locationId} onClick={() => save(r)}
+                        style={{ background: dirty ? 'var(--brand)' : 'var(--raised2)', color: dirty ? '#fff' : 'var(--txt-dim)', border: 'none', borderRadius: 6, padding: '5px 12px', fontSize: 12, fontWeight: 600, cursor: dirty ? 'pointer' : 'default' }}>
+                        {savingId === r.locationId ? 'Saving…' : 'Save'}
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+export default function HolidaysPage({ onTakeOptional }: {
+  /** LV-14: "Take" on an optional holiday opens the leave request form on it. */
+  onTakeOptional?: (holidayId: string) => void;
+} = {}) {
   const token = useAuthStore(s => s.token)!;
   const permissions = useAuthStore(s => s.permissions);
   // Each gate is the permission HolidayController requires for that call — all four seeded to
@@ -332,6 +486,15 @@ export default function HolidaysPage() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [adminLocations, setAdminLocations] = useState<LocationRow[]>([]);
   const [locationFilter, setLocationFilter] = useState(''); // admin only; '' = All Locations
+  // LV-14: the employee's optional holidays (non-admin view) and each location's allowance (admin view).
+  const [myOptional, setMyOptional] = useState<OptionalHolidayOptions | null>(null);
+  const [optionalSettings, setOptionalSettings] = useState<OptionalHolidaySettings[]>([]);
+
+  useEffect(() => {
+    if (!token) return;
+    if (isAdmin) holidaysApi.optionalSettings(token).then(setOptionalSettings).catch(() => setOptionalSettings([]));
+    else holidaysApi.myOptional(token).then(setMyOptional).catch(() => setMyOptional(null));
+  }, [isAdmin, token]);
 
   useEffect(() => {
     if (isAdmin && token) orgApi.listLocations(token).then(setAdminLocations).catch(() => {});
@@ -503,7 +666,7 @@ export default function HolidaysPage() {
                     return (
                     <tr key={h.id} className={`nf-leave-row${isPast ? ' is-past' : ''}`}>
                       <td style={{ ...holidayTdStyle, textAlign: 'left' }} title={h.holidayName}>
-                        <div className="nf-hol-nm"><b>{h.holidayName}</b></div>
+                        <div className="nf-hol-nm"><b>{h.holidayName}</b>{h.optional && <OptionalBadge label={isAdmin ? 'Optional' : 'Optional · taken'} />}</div>
                       </td>
                       <td style={holidayTdStyle}>{formatHolidayDate(h.holidayDate)}</td>
                       {isAdmin && <td style={{ ...holidayTdStyle, overflow: 'hidden' }} title={h.locationName}><span className="nf-hol-loc"><MapPin size={12} /><span>{h.locationName}</span></span></td>}
@@ -526,6 +689,14 @@ export default function HolidaysPage() {
           )}
         </div>
       </div>
+
+      {!isAdmin && myOptional && myOptional.perYear > 0 && myOptional.holidays.length > 0 && (
+        <MyOptionalHolidays options={myOptional} onTake={onTakeOptional} />
+      )}
+      {isAdmin && optionalSettings.length > 0 && (
+        <OptionalSettingsPanel token={token} canEdit={canEdit} rows={optionalSettings}
+          onSaved={row => setOptionalSettings(prev => prev.map(r => r.locationId === row.locationId ? row : r))} />
+      )}
 
       {(showAddHoliday || editingHoliday) && (
         <AddHolidayModal

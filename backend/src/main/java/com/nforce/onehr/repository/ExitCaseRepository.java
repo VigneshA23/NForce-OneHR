@@ -20,5 +20,7 @@ public interface ExitCaseRepository extends JpaRepository<ExitCase, UUID> {
 
     List<ExitCase> findByStatus(String status);
 
+    List<ExitCase> findByStatusIn(Collection<String> statuses);
+
     long countByStatus(String status);
 }

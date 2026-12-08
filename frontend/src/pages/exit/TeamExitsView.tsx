@@ -20,7 +20,7 @@ export function CaseTable({ rows, base }: { rows: ExitCase[]; base: string }) {
               <td style={td}>{c.employeeName}{c.employeeCode ? <span style={{ color: 'var(--txt-mut)' }}> · {c.employeeCode}</span> : null}</td>
               <td style={td}>{c.departmentName ?? '—'}</td>
               <td style={td}>
-                <StatusBadge status={c.status} />
+                <StatusBadge status={c.status} immediate={c.immediate} />
                 {c.escalated && c.status === 'PENDING_MANAGER' && <span style={{ color: '#E0A93B', fontSize: 11, marginLeft: 6 }}>Escalated</span>}
                 {c.withdrawalStatus === 'PENDING_MANAGER' || c.withdrawalStatus === 'PENDING_HR' ? <span style={{ color: '#E0A93B', fontSize: 11, marginLeft: 6 }}>Withdrawal requested</span> : null}
               </td>

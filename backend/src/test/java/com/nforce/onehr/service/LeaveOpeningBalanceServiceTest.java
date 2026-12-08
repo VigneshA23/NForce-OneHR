@@ -119,11 +119,11 @@ class LeaveOpeningBalanceServiceTest {
 
         assertEquals(1, r.changes());
         ArgumentCaptor<BalanceAdjustmentRequest> req = ArgumentCaptor.forClass(BalanceAdjustmentRequest.class);
-        verify(leaveTypeService).adjustBalance(eq(bobRow.getId()), req.capture(), eq("hr@test.com"));
+        verify(leaveTypeService).adjustBalance(eq(bobRow.getId()), req.capture(), eq("hr@test.com"), eq("OPENING"));
         assertEquals(0, new BigDecimal("7.5").compareTo(req.getValue().entitlementDays()));
         assertEquals(0, new BigDecimal("3").compareTo(req.getValue().carriedForwardDays()));
         assertEquals("Opening balance upload: Joined mid-year", req.getValue().reason());
-        verify(leaveTypeService, times(1)).adjustBalance(any(), any(), any());
+        verify(leaveTypeService, times(1)).adjustBalance(any(), any(), any(), any());
     }
 
     @Test
@@ -150,6 +150,6 @@ class LeaveOpeningBalanceServiceTest {
 
         assertEquals(0, v.errorRows());
         assertEquals(1, v.results().get(0).warnings().size());
-        assertTrue(v.results().get(0).warnings().get(0).startsWith("Carry-forward is automatic for Paid Leave"));
+        assertTrue(v.results().get(0).warnings().get(0).startsWith("Carry-forward is on for Paid Leave: when HR closes"));
     }
 }

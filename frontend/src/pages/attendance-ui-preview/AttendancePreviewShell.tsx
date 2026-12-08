@@ -64,6 +64,87 @@ export default function AttendancePreviewShell() {
         if (reg[1] === '/balance') return json({ usedCount: 2, limitCount: 5, remainingCount: 3, unlimited: false });
         return json([]);
       }
+      // Mock only (WFH-01): the WFH / Partial Day request form reads the employee's Work From Home policy and
+      // submits a request. Sample policy: 1 day a week, 3 a month (2.5 used), 2 days' notice, a 1 day back-dated
+      // window, no Mondays, approved automatically inside the limits, and over-limit allowed with a justification.
+      const reqRoute = path.match(/\/api\/attendance\/requests(\/[a-z-]+(?:\/[a-z-]+)?)?$/);
+      if (reqRoute) {
+        const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }));
+        const method = (init?.method ?? 'GET').toUpperCase();
+        const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        const plus = (n: number) => { const d = new Date(); d.setDate(d.getDate() + n); return d; };
+        if (method === 'GET' && reqRoute[1] === '/wfh-policy') {
+          return json({
+            policy: {
+              id: 'p-india', name: 'Full-time India', defaultPolicy: false, limitPerWeek: 5, limitPerMonth: 8, limitPerYear: null, noticeDays: 2, noticeDayType: 'CALENDAR', backDatedDays: 1,
+              allowedModes: ['FULL_DAY', 'FIRST_HALF', 'SECOND_HALF'], approvalMode: 'MANAGER_APPROVAL', restrictedWeekdays: [],
+              restrictDayBeforeHoliday: false, restrictDayAfterHoliday: false, overLimitBehaviour: 'ALLOW_WITH_JUSTIFICATION',
+            },
+            source: 'RULE', ruleName: 'Full-time India',
+            earliestDate: iso(plus(2)), earliestBackDate: iso(plus(-1)),
+            usedThisWeek: 0, usedThisMonth: 2.5, usedThisYear: 6, remainingThisWeek: 5, remainingThisMonth: 5.5, remainingThisYear: null,
+          });
+        }
+        // WFH-03: a date range as one request. The sample skips Saturdays and Sundays and one holiday, takes 2.5 days as
+        // already used this month (limit 8) and 5 a week, and applies the 2 days' notice rule.
+        // The sample holiday is the first Wednesday at least 6 days out, so a normal week next week includes it.
+        const HOLIDAY = (() => { const d = plus(6); while (d.getDay() !== 3) d.setDate(d.getDate() + 1); return iso(d); })();
+        const plan = (b: Record<string, unknown>) => {
+          const from = new Date(String(b.fromDate) + 'T00:00:00'); const to = new Date(String(b.toDate) + 'T00:00:00');
+          const days: { date: string; mode: string; fraction: number }[] = []; const skipped: { date: string; reason: string }[] = [];
+          if (to < from) return { error: 'The end date cannot be before the start date.', days, skipped };
+          for (let d = new Date(from); d <= to; d.setDate(d.getDate() + 1)) {
+            const k = iso(d);
+            if (d.getDay() === 0 || d.getDay() === 6) skipped.push({ date: k, reason: 'NON_WORKING' });
+            else if (k === HOLIDAY) skipped.push({ date: k, reason: 'HOLIDAY' });
+            else {
+              const mode = from.getTime() === to.getTime() ? String(b.mode ?? 'FULL_DAY') : d.getTime() === from.getTime() ? String(b.firstDayMode ?? b.mode ?? 'FULL_DAY') : d.getTime() === to.getTime() ? String(b.lastDayMode ?? b.mode ?? 'FULL_DAY') : String(b.mode ?? 'FULL_DAY');
+              days.push({ date: k, mode, fraction: mode === 'FULL_DAY' ? 1 : 0.5 });
+            }
+          }
+          if (days.length === 0) return { error: 'There is no working day in this range: every date is a week-off or a holiday.', days, skipped };
+          const earliest = iso(plus(2));
+          const early = days.find((x) => x.date < earliest);
+          if (early) return { error: days.length > 1 ? `${early.date}: WFH request requires 2 day(s) of prior notice.` : 'WFH request requires 2 day(s) of prior notice.', days: [], skipped };
+          const total = days.reduce((a, x) => a + x.fraction, 0);
+          const left = 8 - 2.5;
+          const reasons: string[] = [];
+          if (total > left) reasons.push(`This request is for ${total} day(s), but only ${left} day(s) are left for this month (limit 8).`);
+          return { days, skipped, total, reasons };
+        };
+        if (method === 'POST' && reqRoute[1] === '/wfh-range/preview') {
+          const p = plan(JSON.parse(String(init?.body ?? '{}')));
+          if ('error' in p && p.error) return json({ days: [], skipped: p.skipped, totalDays: 0, error: p.error, overLimit: false, overLimitReasons: [], requiresJustification: false, autoApproved: false });
+          const reasons = (p as { reasons: string[] }).reasons;
+          return json({ days: p.days, skipped: p.skipped, totalDays: (p as { total: number }).total, error: null, overLimit: reasons.length > 0, overLimitReasons: reasons, requiresJustification: reasons.length > 0, autoApproved: false });
+        }
+        if (method === 'POST' && reqRoute[1] === '/wfh-range') {
+          const body = JSON.parse(String(init?.body ?? '{}')); const p = plan(body);
+          if ('error' in p && p.error) return json({ message: p.error }, 400);
+          const reasons = (p as { reasons: string[] }).reasons;
+          if (reasons.length > 0 && !body.overLimitJustification) return json({ message: `This request goes over your Work From Home limit (${reasons[0]}). Add a justification to submit it; HR will be notified.` }, 400);
+          const groupId = 'mock-group-' + Math.random().toString(36).slice(2, 8);
+          return json({ groupId, skipped: p.skipped, autoApproved: false, requests: p.days.map((d, i) => ({
+            id: groupId + '-' + i, employeeUserId: 'mock', employeeName: 'Rahul Verma', employeeEmail: 'rahul@example.com', departmentName: 'Engineering', requestType: 'WFH', requestDate: d.date,
+            partialDayHours: null, partialDayMode: d.mode, wfhDayFraction: d.fraction, reason: body.reason, status: 'PENDING', assignedApproverId: null, assignedApproverName: 'Priya Nair',
+            notifyUserId: null, notifyUserName: null, reviewedByName: null, reviewedAt: null, reviewComment: null, createdAt: new Date().toISOString(),
+            overLimit: reasons.length > 0, overLimitJustification: body.overLimitJustification ?? null, autoApproved: false, requestGroupId: groupId })) }, 201);
+        }
+        if (method === 'GET' && reqRoute[1] === '/partial-day-balance') return json({ usedHours: 0.5, limitHours: 2, remainingHours: 1.5 });
+        if (method === 'GET' && reqRoute[1] === '/mine') return json([]);
+        if (method === 'POST' && !reqRoute[1]) {
+          let sent: Record<string, unknown> = {};
+          try { sent = JSON.parse(String(init?.body ?? '{}')); } catch { /* sample only */ }
+          const over = !!sent.overLimitJustification;
+          return json({
+            id: 'mock-req-' + Math.random().toString(36).slice(2, 8), employeeUserId: 'mock', employeeName: 'Rahul Verma', employeeEmail: 'rahul@example.com', departmentName: 'Engineering',
+            requestType: sent.requestType, requestDate: sent.requestDate, partialDayHours: null, partialDayMode: sent.partialDayMode ?? null, wfhDayFraction: sent.partialDayMode === 'FULL_DAY' ? 1 : 0.5,
+            reason: sent.reason, status: over ? 'PENDING' : 'APPROVED', assignedApproverId: null, assignedApproverName: 'Priya Nair', notifyUserId: null, notifyUserName: null,
+            reviewedByName: null, reviewedAt: null, reviewComment: null, createdAt: new Date().toISOString(),
+            overLimit: over, overLimitJustification: sent.overLimitJustification ?? null, autoApproved: !over,
+          });
+        }
+      }
       return prevFetch(input, init);
     }) as typeof window.fetch;
     return () => { window.fetch = prevFetch; };

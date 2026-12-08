@@ -10,6 +10,12 @@ export interface MyPermissionsResponse {
   /** The subset granted by custom (non-system) roles — drives the "custom roles" view in the Roles & Permissions UI. Optional: a
    *  persisted response from before this field existed simply has none. */
   customRolePermissions?: Record<string, Partial<Record<string, string[]>>>;
+  /** True for the 1–2 Account Owners (V346) — opens Account Governance. Being an owner grants no other permission. */
+  accountOwner?: boolean;
+  /** "module:ACTION" pairs an Account Owner fence governs: assigning them needs a delegation grant. */
+  fencedPermissions?: string[];
+  /** "module:ACTION" -> widest scope this user may assign or remove, from their active delegation grants. */
+  delegablePermissions?: Record<string, string>;
 }
 
 /** One page that needs a permission: open when the user holds AT LEAST ONE of `requires` ("module:ACTION:SCOPE").

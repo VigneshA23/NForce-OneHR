@@ -52,6 +52,36 @@ public class AttendanceRequestController {
         return attendanceRequestService.getWfhBalance(principal.getName(), date);
     }
 
+    /** WFH-03: what a date range would do (working days, skipped dates, any rule it would break), without saving it. */
+    @PostMapping("/wfh-range/preview")
+    public com.nforce.onehr.dto.attendance.WfhRangeDtos.Preview previewWfhRange(
+            @Valid @RequestBody com.nforce.onehr.dto.attendance.WfhRangeDtos.RangeRequest req, Principal principal) {
+        return attendanceRequestService.previewWfhRange(req, principal.getName());
+    }
+
+    /** WFH-03: one Work From Home request for a date range: one row per working day, saved together. */
+    @PostMapping("/wfh-range")
+    public ResponseEntity<com.nforce.onehr.dto.attendance.WfhRangeDtos.Result> submitWfhRange(
+            @Valid @RequestBody com.nforce.onehr.dto.attendance.WfhRangeDtos.RangeRequest req, Principal principal) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(attendanceRequestService.submitWfhRange(req, principal.getName()));
+    }
+
+    /** WFH-03: approve all, some or none of a range's days; the days not listed are rejected. */
+    @PostMapping("/wfh-range/{groupId}/decide")
+    @PreAuthorize("hasAuthority('attendance_requests:APPROVE:TEAM')")
+    public com.nforce.onehr.dto.attendance.WfhRangeDtos.DecisionResult decideWfhRange(
+            @PathVariable UUID groupId,
+            @Valid @RequestBody com.nforce.onehr.dto.attendance.WfhRangeDtos.Decision decision, Principal principal) {
+        return attendanceRequestService.decideWfhRange(groupId, decision, principal.getName());
+    }
+
+    /** WFH-01: the caller's effective Work From Home policy plus their usage around the date. */
+    @GetMapping("/wfh-policy")
+    public com.nforce.onehr.dto.attendance.WfhPolicyForEmployeeResponse wfhPolicy(
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date, Principal principal) {
+        return attendanceRequestService.getWfhPolicyForEmployee(principal.getName(), date);
+    }
+
     /** Approved WFH requests in [from, to] for the caller's direct reports — My Team. */
     @GetMapping("/team/wfh")
     @PreAuthorize("hasAuthority('attendance_requests:VIEW:TEAM')")
@@ -75,6 +105,23 @@ public class AttendanceRequestController {
     @PreAuthorize("hasAuthority('attendance_requests:APPROVE:TEAM')")
     public List<AttendanceRequestResponse> pending(Principal principal) {
         return attendanceRequestService.listPendingForApprover(principal.getName());
+    }
+
+    /** WFH-04: withdraw (pending) or cancel (approved). Who may do it, and when, is decided in the service. */
+    @PostMapping("/{id}/cancel")
+    public AttendanceRequestResponse cancel(@PathVariable UUID id,
+                                            @RequestBody(required = false) CancelBody body,
+                                            Principal principal) {
+        return attendanceRequestService.cancel(id, body == null ? null : body.reason(), principal.getName());
+    }
+
+    public record CancelBody(String reason) {}
+
+    /** WFH-04: withdrawn and cancelled requests for the Approval Center (and, for HR, the approved ones that can be cancelled). */
+    @GetMapping("/cancel-activity")
+    @PreAuthorize("hasAuthority('attendance_requests:APPROVE:TEAM')")
+    public AttendanceRequestService.WfhCancelActivity cancelActivity(Principal principal) {
+        return attendanceRequestService.cancelActivity(principal.getName());
     }
 
     @PatchMapping("/{id}/approve")

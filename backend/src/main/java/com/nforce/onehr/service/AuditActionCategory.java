@@ -31,7 +31,7 @@ public enum AuditActionCategory {
             // — see below. AuthService's login and password self-service events are intentionally
             // absent — see class Javadoc.
             "USER_CREATED", "PASSWORD_RESET",
-            "USER_ACTIVATED", "USER_DEACTIVATED", "USER_SOFT_DELETED",
+            "USER_ACTIVATED", "USER_DEACTIVATED", "USER_SOFT_DELETED", "USER_RESTORED",
             // UserManagementService's role-change block, split out from the generic USER_UPDATED
             // it used to fall under (that one stays HR_OPERATIONAL for ordinary field edits) —
             // who holds admin privileges is access-control-sensitive in a way a routine profile
@@ -56,7 +56,15 @@ public enum AuditActionCategory {
             // Gaining or losing the Super Admin role (logged next to ROLE_CHANGED).
             "ROLE_SUPER_ADMIN_CHANGED",
             // Break-glass restoration of the Super Admin role (SuperAdminRecoveryRunner).
-            "ROLE_SUPER_ADMIN_RECOVERED"
+            "ROLE_SUPER_ADMIN_RECOVERED",
+            // A role/permission change touching high-sensitivity or Account Owner-fenced permissions (V346).
+            "ROLE_HIGH_RISK_CHANGE",
+            // Account Owner governance (V346, GovernanceEventRecorder mirrors governance_events here).
+            "GOVERNANCE_OWNER_BOOTSTRAPPED", "GOVERNANCE_OWNER_ADDED", "GOVERNANCE_OWNER_REMOVED",
+            "GOVERNANCE_FENCE_CHANGED",
+            "GOVERNANCE_EXEMPTION_GRANTED", "GOVERNANCE_EXEMPTION_REVOKED",
+            "GOVERNANCE_DELEGATION_GRANTED", "GOVERNANCE_DELEGATION_REVOKED",
+            "GOVERNANCE_BOUNDARY_REJECTED"
     )),
 
     HR_OPERATIONAL(Set.of(
@@ -79,11 +87,16 @@ public enum AuditActionCategory {
             // ExpenseService — EXPENSE_SUBMITTED (self-submitted) intentionally omitted
             "EXPENSE_MANAGER_APPROVED", "EXPENSE_MANAGER_REJECTED",
             "EXPENSE_FINAL_APPROVED", "EXPENSE_FINAL_REJECTED", "EXPENSE_MARKED_PAID",
+            "EXPENSE_DECISION_REVERTED", "EXPENSE_DECISION_REDONE",
             // LeaveService — LEAVE_REQUEST_SUBMITTED (self-submitted) intentionally omitted
             "LEAVE_REQUEST_APPROVED", "LEAVE_REQUEST_REJECTED",
             // LV-07: a pending request's day count changed because the adjacent request it was
             // sandwiched with was rejected (a side effect of the approver's decision).
             "LEAVE_REQUEST_RECALCULATED",
+            // LV-08: withdrawals and cancellations. Unlike submissions, the employee's own steps are listed too:
+            // a cancellation gives days back and may raise payroll arrears, so HR needs the full trail.
+            "LEAVE_REQUEST_WITHDRAWN", "LEAVE_CANCELLATION_REQUESTED", "LEAVE_CANCELLATION_WITHDRAWN",
+            "LEAVE_CANCELLATION_APPROVED", "LEAVE_CANCELLATION_REJECTED", "LEAVE_REQUEST_CANCELLED",
             // RegularizationService — REGULARIZATION_REQUESTED/UPDATED (self-submitted/self-edit)
             // intentionally omitted
             "REGULARIZATION_APPROVED", "REGULARIZATION_REJECTED",
@@ -106,6 +119,22 @@ public enum AuditActionCategory {
             // LeaveYearEndWizardService — LV-05 closing a leave year, HR's adjustments and rollbacks.
             "LEAVE_YEAR_END_RUN_PREVIEWED", "LEAVE_YEAR_END_LINE_ADJUSTED", "LEAVE_YEAR_END_RUN_CONFIRMED",
             "LEAVE_YEAR_END_RUN_ROLLED_BACK",
+            // LeaveTypeService / LeaveLedgerService — LV-11 manual credits / debits of a leave balance (single,
+            // bulk upload or opening balance); the reason is in the after-state and the ledger.
+            "LEAVE_BALANCE_ADJUSTED",
+            // LeaveJobMonitor - YE-07 a crediting / carried-forward-expiry run (counts and failed employees). Shown to
+            // the person who clicked Run now; nightly runs have no actor (their status is the "Last run" line).
+            "LEAVE_ACCRUAL_PROCESSED", "LEAVE_YEAR_END_PROCESSED",
+            // LeaveYearEndNoticeService - YE-05 year-end reminders / digests / new-year summaries sent (scheduler).
+            "LEAVE_YEAR_END_NOTICES_SENT",
+            // LeaveYearSettingsService - YE-06 the leave-year start month changed.
+            "LEAVE_YEAR_START_MONTH_CHANGED",
+            // LeaveApprovalChainService / ApprovalDelegationService - LV-12 a level of a multi-level leave approval
+            // approved or escalated past its SLA, and approvers handing their leave approvals to someone else.
+            "LEAVE_APPROVAL_LEVEL_APPROVED", "LEAVE_APPROVAL_ESCALATED",
+            "APPROVAL_DELEGATION_CREATED", "APPROVAL_DELEGATION_REVOKED",
+            // OptionalHolidayService - LV-14 a location's optional-holiday allowance and approval setting.
+            "OPTIONAL_HOLIDAY_SETTINGS_UPDATED",
             // SalaryStructureService — Payroll Epic (ONEHR-579) US-C01: defining a Salary
             // Structure template is HR configuration, not a self-submitted request, same
             // treatment as LeaveTypeService above.
@@ -168,7 +197,18 @@ public enum AuditActionCategory {
             // export) — the spec requires logging every HR/Super Admin view of an individual
             // employee profile and every export, unlike every *_SUBMITTED self-service action
             // above. Registered here ahead of that read service itself (a later increment).
-            "TALENT_PROFILE_VIEWED", "TALENT_EXPORTED"
+            "TALENT_PROFILE_VIEWED", "TALENT_EXPORTED",
+            // HR Revert / Undo (RevertService, V348): a completed HR operation reverted or redone, and a
+            // refused attempt (no permission, own record, conflict). The original operation's row is untouched.
+            "RECORD_REVERTED", "RECORD_REDONE", "RECORD_REVERT_REJECTED",
+            // Approvals REVERT: the module-level trail of a decision recalled to Pending.
+            "LEAVE_REQUEST_RECALLED", "ATTENDANCE_REQUEST_RECALLED", "OVERTIME_RECALLED", "REGULARIZATION_RECALLED",
+            // Attendance / Penalization REVERT: the module-level trail (RegularizationRevertHandler, PenaltyRevertHandler).
+            "REGULARIZATION_REVERTED", "REGULARIZATION_REDONE", "ATTENDANCE_PENALTY_REINSTATED",
+            // Company policies (PolicyService had no audit before; D7: delete archives) and Policies / Documents REVERT.
+            "POLICY_PUBLISHED", "POLICY_VERSION_PUBLISHED", "POLICY_EDITED", "POLICY_ATTACHMENT_REPLACED",
+            "POLICY_DEACTIVATED", "POLICY_REACTIVATED", "POLICY_ARCHIVED", "POLICY_ACKNOWLEDGMENT_RESET",
+            "POLICY_REVERTED", "POLICY_REDONE", "DOCUMENT_REVERTED", "DOCUMENT_REDONE"
     ));
 
     private final Set<String> actions;

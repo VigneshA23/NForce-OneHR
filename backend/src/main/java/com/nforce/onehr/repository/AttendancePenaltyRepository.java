@@ -3,15 +3,18 @@ package com.nforce.onehr.repository;
 import com.nforce.onehr.entity.AttendancePenalty;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+import jakarta.persistence.LockModeType;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 @Repository
@@ -63,4 +66,9 @@ public interface AttendancePenaltyRepository extends JpaRepository<AttendancePen
     int transitionStatus(@Param("id") UUID id, @Param("newStatus") String newStatus, @Param("actorId") UUID actorId,
                           @Param("now") LocalDateTime now, @Param("reason") String reason,
                           @Param("allowedCurrentStatuses") Collection<String> allowedCurrentStatuses);
+
+    /** HR Revert: the penalty row locked for the rest of the transaction (waive / reinstate). */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM AttendancePenalty p WHERE p.id = :id")
+    Optional<AttendancePenalty> findLockedById(@Param("id") UUID id);
 }

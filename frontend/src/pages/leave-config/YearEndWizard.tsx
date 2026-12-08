@@ -6,10 +6,11 @@ import {
   leaveConfigApi, type CarryForwardTransfer, type YearEndRunDetail, type YearEndRunLine, type YearEndRunSummary,
 } from '../../api/leave';
 import {
-  Badge, ConfirmDialog, CURRENT_YEAR, FormError, Table, days, errMsg, fmtDate, hintS, inputS, labelS, primaryBtn, secondaryBtn, tdS,
+  Badge, ConfirmDialog, currentLeaveYear, FormError, Table, days, errMsg, fmtDate, hintS, inputS, labelS, primaryBtn, secondaryBtn, tdS,
   type Confirm,
 } from './leaveConfigUi';
 import { canRollBack, checkSplit, currentRun, stepOf, totalsText } from './yearEnd';
+import { leaveYearLabel } from '../../utils/leaveDays';
 
 /**
  * LV-05: Organization Masters > Leave > Year-End. HR closes a leave year in three steps: Preview (every employee's
@@ -21,7 +22,7 @@ export default function YearEndWizard({ token, canConfigure, lastRun }: {
   token: string; canConfigure: boolean; lastRun: React.ReactNode;
 }) {
   const { showToast } = useToast();
-  const [fromYear, setFromYear] = useState(CURRENT_YEAR - 1);
+  const [fromYear, setFromYear] = useState(currentLeaveYear() - 1);
   const [runs, setRuns] = useState<YearEndRunSummary[] | null>(null);
   const [detail, setDetail] = useState<YearEndRunDetail | null>(null);
   const [legacy, setLegacy] = useState<CarryForwardTransfer[] | null>(null);
@@ -106,7 +107,7 @@ export default function YearEndWizard({ token, canConfigure, lastRun }: {
       <h2 style={{ margin: '0 0 4px', fontSize: 15, fontWeight: 700 }}>Year-end</h2>
       <p style={hintS}>
         A leave year is closed only when you confirm it here. Each employee's unused days are split per their leave plan
-        on 31 December: carried forward up to the plan's cap, then encashed up to its cap, the rest lapses. Leave still
+        on the last day of the leave year: carried forward up to the plan's cap, then encashed up to its cap, the rest lapses. Leave still
         pending at year-end stays reserved in the old year. Leavers are settled by their exit instead (Exits tab).
         Carried-forward days expire on their date automatically every night.
       </p>
@@ -115,7 +116,7 @@ export default function YearEndWizard({ token, canConfigure, lastRun }: {
         <div style={{ width: 140 }}>
           <label style={labelS} htmlFor="ye-year">Leave year</label>
           <select id="ye-year" style={inputS} value={fromYear} onChange={e => setFromYear(Number(e.target.value))}>
-            {[CURRENT_YEAR - 1, CURRENT_YEAR - 2, CURRENT_YEAR - 3].map(y => <option key={y} value={y}>{y} → {y + 1}</option>)}
+            {[currentLeaveYear() - 1, currentLeaveYear() - 2, currentLeaveYear() - 3].map(y => <option key={y} value={y}>{leaveYearLabel(y)} → {leaveYearLabel(y + 1)}</option>)}
           </select>
         </div>
         {canConfigure && detail?.run.status !== 'CONFIRMED' && (legacy === null || legacy.length === 0) && (
@@ -140,7 +141,7 @@ export default function YearEndWizard({ token, canConfigure, lastRun }: {
             <input style={{ ...inputS, maxWidth: 260 }} placeholder="Search employee" value={query} onChange={e => setQuery(e.target.value)}
               aria-label="Search employee" />
           </div>
-          <Table head={['Employee', 'Leave type', 'Unused', 'Carry', 'Encash', 'Lapse', 'Carried expire', 'Encashment']}
+          <Table head={['Employee', 'Leave type', 'Unused', 'Carry', 'Encash', 'Lapse', 'Advance carried', 'Carried expire', 'Encashment']}
             empty={shown.length === 0 && (query ? 'No employee matches.' : 'No balances to close.')}>
             {paged.pageRows.map(l => (
               <LineRow key={l.id} line={l} runId={detail.run.id} editable={editable} token={token} onSaved={replaceLine} />
@@ -251,6 +252,10 @@ function LineRow({ line, runId, editable, token, onSaved }: {
           : days(line.encashDays)}
       </td>
       <td style={tdS}>{typeof check === 'string' ? '–' : days(editable ? check.lapse : line.lapseDays)}</td>
+      {/* LV-15: a balance below zero at year end moves into next year as days already used. */}
+      <td style={tdS} title="Below zero at year end: carried into next year as days already used">
+        {Number(line.advanceDays ?? 0) > 0 ? <span style={{ color: 'var(--warn, #b7791f)' }}>-{days(Number(line.advanceDays))}</span> : '–'}
+      </td>
       <td style={tdS}>{Number(line.carryDays) > 0 ? (line.expiresOn ? fmtDate(line.expiresOn) : 'Never') : '–'}</td>
       <td style={tdS}>
         {line.encashAmount != null && Number(line.encashAmount) > 0

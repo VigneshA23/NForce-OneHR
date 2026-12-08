@@ -30,6 +30,7 @@ public class NotificationService {
         // see the "same colour for every priority" bug report. Those routine submissions now
         // sit at MEDIUM below, so HIGH is reserved for things that actually warrant urgency.
         m.put("LEAVE_REJECTED",                   "HIGH");
+        m.put("LEAVE_CANCELLATION_REJECTED",      "HIGH");  // LV-08: the leave stands; the employee must turn up
         m.put("EXPENSE_MANAGER_REJECTED",         "HIGH");
         m.put("EXPENSE_FINAL_REJECTED",           "HIGH");
         m.put("ASSET_REQUEST_REJECTED",           "HIGH");
@@ -41,6 +42,7 @@ public class NotificationService {
         m.put("LEAVE_JOB_FAILED",                 "HIGH");  // to Super Admins: a nightly leave job failed for some employees (YE-07)
         m.put("HELP_CONTENT_REJECTED",            "HIGH");
         m.put("PROFILE_CHANGE_REJECTED",          "HIGH");
+        m.put("LOP_REVERSAL_REJECTED",            "HIGH");
         // MEDIUM — attention needed, not urgent (routine approvals-pending and routine approved/
         // informational items both land here; neither is a red-flag event)
         m.put("EXPENSE_SUBMITTED",                "MEDIUM");  // goes to manager: action needed, routine
@@ -55,6 +57,8 @@ public class NotificationService {
         m.put("HELPDESK_TICKET_REOPENED",         "MEDIUM");  // goes to HR/assignee: action needed, routine
         m.put("SKILL_REQUEST_SUBMITTED",          "MEDIUM");  // goes to HR: action needed, routine
         m.put("LEAVE_APPROVED",                   "MEDIUM");
+        m.put("LEAVE_CANCELLATION_REQUESTED",     "MEDIUM");  // LV-08: to the approver
+        m.put("LEAVE_CANCELLED",                  "MEDIUM");  // LV-08: to the employee (and the approver when automatic)
         m.put("LEAVE_YEAR_END_REMINDER",          "MEDIUM");  // unused leave before the year ends (YE-05)
         m.put("LEAVE_NEW_YEAR_BALANCE",           "MEDIUM");  // the new leave year's opening balance (YE-05)
         m.put("LEAVE_TEAM_UNUSED_DIGEST",         "MEDIUM");  // to managers: reports with unused leave (YE-05)
@@ -81,10 +85,17 @@ public class NotificationService {
         m.put("KUDOS",                            "MEDIUM");
         m.put("BIRTHDAY_WISH",                    "MEDIUM");
         m.put("ACCOUNT",                          "MEDIUM");
+        m.put("GOVERNANCE",                       "HIGH");    // V346: Account Owner / Super Admin boundary changes
+        m.put("REVERT",                           "MEDIUM");  // HR revert/undo of a record that concerns you
         // LOW — purely informational
         m.put("BIRTHDAY",                         "LOW");  // to the birthday person themselves: celebratory, not actionable
         m.put("BIRTHDAY_TODAY_HR",                "LOW");  // to HR/Super Admin: awareness, not actionable
         m.put("SECURITY",                         "LOW");
+        m.put("LEAVE_WITHDRAWN",                  "LOW");  // LV-08: to the approver: a pending request was withdrawn
+        m.put("LEAVE_LEVEL_APPROVED",             "LOW");  // LV-12: to the employee: one level approved, the next one is deciding
+        m.put("LEAVE_APPROVAL_DELEGATED",         "MEDIUM");  // LV-12: to the delegate: approvals handed over (or taken back)
+        m.put("LEAVE_APPROVAL_ESCALATED",         "HIGH");  // LV-12: an approval level's SLA passed: the next level must act
+        m.put("LEAVE_OPTIONAL_HOLIDAY_TAKEN",     "LOW");  // LV-14: to the manager: an optional holiday taken (no approval needed)
         m.put("WEB_CLOCK_IN_NOTICE",               "LOW");  // goes to manager: informational only, no action
         return java.util.Collections.unmodifiableMap(m);
     }
@@ -95,7 +106,13 @@ public class NotificationService {
      * Create a notification. Always silent — exceptions are caught so a notification
      * failure never aborts the calling transaction.
      */
+    /** US-E15: set by Spring when the exit module is present; keeps NotificationService's constructor unchanged. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ExitNotificationHook exitHook;
+
     public void send(UUID userId, String type, String title, String message, String linkPath) {
+        boolean exit = exitHook != null && ExitNotificationHook.applies(type);
+        if (exit && !exitHook.allow(userId)) return; // an absconding employee is told nothing
         try {
             String priority = PRIORITY_BY_TYPE.getOrDefault(type, "MEDIUM");
             notificationRepository.save(Notification.builder()
@@ -109,6 +126,7 @@ public class NotificationService {
         } catch (Exception e) {
             log.warn("Failed to persist notification for user {}: {}", userId, e.getMessage());
         }
+        if (exit) exitHook.email(userId, title, message);
     }
 
     @Transactional(readOnly = true)

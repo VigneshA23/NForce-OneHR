@@ -27,6 +27,7 @@ class EmailServiceSendTest {
     private void serve(int... statuses) throws Exception {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/emails", ex -> {
+            ex.getRequestBody().readAllBytes(); // drain the body, else closing with it unread can reset the connection
             int n = calls.getAndIncrement();
             keys.add(ex.getRequestHeaders().getFirst("Idempotency-Key"));
             int status = statuses[Math.min(n, statuses.length - 1)];

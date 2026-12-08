@@ -21,6 +21,7 @@ import {
   type PenaltyRow, type PenaltyFilters, type AttendancePenaltyStatus, type RegularizationRecord,
 } from '../api/attendance';
 import { KebabMenu } from '../components/KebabMenu';
+import { RecentChangesButton, useRecordRevert } from '../components/revert/RevertActions';
 import { TablePagination, PAGE_SIZE_OPTIONS, clampPage, paginate } from '../components/TablePagination';
 import { leaveApi, type LeaveBalance, type LeaveRequestRecord } from '../api/leave';
 import { attendanceRequestApi, type AttendanceRequestRecord } from '../api/attendanceRequests';
@@ -39,7 +40,8 @@ import { projectAllocationsApi, projectsApi } from '../api/projectAllocations';
 import TeamCapacityTab from './my-team/TeamCapacityTab';
 import { StatusBadge, inactiveDimStyle } from '../components/EmployeeStatus';
 import DashTile from '../components/DashTile';
-import { roundDays, hasYearlyQuota, yearlyQuota, viewableBalanceYears } from '../utils/leaveDays';
+import { roundDays, hasYearlyQuota, yearlyQuota, viewableBalanceYears, leaveYearLabel } from '../utils/leaveDays';
+import { useLeaveYear } from '../hooks/useLeaveYear';
 import './myTeamTabs.css';
 import { EmployeeAvatar } from '../components/EmployeeAvatar';
 import { TypeBadge, groupRequestsByType, TYPE_LABELS } from '../components/TypeBadge';
@@ -729,7 +731,7 @@ function daysLeft(b: LeaveBalance): number {
 export function LeaveBalanceLine({ balances, year }: { balances: LeaveBalance[] | null; year?: number }) {
   // One compact line (total days left); the per-type breakdown opens on click so the card stays short.
   const muted: React.CSSProperties = { fontSize: 11.5, color: 'var(--txt-dim)' };
-  const label = year != null ? `${year} leave balance` : 'Leave balance';
+  const label = year != null ? `${leaveYearLabel(year)} leave balance` : 'Leave balance';
   if (balances === null) return <div style={muted}>{label}: Loading…</div>;
   if (balances.filter(hasYearlyQuota).length === 0) return <div style={muted}>{label}: none on file</div>;
   // Same rule as the Dashboard tile and the Leave page: types with no quota are left out and a
@@ -2639,6 +2641,9 @@ export function PenaltiesTab({ token }: { token: string }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { reload(); }, [token, filters]);
 
+  // HR Revert (penalization:REVERT:ALL): waive an applied penalty / reinstate a cancelled one, from its recorded state.
+  const penaltyRevert = useRecordRevert('penalization', 'PENALTY', rows.map(r => r.id), () => { void reload(); });
+
   function toggleSelect(id: string) {
     setSelected(prev => {
       const next = new Set(prev);
@@ -2734,6 +2739,7 @@ export function PenaltiesTab({ token }: { token: string }) {
         <span style={{ fontSize: 11.5, color: 'var(--txt-mut)' }}>
           Total: <b style={{ color: 'var(--txt)' }}>{rows.length}</b>{selected.size > 0 && <> · {selected.size} selected</>}
         </span>
+        <RecentChangesButton module="penalization" title="Recent penalty changes" onChanged={() => { void reload(); }} style={{ marginLeft: 'auto' }} />
       </div>
 
       {lastResult && (
@@ -2789,7 +2795,8 @@ export function PenaltiesTab({ token }: { token: string }) {
                 <td style={assignmentCellStyle}>{r.departmentName ?? '-'}</td>
                 <td style={assignmentCellStyle}>{DISCREPANCY_TYPE_LABEL[r.discrepancyType] ?? r.discrepancyType}</td>
                 <td style={{ padding: '4px 8px', borderBottom: '1px solid var(--line)', textAlign: 'right' }}>
-                  <KebabMenu items={[{ label: 'View Regularization History', onClick: () => setHistoryFor(r) }]} />
+                  <KebabMenu items={[{ label: 'View Regularization History', onClick: () => setHistoryFor(r) },
+                    ...[penaltyRevert.item(r.id, `${r.fullName} · ${fmtDateShort(r.incidentDate)}`)].filter((i): i is NonNullable<typeof i> => i !== null)]} />
                 </td>
               </tr>
             ))}
@@ -2827,6 +2834,7 @@ export function PenaltiesTab({ token }: { token: string }) {
         </div>
       )}
 
+      {penaltyRevert.modal}
       {historyFor && (
         <RegularizationHistoryModal
           employeeUserId={historyFor.employeeUserId}
@@ -3245,8 +3253,11 @@ export default function MyTeamPage() {
   const [monthWfh, setMonthWfh] = useState<AttendanceRequestRecord[]>([]);
   const [teamBalances, setTeamBalances] = useState<LeaveBalance[] | null>(null);
   // YE-04: same balance-year switcher as the Leave page (next year from 1 November, expected view).
-  const balanceYears = useMemo(() => viewableBalanceYears(), []);
+  // YE-06: the server's leave years (the configured start month); the January rule until they arrive.
+  const leaveYear = useLeaveYear(token);
+  const balanceYears = useMemo(() => leaveYear ? leaveYear.viewable.map(y => y.year) : viewableBalanceYears(), [leaveYear]);
   const [teamBalanceYear, setTeamBalanceYear] = useState(balanceYears[0]);
+  useEffect(() => { setTeamBalanceYear(balanceYears[0]); }, [balanceYears]);
   // Separate from `viewing`/EmployeeDetailModal (the main roster's "View" button, unchanged) —
   // avatars inside the "Not in yet today" card open employment details instead.
   const [viewingEmployeeDetails, setViewingEmployeeDetails] = useState<DirectoryEntry | null>(null);
@@ -3588,7 +3599,7 @@ export default function MyTeamPage() {
                   ariaLabel="Leave balance year"
                   value={String(teamBalanceYear)}
                   onChange={v => setTeamBalanceYear(Number(v))}
-                  options={balanceYears.map(y => ({ key: String(y), label: `Balances ${y}` }))}
+                  options={balanceYears.map(y => ({ key: String(y), label: `Balances ${leaveYearLabel(y)}` }))}
                 />
               )}
             </>)}

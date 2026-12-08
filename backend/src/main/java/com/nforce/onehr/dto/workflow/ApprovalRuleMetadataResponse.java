@@ -22,4 +22,11 @@ public class ApprovalRuleMetadataResponse {
     private List<String> approvalRoles;
     /** approvalRoles' code -> display name (a custom role's code isn't meant for display). */
     private Map<String, String> approvalRoleLabels;
+    /** LV-12: options for a LEAVE rule — active leave types, level kinds, and who may be named at a level. */
+    private List<Option> leaveTypes;
+    private List<Option> leaveLevelTypes;
+    private List<Option> leaveApprovers;
+
+    /** A value and its label (an id and a name for leave types and users; a code and a label for level kinds). */
+    public record Option(String value, String label) {}
 }

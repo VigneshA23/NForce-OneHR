@@ -390,7 +390,7 @@ public class AiAssistantService {
                 .primaryRoleCode(primaryRoleCode)
                 .shellRole(ShellRole.fromPrimaryRoleCode(primaryRoleCode))
                 .audiences(audiences)
-                .authorities(effectivePermissionService.coverage(actor.getRoles()))
+                .authorities(effectivePermissionService.coverageOf(actor))
                 .customAuthorities(effectivePermissionService.coverage(
                         actor.getRoles().stream().filter(r -> !r.isSystem()).toList()))
                 .build();

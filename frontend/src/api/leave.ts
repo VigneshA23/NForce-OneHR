@@ -1,4 +1,5 @@
 import { API_ORIGIN } from './config';
+import type { OptionalHolidayOptions } from './holidays';
 const BASE = `${API_ORIGIN}/api/leave`;
 
 function authHeaders(token: string) {
@@ -13,6 +14,53 @@ async function handle<T>(res: Response): Promise<T> {
 }
 
 export type LeaveTypeClassification = 'PAID' | 'UNPAID';
+
+/** LV-12: who approves at a level of a multi-level leave approval. */
+export type LeaveApproverType = 'REPORTING_MANAGER' | 'SKIP_LEVEL_MANAGER' | 'HR' | 'USER';
+/** LV-12: WAITING = a later level; PENDING = its turn; ESCALATED = its SLA passed and the next level took over. */
+export type LeaveApprovalStepStatus = 'WAITING' | 'PENDING' | 'APPROVED' | 'REJECTED' | 'ESCALATED' | 'SKIPPED' | 'CLOSED';
+
+/** LV-12: one level of a leave request's approval chain. */
+export interface LeaveApprovalStep {
+  level: number;
+  approverType: LeaveApproverType;
+  /** "Reporting manager", "Skip-level manager", "HR" or "Named user". */
+  approverLabel: string;
+  /** Who that is; null for HR, or when nobody fits (the note says why). */
+  approverName: string | null;
+  status: LeaveApprovalStepStatus;
+  slaHours: number | null;
+  activatedAt: string | null;
+  /** When a PENDING level's SLA runs out (ISO instant); null = no SLA. */
+  dueAt: string | null;
+  actedByName: string | null;
+  actedAt: string | null;
+  /** Set when a delegate acted: whose approval it was. */
+  onBehalfOfName: string | null;
+  note: string | null;
+}
+
+/** LV-12: an approver handing their leave approvals to someone else for a date range. */
+export interface LeaveDelegation {
+  id: string;
+  delegatorUserId: string;
+  delegatorName: string;
+  delegateUserId: string;
+  delegateName: string;
+  startDate: string;
+  endDate: string;
+  reason: string | null;
+  status: 'ACTIVE' | 'UPCOMING';
+  given: boolean;
+  createdAt: string;
+}
+
+export interface MyLeaveDelegations {
+  given: LeaveDelegation[];
+  received: LeaveDelegation[];
+  /** People who approve leave and so can approve for the caller. */
+  candidates: { userId: string; name: string; employeeCode: string | null }[];
+}
 
 /** ANNUAL = a yearly balance; PER_OCCURRENCE = e.g. Maternity, per eligible occurrence; UNLIMITED = unpaid. */
 export type EntitlementBasis = 'ANNUAL' | 'PER_OCCURRENCE' | 'UNLIMITED';
@@ -86,6 +134,8 @@ export interface LeaveType {
   availableFrom?: string | null;
   /** LV-06: why it is held back. */
   availabilityNote?: string | null;
+  /** LV-14: for the built-in Optional Holiday type, the employee's optional holidays and allowance. */
+  optionalHolidays?: OptionalHolidayOptions | null;
 }
 
 /** LV-02: QUOTA = the plan's days; UNLIMITED = paid, nothing deducted; EARNED_ONLY = only what HR credits. */
@@ -116,6 +166,10 @@ export interface LeaveRuleSummary {
   sandwichAppliesTo: SandwichAppliesTo;
   sandwichMinDays: number | null;
   sandwichAcrossRequests: boolean;
+  /** LV-09: leave may start up to this many days back (0 = not before today). */
+  backdateWindowDays: number;
+  /** LV-15: the balance may go this far below zero beyond the year's entitlement (plan editor summary only). */
+  negativeBalanceLimitDays?: number | null;
 }
 
 export type SandwichAppliesTo = 'HOLIDAYS' | 'WEEK_OFFS' | 'BOTH';
@@ -164,6 +218,8 @@ export interface LeaveBalance {
   /** Unpaid leave: no limit — the numeric fields below are null. */
   unlimited?: boolean;
   year: number;
+  /** "2026", or "FY 2026-27" when the leave year doesn't start in January (YE-06). */
+  yearLabel?: string;
   /** The leave year hasn't started: figures are what is expected (annualQuotaDays), nothing is credited yet. */
   expected?: boolean;
   totalDays: number | null;
@@ -184,6 +240,8 @@ export interface LeaveBalance {
   upcomingCreditDays?: number | null;
   /** What a new request may use, including credits still to come this year (leave in advance). */
   availableToApplyDays?: number | null;
+  /** LV-15: how far below zero the balance may go beyond the year's entitlement (already in availableToApplyDays). */
+  negativeLimitDays?: number | null;
   nextCreditDate?: string | null;
   nextCreditDays?: number | null;
 }
@@ -204,23 +262,107 @@ export interface LeaveRequestRecord {
   endDate: string;
   halfDay: boolean;
   halfDaySession: 'FIRST_HALF' | 'SECOND_HALF' | null;
+  /** A multi-day request that starts in the afternoon: SECOND_HALF (its first date is half a day); null = full. */
+  startSession?: 'SECOND_HALF' | null;
+  /** A multi-day request that ends at midday: FIRST_HALF (its last date is half a day); null = full. */
+  endSession?: 'FIRST_HALF' | null;
   totalDays: number;
   /** LV-07: weekly offs / holidays included in totalDays by the sandwich rule. */
   sandwichedDays?: number | null;
   durationType?: 'FULL_DAY' | 'HALF_DAY' | 'HOURLY' | 'QUARTER_DAY';
-  /** LV-02: hours of an hourly request. */
+  /** LV-02 / LV-13: hours of an hourly or quarter-day request (totalDays is the day equivalent). */
   hours?: number | null;
   /** LV-02: the attached file's name (download with leaveApi.downloadAttachment); null = none. */
   attachmentName?: string | null;
   /** Leave year -> days, only for a request spanning two leave years (each part uses its own year's balance). */
   daysByYear?: Record<string, number> | null;
   /** PENALIZED = read-only row synthesized from an attendance penalty's leave deduction (own requests only). */
-  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'PENALIZED';
+  /** LV-08: WITHDRAWN = withdrawn while pending; CANCELLED = every day of the approved leave cancelled. */
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'PENALIZED' | 'WITHDRAWN' | 'CANCELLED';
+  /** LV-08: what to show — status, or CANCEL_REQUESTED while a cancellation waits for the manager (the leave stays approved). */
+  displayStatus?: LeaveDisplayStatus | null;
+  /** LV-08: this leave's cancellations, oldest first (absent on team / organization lists). */
+  cancellations?: LeaveCancellation[] | null;
+  /** LV-09: applied for after it started. */
+  backdated?: boolean;
+  /** LV-09: a pending request in a payroll cycle already processed — only HR can approve it. */
+  payrollLockNote?: string | null;
+  /** LV-12: the levels of a multi-level request (Workflow Studio leave rule); empty for a single-level one. */
+  approvalSteps?: LeaveApprovalStep[] | null;
+  /** LV-12: in an approver's queue — whose approval the viewer gives as their delegate. */
+  approvingForName?: string | null;
+  /** LV-14: the optional holiday an Optional Holiday request is for. */
+  holidayName?: string | null;
   employeeReason: string;
   decisionReason: string | null;
   decidedByName: string | null;
   decidedAt: string | null;
   createdAt: string;
+}
+
+export type LeaveDisplayStatus = LeaveRequestRecord['status'] | 'CANCEL_REQUESTED';
+
+/** LV-08: one cancellation of an approved leave (all of it, or days at its start or end). */
+export interface LeaveCancellation {
+  id: string;
+  leaveRequestId: string;
+  cancelFrom: string;
+  cancelTo: string;
+  days: number;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN';
+  autoApproved: boolean;
+  byHr: boolean;
+  reason: string;
+  requestedByName: string;
+  requestedAt: string;
+  decidedByName: string | null;
+  decidedAt: string | null;
+  decisionReason: string | null;
+  /** The dates were in a payroll run past draft: ARREARS (paid back next run), REVIEW (regenerate the run), NO_PAY_CHANGE. */
+  payrollFlag: 'ARREARS' | 'REVIEW' | 'NO_PAY_CHANGE' | null;
+  payrollNote: string | null;
+}
+
+/** LV-08: cancel an approved leave; from/to omitted = every day. */
+export interface CancelLeavePayload {
+  from?: string | null;
+  to?: string | null;
+  reason: string;
+}
+
+/** LV-11: one movement of a yearly paid-leave balance. `days` is signed; `balanceAfter` is the running total. */
+export type LedgerEntryType = 'OPENING' | 'ACCRUAL' | 'AVAILED' | 'CANCELLED' | 'PENALTY' | 'CARRY_FORWARD' | 'LAPSE'
+  | 'ENCASHMENT' | 'ADJUSTMENT';
+
+export interface LedgerEntry {
+  id: string;
+  date: string;
+  type: LedgerEntryType;
+  bucket: 'CURRENT' | 'CARRIED_FORWARD';
+  days: number;
+  balanceAfter: number;
+  note: string | null;
+  byName: string;
+  recordedAt: string;
+}
+
+/** One leave type's ledger for a year; `reconciled` = the entries add up to the balance. */
+export interface TypeLedger {
+  leaveTypeId: string;
+  leaveTypeName: string;
+  balanceId: string | null;
+  entries: LedgerEntry[];
+  ledgerTotal: number;
+  balanceTotal: number;
+  reconciled: boolean;
+}
+
+export interface LedgerView {
+  employeeUserId: string;
+  employeeName: string | null;
+  employeeCode: string | null;
+  year: number;
+  types: TypeLedger[];
 }
 
 export interface SubmitLeaveRequestPayload {
@@ -229,8 +371,17 @@ export interface SubmitLeaveRequestPayload {
   endDate: string;
   halfDay: boolean;
   halfDaySession?: 'FIRST_HALF' | 'SECOND_HALF';
+  /**
+   * A multi-day request's first date: SECOND_HALF = from the afternoon (half a day); FIRST_HALF / omitted = full day.
+   * Not with halfDay / hours / quarterDay.
+   */
+  startSession?: 'FIRST_HALF' | 'SECOND_HALF';
+  /** A multi-day request's last date: FIRST_HALF = until midday (half a day); SECOND_HALF / omitted = full day. */
+  endSession?: 'FIRST_HALF' | 'SECOND_HALF';
   /** LV-02: hours on a single day (hourly leave); omit for a full or half day. */
   hours?: number | null;
+  /** LV-13: a quarter of a day on a single date (offered where the type allows hourly leave). */
+  quarterDay?: boolean;
   reason: string;
 }
 
@@ -243,7 +394,36 @@ function requestInit(method: string, payload: SubmitLeaveRequestPayload, token: 
   return { method, headers: { Authorization: `Bearer ${token}` }, body: form };
 }
 
+/** YE-06: one leave year — its id (start year), label ("2026" or "FY 2026-27") and dates. */
+export interface LeaveYearInfo {
+  year: number;
+  label: string;
+  start: string;
+  end: string;
+}
+
+/** YE-06: the organisation's leave year: start month, the current one and the years whose balances can be viewed now. */
+export interface LeaveYearView {
+  startMonth: number;
+  startMonthName: string;
+  current: LeaveYearInfo;
+  viewable: LeaveYearInfo[];
+}
+
+/** YE-06: the settings card — plus whether the start month can be changed now and why not. */
+export interface LeaveYearSettings {
+  startMonth: number;
+  startMonthName: string;
+  current: LeaveYearInfo;
+  locked: boolean;
+  lockReason: string | null;
+}
+
 export const leaveApi = {
+  /** YE-06: the leave year (any signed-in user). */
+  leaveYear: (token: string) =>
+    fetch(`${BASE}/leave-year`, { headers: authHeaders(token) }).then(handle<LeaveYearView>),
+
   /** Active leave types only (all of them, for admin pickers). */
   listTypes: (token: string) =>
     fetch(`${BASE}/types`, { headers: authHeaders(token) }).then(handle<LeaveType[]>),
@@ -288,6 +468,50 @@ export const leaveApi = {
   listMine: (token: string) =>
     fetch(`${BASE}/requests/mine`, { headers: authHeaders(token) }).then(handle<LeaveRequestRecord[]>),
 
+  /** LV-12: the caller's current and upcoming delegations (given and received), and who they may delegate to. */
+  myDelegations: (token: string) =>
+    fetch(`${BASE}/delegations`, { headers: authHeaders(token) }).then(handle<MyLeaveDelegations>),
+
+  /** LV-12: hand the caller's leave approvals to someone from startDate to endDate (inclusive). */
+  delegate: (payload: { delegateUserId: string; startDate: string; endDate: string; reason?: string }, token: string) =>
+    fetch(`${BASE}/delegations`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify(payload) })
+      .then(handle<LeaveDelegation>),
+
+  /** LV-12: end a delegation the caller gave, at once. */
+  revokeDelegation: (id: string, token: string) =>
+    fetch(`${BASE}/delegations/${id}/revoke`, { method: 'POST', headers: authHeaders(token) }).then(res => {
+      if (!res.ok) return handle<void>(res);
+      return undefined;
+    }),
+
+  /** LV-11: the caller's own leave ledger for a year (default: current). */
+  myLedger: (token: string, year?: number) =>
+    fetch(`${BASE}/ledger${year != null ? `?year=${year}` : ''}`, { headers: authHeaders(token) }).then(handle<LedgerView>),
+
+  /** LV-08: withdraw the caller's own pending request. */
+  withdraw: (id: string, token: string) =>
+    fetch(`${BASE}/requests/${id}/withdraw`, { method: 'POST', headers: authHeaders(token) }).then(handle<LeaveRequestRecord>),
+
+  /** LV-08: cancel approved leave — own leave starting after today, or any approved leave as HR (applied at once). */
+  cancel: (id: string, payload: CancelLeavePayload, token: string) =>
+    fetch(`${BASE}/requests/${id}/cancel`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify(payload) })
+      .then(handle<LeaveRequestRecord>),
+
+  /** LV-08: take back the caller's own pending cancellation request (the leave stays). */
+  withdrawCancellation: (cancellationId: string, token: string) =>
+    fetch(`${BASE}/cancellations/${cancellationId}/withdraw`, { method: 'POST', headers: authHeaders(token) })
+      .then(handle<LeaveRequestRecord>),
+
+  approveCancellation: (cancellationId: string, token: string, reason?: string) =>
+    fetch(`${BASE}/cancellations/${cancellationId}/approve`, {
+      method: 'POST', headers: authHeaders(token), body: JSON.stringify({ reason: reason ?? null }),
+    }).then(handle<LeaveRequestRecord>),
+
+  rejectCancellation: (cancellationId: string, reason: string, token: string) =>
+    fetch(`${BASE}/cancellations/${cancellationId}/reject`, {
+      method: 'POST', headers: authHeaders(token), body: JSON.stringify({ reason }),
+    }).then(handle<LeaveRequestRecord>),
+
   listApprovals: (token: string) =>
     fetch(`${BASE}/approvals`, { headers: authHeaders(token) }).then(handle<LeaveRequestRecord[]>),
 
@@ -331,6 +555,8 @@ export interface LeavePlanSummary {
   updatedAt: string;
   /** LV-04: how a part-year entitlement is prorated. */
   proration: PlanProration;
+  /** LV-08: employees' cancellations of future approved leave are approved at once instead of going to the manager. */
+  cancellationAutoApprove: boolean;
 }
 
 /**
@@ -421,6 +647,10 @@ export interface PlanRuleLimits {
   sandwichAppliesTo: SandwichAppliesTo;
   sandwichMinDays: number | null;
   sandwichAcrossRequests: boolean;
+  /** LV-09: leave may start up to this many days before it is applied for; null = not back-dated. */
+  backdateWindowDays: number | null;
+  /** LV-15: the balance may go this far below zero once the year's whole entitlement is used; 0 / null = not at all. */
+  negativeBalanceLimitDays?: number | null;
 }
 
 export interface LeavePlanVersionDetail {
@@ -535,6 +765,8 @@ export interface YearEndRunLine {
   carryDays: number;
   encashDays: number;
   lapseDays: number;
+  /** LV-15: a balance below zero at year end, carried into next year as days already used. */
+  advanceDays?: number | null;
   expiresOn: string | null;
   encashBasis: 'BASIC' | 'BASIC_DA' | null;
   encashDivisor: number | null;
@@ -589,8 +821,16 @@ export interface AccrualPreviewLine {
   days: number;
   creditDate: string;
   frequency: CreditFrequency;
-  status: 'CREDIT' | 'PAUSED';
+  /** PAUSED: every credit in the period withheld; PARTLY_PAUSED: some of them (the reason names which). */
+  status: 'CREDIT' | 'PAUSED' | 'PARTLY_PAUSED';
   reason: string | null;
+  /** The months covered as a range: "Jan – Mar 2027" or "Dec 2026 – Feb 2027". */
+  period?: string;
+  /** First and last credit date of the period (creditDate is the last). */
+  firstCreditDate?: string | null;
+  /** The employee's balance of this type and leave year today, and once the period is credited. */
+  balanceNow?: number | null;
+  balanceAfter?: number | null;
 }
 
 export interface AccrualPreview {
@@ -600,6 +840,8 @@ export interface AccrualPreview {
   creditDays: number;
   paused: number;
   lines: AccrualPreviewLine[];
+  /** From the first month still due to the month of asOf, e.g. "Dec 2026 – Feb 2027"; null when nothing is due. */
+  period?: string | null;
 }
 
 /** YE-02: one employee x leave type row of the opening-balance template. */
@@ -661,6 +903,8 @@ export interface AccrualCredit {
   /** PAUSED (LV-03): the month's credit was withheld for loss of pay / unpaid leave; 0 days. */
   source: 'ACCRUAL' | 'MIGRATION' | 'PAUSED';
   creditedAt: string;
+  /** "Nov 2026": the calendar month (`month` is the position in the leave year, YE-06). */
+  label?: string;
 }
 
 export interface DirectoryEmployee {
@@ -691,6 +935,12 @@ export const leaveConfigApi = {
   jobs: (token: string) => send<Partial<Record<'accrual' | 'yearEnd', LeaveJobRun>>>('GET', `${CONFIG}/jobs`, token),
   creditHistory: (balanceId: string, token: string) => send<AccrualCredit[]>('GET', `${CONFIG}/balances/${balanceId}/credits`, token),
 
+  /** YE-06: the leave-year start month and whether it can be changed now. */
+  leaveYear: (token: string) => send<LeaveYearSettings>('GET', `${CONFIG}/leave-year`, token),
+  /** YE-06: 409 while balances exist for the current leave year. */
+  updateLeaveYear: (startMonth: number, token: string) =>
+    send<LeaveYearSettings>('PUT', `${CONFIG}/leave-year`, token, { startMonth }),
+
   listTransfers: (fromYear: number, token: string) =>
     send<CarryForwardTransfer[]>('GET', `${CONFIG}/carry-forward/transfers?fromYear=${fromYear}`, token),
   runYearEnd: (fromYear: number, token: string) =>
@@ -717,6 +967,21 @@ export const leaveConfigApi = {
   employees: (token: string) => send<DirectoryEmployee[]>('GET', `${CONFIG}/employees`, token),
   employeeBalances: (userId: string, year: number, token: string) =>
     send<LeaveBalance[]>('GET', `${CONFIG}/employees/${userId}/balances?year=${year}`, token),
+  /** LV-11: one employee's leave ledger for a year. */
+  employeeLedger: (userId: string, year: number, token: string) =>
+    send<LedgerView>('GET', `${CONFIG}/employees/${userId}/ledger?year=${year}`, token),
+  /** LV-11: a manual credit (positive days) or debit (negative), with a reason — needs leave:ADJUST. */
+  adjust: (payload: LedgerAdjustment, token: string) => send<LedgerView>('POST', `${CONFIG}/adjustments`, token, payload),
+  validateAdjustments: (rows: LedgerUploadRow[], token: string) =>
+    send<LedgerUploadValidation>('POST', `${CONFIG}/adjustments/upload/validate`, token, rows),
+  applyAdjustments: (rows: LedgerUploadRow[], token: string) =>
+    send<{ applied: number }>('POST', `${CONFIG}/adjustments/upload/apply`, token, rows),
+  /** LV-11: balances whose ledger doesn't add up to them (empty = all reconcile). */
+  reconciliation: (year: number, token: string) =>
+    send<LedgerMismatch[]>('GET', `${CONFIG}/ledger/reconciliation?year=${year}`, token),
+  /** LV-08: one employee's leave requests touching a leave year, with their cancellations (HR cancels past leave here). */
+  employeeRequests: (userId: string, year: number, token: string) =>
+    send<LeaveRequestRecord[]>('GET', `${CONFIG}/employees/${userId}/requests?year=${year}`, token),
   adjustBalance: (balanceId: string, payload: { entitlementDays: number; carriedForwardDays: number; reason: string }, token: string) =>
     send<LeaveBalance>('PATCH', `${CONFIG}/balances/${balanceId}`, token, payload),
 
@@ -725,9 +990,9 @@ export const leaveConfigApi = {
   plan: (id: string, token: string) => send<LeavePlanDetail>('GET', `${CONFIG}/plans/${id}`, token),
   currentPlanVersion: (id: string, token: string) => send<LeavePlanVersionDetail>('GET', `${CONFIG}/plans/${id}/current-version`, token),
   planVersion: (versionId: string, token: string) => send<LeavePlanVersionDetail>('GET', `${CONFIG}/plan-versions/${versionId}`, token),
-  createPlan: (payload: { name: string; description?: string; rules: PlanTypeRulePayload[]; proration?: PlanProration }, token: string) =>
+  createPlan: (payload: { name: string; description?: string; rules: PlanTypeRulePayload[]; proration?: PlanProration; cancellationAutoApprove?: boolean }, token: string) =>
     send<LeavePlanDetail>('POST', `${CONFIG}/plans`, token, payload),
-  updatePlan: (id: string, payload: { name: string; description?: string; proration?: PlanProration }, token: string) =>
+  updatePlan: (id: string, payload: { name: string; description?: string; proration?: PlanProration; cancellationAutoApprove?: boolean }, token: string) =>
     send<LeavePlanDetail>('PATCH', `${CONFIG}/plans/${id}`, token, payload),
   /** LV-04: leavers with a last working day in [from, to] (default ±60 days). */
   exitSettlements: (token: string, from?: string, to?: string) =>
@@ -756,3 +1021,56 @@ export const leaveConfigApi = {
   checkPlanConflicts: (payload: { employeeUserIds: string[]; effectiveFrom: string; effectiveTo?: string | null }, token: string) =>
     send<Record<string, PlanAllocation>>('POST', `${CONFIG}/plan-allocations/check-conflicts`, token, payload),
 };
+
+// ── LV-11: HR adjustments ──
+
+export interface LedgerAdjustment {
+  employeeUserId: string;
+  leaveTypeId: string;
+  year: number;
+  /** Positive credits, negative debits; steps of 0.5. */
+  days: number;
+  bucket: 'CURRENT' | 'CARRIED_FORWARD';
+  reason: string;
+}
+
+/** One row of a bulk adjustment file, as typed. */
+export interface LedgerUploadRow {
+  rowNumber: number;
+  employeeCode: string;
+  leaveType: string;
+  year: string;
+  days: string;
+  bucket: string;
+  reason: string;
+}
+
+export interface LedgerUploadResult {
+  rowNumber: number;
+  employeeCode: string;
+  employeeName: string | null;
+  leaveType: string;
+  year: number | null;
+  days: number | null;
+  bucket: string | null;
+  balanceBefore: number | null;
+  balanceAfter: number | null;
+  errors: string[];
+}
+
+export interface LedgerUploadValidation {
+  rows: number;
+  errorRows: number;
+  results: LedgerUploadResult[];
+}
+
+export interface LedgerMismatch {
+  employeeUserId: string;
+  employeeName: string | null;
+  employeeCode: string | null;
+  leaveTypeName: string;
+  year: number;
+  ledgerTotal: number;
+  balanceTotal: number;
+  difference: number;
+}

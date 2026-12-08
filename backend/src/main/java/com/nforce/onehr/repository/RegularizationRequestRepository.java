@@ -55,4 +55,9 @@ public interface RegularizationRequestRepository extends JpaRepository<Regulariz
     // filed for one employee/date, newest first.
     List<RegularizationRequest> findByEmployeeUserIdAndAttendanceDateOrderByCreatedAtDesc(
             UUID employeeUserId, LocalDate attendanceDate);
+
+    /** HR Revert: the request row locked for the rest of the transaction. */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("SELECT r FROM RegularizationRequest r WHERE r.id = :id")
+    java.util.Optional<RegularizationRequest> findLockedById(@org.springframework.data.repository.query.Param("id") java.util.UUID id);
 }

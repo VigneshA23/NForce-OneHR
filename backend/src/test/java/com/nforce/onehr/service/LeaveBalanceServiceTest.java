@@ -367,4 +367,109 @@ class LeaveBalanceServiceTest {
         verify(balanceRepo).insertIfAbsent(emp, sick.getId(), Y, BigDecimal.ZERO);
         verify(balanceRepo, times(2)).insertIfAbsent(any(), any(), anyInt(), any());
     }
+
+    // ── LV-15: negative balance beyond the year's whole entitlement ──
+
+    /** The balance service with Annual Leave at 15 days a year and the plan allowing {@code limit} days below zero. */
+    private LeaveBalanceService withNegativeLimit(String limit) {
+        LeavePlanCatalog.Limits l = new LeavePlanCatalog.Limits(com.nforce.onehr.entity.LeavePlanTypeRule.MODE_QUOTA, null, null,
+                null, null, null, null, null, true, false, null, null, null, null, java.util.Set.of(), LeavePlanCatalog.Sandwich.OFF,
+                null, new BigDecimal(limit));
+        LeavePlanRuleService plans = mock(LeavePlanRuleService.class);
+        lenient().when(plans.ruleFor(any(), any(), any())).thenReturn(Optional.of(new LeavePlanCatalog.TypeRule(UUID.randomUUID(),
+                UUID.randomUUID(), null, annual.getId(), new BigDecimal("15"), "YEARLY", false, null, null, LeaveType.CF_FIRST,
+                LeaveEligibilityService.Rules.EVERYONE, l)));
+        return new LeaveBalanceService(typeRepo, balanceRepo, requestRepo, plans, occurrenceRepo, new AttendanceProperties(),
+                TestLeaveBalances.yearlyAccrual(balanceRepo, policyRepo), TestLeaveBalances.everyoneEligible(), mock(LeaveLedger.class));
+    }
+
+    @Test
+    void negativeLimit_letsTheBalanceGoBelowZero_downToTheLimit_andNoFurther() {
+        LeaveBalanceService s = withNegativeLimit("2");
+        LeaveBalance b = put(annual, Y, "15", "15"); // the whole year's entitlement used
+        LocalDate day = LocalDate.of(Y, 6, 1);
+
+        s.requireAvailable(emp, annual, day, day.plusDays(1), new BigDecimal("2"), null);
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> s.requireAvailable(emp, annual, day, day.plusDays(2), new BigDecimal("2.5"), null));
+        assertTrue(e.getMessage().contains("Not enough " + Y + " Annual Leave"), e.getMessage());
+
+        s.consume(emp, annual, day, day.plusDays(1), new BigDecimal("2"));
+        assertDays("17", b.getUsedDays());
+        assertDays("-2", s.position(b, null).remaining());
+        assertThrows(IllegalStateException.class, () -> s.consume(emp, annual, day, day, new BigDecimal("0.5")));
+    }
+
+    @Test
+    void negativeLimit_isShownAsPartOfWhatCanBeAppliedFor() {
+        LeaveBalanceService s = withNegativeLimit("1.5");
+        LeaveBalance b = put(annual, Y, "15", "14");
+
+        var r = s.toResponse(b);
+        assertDays("1.5", r.getNegativeLimitDays());
+        assertDays("2.5", r.getAvailableToApplyDays()); // 1 left + 1.5 below zero
+        assertDays("0", withNegativeLimit("0").toResponse(b).getNegativeLimitDays());
+    }
+
+    @Test
+    void withoutANegativeLimit_theWholeEntitlementIsTheCeiling_asBefore() {
+        LeaveBalanceService s = withNegativeLimit("0");
+        put(annual, Y, "15", "15");
+        LocalDate day = LocalDate.of(Y, 6, 1);
+        assertThrows(IllegalArgumentException.class, () -> s.requireAvailable(emp, annual, day, day, BigDecimal.ONE, null));
+    }
+
+    // ── crediting dry run: balance after the credit ──
+
+    @Test
+    void creditingPreview_showsTheBalanceNow_andAfterTheCredit() {
+        LeaveAccrualService accrual = mock(LeaveAccrualService.class);
+        LeaveBalanceService s = new LeaveBalanceService(typeRepo, balanceRepo, requestRepo,
+                TestLeaveBalances.plansFromPolicies(policyRepo, typeRepo), occurrenceRepo, new AttendanceProperties(), accrual,
+                TestLeaveBalances.everyoneEligible(), mock(LeaveLedger.class));
+        when(typeRepo.findAll()).thenReturn(List.of(annual));
+        LeaveBalance row = put(annual, Y, "10", "4");                   // 6 credited and unused today
+        when(balanceRepo.findByYearGreaterThanEqual(Y)).thenReturn(List.of(row));
+        // 2 days pending in the year (6 - 2 = 4 left today); a request in the next year doesn't count against it
+        when(requestRepo.findAllPendingOverlapping(any(), any())).thenReturn(List.of(
+                pending(annual, LocalDate.of(Y, 2, 10), LocalDate.of(Y, 2, 11), "2"),
+                pending(annual, LocalDate.of(Y + 1, 5, 4), LocalDate.of(Y + 1, 5, 4), "1")));
+        UUID nobody = UUID.randomUUID();                                // no balance row for that year yet
+        var withRow = new com.nforce.onehr.dto.LeaveConfigDtos.AccrualPreviewLine(emp, "Asha", "E1", annual.getId(), "Annual Leave",
+                Y, List.of(1, 2, 3), new BigDecimal("3.75"), LocalDate.of(Y, 3, 1), "MONTHLY", "CREDIT", null, "Jan – Mar " + Y,
+                LocalDate.of(Y, 1, 1));
+        var noRow = new com.nforce.onehr.dto.LeaveConfigDtos.AccrualPreviewLine(nobody, "Ravi", "E2", annual.getId(), "Annual Leave",
+                Y + 1, List.of(1), new BigDecimal("1.25"), LocalDate.of(Y + 1, 1, 1), "MONTHLY", "CREDIT", null, "Jan – Jan " + (Y + 1),
+                LocalDate.of(Y + 1, 1, 1));
+        when(accrual.preview(any())).thenReturn(new com.nforce.onehr.dto.LeaveConfigDtos.AccrualPreview(LocalDate.of(Y, 3, 1), 2,
+                new BigDecimal("5"), 0, List.of(withRow, noRow), "Jan " + Y + " – Mar " + Y));
+
+        var preview = s.creditingPreview(LocalDate.of(Y, 3, 1));
+
+        assertDays("4", preview.lines().get(0).balanceNow());
+        assertDays("7.75", preview.lines().get(0).balanceAfter());
+        assertDays("0", preview.lines().get(1).balanceNow());
+        assertDays("1.25", preview.lines().get(1).balanceAfter());
+        verify(balanceRepo, never()).save(any());
+        verify(balanceRepo, never()).insertIfAbsent(any(), any(), anyInt(), any());
+        // A preview covers every employee: nothing is looked up line by line (that ran past the 30 s transaction
+        // limit with 760 employees on two leave types).
+        verify(balanceRepo, never()).findByEmployeeUserIdAndLeaveTypeIdAndYear(any(), any(), anyInt());
+        verify(requestRepo, never()).findPendingOverlapping(any(), any(), any(), any());
+        verify(accrual, never()).project(any(), any(), anyInt());
+    }
+
+    @Test
+    void creditingPreview_withNothingToCredit_looksNothingUp() {
+        LeaveAccrualService accrual = mock(LeaveAccrualService.class);
+        LeaveBalanceService s = new LeaveBalanceService(typeRepo, balanceRepo, requestRepo,
+                TestLeaveBalances.plansFromPolicies(policyRepo, typeRepo), occurrenceRepo, new AttendanceProperties(), accrual,
+                TestLeaveBalances.everyoneEligible(), mock(LeaveLedger.class));
+        var empty = new com.nforce.onehr.dto.LeaveConfigDtos.AccrualPreview(LocalDate.of(Y, 3, 1), 0, BigDecimal.ZERO, 0, List.of(), null);
+        when(accrual.preview(any())).thenReturn(empty);
+
+        assertEquals(empty, s.creditingPreview(LocalDate.of(Y, 3, 1)));
+        verify(balanceRepo, never()).findByYearGreaterThanEqual(anyInt());
+        verify(requestRepo, never()).findAllPendingOverlapping(any(), any());
+    }
 }

@@ -218,6 +218,9 @@ public class WorkingDayService {
         }
         List<Holiday> holidays = holidayRepository.findByLocation_IdInAndActiveTrue(locationIds);
         return holidays.stream()
+                // LV-14: an optional holiday is a working day except for employees who took it — and those have it
+                // as approved leave, which loadApprovedLeaveDates already removes from their schedule.
+                .filter(h -> !h.isOptional())
                 .collect(Collectors.groupingBy(h -> h.getLocation().getId(),
                         Collectors.mapping(Holiday::getHolidayDate, Collectors.toSet())));
     }

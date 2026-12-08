@@ -61,13 +61,39 @@ export interface AccrualForm {
 
 export const DEFAULT_ACCRUAL: AccrualForm = { timing: 'START', pauseLopOverDays: '', pauseUnpaidOverDays: '' };
 
+/**
+ * The file types an attachment rule can allow, as categories of extensions. Ticking none means any file. The server
+ * accepts exactly these extensions (LeavePlanService.ATTACHMENT_EXTENSIONS).
+ */
+export const ATTACHMENT_FILE_TYPES = [
+  { key: 'PDF', label: 'PDF', exts: ['pdf'] },
+  { key: 'WORD', label: 'Word documents', exts: ['doc', 'docx'] },
+  { key: 'IMAGE', label: 'Images', exts: ['jpg', 'jpeg', 'png'] },
+  { key: 'EXCEL', label: 'Excel sheets', exts: ['xls', 'xlsx'] },
+] as const;
+export type AttachmentFileType = typeof ATTACHMENT_FILE_TYPES[number]['key'];
+
+/** Every attachment is limited to this size; plans can't change it. */
+export const ATTACHMENT_MAX_MB = 10;
+
+/** The categories a stored extension list covers ("pdf,jpg" -> PDF, Images); unknown extensions are dropped. */
+export function fileTypesOf(csv: string | null | undefined): AttachmentFileType[] {
+  const exts = new Set((csv ?? '').split(',').map(e => e.trim().toLowerCase().replace(/^\./, '')).filter(Boolean));
+  return ATTACHMENT_FILE_TYPES.filter(c => c.exts.some(e => exts.has(e))).map(c => c.key);
+}
+
+/** The extension list to store for the ticked categories, in catalogue order; null = any file. */
+export function extensionsOf(types: AttachmentFileType[]): string | null {
+  const exts = ATTACHMENT_FILE_TYPES.filter(c => types.includes(c.key)).flatMap(c => [...c.exts]);
+  return exts.length ? exts.join(',') : null;
+}
+
 /** LV-02 request rules as typed in the editor ('' = no limit). */
 export interface LimitsForm {
   entitlementMode: EntitlementMode;
   minDaysPerRequest: string;
   maxDaysPerRequest: string;
   maxRequestsPerMonth: string;
-  maxRequestsPerYear: string;
   maxConsecutiveDays: string;
   noticeDays: string;
   noticeAppliesOverDays: string;
@@ -75,20 +101,24 @@ export interface LimitsForm {
   allowHourly: boolean;
   minHours: string;
   attachmentRequiredOverDays: string;
-  attachmentAllowedTypes: string;
-  attachmentMaxMb: string;
+  /** Allowed file types; none ticked = any file. */
+  attachmentFileTypes: AttachmentFileType[];
   notNextToTypeIds: string[];
   sandwichEnabled: boolean;
   sandwichAppliesTo: SandwichAppliesTo;
   sandwichMinDays: string;
   sandwichAcrossRequests: boolean;
+  backdateWindowDays: string;
+  /** LV-15: days the balance may go below zero beyond the year's entitlement ('' = not allowed). */
+  negativeBalanceLimitDays: string;
 }
 
 export const EMPTY_LIMITS: LimitsForm = {
-  entitlementMode: 'QUOTA', minDaysPerRequest: '', maxDaysPerRequest: '', maxRequestsPerMonth: '', maxRequestsPerYear: '',
+  entitlementMode: 'QUOTA', minDaysPerRequest: '', maxDaysPerRequest: '', maxRequestsPerMonth: '',
   maxConsecutiveDays: '', noticeDays: '', noticeAppliesOverDays: '', allowHalfDay: true, allowHourly: false, minHours: '',
-  attachmentRequiredOverDays: '', attachmentAllowedTypes: '', attachmentMaxMb: '', notNextToTypeIds: [],
+  attachmentRequiredOverDays: '', attachmentFileTypes: [], notNextToTypeIds: [],
   sandwichEnabled: false, sandwichAppliesTo: 'BOTH', sandwichMinDays: '', sandwichAcrossRequests: false,
+  backdateWindowDays: '', negativeBalanceLimitDays: '',
 };
 
 function limitsForm(l: PlanRuleLimits | null | undefined): LimitsForm {
@@ -96,13 +126,15 @@ function limitsForm(l: PlanRuleLimits | null | undefined): LimitsForm {
   return {
     entitlementMode: l.entitlementMode ?? 'QUOTA',
     minDaysPerRequest: str(l.minDaysPerRequest), maxDaysPerRequest: str(l.maxDaysPerRequest),
-    maxRequestsPerMonth: str(l.maxRequestsPerMonth), maxRequestsPerYear: str(l.maxRequestsPerYear),
+    maxRequestsPerMonth: str(l.maxRequestsPerMonth),
     maxConsecutiveDays: str(l.maxConsecutiveDays), noticeDays: str(l.noticeDays), noticeAppliesOverDays: str(l.noticeAppliesOverDays),
     allowHalfDay: l.allowHalfDay, allowHourly: l.allowHourly, minHours: str(l.minHours),
-    attachmentRequiredOverDays: str(l.attachmentRequiredOverDays), attachmentAllowedTypes: l.attachmentAllowedTypes ?? '',
-    attachmentMaxMb: str(l.attachmentMaxMb), notNextToTypeIds: l.notNextToTypeIds ?? [],
+    attachmentRequiredOverDays: str(l.attachmentRequiredOverDays), attachmentFileTypes: fileTypesOf(l.attachmentAllowedTypes),
+    notNextToTypeIds: l.notNextToTypeIds ?? [],
     sandwichEnabled: l.sandwichEnabled ?? false, sandwichAppliesTo: l.sandwichAppliesTo ?? 'BOTH',
     sandwichMinDays: str(l.sandwichMinDays), sandwichAcrossRequests: l.sandwichAcrossRequests ?? false,
+    backdateWindowDays: l.backdateWindowDays ? String(l.backdateWindowDays) : '',
+    negativeBalanceLimitDays: l.negativeBalanceLimitDays ? String(Number(l.negativeBalanceLimitDays)) : '',
   };
 }
 
@@ -182,8 +214,12 @@ export function toPayload(forms: RuleForm[], types: LeaveType[]): { rules: PlanT
       yearEnd,
     });
   }
+  // A plan with no types would leave its employees nothing to apply for.
+  if (!rules.length) return { rules, error: NO_LEAVE_TYPES };
   return { rules };
 }
+
+export const NO_LEAVE_TYPES = 'Select at least one leave type for this plan.';
 
 /** A number field: null when blank, within [min, max] (whole numbers when `int`), or an error message. */
 function num(v: string, label: string, min: number, max: number, int = false): number | null | string {
@@ -195,8 +231,9 @@ function num(v: string, label: string, min: number, max: number, int = false): n
   return n;
 }
 
-type NumericLimit = 'minDaysPerRequest' | 'maxDaysPerRequest' | 'maxRequestsPerMonth' | 'maxRequestsPerYear' | 'maxConsecutiveDays'
-  | 'noticeDays' | 'noticeAppliesOverDays' | 'minHours' | 'attachmentRequiredOverDays' | 'attachmentMaxMb' | 'sandwichMinDays';
+type NumericLimit = 'minDaysPerRequest' | 'maxDaysPerRequest' | 'maxRequestsPerMonth' | 'maxConsecutiveDays'
+  | 'noticeDays' | 'noticeAppliesOverDays' | 'minHours' | 'attachmentRequiredOverDays' | 'sandwichMinDays'
+  | 'backdateWindowDays' | 'negativeBalanceLimitDays';
 
 /** The limits payload for one type, or the first problem. Mirrors the server's checks. */
 export function limitsPayload(t: LeaveType, f: LimitsForm, mode: EntitlementMode): PlanRuleLimits | string {
@@ -204,14 +241,14 @@ export function limitsPayload(t: LeaveType, f: LimitsForm, mode: EntitlementMode
     ['minDaysPerRequest', 'minimum days per request', 0.5, 366, false],
     ['maxDaysPerRequest', 'maximum days per request', 0.5, 366, false],
     ['maxRequestsPerMonth', 'requests a month', 1, 31, true],
-    ['maxRequestsPerYear', 'requests a year', 1, 366, true],
     ['maxConsecutiveDays', 'days in a row', 0.5, 366, false],
     ['noticeDays', 'notice days', 1, 365, true],
     ['noticeAppliesOverDays', 'notice applies over', 0, 366, false],
     ['minHours', 'minimum hours', 0.5, 23.5, false],
     ['attachmentRequiredOverDays', 'attachment required over', 0, 366, false],
-    ['attachmentMaxMb', 'maximum file size', 1, 10, true],
     ['sandwichMinDays', 'sandwich minimum days', 0.5, 366, false],
+    ['backdateWindowDays', 'back-dated days', 0, 365, true],
+    ['negativeBalanceLimitDays', 'days below zero', 0, 365, false],
   ];
   const out = {} as Record<NumericLimit, number | null>;
   for (const [key, label, min, max, int] of fields) {
@@ -225,31 +262,36 @@ export function limitsPayload(t: LeaveType, f: LimitsForm, mode: EntitlementMode
   if (out.maxDaysPerRequest != null && out.maxConsecutiveDays != null && out.maxConsecutiveDays < out.maxDaysPerRequest) {
     return `${t.name}: the maximum days in a row can't be less than the maximum days per request`;
   }
-  if (out.maxRequestsPerMonth != null && out.maxRequestsPerYear != null && out.maxRequestsPerMonth > out.maxRequestsPerYear) {
-    return `${t.name}: the requests allowed a month can't be more than a year`;
-  }
   if (out.noticeAppliesOverDays != null && out.noticeDays == null) {
     return `${t.name}: set the notice days for "notice applies over" to mean anything`;
   }
-  const exts = f.attachmentAllowedTypes.split(',').map(e => e.trim().toLowerCase().replace(/^\./, '')).filter(Boolean);
-  const bad = exts.find(e => !/^[a-z0-9]{1,10}$/.test(e));
-  if (bad) return `${t.name}: "${bad}" isn't a file extension (e.g. pdf, jpg)`;
+  if (out.negativeBalanceLimitDays && (mode !== 'QUOTA' || !negativeBalanceAllowed(t))) {
+    return `${t.name}: a negative balance is only possible for regular paid leave with a number of days`;
+  }
   return {
     entitlementMode: mode,
     minDaysPerRequest: out.minDaysPerRequest, maxDaysPerRequest: out.maxDaysPerRequest,
-    maxRequestsPerMonth: out.maxRequestsPerMonth, maxRequestsPerYear: out.maxRequestsPerYear,
+    // The yearly cap on requests is gone: the leave year and its balance already limit a year.
+    maxRequestsPerMonth: out.maxRequestsPerMonth, maxRequestsPerYear: null,
     maxConsecutiveDays: out.maxConsecutiveDays, noticeDays: out.noticeDays,
     noticeAppliesOverDays: out.noticeDays == null ? null : out.noticeAppliesOverDays,
     allowHalfDay: f.allowHalfDay, allowHourly: f.allowHourly, minHours: f.allowHourly ? out.minHours : null,
     attachmentRequiredOverDays: out.attachmentRequiredOverDays,
-    attachmentAllowedTypes: exts.length ? [...new Set(exts)].join(',') : null,
-    attachmentMaxMb: out.attachmentMaxMb,
+    attachmentAllowedTypes: extensionsOf(f.attachmentFileTypes),
+    attachmentMaxMb: null, // always ATTACHMENT_MAX_MB
     notNextToTypeIds: f.notNextToTypeIds.filter(id => id !== t.id),
     // Per-occurrence leave (Maternity) counts calendar days, so the sandwich rule never applies to it.
     ...(f.sandwichEnabled && t.entitlementBasis !== 'PER_OCCURRENCE'
       ? { sandwichEnabled: true, sandwichAppliesTo: f.sandwichAppliesTo, sandwichMinDays: out.sandwichMinDays, sandwichAcrossRequests: f.sandwichAcrossRequests }
       : { sandwichEnabled: false, sandwichAppliesTo: 'BOTH' as const, sandwichMinDays: null, sandwichAcrossRequests: false }),
+    backdateWindowDays: out.backdateWindowDays ? out.backdateWindowDays : null,
+    negativeBalanceLimitDays: out.negativeBalanceLimitDays ? out.negativeBalanceLimitDays : null,
   };
+}
+
+/** LV-15: only regular paid leave (a yearly balance) can go below zero. */
+export function negativeBalanceAllowed(t: LeaveType): boolean {
+  return t.classification === 'PAID' && (t.entitlementBasis ?? 'ANNUAL') === 'ANNUAL' && t.code !== 'COMP_OFF' && t.code !== 'OPTIONAL_HOLIDAY';
 }
 
 const SANDWICH_WHAT: Record<SandwichAppliesTo, string> = {
@@ -271,15 +313,16 @@ export function ruleLines(r: LeaveRuleSummary): string[] {
   else if (r.minDaysPerRequest != null) out.push(`At least ${dayText(r.minDaysPerRequest)} per request`);
   else if (r.maxDaysPerRequest != null) out.push(`At most ${dayText(r.maxDaysPerRequest)} per request`);
   if (r.maxRequestsPerMonth != null) out.push(`At most ${plural(r.maxRequestsPerMonth, 'request')} a month`);
-  if (r.maxRequestsPerYear != null) out.push(`At most ${plural(r.maxRequestsPerYear, 'request')} a year`);
   if (r.maxConsecutiveDays != null) out.push(`At most ${dayText(r.maxConsecutiveDays)} in a row`);
   if (r.noticeDays != null) {
     out.push(`Apply ${dayText(r.noticeDays)} ahead${r.noticeAppliesOverDays != null ? ` for more than ${dayText(r.noticeAppliesOverDays)}` : ''}`);
   }
+  if (r.backdateWindowDays > 0) out.push(`Can be applied for up to ${dayText(r.backdateWindowDays)} back`);
+  if (r.negativeBalanceLimitDays) out.push(`Balance can go up to ${dayText(Number(r.negativeBalanceLimitDays))} below zero (advance leave)`);
   if (!r.allowHalfDay) out.push('No half days');
   if (r.allowHourly) out.push(`Can be taken by the hour${r.minHours != null ? ` (at least ${plural(r.minHours, 'hour')})` : ''}`);
   if (r.attachmentRequiredOverDays != null) {
-    const what = [r.attachmentAllowedTypes.map(e => e.toUpperCase()).join(', '), r.attachmentMaxMb != null ? `max ${r.attachmentMaxMb} MB` : '']
+    const what = [r.attachmentAllowedTypes.map(e => e.toUpperCase()).join(', '), `max ${ATTACHMENT_MAX_MB} MB`]
       .filter(Boolean).join(', ');
     out.push(`Attachment needed${r.attachmentRequiredOverDays > 0 ? ` over ${dayText(r.attachmentRequiredOverDays)}` : ''}${what ? ` (${what})` : ''}`);
   }
@@ -299,6 +342,7 @@ export function summaryOf(l: PlanRuleLimits, typeName: (id: string) => string): 
     attachmentAllowedTypes: (l.attachmentAllowedTypes ?? '').split(',').filter(Boolean),
     notNextTo: l.notNextToTypeIds.map(typeName),
     hoursPerDay: 8,
+    backdateWindowDays: l.backdateWindowDays ?? 0,
   };
 }
 
@@ -319,13 +363,13 @@ export function hourlyDays(hours: number, hoursPerDay: number): number {
   return Math.round((hours / hoursPerDay) * 100) / 100;
 }
 
-/** The file against the type's allowed extensions and size (10 MB when the plan sets none); null = fine. Mirrors the server. */
+/** The file against the type's allowed extensions and the 10 MB limit; null = fine. Mirrors the server. */
 export function attachmentProblem(r: LeaveRuleSummary, typeName: string, fileName: string, sizeBytes: number): string | null {
   const ext = fileName.includes('.') ? fileName.slice(fileName.lastIndexOf('.') + 1).toLowerCase() : '';
   if (r.attachmentAllowedTypes.length && !r.attachmentAllowedTypes.includes(ext)) {
     return `${typeName} attachments must be ${r.attachmentAllowedTypes.map(e => e.toUpperCase()).join(', ')}.`;
   }
-  const maxMb = r.attachmentMaxMb ?? 10;
+  const maxMb = ATTACHMENT_MAX_MB;
   if (sizeBytes > maxMb * 1024 * 1024) return `${typeName} attachments can be at most ${maxMb} MB.`;
   return null;
 }

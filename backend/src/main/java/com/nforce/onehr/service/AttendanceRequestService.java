@@ -4,10 +4,13 @@ import com.nforce.onehr.config.AttendanceProperties;
 import com.nforce.onehr.dto.attendance.AttendanceRequestResponse;
 import com.nforce.onehr.dto.attendance.CreateAttendanceRequest;
 import com.nforce.onehr.entity.AttendanceRequest;
+import com.nforce.onehr.dto.attendance.WfhPolicyForEmployeeResponse;
+import com.nforce.onehr.dto.attendance.WfhRangeDtos;
 import com.nforce.onehr.entity.Employee;
 import com.nforce.onehr.entity.EmployeeManagerHistory;
 import com.nforce.onehr.entity.Role;
 import com.nforce.onehr.entity.User;
+import com.nforce.onehr.entity.WfhPolicy;
 import com.nforce.onehr.repository.AttendanceRequestRepository;
 import com.nforce.onehr.repository.EmployeeManagerHistoryRepository;
 import com.nforce.onehr.repository.EmployeeRepository;
@@ -23,6 +26,8 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -54,7 +59,14 @@ public class AttendanceRequestService {
     private static final String STATUS_PENDING = "PENDING";
     private static final String STATUS_APPROVED = "APPROVED";
     private static final String STATUS_REJECTED = "REJECTED";
+    private static final String STATUS_WITHDRAWN = "WITHDRAWN";
+    private static final String STATUS_CANCELLED = "CANCELLED";
     private static final String TYPE_WFH = "WFH";
+
+    /** WFH-04: rejected, withdrawn and cancelled requests free their quota and their date. */
+    private static boolean isLive(String status) {
+        return WfhRequestRules.isLive(status);
+    }
     private static final String TYPE_PARTIAL_DAY = "PARTIAL_DAY";
     private static final Set<String> PARTIAL_DAY_MODES = Set.of("LATE_ARRIVE", "INTERVENING_TIMEOFF", "LEAVING_EARLY");
     private static final Set<String> WFH_DAY_MODES = Set.of("FULL_DAY", "FIRST_HALF", "SECOND_HALF");
@@ -68,17 +80,9 @@ public class AttendanceRequestService {
     private static final BigDecimal PARTIAL_DAY_MONTHLY_LIMIT_HOURS = new BigDecimal("2");
     private static final int PARTIAL_DAY_MONTHLY_LIMIT_MINUTES = 120;
 
-    // WFH's monthly allowance, in days (Full Day = 1, First/Second Half = 0.5 each) — same
-    // hard-limit treatment as Partial Day's cap above: a request that would push the month's
-    // total past this is rejected outright.
-    private static final BigDecimal WFH_MONTHLY_LIMIT_DAYS = new BigDecimal("2");
-
-    // Minimum lead time before a WFH request's date — matches the policy text ("requires 2
-    // day(s) of prior notice, containing at least 0 working day(s)") and Keka's own reference
-    // behavior: a flat calendar-day minimum (the working-day sub-requirement is configured as 0,
-    // so it never adds anything beyond this). Subsumes "no past dates" — today+2 is always
-    // strictly in the future.
-    private static final int WFH_PRIOR_NOTICE_DAYS = 2;
+    // WFH-01: WFH's limits, notice, durations, approval and restricted days are no longer fixed here.
+    // They are the Work From Home policy HR configures (WfhPolicy), and the seeded default (V335)
+    // carries what used to be WFH_MONTHLY_LIMIT_DAYS = 2 and WFH_PRIOR_NOTICE_DAYS = 2.
 
     private final AttendanceRequestRepository requestRepository;
     private final EmployeeManagerHistoryRepository historyRepository;
@@ -91,6 +95,12 @@ public class AttendanceRequestService {
     private final EffectivePermissionService effectivePermissionService;
     // PN-05: an approved Partial Day (leaving early) request clears an early-going penalty already raised.
     private final ExceptionService exceptionService;
+    // WFH-01
+    private final WfhPolicyService wfhPolicyService;
+    private final WfhRequestRules wfhRequestRules;
+    // HR Revert/Undo: decisions are journaled so approvals:REVERT can recall them to Pending.
+    private final com.nforce.onehr.service.revert.RevertJournal revertJournal;
+    private final com.nforce.onehr.service.revert.PenaltyReversalTracker penaltyReversals;
 
     @Transactional
     public AttendanceRequestResponse submit(CreateAttendanceRequest req, String actorEmail) {
@@ -101,12 +111,11 @@ public class AttendanceRequestService {
         BigDecimal wfhDayFraction = resolveWfhDayFraction(type, partialDayMode);
         UUID notifyUserId = resolveNotifyUser(req.getNotifyUserId());
 
+        WfhPolicy wfhPolicy = null;
+        WfhRequestRules.Result wfhResult = null;
+        String overLimitJustification = null;
         if (TYPE_WFH.equals(type)) {
             LocalDate today = LocalDate.now(ZoneId.of(attendanceProps.getZone()));
-            LocalDate earliestAllowed = today.plusDays(WFH_PRIOR_NOTICE_DAYS);
-            if (req.getRequestDate().isBefore(earliestAllowed)) {
-                throw new IllegalArgumentException("WFH request requires " + WFH_PRIOR_NOTICE_DAYS + " day(s) of prior notice.");
-            }
             // One WFH request per date, full day or half day alike — unlike Partial Day (below),
             // which allows several same-day requests as long as their combined minutes stay
             // within the monthly cap. A REJECTED prior request for the same date doesn't count;
@@ -114,15 +123,23 @@ public class AttendanceRequestService {
             boolean alreadyRequestedThisDate = requestRepository
                     .findByEmployeeUserIdAndRequestTypeAndRequestDate(actor.getId(), TYPE_WFH, req.getRequestDate())
                     .stream()
-                    .anyMatch(r -> !STATUS_REJECTED.equals(r.getStatus()));
+                    .anyMatch(r -> isLive(r.getStatus()));
             if (alreadyRequestedThisDate) {
                 throw new IllegalArgumentException("You already have a Work From Home request for this date.");
             }
-            BigDecimal usedThisMonth = wfhDaysUsedInMonth(actor.getId(), req.getRequestDate());
-            if (usedThisMonth.add(wfhDayFraction).compareTo(WFH_MONTHLY_LIMIT_DAYS) > 0) {
-                throw new IllegalArgumentException(
-                        "This request exceeds your remaining Work From Home balance of "
-                                + WFH_MONTHLY_LIMIT_DAYS.subtract(usedThisMonth).max(BigDecimal.ZERO) + " day(s) for this month");
+            // Duration, notice, back-dating, restricted days and the limits all come from the policy.
+            wfhPolicy = wfhPolicyService.effectivePolicyFor(actor.getId(), req.getRequestDate());
+            Employee requesterEmployee = employeeRepository.findById(actor.getId()).orElse(null);
+            wfhResult = wfhRequestRules.check(requesterEmployee, wfhPolicy, actor.getId(), req.getRequestDate(),
+                    partialDayMode, wfhDayFraction, today);
+            if (wfhResult.overLimit()) {
+                // The policy lets an over-limit request through only with a reason, and flags it to HR.
+                overLimitJustification = req.getOverLimitJustification() == null ? "" : req.getOverLimitJustification().trim();
+                if (overLimitJustification.isEmpty()) {
+                    throw new IllegalArgumentException("This request goes over your Work From Home limit ("
+                            + String.join("; ", wfhResult.overLimitReasons())
+                            + "). Add a justification to submit it; HR will be notified.");
+                }
             }
         }
         if (TYPE_PARTIAL_DAY.equals(type)) {
@@ -132,7 +149,7 @@ public class AttendanceRequestService {
             boolean slotOccupied = requestRepository
                     .findByEmployeeUserIdAndRequestTypeAndRequestDate(actor.getId(), TYPE_PARTIAL_DAY, req.getRequestDate())
                     .stream()
-                    .anyMatch(r -> !STATUS_REJECTED.equals(r.getStatus())
+                    .anyMatch(r -> isLive(r.getStatus())
                             && partialDayMode.equals(r.getPartialDayMode())
                             && partialDayHours.compareTo(r.getPartialDayHours()) == 0);
             if (slotOccupied) {
@@ -165,6 +182,19 @@ public class AttendanceRequestService {
                 .reason(req.getReason().trim())
                 .status(STATUS_PENDING)
                 .build();
+        boolean overLimit = wfhResult != null && wfhResult.overLimit();
+        boolean autoApproved = wfhPolicy != null && (WfhPolicy.APPROVAL_AUTO.equals(wfhPolicy.getApprovalMode())
+                || (WfhPolicy.APPROVAL_AUTO_WITHIN_LIMITS.equals(wfhPolicy.getApprovalMode()) && !overLimit));
+        if (overLimit) {
+            entity.setWfhOverLimit(true);
+            entity.setWfhOverLimitJustification(overLimitJustification);
+        }
+        if (autoApproved) {
+            entity.setStatus(STATUS_APPROVED);
+            entity.setAutoApproved(true);
+            entity.setReviewedAt(LocalDateTime.now());
+            entity.setReviewComment("Approved automatically by the Work From Home policy");
+        }
         entity = requestRepository.save(entity);
 
         auditService.log(actor.getId(), "ATTENDANCE_REQUEST_SUBMITTED", entity.getId());
@@ -180,12 +210,33 @@ public class AttendanceRequestService {
         // (see listPendingForApprover) so isn't separately paged on every submission.
         Set<UUID> approvalRecipients = new LinkedHashSet<>();
         if (entity.getAssignedApproverId() != null) approvalRecipients.add(entity.getAssignedApproverId());
-        approvalRecipients.addAll(userRepository.findActiveHrAdminUserIds());
+        Set<UUID> hrAdminIds = new LinkedHashSet<>(userRepository.findActiveHrAdminUserIds());
+        approvalRecipients.addAll(hrAdminIds);
         for (UUID recipientId : approvalRecipients) {
-            notificationService.send(recipientId, "ATTENDANCE",
-                    "Attendance Request Submitted",
-                    requesterName + " has submitted a " + typeLabel + " request for " + req.getRequestDate() + ".",
-                    "/approvals?type=" + type);
+            if (overLimit && hrAdminIds.contains(recipientId)) {
+                // WFH-01: an over-limit request is flagged to HR, with the employee's reason.
+                notificationService.send(recipientId, "ATTENDANCE",
+                        "Work From Home over limit",
+                        requesterName + " requested Work From Home for " + req.getRequestDate() + " over the policy limit. Reason: "
+                                + overLimitJustification + (autoApproved ? " (approved automatically)." : "."),
+                        "/approvals?type=" + type);
+            } else if (autoApproved) {
+                notificationService.send(recipientId, "ATTENDANCE",
+                        "Work From Home approved automatically",
+                        requesterName + "'s Work From Home request for " + req.getRequestDate() + " was approved by the policy.",
+                        "/approvals?type=" + type);
+            } else {
+                notificationService.send(recipientId, "ATTENDANCE",
+                        "Attendance Request Submitted",
+                        requesterName + " has submitted a " + typeLabel + " request for " + req.getRequestDate() + ".",
+                        "/approvals?type=" + type);
+            }
+        }
+        if (autoApproved) {
+            notificationService.send(actor.getId(), "ATTENDANCE_REQUEST_APPROVED",
+                    "Attendance Request Approved",
+                    "Your Work From Home request for " + req.getRequestDate() + " was approved automatically.",
+                    "/my-requests?type=" + type);
         }
 
         // Separate, purely informational "FYI" to whichever colleague the employee optionally
@@ -258,10 +309,42 @@ public class AttendanceRequestService {
     public WfhBalance getWfhBalance(String actorEmail, LocalDate forDate) {
         User actor = requireActor(actorEmail);
         BigDecimal used = wfhDaysUsedInMonth(actor.getId(), forDate);
-        return new WfhBalance(used, WFH_MONTHLY_LIMIT_DAYS, WFH_MONTHLY_LIMIT_DAYS.subtract(used).max(BigDecimal.ZERO));
+        BigDecimal limit = wfhPolicyService.effectivePolicyFor(actor.getId(), forDate).getLimitPerMonth();
+        return new WfhBalance(used, limit, remaining(limit, used));
     }
 
+    /** limitDays and remainingDays are null when the policy leaves the monthly limit blank (unlimited). */
     public record WfhBalance(BigDecimal usedDays, BigDecimal limitDays, BigDecimal remainingDays) {}
+
+    private static BigDecimal remaining(BigDecimal limit, BigDecimal used) {
+        return limit == null ? null : limit.subtract(used).max(BigDecimal.ZERO);
+    }
+
+    /**
+     * WFH-01: the employee's effective Work From Home policy, with how much of each limit they have used
+     * around the date, and the earliest dates the notice and back-dating rules allow.
+     */
+    @Transactional(readOnly = true)
+    public WfhPolicyForEmployeeResponse getWfhPolicyForEmployee(String actorEmail, LocalDate forDate) {
+        User actor = requireActor(actorEmail);
+        // WFH-02: the policy in effect on the date asked about, not whichever is current today.
+        WfhPolicyResolver.Resolution resolution = wfhPolicyService.resolutionFor(actor.getId(), forDate);
+        WfhPolicy policy = resolution.policy();
+        WfhRequestRules.Usage used = wfhRequestRules.usage(actor.getId(), forDate);
+        LocalDate today = LocalDate.now(ZoneId.of(attendanceProps.getZone()));
+        Employee employee = employeeRepository.findById(actor.getId()).orElse(null);
+        return WfhPolicyForEmployeeResponse.builder()
+                .policy(WfhPolicyService.toDto(policy))
+                .source(resolution.source())
+                .ruleName(resolution.ruleName())
+                .earliestDate(wfhRequestRules.earliestDate(employee, policy, today))
+                .earliestBackDate(policy.getBackDatedDays() > 0 ? today.minusDays(policy.getBackDatedDays()) : null)
+                .usedThisWeek(used.week()).usedThisMonth(used.month()).usedThisYear(used.year())
+                .remainingThisWeek(remaining(policy.getLimitPerWeek(), used.week()))
+                .remainingThisMonth(remaining(policy.getLimitPerMonth(), used.month()))
+                .remainingThisYear(remaining(policy.getLimitPerYear(), used.year()))
+                .build();
+    }
 
     /**
      * Sum of wfhDayFraction across every non-rejected WFH request the employee has for the
@@ -274,7 +357,7 @@ public class AttendanceRequestService {
         return requestRepository
                 .findByEmployeeUserIdAndRequestTypeAndRequestDateBetween(employeeUserId, TYPE_WFH, monthStart, monthEnd)
                 .stream()
-                .filter(r -> !STATUS_REJECTED.equals(r.getStatus()))
+                .filter(r -> isLive(r.getStatus()))
                 .map(AttendanceRequest::getWfhDayFraction)
                 .filter(Objects::nonNull)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -307,7 +390,7 @@ public class AttendanceRequestService {
         return requestRepository
                 .findByEmployeeUserIdAndRequestTypeAndRequestDateBetween(employeeUserId, TYPE_PARTIAL_DAY, monthStart, monthEnd)
                 .stream()
-                .filter(r -> !STATUS_REJECTED.equals(r.getStatus()))
+                .filter(r -> isLive(r.getStatus()))
                 .map(AttendanceRequest::getPartialDayHours)
                 .filter(Objects::nonNull)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -373,6 +456,7 @@ public class AttendanceRequestService {
         User actor = requireActor(actorEmail);
         AttendanceRequest req = requirePending(requestId);
         assertCanReview(req, actor);
+        java.util.Map<String, Object> revertBefore = com.nforce.onehr.service.revert.RevertSnapshots.decision(req);
 
         req.setStatus(STATUS_APPROVED);
         req.setReviewedBy(actor.getId());
@@ -380,13 +464,17 @@ public class AttendanceRequestService {
         req.setReviewComment(comment);
         requestRepository.save(req);
 
+        List<String> reversedPenaltyIds = List.of();
         if ("PARTIAL_DAY".equals(req.getRequestType()) && "LEAVING_EARLY".equals(req.getPartialDayMode())) {
+            java.util.Set<UUID> activePenalties = penaltyReversals.active(req.getEmployeeUserId(), req.getRequestDate(), req.getRequestDate());
             // PN-05 AC4: this day is now exempt from the Early Going rule. The engine re-decides from
             // current data (it sees the approved request), so only a penalty that no longer holds is reversed.
             exceptionService.reevaluateAndReverseIfInvalid(req.getEmployeeUserId(), req.getRequestDate(),
                     ExceptionService.PARTIAL_DAY_REEVALUATION_TYPES, actor.getId(),
                     "Partial Day (leaving early) request approved", "ATTENDANCE_PENALTY_REVERSED");
+            reversedPenaltyIds = penaltyReversals.reversedSince(activePenalties);
         }
+        journalDecision(req, actor, revertBefore, reversedPenaltyIds);
 
         auditService.log(actor.getId(), "ATTENDANCE_REQUEST_APPROVED", req.getEmployeeUserId());
         notificationService.send(req.getEmployeeUserId(), "ATTENDANCE_REQUEST_APPROVED",
@@ -402,6 +490,7 @@ public class AttendanceRequestService {
         User actor = requireActor(actorEmail);
         AttendanceRequest req = requirePending(requestId);
         assertCanReview(req, actor);
+        java.util.Map<String, Object> revertBefore = com.nforce.onehr.service.revert.RevertSnapshots.decision(req);
 
         req.setStatus(STATUS_REJECTED);
         req.setReviewedBy(actor.getId());
@@ -411,6 +500,7 @@ public class AttendanceRequestService {
 
         String after = auditSnapshot.toJson(Map.of("status", STATUS_REJECTED, "reviewComment", comment != null ? comment : ""));
         auditService.log(actor.getId(), "ATTENDANCE_REQUEST_REJECTED", req.getEmployeeUserId(), null, after);
+        journalDecision(req, actor, revertBefore, List.of());
         notificationService.send(req.getEmployeeUserId(), "ATTENDANCE_REQUEST_REJECTED",
                 "Attendance Request Rejected",
                 "Your " + (TYPE_WFH.equals(req.getRequestType()) ? "Work From Home" : "Partial Day")
@@ -418,6 +508,318 @@ public class AttendanceRequestService {
                         + (comment != null && !comment.isBlank() ? ". Reason: " + comment.trim() : "."),
                 "/my-requests?type=" + req.getRequestType());
         return toResponse(req);
+    }
+
+    // ---------------------------------------------------------------- WFH-04: withdraw / cancel
+
+    /**
+     * Takes a WFH or Partial Day request back.
+     * <ul>
+     *   <li>Pending, owner: withdrawn at once (WITHDRAWN), the approver is told.</li>
+     *   <li>Approved and the date is today or later, owner: cancelled (CANCELLED), the manager is told.</li>
+     *   <li>The date has passed: only HR ({@code attendance_requests:APPROVE:ALL}), with a reason.</li>
+     *   <li>HR can also cancel someone else's request before its date, with a reason.</li>
+     * </ul>
+     * A withdrawn or cancelled request no longer counts in the quota ({@link #isLive}), so the balance is restored.
+     */
+    @Transactional
+    public AttendanceRequestResponse cancel(UUID requestId, String reason, String actorEmail) {
+        User actor = requireActor(actorEmail);
+        AttendanceRequest req = requestRepository.findById(requestId)
+                .orElseThrow(() -> new IllegalArgumentException("Request not found"));
+        if (!STATUS_PENDING.equals(req.getStatus()) && !STATUS_APPROVED.equals(req.getStatus())) {
+            throw new IllegalArgumentException("Only a pending or approved request can be withdrawn or cancelled. This one is "
+                    + req.getStatus().toLowerCase(java.util.Locale.ROOT) + ".");
+        }
+        LocalDate today = LocalDate.now(ZoneId.of(attendanceProps.getZone()));
+        boolean owner = actor.getId().equals(req.getEmployeeUserId());
+        boolean hr = effectivePermissionService.hasAuthority(actor, APPROVE_ALL);
+        boolean past = req.getRequestDate().isBefore(today);
+        String cleanReason = reason == null ? "" : reason.trim();
+
+        if (past) {
+            if (!hr) {
+                throw new IllegalArgumentException(
+                        "This request is for a date that has passed. Only HR can cancel it; please contact HR.");
+            }
+            if (cleanReason.isEmpty()) {
+                throw new IllegalArgumentException("Add a reason to cancel a request for a past date.");
+            }
+        } else if (!owner) {
+            if (!hr) {
+                throw new IllegalArgumentException("You can only withdraw or cancel your own request.");
+            }
+            if (cleanReason.isEmpty()) {
+                throw new IllegalArgumentException("Add a reason to cancel someone else's request.");
+            }
+        }
+
+        boolean wasPending = STATUS_PENDING.equals(req.getStatus());
+        req.setStatusBeforeCancel(req.getStatus());
+        req.setStatus(wasPending ? STATUS_WITHDRAWN : STATUS_CANCELLED);
+        req.setCancelledBy(actor.getId());
+        req.setCancelledAt(LocalDateTime.now());
+        req.setCancelReason(cleanReason.isEmpty() ? null : cleanReason);
+        requestRepository.save(req);
+
+        String action = wasPending ? "ATTENDANCE_REQUEST_WITHDRAWN" : "ATTENDANCE_REQUEST_CANCELLED";
+        String before = auditSnapshot.toJson(Map.of("status", req.getStatusBeforeCancel(), "requestDate", req.getRequestDate().toString(),
+                "requestType", req.getRequestType()));
+        String after = auditSnapshot.toJson(Map.of("status", req.getStatus(), "cancelReason", cleanReason,
+                "cancelledByHr", !owner));
+        auditService.log(actor.getId(), action, req.getEmployeeUserId(), before, after);
+        notifyCancelled(actor, req, owner, wasPending, cleanReason);
+        return toResponse(req);
+    }
+
+    /** The approver (the manager for an approved one) hears about it; so does the person asked to be told; HR's act reaches the employee. */
+    private void notifyCancelled(User actor, AttendanceRequest req, boolean byOwner, boolean wasPending, String reason) {
+        String typeLabel = TYPE_WFH.equals(req.getRequestType()) ? "Work From Home" : "Partial Day";
+        String verb = wasPending ? "withdrawn" : "cancelled";
+        String who = byOwner ? employeeName(req.getEmployeeUserId()) : employeeName(actor.getId()) + " (HR)";
+        String type = wasPending ? "ATTENDANCE_REQUEST_WITHDRAWN" : "ATTENDANCE_REQUEST_CANCELLED";
+        String title = "Attendance Request " + (wasPending ? "Withdrawn" : "Cancelled");
+        String suffix = reason.isEmpty() ? "." : ". Reason: " + reason;
+
+        Set<UUID> recipients = new LinkedHashSet<>();
+        UUID manager = req.getAssignedApproverId() != null ? req.getAssignedApproverId()
+                : historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(req.getEmployeeUserId())
+                        .map(EmployeeManagerHistory::getManagerUserId).orElse(null);
+        if (manager != null) recipients.add(manager);
+        if (!wasPending && req.getNotifyUserId() != null) recipients.add(req.getNotifyUserId());
+        recipients.remove(actor.getId());
+        for (UUID to : recipients) {
+            notificationService.send(to, type, title,
+                    typeLabel + " request of " + employeeName(req.getEmployeeUserId()) + " for " + req.getRequestDate()
+                            + " was " + verb + " by " + who + suffix,
+                    "/approvals");
+        }
+        if (!byOwner) {
+            notificationService.send(req.getEmployeeUserId(), type, title,
+                    "Your " + typeLabel + " request for " + req.getRequestDate() + " was cancelled by HR" + suffix,
+                    "/my-requests?type=" + req.getRequestType());
+        }
+    }
+
+    /**
+     * Withdrawn and cancelled requests the caller can see in the Approval Center (last 60 days): an approver sees the ones
+     * assigned to them, HR sees all. HR also gets the approved requests that can still be cancelled (a past date needs HR).
+     */
+    @Transactional(readOnly = true)
+    public WfhCancelActivity cancelActivity(String actorEmail) {
+        User actor = requireActor(actorEmail);
+        boolean hr = effectivePermissionService.hasAuthority(actor, APPROVE_ALL);
+        LocalDate today = LocalDate.now(ZoneId.of(attendanceProps.getZone()));
+        LocalDateTime since = LocalDateTime.now().minusDays(60);
+        List<AttendanceRequest> cancelled = new ArrayList<>();
+        cancelled.addAll(requestRepository.findByStatusAndCancelledAtAfter(STATUS_WITHDRAWN, since));
+        cancelled.addAll(requestRepository.findByStatusAndCancelledAtAfter(STATUS_CANCELLED, since));
+        cancelled = cancelled.stream()
+                .filter(r -> hr || actor.getId().equals(r.getAssignedApproverId()))
+                .sorted(java.util.Comparator.comparing(AttendanceRequest::getCancelledAt).reversed())
+                .toList();
+        List<AttendanceRequest> cancellable = hr
+                ? requestRepository.findByRequestDateGreaterThanEqualAndStatus(today.minusDays(60), STATUS_APPROVED).stream()
+                        .sorted(java.util.Comparator.comparing(AttendanceRequest::getRequestDate).reversed()).toList()
+                : List.<AttendanceRequest>of();
+        return new WfhCancelActivity(toResponseList(cancelled), toResponseList(cancellable), hr);
+    }
+
+    private static String cancelActionFor(AttendanceRequest req, LocalDate today) {
+        boolean pending = STATUS_PENDING.equals(req.getStatus());
+        if (!pending && !STATUS_APPROVED.equals(req.getStatus())) return null;
+        if (req.getRequestDate().isBefore(today)) return "HR_ONLY";
+        return pending ? "WITHDRAW" : "CANCEL";
+    }
+
+    public record WfhCancelActivity(List<AttendanceRequestResponse> cancelled, List<AttendanceRequestResponse> cancellable, boolean canCancelPast) {}
+
+    // ---------------------------------------------------------------- WFH-03: a date range as one request
+
+    private static final DateTimeFormatter RANGE_DAY = DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale.ENGLISH);
+
+    /** What a range would do, without saving anything: the working days, the skipped dates, and any rule it would break. */
+    @Transactional(readOnly = true)
+    public WfhRangeDtos.Preview previewWfhRange(WfhRangeDtos.RangeRequest req, String actorEmail) {
+        User actor = requireActor(actorEmail);
+        try {
+            WfhRequestRules.RangePlan plan = planRange(actor, req);
+            return new WfhRangeDtos.Preview(
+                    plan.days().stream().map(d -> new WfhRangeDtos.Day(d.date(), d.mode(), d.fraction())).toList(),
+                    plan.skipped(), plan.totalDays(), null, plan.overLimit(), plan.overLimitReasons(), plan.overLimit(), plan.autoApproved());
+        } catch (IllegalArgumentException e) {
+            return new WfhRangeDtos.Preview(List.of(), List.of(), BigDecimal.ZERO, e.getMessage(), false, List.of(), false, false);
+        }
+    }
+
+    /**
+     * One Work From Home request for a date range. The working days are worked out, the policy is checked across
+     * all of them, and then every day is saved together (one row per date, sharing a group id) or none is: a
+     * request that would break a limit never leaves half its days behind.
+     */
+    @Transactional
+    public WfhRangeDtos.Result submitWfhRange(WfhRangeDtos.RangeRequest req, String actorEmail) {
+        User actor = requireActor(actorEmail);
+        WfhRequestRules.RangePlan plan = planRange(actor, req);
+        String justification = null;
+        if (plan.overLimit()) {
+            // The policy lets an over-limit request through only with a reason, and flags it to HR.
+            justification = req.overLimitJustification() == null ? "" : req.overLimitJustification().trim();
+            if (justification.isEmpty()) {
+                throw new IllegalArgumentException("This request goes over your Work From Home limit ("
+                        + String.join("; ", plan.overLimitReasons()) + "). Add a justification to submit it; HR will be notified.");
+            }
+        }
+        UUID notifyUserId = resolveNotifyUser(req.notifyUserId());
+        UUID approverId = resolveAssignedApprover(actor.getId(), req.managerUserId());
+        UUID groupId = UUID.randomUUID();
+        LocalDateTime now = LocalDateTime.now();
+
+        List<AttendanceRequest> saved = new ArrayList<>();
+        for (WfhRequestRules.PlannedDay day : plan.days()) {
+            AttendanceRequest entity = AttendanceRequest.builder()
+                    .employeeUserId(actor.getId()).assignedApproverId(approverId)
+                    .requestType(TYPE_WFH).requestDate(day.date()).partialDayMode(day.mode()).wfhDayFraction(day.fraction())
+                    .notifyUserId(notifyUserId).reason(req.reason().trim()).status(STATUS_PENDING)
+                    .requestGroupId(groupId).build();
+            if (plan.overLimit()) {
+                entity.setWfhOverLimit(true);
+                entity.setWfhOverLimitJustification(justification);
+            }
+            if (plan.autoApproved()) {
+                entity.setStatus(STATUS_APPROVED);
+                entity.setAutoApproved(true);
+                entity.setReviewedAt(now);
+                entity.setReviewComment("Approved automatically by the Work From Home policy");
+            }
+            saved.add(requestRepository.save(entity));
+            auditService.log(actor.getId(), "ATTENDANCE_REQUEST_SUBMITTED", entity.getId());
+        }
+        notifyRangeSubmitted(actor, saved, plan, approverId, notifyUserId, justification);
+        return new WfhRangeDtos.Result(groupId, toResponseList(saved), plan.skipped(), plan.autoApproved());
+    }
+
+    /**
+     * The manager's decision on a range: the days listed are approved and the other pending days rejected, so a
+     * manager can approve all of a week or only some of it. Every day keeps its own row and status, so the team
+     * calendar shows exactly the approved dates.
+     */
+    @Transactional
+    public WfhRangeDtos.DecisionResult decideWfhRange(UUID groupId, WfhRangeDtos.Decision decision, String actorEmail) {
+        User actor = requireActor(actorEmail);
+        List<AttendanceRequest> pending = requestRepository.findByRequestGroupId(groupId).stream()
+                .filter(r -> STATUS_PENDING.equals(r.getStatus()))
+                .sorted(java.util.Comparator.comparing(AttendanceRequest::getRequestDate))
+                .toList();
+        if (pending.isEmpty()) {
+            throw new IllegalArgumentException("There are no pending days left on this request");
+        }
+        assertCanReview(pending.get(0), actor);
+
+        Set<UUID> approvedIds = new java.util.HashSet<>(decision.approvedRequestIds());
+        Set<UUID> pendingIds = pending.stream().map(AttendanceRequest::getId).collect(Collectors.toSet());
+        if (!pendingIds.containsAll(approvedIds)) {
+            throw new IllegalArgumentException("Some of the chosen days are not pending on this request");
+        }
+        List<AttendanceRequest> approved = pending.stream().filter(r -> approvedIds.contains(r.getId())).toList();
+        List<AttendanceRequest> rejected = pending.stream().filter(r -> !approvedIds.contains(r.getId())).toList();
+        String comment = decision.comment() == null ? null : decision.comment().trim();
+        if (!rejected.isEmpty() && (comment == null || comment.isEmpty())) {
+            throw new IllegalArgumentException("Add a reason for the days that are not approved");
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        for (AttendanceRequest r : approved) {
+            r.setStatus(STATUS_APPROVED);
+            r.setReviewedBy(actor.getId());
+            r.setReviewedAt(now);
+            r.setReviewComment(comment);
+            requestRepository.save(r);
+            auditService.log(actor.getId(), "ATTENDANCE_REQUEST_APPROVED", r.getEmployeeUserId());
+        }
+        for (AttendanceRequest r : rejected) {
+            r.setStatus(STATUS_REJECTED);
+            r.setReviewedBy(actor.getId());
+            r.setReviewedAt(now);
+            r.setReviewComment(comment);
+            requestRepository.save(r);
+            auditService.log(actor.getId(), "ATTENDANCE_REQUEST_REJECTED", r.getEmployeeUserId(), null,
+                    auditSnapshot.toJson(Map.of("status", STATUS_REJECTED, "reviewComment", comment)));
+        }
+        notifyRangeDecided(actor, pending.get(0).getEmployeeUserId(), approved, rejected, comment);
+        List<AttendanceRequest> all = new ArrayList<>(approved);
+        all.addAll(rejected);
+        all.sort(java.util.Comparator.comparing(AttendanceRequest::getRequestDate));
+        return new WfhRangeDtos.DecisionResult(groupId, approved.size(), rejected.size(), toResponseList(all));
+    }
+
+    private WfhRequestRules.RangePlan planRange(User actor, WfhRangeDtos.RangeRequest req) {
+        LocalDate today = LocalDate.now(ZoneId.of(attendanceProps.getZone()));
+        Employee employee = employeeRepository.findById(actor.getId()).orElse(null);
+        return wfhRequestRules.planRange(employee, actor.getId(), req.fromDate(), req.toDate(), req.mode(), req.firstDayMode(),
+                req.lastDayMode(), today, date -> wfhPolicyService.effectivePolicyFor(actor.getId(), date));
+    }
+
+    /** "7 Dec 2026", or "7 Dec 2026 to 11 Dec 2026 (5 days)" for several. */
+    private static String describeDays(List<LocalDate> dates) {
+        if (dates.size() == 1) return dates.get(0).format(RANGE_DAY);
+        return dates.get(0).format(RANGE_DAY) + " to " + dates.get(dates.size() - 1).format(RANGE_DAY) + " (" + dates.size() + " days)";
+    }
+
+    private void notifyRangeSubmitted(User actor, List<AttendanceRequest> saved, WfhRequestRules.RangePlan plan, UUID approverId,
+                                      UUID notifyUserId, String justification) {
+        Employee requester = employeeRepository.findById(actor.getId()).orElse(null);
+        String name = requester != null ? requester.getFullName() : "A colleague";
+        String when = describeDays(saved.stream().map(AttendanceRequest::getRequestDate).sorted().toList());
+        boolean overLimit = plan.overLimit();
+        boolean auto = plan.autoApproved();
+        Set<UUID> recipients = new LinkedHashSet<>();
+        if (approverId != null) recipients.add(approverId);
+        Set<UUID> hrAdminIds = new LinkedHashSet<>(userRepository.findActiveHrAdminUserIds());
+        recipients.addAll(hrAdminIds);
+        for (UUID recipient : recipients) {
+            if (overLimit && hrAdminIds.contains(recipient)) {
+                notificationService.send(recipient, "ATTENDANCE", "Work From Home over limit",
+                        name + " requested Work From Home for " + when + " over the policy limit. Reason: " + justification
+                                + (auto ? " (approved automatically)." : "."), "/approvals?type=" + TYPE_WFH);
+            } else if (auto) {
+                notificationService.send(recipient, "ATTENDANCE", "Work From Home approved automatically",
+                        name + "'s Work From Home request for " + when + " was approved by the policy.", "/approvals?type=" + TYPE_WFH);
+            } else {
+                notificationService.send(recipient, "ATTENDANCE", "Attendance Request Submitted",
+                        name + " has submitted a Work From Home request for " + when + ".", "/approvals?type=" + TYPE_WFH);
+            }
+        }
+        if (auto) {
+            notificationService.send(actor.getId(), "ATTENDANCE_REQUEST_APPROVED", "Attendance Request Approved",
+                    "Your Work From Home request for " + when + " was approved automatically.", "/my-requests?type=" + TYPE_WFH);
+        }
+        if (notifyUserId != null) {
+            notificationService.send(notifyUserId, "ATTENDANCE", "Attendance request submitted",
+                    name + " submitted a Work From Home request for " + when + " and wanted you to know.", "/attendance");
+        }
+    }
+
+    private void notifyRangeDecided(User actor, UUID employeeUserId, List<AttendanceRequest> approved, List<AttendanceRequest> rejected, String comment) {
+        List<LocalDate> approvedDates = approved.stream().map(AttendanceRequest::getRequestDate).sorted().toList();
+        List<LocalDate> rejectedDates = rejected.stream().map(AttendanceRequest::getRequestDate).sorted().toList();
+        String by = employeeName(actor.getId());
+        String reason = comment != null && !comment.isBlank() ? " Reason: " + comment + "." : "";
+        if (rejected.isEmpty()) {
+            notificationService.send(employeeUserId, "ATTENDANCE_REQUEST_APPROVED", "Attendance Request Approved",
+                    "Your Work From Home request for " + describeDays(approvedDates) + " has been approved by " + by + ".",
+                    "/my-requests?type=" + TYPE_WFH);
+        } else if (approved.isEmpty()) {
+            notificationService.send(employeeUserId, "ATTENDANCE_REQUEST_REJECTED", "Attendance Request Rejected",
+                    "Your Work From Home request for " + describeDays(rejectedDates) + " has been rejected by " + by + "." + reason,
+                    "/my-requests?type=" + TYPE_WFH);
+        } else {
+            notificationService.send(employeeUserId, "ATTENDANCE_REQUEST_APPROVED", "Attendance Request Partly Approved",
+                    by + " approved " + approved.size() + " of " + (approved.size() + rejected.size()) + " days of your Work From Home request. Approved: "
+                            + approvedDates.stream().map(d -> d.format(RANGE_DAY)).collect(Collectors.joining(", "))
+                            + ". Not approved: " + rejectedDates.stream().map(d -> d.format(RANGE_DAY)).collect(Collectors.joining(", ")) + "." + reason,
+                    "/my-requests?type=" + TYPE_WFH);
+        }
     }
 
     // ---------------------------------------------------------------- internals
@@ -458,7 +860,7 @@ public class AttendanceRequestService {
     }
 
     private void assertCanReview(AttendanceRequest req, User actor) {
-        ApprovalGuards.assertCanDecide(actor, effectivePermissionService.coverage(actor.getRoles()), "attendance_requests",
+        ApprovalGuards.assertCanDecide(actor, effectivePermissionService.coverageOf(actor), "attendance_requests",
                 req.getEmployeeUserId(), req.getAssignedApproverId(),
                 () -> isCurrentManagerOf(actor.getId(), req.getEmployeeUserId()),
                 "attendance request", "You are not authorized to review this request");
@@ -474,6 +876,17 @@ public class AttendanceRequestService {
     private User requireActor(String email) {
         return userRepository.findByEmail(email)
                 .orElseThrow(() -> new IllegalStateException("Actor not found"));
+    }
+
+    /** HR Revert: a WFH / Partial Day decision can be recalled to Pending (approvals:REVERT); not redoable. */
+    private void journalDecision(AttendanceRequest req, User actor, java.util.Map<String, Object> before, List<String> reversedPenaltyIds) {
+        String kind = TYPE_WFH.equals(req.getRequestType()) ? "Work From Home" : "Partial Day";
+        revertJournal.record(com.nforce.onehr.service.revert.RevertJournal.entry("approvals", "ATTENDANCE_REQUEST_DECISION", "ATTENDANCE_REQUEST", req.getId())
+                .subject(req.getEmployeeUserId()).actor(actor.getId())
+                .summary(kind + " request for " + req.getRequestDate() + " " + req.getStatus().toLowerCase(java.util.Locale.ROOT)
+                        + " for " + employeeName(req.getEmployeeUserId()))
+                .before(before).after(com.nforce.onehr.service.revert.RevertSnapshots.decision(req))
+                .sideEffects(reversedPenaltyIds.isEmpty() ? null : java.util.Map.of("reversedPenaltyIds", reversedPenaltyIds)));
     }
 
     private String employeeName(UUID userId) {
@@ -492,6 +905,7 @@ public class AttendanceRequestService {
      */
     private List<AttendanceRequestResponse> toResponseList(List<AttendanceRequest> requests) {
         if (requests.isEmpty()) return List.of();
+        LocalDate today = LocalDate.now(ZoneId.of(attendanceProps.getZone()));
 
         Set<UUID> employeeIds = new LinkedHashSet<>();
         Set<UUID> nameIds = new LinkedHashSet<>();
@@ -499,6 +913,7 @@ public class AttendanceRequestService {
             employeeIds.add(r.getEmployeeUserId());
             nameIds.add(r.getEmployeeUserId());
             if (r.getReviewedBy() != null) nameIds.add(r.getReviewedBy());
+            if (r.getCancelledBy() != null) nameIds.add(r.getCancelledBy());
             if (r.getAssignedApproverId() != null) nameIds.add(r.getAssignedApproverId());
             if (r.getNotifyUserId() != null) nameIds.add(r.getNotifyUserId());
         }
@@ -542,6 +957,15 @@ public class AttendanceRequestService {
                     .reviewedAt(req.getReviewedAt())
                     .reviewComment(req.getReviewComment())
                     .createdAt(req.getCreatedAt())
+                    .overLimit(req.isWfhOverLimit())
+                    .overLimitJustification(req.getWfhOverLimitJustification())
+                    .autoApproved(req.isAutoApproved())
+                    .requestGroupId(req.getRequestGroupId())
+                    .cancelledByName(req.getCancelledBy() == null ? null : nameById.get(req.getCancelledBy()))
+                    .cancelledAt(req.getCancelledAt())
+                    .cancelReason(req.getCancelReason())
+                    .statusBeforeCancel(req.getStatusBeforeCancel())
+                    .cancelAction(cancelActionFor(req, today))
                     .build();
         }).toList();
     }

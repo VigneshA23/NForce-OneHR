@@ -51,8 +51,9 @@ public class LeaveRuleValidator {
         Optional<LeavePlanCatalog.TypeRule> rule = catalog.ruleFor(c.employeeUserId(), c.type().getId(), c.start());
         if (rule.isEmpty()) return;
         // Requests near this one: counts need the whole month/year; adjacency looks a few weeks either side.
-        LocalDate from = min(LocalDate.of(c.start().getYear(), 1, 1), c.start().minusDays(62));
-        LocalDate to = max(LocalDate.of(c.start().getYear(), 12, 31), c.end().plusDays(62));
+        int leaveYear = LeaveBalanceService.leaveYearOf(c.start());
+        LocalDate from = min(LeaveBalanceService.yearStart(leaveYear), c.start().minusDays(62));
+        LocalDate to = max(LeaveBalanceService.yearEnd(leaveYear), c.end().plusDays(62));
         List<LeaveRequest> others = requestRepository.findActiveInRange(c.employeeUserId(), ACTIVE, from, to).stream()
                 .filter(r -> !r.getId().equals(c.excludeRequestId())).toList();
         LeaveCalendar.Days days = calendar.forEmployee(c.employeeUserId());
@@ -73,9 +74,10 @@ public class LeaveRuleValidator {
 
         if (c.halfDay() && !l.allowHalfDay()) return Optional.of("Half-day " + name + " is not allowed.");
         if (c.hours() != null) {
-            if (!l.allowHourly()) return Optional.of(name + " can't be taken by the hour.");
+            // LV-13: a quarter day is leave in hours too (a quarter of the shift), under the same switch and minimum.
+            if (!l.allowHourly()) return Optional.of(name + " can't be taken by the hour or as a quarter day.");
             if (l.minHours() != null && c.hours().compareTo(l.minHours()) < 0) {
-                return Optional.of(name + " by the hour must be at least " + fmt(l.minHours()) + " hour(s).");
+                return Optional.of(name + " in hours (or a quarter day) must be at least " + fmt(l.minHours()) + " hour(s).");
             }
         }
         if (l.minDaysPerRequest() != null && requested.compareTo(l.minDaysPerRequest()) < 0) {
@@ -85,7 +87,8 @@ public class LeaveRuleValidator {
             return Optional.of(name + " requests can be at most " + daysText(l.maxDaysPerRequest()) + " (this one is "
                     + daysText(requested) + ").");
         }
-        if (!atApproval && l.noticeDays() != null && l.noticeDays() > 0
+        // LV-09: notice is about planning ahead; it doesn't apply to back-dated leave (e.g. sick days already taken).
+        if (!atApproval && !c.start().isBefore(today) && l.noticeDays() != null && l.noticeDays() > 0
                 && (l.noticeAppliesOverDays() == null || requested.compareTo(l.noticeAppliesOverDays()) > 0)) {
             LocalDate applyBy = c.start().minusDays(l.noticeDays());
             if (today.isAfter(applyBy)) {
@@ -101,14 +104,6 @@ public class LeaveRuleValidator {
             if (count + 1 > l.maxRequestsPerMonth()) {
                 return Optional.of("You can make at most " + l.maxRequestsPerMonth() + " " + name + " request(s) a month; "
                         + month.format(MONTH) + " already has " + count + ".");
-            }
-        }
-        if (l.maxRequestsPerYear() != null) {
-            int year = c.start().getYear();
-            long count = sameType.stream().filter(r -> r.getStartDate().getYear() == year).count();
-            if (count + 1 > l.maxRequestsPerYear()) {
-                return Optional.of("You can make at most " + l.maxRequestsPerYear() + " " + name + " request(s) a year; "
-                        + year + " already has " + count + ".");
             }
         }
         if (l.maxConsecutiveDays() != null) {
@@ -168,14 +163,17 @@ public class LeaveRuleValidator {
         return total;
     }
 
-    /** " (PDF, JPG, max 5 MB)" from the rule's allowed types and size, or "". */
+    /** Every attachment is limited to this size; plans can't change it. */
+    static final int ATTACHMENT_MAX_MB = 10;
+
+    /** " (PDF, JPG, max 10 MB)" from the rule's allowed types and the fixed size. */
     static String attachmentHint(LeavePlanCatalog.Limits l) {
         List<String> parts = new ArrayList<>();
         if (l.attachmentAllowedTypes() != null && !l.attachmentAllowedTypes().isBlank()) {
             parts.add(String.join(", ", allowedExtensions(l).stream().map(e -> e.toUpperCase(Locale.ROOT)).toList()));
         }
-        if (l.attachmentMaxMb() != null) parts.add("max " + l.attachmentMaxMb() + " MB");
-        return parts.isEmpty() ? "" : " (" + String.join(", ", parts) + ")";
+        parts.add("max " + ATTACHMENT_MAX_MB + " MB");
+        return " (" + String.join(", ", parts) + ")";
     }
 
     static List<String> allowedExtensions(LeavePlanCatalog.Limits l) {
@@ -191,7 +189,7 @@ public class LeaveRuleValidator {
         if (!allowed.isEmpty() && !allowed.contains(ext)) {
             return typeName + " attachments must be " + String.join(", ", allowed.stream().map(e -> e.toUpperCase(Locale.ROOT)).toList()) + ".";
         }
-        long max = (l.attachmentMaxMb() != null ? l.attachmentMaxMb() : 10) * 1024L * 1024L;
+        long max = ATTACHMENT_MAX_MB * 1024L * 1024L;
         if (sizeBytes > max) {
             return typeName + " attachments can be at most " + (max / (1024 * 1024)) + " MB.";
         }

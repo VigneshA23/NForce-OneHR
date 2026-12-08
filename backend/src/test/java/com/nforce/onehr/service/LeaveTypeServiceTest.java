@@ -61,7 +61,7 @@ class LeaveTypeServiceTest {
         LeaveBalanceService balances = TestLeaveBalances.over(typeRepo, balanceRepo, requestRepo, policyRepo, occurrenceRepo,
                 new AttendanceProperties());
         service = new LeaveTypeService(typeRepo, planRuleRepo, balanceRepo, balances, yearEndService, accrual, TestLeaveBalances.everyoneEligible(), userRepo, employeeRepo,
-                auditService, new AuditSnapshotSerializer(new ObjectMapper()));
+                auditService, new AuditSnapshotSerializer(new ObjectMapper()), org.mockito.Mockito.mock(LeaveLedger.class));
         annual = LeaveType.builder().id(UUID.randomUUID()).code("ANNUAL").name("Annual Leave").build();
         lenient().when(userRepo.findByEmail("hr@test.com")).thenReturn(Optional.of(admin));
         lenient().when(typeRepo.save(any(LeaveType.class))).thenAnswer(inv -> {

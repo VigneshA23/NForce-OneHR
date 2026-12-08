@@ -53,9 +53,13 @@ class TeamApprovalEndpointsSecurityTest {
     @Configuration
     @EnableMethodSecurity
     static class Config {
-        @Bean LeaveController leaveController() { return new LeaveController(mock(LeaveService.class)); }
+        @Bean LeaveController leaveController() { return new LeaveController(mock(LeaveService.class), mock(com.nforce.onehr.service.LeaveCancellationService.class),
+                mock(com.nforce.onehr.service.LeaveYearSettingsService.class)); }
         @Bean ExpenseController expenseController() { return new ExpenseController(mock(ExpenseService.class)); }
         @Bean EmployeeController employeeController() { return new EmployeeController(mock(EmployeeService.class)); }
+        @Bean com.nforce.onehr.controller.LeaveDelegationController leaveDelegationController() {
+            return new com.nforce.onehr.controller.LeaveDelegationController(mock(com.nforce.onehr.service.ApprovalDelegationService.class));
+        }
         @Bean AttendanceRequestController attendanceRequestController() {
             return new AttendanceRequestController(mock(AttendanceRequestService.class));
         }
@@ -65,6 +69,7 @@ class TeamApprovalEndpointsSecurityTest {
     @Autowired ExpenseController expenseController;
     @Autowired EmployeeController employeeController;
     @Autowired AttendanceRequestController attendanceRequestController;
+    @Autowired com.nforce.onehr.controller.LeaveDelegationController leaveDelegationController;
 
     private static final String ID = "11111111-1111-1111-1111-111111111111";
     private static final String REASON = "{\"reason\":\"not now\"}";
@@ -75,6 +80,14 @@ class TeamApprovalEndpointsSecurityTest {
                 Arguments.of("leave", "GET", "/api/leave/approvals", null, "leave:APPROVE:TEAM"),
                 Arguments.of("leave", "POST", "/api/leave/requests/" + ID + "/approve", "", "leave:APPROVE:TEAM"),
                 Arguments.of("leave", "POST", "/api/leave/requests/" + ID + "/reject", REASON, "leave:APPROVE:TEAM"),
+                Arguments.of("leave", "POST", "/api/leave/cancellations/" + ID + "/approve", "{}", "leave:APPROVE:TEAM"),
+                Arguments.of("leave", "POST", "/api/leave/cancellations/" + ID + "/reject", REASON, "leave:APPROVE:TEAM"),
+                Arguments.of("leave", "GET", "/api/leave/cancellations/approvals", null, "leave:APPROVE:TEAM"),
+                // LV-12: only people who approve leave have approvals to hand over.
+                Arguments.of("delegation", "GET", "/api/leave/delegations", null, "leave:APPROVE:TEAM"),
+                Arguments.of("delegation", "POST", "/api/leave/delegations",
+                        "{\"delegateUserId\":\"" + ID + "\",\"startDate\":\"2026-12-10\",\"endDate\":\"2026-12-12\"}", "leave:APPROVE:TEAM"),
+                Arguments.of("delegation", "POST", "/api/leave/delegations/" + ID + "/revoke", "", "leave:APPROVE:TEAM"),
                 Arguments.of("leave", "GET", "/api/leave/team?from=2026-01-01&to=2026-01-02", null, "leave:VIEW:TEAM"),
                 Arguments.of("leave", "GET", "/api/leave/balances/team", null, "leave:VIEW:TEAM"),
                 Arguments.of("expense", "GET", "/api/expenses/claims/pending-manager", null, "expenses:APPROVE:TEAM"),
@@ -106,7 +119,8 @@ class TeamApprovalEndpointsSecurityTest {
     @MethodSource("gatedEndpoints")
     void withThePermission_isNotForbidden(String controller, String method, String path, String body, String authority)
             throws Exception {
-        assertEquals(200, call(controller, method, path, body, authority));
+        int status = call(controller, method, path, body, authority);
+        assertTrue(status >= 200 && status < 300, "expected 2xx, got " + status); // create = 201, revoke = 204
     }
 
     @ParameterizedTest
@@ -152,6 +166,7 @@ class TeamApprovalEndpointsSecurityTest {
             case "leave" -> leaveController;
             case "expense" -> expenseController;
             case "employee" -> employeeController;
+            case "delegation" -> leaveDelegationController;
             default -> attendanceRequestController;
         };
         MockMvc mvc = MockMvcBuilders.standaloneSetup(target).setControllerAdvice(new GlobalExceptionHandler()).build();

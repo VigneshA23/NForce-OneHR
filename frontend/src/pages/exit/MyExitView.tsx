@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
+import { MyDocumentsCard } from './FnfViews';
+import { MyInterviewCard } from './InterviewViews';
 import { exitApi, type ExitCase, type MyExit, type ReasonCategory, type ResignPreview } from '../../api/exit';
 import { useAuthStore } from '../../store/authStore';
 import { useToast } from '../../context/ToastContext';
@@ -173,7 +175,7 @@ export default function MyExitView() {
         <>
           <div style={{ ...card, display: 'grid', gap: 12 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-              <StatusBadge status={active.exitCase.status} />
+              <StatusBadge status={active.exitCase.status} immediate={active.exitCase.immediate} />
               <span style={{ fontSize: 13, color: 'var(--txt)' }}>
                 Last working day: <strong>{fmt(effectiveLwd(active.exitCase))}</strong>
                 {!active.exitCase.finalLwd && <span style={{ color: 'var(--txt-mut)' }}> (proposed – not confirmed yet)</span>}
@@ -193,10 +195,13 @@ export default function MyExitView() {
             <WithdrawalNote c={active.exitCase} />
             {active.exitCase.actions.includes('WITHDRAW') && <WithdrawBox c={active.exitCase} onDone={load} />}
           </div>
+          {(active.exitCase.status === 'APPROVED' || active.exitCase.status === 'CLEARANCE_COMPLETED') && <MyInterviewCard />}
           <CaseSummary detail={active} />
           <Timeline detail={active} />
         </>
       )}
+
+      <MyDocumentsCard />
 
       {data.history.length > 0 && (
         <div style={card}>

@@ -171,6 +171,7 @@ public class LeavePlanService {
                 .createdBy(actor.getId())
                 .build();
         applyProration(plan, req.proration());
+        if (req.cancellationAutoApprove() != null) plan.setCancellationAutoApprove(req.cancellationAutoApprove());
         plan = planRepository.save(plan);
         // The first version covers the whole current leave year, so the plan works for any assignment from now on.
         LeavePlanVersion v = versionRepository.save(LeavePlanVersion.builder()
@@ -199,6 +200,10 @@ public class LeavePlanService {
         plan.setName(name);
         plan.setDescription(blankToNull(req.description()));
         applyProration(plan, req.proration());
+        if (req.cancellationAutoApprove() != null && req.cancellationAutoApprove() != plan.isCancellationAutoApprove()) {
+            plan.setCancellationAutoApprove(req.cancellationAutoApprove());
+            changed = true;
+        }
         boolean prorationChanged = !prorationBefore.equals(LeaveAccrualService.Proration.of(plan));
         if (changed || prorationChanged) {
             planRepository.save(plan);
@@ -222,7 +227,7 @@ public class LeavePlanService {
                 r.carryForwardPriority(), r.eligibility(), r.limits(), r.accrual(), r.yearEnd())).toList();
         LeavePlan from = requirePlan(planId);
         PlanDetail created = create(new CreatePlanRequest(req.name(), from.getDescription(), from.getLeaveYearStartMonth(), rules,
-                prorationDto(from)), actorEmail);
+                prorationDto(from), from.isCancellationAutoApprove()), actorEmail);
         User actor = requireActor(actorEmail);
         auditService.log(actor.getId(), "LEAVE_PLAN_CLONED", created.plan().id(), null,
                 auditSnapshot.toJson(Map.of("clonedFrom", from.getName(), "name", created.plan().name())));
@@ -356,7 +361,7 @@ public class LeavePlanService {
         after.put("recreditCredited", req.recreditCredited());
         int changedBalances = 0;
         if (req.recreditCredited()) {
-            changedBalances = accrualService.reconcile(null, from, from.equals(LeaveBalanceService.yearStart(from.getYear())));
+            changedBalances = accrualService.reconcile(null, from, from.equals(LeaveBalanceService.yearStart(LeaveBalanceService.leaveYearOf(from))));
         }
         after.put("balancesUpdated", changedBalances);
         auditService.log(actor.getId(), "LEAVE_PLAN_VERSION_SAVED", plan.getId(), auditSnapshot.toJson(before), auditSnapshot.toJson(after));
@@ -365,8 +370,12 @@ public class LeavePlanService {
 
     // ── Rules ───────────────────────────────────────────────────────────────────────────────────
 
-    /** Checks the rules and returns their leave types by id. */
+    /** Checks the rules and returns their leave types by id. A plan needs at least one leave type. */
     Map<UUID, LeaveType> validateRules(List<TypeRuleRequest> rules) {
+        if (rules == null || rules.isEmpty()) {
+            // Employees on a plan can only apply for its types, so an empty plan would leave them nothing.
+            throw new IllegalArgumentException("Select at least one leave type for this plan.");
+        }
         Map<UUID, LeaveType> types = new HashMap<>();
         Set<UUID> seen = new HashSet<>();
         for (TypeRuleRequest r : rules) {
@@ -375,6 +384,10 @@ public class LeavePlanService {
             }
             LeaveType type = leaveTypeRepository.findById(r.leaveTypeId())
                     .orElseThrow(() -> new NoSuchElementException("Leave type not found: " + r.leaveTypeId()));
+            if (type.isOptionalHoliday()) {
+                throw new IllegalArgumentException(type.getName() + " isn't part of a leave plan: each location's allowance "
+                        + "is set on the Holidays page.");
+            }
             types.put(type.getId(), type);
             RuleLimits l = limitsOf(r);
             String mode = modeOf(type, l);
@@ -417,7 +430,7 @@ public class LeavePlanService {
                     .minDaysPerRequest(l.minDaysPerRequest())
                     .maxDaysPerRequest(l.maxDaysPerRequest())
                     .maxRequestsPerMonth(l.maxRequestsPerMonth())
-                    .maxRequestsPerYear(l.maxRequestsPerYear())
+                    .maxRequestsPerYear(null) // no yearly cap: the leave year and its balance limit a year
                     .maxConsecutiveDays(l.maxConsecutiveDays())
                     .noticeDays(l.noticeDays())
                     .noticeAppliesOverDays(l.noticeDays() == null ? null : l.noticeAppliesOverDays())
@@ -426,11 +439,13 @@ public class LeavePlanService {
                     .minHours(l.allowHourly() ? l.minHours() : null)
                     .attachmentRequiredOverDays(l.attachmentRequiredOverDays())
                     .attachmentAllowedTypes(normalizedExtensions(l.attachmentAllowedTypes()))
-                    .attachmentMaxMb(l.attachmentMaxMb())
+                    .attachmentMaxMb(null) // always LeaveRuleValidator.ATTACHMENT_MAX_MB
                     .sandwichEnabled(sandwichOn(type, l))
                     .sandwichAppliesTo(sandwichAppliesTo(l))
                     .sandwichMinDays(sandwichOn(type, l) ? l.sandwichMinDays() : null)
                     .sandwichAcrossRequests(sandwichOn(type, l) && l.sandwichAcrossRequests())
+                    .backdateWindowDays(backdateOf(l))
+                    .negativeBalanceLimitDays(negativeOf(l))
                     .creditFrequency(annual && req.creditFrequency() != null ? req.creditFrequency() : LeaveEntitlementPolicy.YEARLY)
                     .creditTiming(accrualOf(type, req).timing())
                     .accrualPauseLopOverDays(accrualOf(type, req).pauseLopOverDays())
@@ -488,11 +503,12 @@ public class LeavePlanService {
         if (l.maxDaysPerRequest() != null && l.maxConsecutiveDays() != null && l.maxConsecutiveDays().compareTo(l.maxDaysPerRequest()) < 0) {
             throw new IllegalArgumentException(n + "the maximum days in a row can't be less than the maximum days per request.");
         }
-        if (l.maxRequestsPerMonth() != null && l.maxRequestsPerYear() != null && l.maxRequestsPerMonth() > l.maxRequestsPerYear()) {
-            throw new IllegalArgumentException(n + "the requests allowed a month can't be more than a year.");
-        }
         if (l.minHours() != null && !l.allowHourly()) {
             throw new IllegalArgumentException(n + "minimum hours only applies when leave by the hour is allowed.");
+        }
+        if (l.negativeBalanceLimitDays() != null && l.negativeBalanceLimitDays().signum() > 0
+                && (!type.isAnnualBalance() || !LeavePlanTypeRule.MODE_QUOTA.equals(modeOf(type, l)))) {
+            throw new IllegalArgumentException(n + "a negative balance is only possible for regular paid leave with a number of days.");
         }
         if (l.noticeAppliesOverDays() != null && l.noticeDays() == null) {
             throw new IllegalArgumentException(n + "set the notice days for \"notice applies over\" to mean anything.");
@@ -501,8 +517,9 @@ public class LeavePlanService {
         if (ext != null && !ext.isBlank()) {
             for (String e : ext.split(",")) {
                 String x = e.trim().toLowerCase(Locale.ROOT).replaceFirst("^\\.", "");
-                if (!x.isEmpty() && !x.matches("[a-z0-9]{1,10}")) {
-                    throw new IllegalArgumentException(n + "\"" + e.trim() + "\" isn't a file extension (e.g. pdf, jpg).");
+                if (!x.isEmpty() && !ATTACHMENT_EXTENSIONS.contains(x)) {
+                    throw new IllegalArgumentException(n + "\"" + e.trim() + "\" isn't a supported file type. Choose from "
+                            + "PDF, Word documents (DOC, DOCX), images (JPG, JPEG, PNG) or Excel sheets (XLS, XLSX).");
                 }
             }
         }
@@ -525,6 +542,20 @@ public class LeavePlanService {
         return l.sandwichAppliesTo() == null ? LeavePlanTypeRule.SANDWICH_BOTH : l.sandwichAppliesTo();
     }
 
+    /**
+     * The attachment file types a plan can allow (the editor's PDF / Word / Images / Excel checkboxes). None = any file.
+     */
+    static final List<String> ATTACHMENT_EXTENSIONS = List.of("pdf", "doc", "docx", "jpg", "jpeg", "png", "xls", "xlsx");
+
+    /** A stored extension list without anything outside {@link #ATTACHMENT_EXTENSIONS} (older free-text values); null when none is left. */
+    static String supportedExtensions(String csv) {
+        String n = normalizedExtensions(csv);
+        if (n == null) return null;
+        String out = java.util.Arrays.stream(n.split(",")).filter(ATTACHMENT_EXTENSIONS::contains)
+                .collect(java.util.stream.Collectors.joining(","));
+        return out.isEmpty() ? null : out;
+    }
+
     /** "PDF, .jpg " -> "pdf,jpg"; null when blank. */
     static String normalizedExtensions(String csv) {
         if (csv == null) return null;
@@ -536,12 +567,23 @@ public class LeavePlanService {
     /** The stored rule's limits in request/response form. */
     private RuleLimits limitsDto(LeavePlanTypeRule r) {
         return new RuleLimits(r.getEntitlementMode(), r.getMinDaysPerRequest(), r.getMaxDaysPerRequest(),
-                r.getMaxRequestsPerMonth(), r.getMaxRequestsPerYear(), r.getMaxConsecutiveDays(), r.getNoticeDays(),
+                r.getMaxRequestsPerMonth(), null, r.getMaxConsecutiveDays(), r.getNoticeDays(),
                 r.getNoticeAppliesOverDays(), r.isAllowHalfDay(), r.isAllowHourly(), r.getMinHours(),
-                r.getAttachmentRequiredOverDays(), r.getAttachmentAllowedTypes(), r.getAttachmentMaxMb(),
+                r.getAttachmentRequiredOverDays(), supportedExtensions(r.getAttachmentAllowedTypes()), null,
                 planRuleService.clubbingOf(r.getId()), r.isSandwichEnabled(),
                 r.getSandwichAppliesTo() == null ? LeavePlanTypeRule.SANDWICH_BOTH : r.getSandwichAppliesTo(),
-                r.getSandwichMinDays(), r.isSandwichAcrossRequests());
+                r.getSandwichMinDays(), r.isSandwichAcrossRequests(), r.getBackdateWindowDays(),
+                r.getNegativeBalanceLimitDays());
+    }
+
+    /** LV-15: null is stored as 0 (no negative balance). */
+    private static BigDecimal negativeOf(RuleLimits l) {
+        return l.negativeBalanceLimitDays() == null ? BigDecimal.ZERO : l.negativeBalanceLimitDays().stripTrailingZeros();
+    }
+
+    /** LV-09: 0 is stored as null (not back-dated). */
+    private static Integer backdateOf(RuleLimits l) {
+        return l.backdateWindowDays() == null || l.backdateWindowDays() == 0 ? null : l.backdateWindowDays();
     }
 
     private static LeavePlanTypeEligibility eligibility(UUID ruleId, String type, String value) {
@@ -592,7 +634,6 @@ public class LeavePlanService {
             m.put("minDaysPerRequest", plain(l.minDaysPerRequest()));
             m.put("maxDaysPerRequest", plain(l.maxDaysPerRequest()));
             m.put("maxRequestsPerMonth", l.maxRequestsPerMonth());
-            m.put("maxRequestsPerYear", l.maxRequestsPerYear());
             m.put("maxConsecutiveDays", plain(l.maxConsecutiveDays()));
             m.put("noticeDays", l.noticeDays());
             m.put("noticeAppliesOverDays", l.noticeDays() == null ? null : plain(l.noticeAppliesOverDays()));
@@ -601,13 +642,14 @@ public class LeavePlanService {
             m.put("minHours", l.allowHourly() ? plain(l.minHours()) : null);
             m.put("attachmentRequiredOverDays", plain(l.attachmentRequiredOverDays()));
             m.put("attachmentAllowedTypes", normalizedExtensions(l.attachmentAllowedTypes()));
-            m.put("attachmentMaxMb", l.attachmentMaxMb());
             m.put("notNextTo", nullSafe(l.notNextToTypeIds()).stream().map(UUID::toString).distinct().sorted().toList());
             boolean sandwich = sandwichOn(t, l);
             m.put("sandwichEnabled", sandwich);
             m.put("sandwichAppliesTo", sandwich ? sandwichAppliesTo(l) : null);
             m.put("sandwichMinDays", sandwich ? plain(l.sandwichMinDays()) : null);
             m.put("sandwichAcrossRequests", sandwich && l.sandwichAcrossRequests());
+            m.put("backdateWindowDays", backdateOf(l));
+            m.put("negativeBalanceLimitDays", plain(negativeOf(l)));
             AccrualSettings a = accrualOf(t, r);
             m.put("creditTiming", a.timing());
             m.put("accrualPauseLopOverDays", plain(a.pauseLopOverDays()));
@@ -705,7 +747,7 @@ public class LeavePlanService {
         return new PlanSummary(p.getId(), p.getName(), p.getDescription(), p.getLeaveYearStartMonth(), p.getStatus(),
                 p.isOrgDefault(), current.map(LeavePlanVersion::getVersion).orElse(null),
                 current.map(LeavePlanVersion::getEffectiveFrom).orElse(null), typeCount, employees, p.getUpdatedAt(),
-                prorationDto(p));
+                prorationDto(p), p.isCancellationAutoApprove());
     }
 
     private static com.nforce.onehr.dto.LeavePlanDtos.Proration prorationDto(LeavePlan p) {
@@ -747,6 +789,7 @@ public class LeavePlanService {
         m.put("prorationMethod", p.getProrationMethod());
         m.put("prorationCutoffDay", p.getProrationCutoffDay());
         m.put("prorationRounding", p.getProrationRounding());
+        m.put("cancellationAutoApprove", p.isCancellationAutoApprove());
         if (rules != null) m.put("rules", rules);
         return m;
     }

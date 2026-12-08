@@ -7,6 +7,8 @@ import com.nforce.onehr.entity.Role;
 import com.nforce.onehr.entity.RolePermission;
 import com.nforce.onehr.entity.RoleVersion;
 import com.nforce.onehr.entity.User;
+import com.nforce.onehr.exception.GovernanceBoundaryException;
+import com.nforce.onehr.exception.HighRiskConfirmationRequiredException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nforce.onehr.entity.AuditLog;
@@ -75,6 +77,7 @@ public class RoleAdminService {
     private final AuditLogRepository auditLogRepository;
     private final ObjectMapper objectMapper;
     private final PermissionCatalogue permissionCatalogue;
+    private final GovernanceGuard governanceGuard;
 
     // ─── Reads ──────────────────────────────────────────────────────────────────
 
@@ -290,13 +293,19 @@ public class RoleAdminService {
                 .active(true)
                 .build());
         List<Grant> grants = req.grants() == null ? List.of() : req.grants();
+        List<HighRiskConfirmationRequiredException.Item> highRisk = List.of();
         if (!grants.isEmpty()) {
             requireAuthority(actor, CONFIGURE_AUTHORITY);
             applyGrants(actor, role, grants);
+            // Still inside the transaction: a refusal here rolls the new role back with its grants.
+            highRisk = governanceGuard.requireConfirmation(authorityStrings(grantsOf(role.getId())), false, req.confirmHighRisk(), req.reason());
         }
-        auditService.log(actor.getId(), "ROLE_CREATED", null, null,
-                auditSnapshot.toJson(Map.of("role", role.getCode(), "name", name, "permissions", authorityStrings(grantsOf(role.getId())))));
-        recordVersion(role, "CREATED", actor, null, null);
+        Map<String, Object> created = new LinkedHashMap<>(Map.of("role", role.getCode(), "name", name, "permissions", authorityStrings(grantsOf(role.getId()))));
+        withReason(created, req.reason());
+        if (!highRisk.isEmpty()) created.put("highRisk", true);
+        auditService.log(actor.getId(), "ROLE_CREATED", null, null, auditSnapshot.toJson(created));
+        recordVersion(role, "CREATED", actor, req.reason(), null);
+        governanceGuard.highRiskApplied(actor, null, role.getId(), "Created role " + name + " with high-risk permissions", highRisk, req.reason());
         return get(role.getId());
     }
 
@@ -355,8 +364,13 @@ public class RoleAdminService {
      * ceiling, no self-change), session sign-out and ROLE_CHANGED audit as Manage Roles — all in this
      * one transaction, so any refusal leaves both the role and every assignment untouched.
      */
-    @Transactional
     public void delete(Integer roleId, boolean removeFromUsers, String actorEmail) {
+        delete(roleId, removeFromUsers, null, null, actorEmail);
+    }
+
+    /** {@code reason}/{@code confirmHighRisk}: needed when removing the role from its holders is a high-risk change. */
+    @Transactional
+    public void delete(Integer roleId, boolean removeFromUsers, String reason, Boolean confirmHighRisk, String actorEmail) {
         User actor = requireActor(actorEmail);
         Role role = requireCustomRole(roleId, "deleted");
         assertRoleWithinCeiling(actor, role);
@@ -369,7 +383,7 @@ public class RoleAdminService {
         for (User holder : holders) {
             Set<Integer> remaining = holder.getRoles().stream().map(Role::getId)
                     .filter(id -> !id.equals(roleId)).collect(Collectors.toCollection(LinkedHashSet::new));
-            userManagementService.setUserRoles(holder.getId(), remaining, actorEmail);
+            userManagementService.setUserRoles(holder.getId(), remaining, reason, confirmHighRisk, actorEmail);
         }
         List<String> permissions = authorityStrings(grantsOf(roleId));
         rolePermissionRepository.deleteByRole_Id(roleId);
@@ -383,11 +397,20 @@ public class RoleAdminService {
 
     /** Replaces the role's grants in configurable modules with exactly {@code grants}. */
     public RoleDetail setPermissions(Integer roleId, List<Grant> grants, int expectedVersion, String actorEmail) {
-        return setPermissions(roleId, grants, expectedVersion, null, actorEmail);
+        return setPermissions(roleId, grants, expectedVersion, null, null, actorEmail);
     }
 
-    @Transactional
     public RoleDetail setPermissions(Integer roleId, List<Grant> grants, int expectedVersion, String reason, String actorEmail) {
+        return setPermissions(roleId, grants, expectedVersion, reason, null, actorEmail);
+    }
+
+    /**
+     * {@code confirmHighRisk}: a change touching a HIGH-sensitivity or fenced permission must be confirmed with a
+     * reason (428 otherwise — the whole transaction, grants included, rolls back).
+     */
+    @Transactional
+    public RoleDetail setPermissions(Integer roleId, List<Grant> grants, int expectedVersion, String reason,
+                                     Boolean confirmHighRisk, String actorEmail) {
         User actor = requireActor(actorEmail);
         Role role = requireListedRole(roleId);
         requireVersion(role, expectedVersion);
@@ -398,24 +421,24 @@ public class RoleAdminService {
         applyGrants(actor, role, grants);
         List<String> after = authorityStrings(grantsOf(roleId));
         if (!before.equals(after)) {
+            // Authorities added or removed on a HIGH-sensitivity node (roles, user management, payroll, ...)
+            // are called out so the history and any alerting can single them out.
+            Set<String> changed = GovernanceGuard.changed(before, after);
+            List<HighRiskConfirmationRequiredException.Item> highRisk =
+                    governanceGuard.requireConfirmation(changed, false, confirmHighRisk, reason);
             role.setUpdatedAt(LocalDateTime.now());
             roleRepository.save(role);
             notifyHoldersAfterCommit(roleId);
-            // Authorities added or removed on a HIGH-sensitivity node (roles, user management, payroll, ...)
-            // are called out so the history and any alerting can single them out.
-            Set<String> changed = new TreeSet<>(after);
-            changed.addAll(before);
-            Set<String> unchanged = new HashSet<>(after);
-            unchanged.retainAll(before);
-            changed.removeAll(unchanged);
             List<String> highImpact = changed.stream().filter(this::isHighImpact).toList();
             Map<String, Object> afterState = new LinkedHashMap<>(Map.of("role", role.getCode(), "permissions", after));
             if (!highImpact.isEmpty()) afterState.put("highImpact", highImpact);
+            if (!highRisk.isEmpty()) afterState.put("highRisk", true);
             withReason(afterState, reason);
             auditService.log(actor.getId(), "ROLE_PERMISSIONS_UPDATED", null,
                     auditSnapshot.toJson(Map.of("role", role.getCode(), "permissions", before)),
                     auditSnapshot.toJson(afterState));
             recordVersion(role, "PERMISSIONS", actor, reason, null);
+            governanceGuard.highRiskApplied(actor, null, roleId, "Changed high-risk permissions of role " + role.getDisplayName(), highRisk, reason);
         }
         return get(roleId);
     }
@@ -478,8 +501,25 @@ public class RoleAdminService {
             toSave.add(RolePermission.builder().role(role).permission(registered.get(e.getKey())).scope(e.getValue()).build());
         }
         if (touched.isEmpty()) return;
-        effectivePermissionService.assertWithinCeiling(actor.getRoles(), touched,
-                "You can only grant or remove permissions you hold yourself, at the same scope or wider.");
+        // A fenced permission can't be put on (or taken off) a role you hold: that would be self-delegation.
+        boolean ownRole = actor.getRoles().stream().anyMatch(r -> Objects.equals(r.getId(), role.getId()));
+        if (ownRole) {
+            List<String> fenced = touched.stream().filter(a -> effectivePermissionService.isFenced(a.substring(0, a.lastIndexOf(':'))))
+                    .sorted().toList();
+            if (!fenced.isEmpty()) {
+                GovernanceBoundaryException e = new GovernanceBoundaryException("You hold this role yourself, so you can't add or remove "
+                        + "permissions the Account Owner has fenced on it: " + String.join(", ", fenced) + ".", fenced);
+                governanceGuard.recordRejection(actor, null, role.getId(), e);
+                throw e;
+            }
+        }
+        try {
+            effectivePermissionService.assertCanAdminister(actor, touched,
+                    "You can only grant or remove permissions you hold yourself, at the same scope or wider.");
+        } catch (GovernanceBoundaryException e) {
+            governanceGuard.recordRejection(actor, null, role.getId(), e);
+            throw e;
+        }
         rolePermissionRepository.deleteAll(toDelete);
         rolePermissionRepository.saveAll(toSave);
     }
@@ -499,8 +539,13 @@ public class RoleAdminService {
      * system-role rule, holder notification) and is saved as a NEW version of its own, so a restore
      * can itself be undone. Only a Super Admin may restore.
      */
-    @Transactional
     public RoleRestoreResult restore(Integer roleId, int versionNo, int expectedVersion, String reason, String actorEmail) {
+        return restore(roleId, versionNo, expectedVersion, reason, null, actorEmail);
+    }
+
+    @Transactional
+    public RoleRestoreResult restore(Integer roleId, int versionNo, int expectedVersion, String reason,
+                                     Boolean confirmHighRisk, String actorEmail) {
         User actor = requireActor(actorEmail);
         if (EffectivePermissionService.activeRoles(actor.getRoles()).stream().noneMatch(r -> "SUPER_ADMIN".equals(r.getCode())))
             throw new IllegalArgumentException("Only a Super Admin can restore a previous version of a role.");
@@ -552,6 +597,8 @@ public class RoleAdminService {
         List<String> afterPerms = authorityStrings(grantsOf(roleId));
         if (beforePerms.equals(afterPerms) && !detailsChanged)
             throw new IllegalArgumentException("This role already matches version " + versionNo + ".");
+        List<HighRiskConfirmationRequiredException.Item> highRisk =
+                governanceGuard.requireConfirmation(GovernanceGuard.changed(beforePerms, afterPerms), false, confirmHighRisk, reason);
 
         role.setUpdatedAt(LocalDateTime.now());
         roleRepository.save(role);
@@ -569,9 +616,11 @@ public class RoleAdminService {
         after.put("permissions", afterPerms);
         after.put("restoredFromVersion", versionNo);
         if (!skipped.isEmpty()) after.put("skipped", skipped);
+        if (!highRisk.isEmpty()) after.put("highRisk", true);
         withReason(after, reason);
         auditService.log(actor.getId(), "ROLE_RESTORED", null, auditSnapshot.toJson(before), auditSnapshot.toJson(after));
         recordVersion(role, "RESTORED", actor, reason, versionNo);
+        governanceGuard.highRiskApplied(actor, null, roleId, "Restored role " + role.getDisplayName() + " to version " + versionNo, highRisk, reason);
         return new RoleRestoreResult(get(roleId), skipped);
     }
 
@@ -594,12 +643,16 @@ public class RoleAdminService {
 
     // ─── Membership ─────────────────────────────────────────────────────────────
 
-    @Transactional
     public RoleDetail addMember(Integer roleId, UUID userId, String actorEmail) {
+        return addMember(roleId, userId, null, null, actorEmail);
+    }
+
+    @Transactional
+    public RoleDetail addMember(Integer roleId, UUID userId, String reason, Boolean confirmHighRisk, String actorEmail) {
         if (isDefaultCategory(requireListedRole(roleId)))
             throw new IllegalArgumentException("Employee is the default category for people with no additional role — it can't be assigned.");
         Set<Integer> ids = currentRoleIds(userId);
-        if (ids.add(roleId)) userManagementService.setUserRoles(userId, ids, actorEmail);
+        if (ids.add(roleId)) userManagementService.setUserRoles(userId, ids, reason, confirmHighRisk, actorEmail);
         return get(roleId);
     }
 
@@ -609,7 +662,18 @@ public class RoleAdminService {
      * last Super Admin…) in its own transaction, so a refused user is reported without blocking the rest.
      */
     public List<BulkMemberResult> bulkMembers(Integer roleId, List<UUID> userIds, boolean remove, String actorEmail) {
+        return bulkMembers(roleId, userIds, remove, null, null, actorEmail);
+    }
+
+    /**
+     * A high-risk role (HIGH-sensitivity or fenced permissions, or Super Admin) is confirmed once for the whole
+     * batch, up front — so a missing confirmation is one 428, not a failure per user.
+     */
+    public List<BulkMemberResult> bulkMembers(Integer roleId, List<UUID> userIds, boolean remove, String reason,
+                                              Boolean confirmHighRisk, String actorEmail) {
         Role role = requireListedRole(roleId);
+        governanceGuard.requireConfirmation(effectivePermissionService.administrationScope(List.of(role)),
+                "SUPER_ADMIN".equals(role.getCode()), confirmHighRisk, reason);
         if (isDefaultCategory(role))
             throw new IllegalArgumentException("Employee is the default category for people with no additional role — it can't be assigned or removed.");
         List<UUID> distinct = userIds.stream().distinct().toList();
@@ -623,7 +687,7 @@ public class RoleAdminService {
             try {
                 Set<Integer> ids = currentRoleIds(userId);
                 boolean changed = remove ? ids.remove(roleId) : ids.add(roleId);
-                if (changed) userManagementService.setUserRoles(userId, ids, actorEmail);
+                if (changed) userManagementService.setUserRoles(userId, ids, reason, confirmHighRisk, actorEmail);
                 results.add(new BulkMemberResult(userId, name, true,
                         !changed ? (remove ? "Didn't hold this role" : "Already held this role") : (remove ? "Removed" : "Added")));
             } catch (RuntimeException e) {
@@ -633,13 +697,17 @@ public class RoleAdminService {
         return results;
     }
 
-    @Transactional
     public RoleDetail removeMember(Integer roleId, UUID userId, String actorEmail) {
+        return removeMember(roleId, userId, null, null, actorEmail);
+    }
+
+    @Transactional
+    public RoleDetail removeMember(Integer roleId, UUID userId, String reason, Boolean confirmHighRisk, String actorEmail) {
         Role role = requireListedRole(roleId);
         if (isDefaultCategory(role))
             throw new IllegalArgumentException("Employee is the default category for people with no additional role — it can't be removed. Assign or remove other roles instead.");
         Set<Integer> ids = currentRoleIds(userId);
-        if (ids.remove(roleId)) userManagementService.setUserRoles(userId, ids, actorEmail);
+        if (ids.remove(roleId)) userManagementService.setUserRoles(userId, ids, reason, confirmHighRisk, actorEmail);
         return get(roleId);
     }
 
@@ -647,7 +715,7 @@ public class RoleAdminService {
 
     private static final List<String> ACTION_ORDER = List.of(
             Permission.VIEW, Permission.CREATE, Permission.EDIT, Permission.DELETE,
-            Permission.APPROVE, Permission.REVERT, Permission.EXPORT, Permission.CONFIGURE);
+            Permission.APPROVE, Permission.REVERT, Permission.EXPORT, Permission.CONFIGURE, Permission.ADJUST);
     private static final Comparator<Grant> GRANT_ORDER = Comparator.comparing(Grant::module)
             .thenComparingInt(g -> ACTION_ORDER.indexOf(g.action()));
 
@@ -688,12 +756,17 @@ public class RoleAdminService {
     }
 
     private void assertRoleWithinCeiling(User actor, Role role) {
-        effectivePermissionService.assertWithinCeiling(actor.getRoles(), effectivePermissionService.coverage(List.of(role)),
-                "This role has permissions beyond your own.");
+        try {
+            effectivePermissionService.assertCanAdminister(actor, effectivePermissionService.administrationScope(List.of(role)),
+                    "This role has permissions beyond your own.");
+        } catch (GovernanceBoundaryException e) {
+            governanceGuard.recordRejection(actor, null, role.getId(), e);
+            throw e;
+        }
     }
 
     private void requireAuthority(User actor, String authority) {
-        if (!effectivePermissionService.coverage(actor.getRoles()).contains(authority))
+        if (!effectivePermissionService.coverageOf(actor).contains(authority))
             throw new AccessDeniedException("Missing " + authority);
     }
 

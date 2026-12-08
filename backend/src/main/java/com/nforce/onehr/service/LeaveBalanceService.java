@@ -3,6 +3,7 @@ package com.nforce.onehr.service;
 import com.nforce.onehr.config.AttendanceProperties;
 import com.nforce.onehr.dto.LeaveBalanceResponse;
 import com.nforce.onehr.entity.LeaveBalance;
+import com.nforce.onehr.entity.LeaveLedgerEntry;
 import com.nforce.onehr.entity.LeaveOccurrence;
 import com.nforce.onehr.entity.LeaveRequest;
 import com.nforce.onehr.entity.LeaveType;
@@ -66,21 +67,28 @@ public class LeaveBalanceService {
     private final AttendanceProperties attendanceProperties;
     private final LeaveAccrualService accrualService;
     private final LeaveEligibilityService eligibilityService;
+    // LV-11: every change to a balance row is also a ledger entry.
+    private final LeaveLedger ledger;
 
     // ── Leave year ──────────────────────────────────────────────────────────────────────────────
-    // January–December: there is no organisation-level leave-year setting. Every leave-year
-    // calculation in the codebase goes through these, so changing the leave year is one place.
+    // YE-06: the leave year follows the organisation's start month (LeaveYear, FiscalYear.containing); January-December
+    // by default. A leave year is identified by its start year. Every leave-year calculation goes through these.
 
     public static int leaveYearOf(LocalDate date) {
-        return date.getYear();
+        return LeaveYear.of(date);
     }
 
     public static LocalDate yearStart(int year) {
-        return LocalDate.of(year, 1, 1);
+        return LeaveYear.start(year);
     }
 
     public static LocalDate yearEnd(int year) {
-        return LocalDate.of(year, 12, 31);
+        return LeaveYear.end(year);
+    }
+
+    /** "2026", or "FY 2026-27" for a leave year that doesn't start in January. */
+    public static String yearLabel(int year) {
+        return LeaveYear.label(year);
     }
 
     /** "Today" in the business timezone, not the JVM's. */
@@ -194,11 +202,22 @@ public class LeaveBalanceService {
 
     public AnnualPosition position(LeaveBalance b, UUID excludeRequestId) {
         int year = b.getYear();
+        List<LeaveRequest> pendings = leaveRequestRepository.findPendingOverlapping(
+                b.getEmployeeUserId(), b.getLeaveType().getId(), yearStart(year), yearEnd(year));
+        return position(b, pendings, excludeRequestId, accrualService.project(b.getEmployeeUserId(), b.getLeaveType(), year));
+    }
+
+    /**
+     * {@link #position(LeaveBalance, UUID)} from already loaded facts: {@code pendings} the balance's PENDING requests
+     * (any that don't overlap its leave year count 0), {@code projection} its credits still to come.
+     */
+    AnnualPosition position(LeaveBalance b, Collection<LeaveRequest> pendings, UUID excludeRequestId,
+                            LeaveAccrualService.Projection projection) {
+        int year = b.getYear();
         LocalDate cutoff = b.getCarriedForwardExpiresOn();
         BigDecimal pending = ZERO;
         BigDecimal pendingEligible = ZERO;
-        for (LeaveRequest r : leaveRequestRepository.findPendingOverlapping(
-                b.getEmployeeUserId(), b.getLeaveType().getId(), yearStart(year), yearEnd(year))) {
+        for (LeaveRequest r : pendings) {
             if (r.getId().equals(excludeRequestId)) continue;
             LeaveDayCounts counts = LeaveDayCounts.parse(r.getDayCounts());
             pending = pending.add(daysByYear(r.getStartDate(), r.getEndDate(), r.getTotalDays(), counts).getOrDefault(year, ZERO));
@@ -210,7 +229,7 @@ public class LeaveBalanceService {
                 pending,
                 pendingEligible,
                 cutoff == null || !today().isAfter(cutoff),
-                accrualService.project(b.getEmployeeUserId(), b.getLeaveType(), year));
+                projection);
     }
 
     static BigDecimal carriedForwardAvailable(LeaveBalance b) {
@@ -272,7 +291,7 @@ public class LeaveBalanceService {
     @Transactional
     public void requireAvailable(UUID employeeUserId, LeaveType type, LocalDate start, LocalDate end,
                                  BigDecimal totalDays, UUID excludeRequestId, LeaveDayCounts counts) {
-        if (!type.isPaid() || unlimitedInPlan(employeeUserId, type, start)) return;
+        if (!type.isPaid() || type.isOptionalHoliday() || unlimitedInPlan(employeeUserId, type, start)) return;
         if (type.isPerOccurrence()) {
             OccurrencePosition p = occurrencePosition(employeeUserId, type, start, excludeRequestId);
             if (p.remaining().compareTo(totalDays) < 0) {
@@ -290,11 +309,13 @@ public class LeaveBalanceService {
             BigDecimal demand = p.pendingDays().add(seg.getValue());
             BigDecimal supply = p.currentAvailable()
                     .add(p.upcomingCredits())
-                    .add(p.carriedForwardAvailable().min(p.pendingCarryForwardEligible().add(eligible)));
+                    .add(p.carriedForwardAvailable().min(p.pendingCarryForwardEligible().add(eligible)))
+                    // LV-15: the plan may let the balance go this far below zero beyond the whole year's entitlement.
+                    .add(negativeLimit(employeeUserId, type, segmentStart(start, year)));
             if (supply.compareTo(demand) < 0) {
                 // YE-03: name the leave year that is short — a cross-year request is checked per year.
                 BigDecimal left = supply.subtract(p.pendingDays()).max(ZERO);
-                throw new IllegalArgumentException("Not enough " + year + " " + type.getName() + ": " + formatDays(left)
+                throw new IllegalArgumentException("Not enough " + yearLabel(year) + " " + type.getName() + ": " + formatDays(left)
                         + (left.compareTo(BigDecimal.ONE) == 0 ? " day" : " days") + " available, "
                         + formatDays(seg.getValue()) + " requested.");
             }
@@ -315,7 +336,14 @@ public class LeaveBalanceService {
     @Transactional
     public void consume(UUID employeeUserId, LeaveType type, LocalDate start, LocalDate end, BigDecimal totalDays,
                         LeaveDayCounts counts) {
-        if (!type.isPaid() || unlimitedInPlan(employeeUserId, type, start)) return;
+        consume(employeeUserId, type, start, end, totalDays, counts, null, null);
+    }
+
+    /** LV-11: as above, with the approved request and the approver for its AVAILED ledger entries. */
+    @Transactional
+    public void consume(UUID employeeUserId, LeaveType type, LocalDate start, LocalDate end, BigDecimal totalDays,
+                        LeaveDayCounts counts, UUID requestId, UUID actorId) {
+        if (!type.isPaid() || type.isOptionalHoliday() || unlimitedInPlan(employeeUserId, type, start)) return;
         if (type.isPerOccurrence()) {
             LeaveOccurrence o = occurrenceRepository.findCovering(employeeUserId, type.getId(), start)
                     .orElseGet(() -> openOccurrence(employeeUserId, type, start));
@@ -345,15 +373,65 @@ public class LeaveBalanceService {
                 fromCf = cfAvailable.min(eligible);
             }
             BigDecimal fromCurrent = days.subtract(fromCf);
-            // Credits still to come this year may be used in advance (used_days then exceeds total_days).
+            // Credits still to come this year may be used in advance (used_days then exceeds total_days), and (LV-15)
+            // beyond them down to the plan's negative balance limit.
             BigDecimal upcoming = accrualService.project(employeeUserId, type, seg.getKey()).upcomingDays();
-            if (fromCurrent.compareTo(current.add(upcoming)) > 0) {
+            if (fromCurrent.compareTo(current.add(upcoming).add(negativeLimit(employeeUserId, type, segmentStart))) > 0) {
                 throw insufficient();
             }
             b.setCarriedForwardUsedDays(b.getCarriedForwardUsedDays().add(fromCf));
             b.setUsedDays(b.getUsedDays().add(fromCurrent));
             leaveBalanceRepository.save(b);
+            String note = "Leave " + start + (end.equals(start) ? "" : " to " + end);
+            LocalDate date = start.isAfter(yearStart(seg.getKey())) ? start : yearStart(seg.getKey());
+            ledger.record(employeeUserId, type, seg.getKey(), date, LeaveLedgerEntry.AVAILED, LeaveLedgerEntry.CARRIED,
+                    fromCf.negate(), "LEAVE_REQUEST", requestId, note, actorId);
+            ledger.record(employeeUserId, type, seg.getKey(), date, LeaveLedgerEntry.AVAILED, LeaveLedgerEntry.CURRENT,
+                    fromCurrent.negate(), "LEAVE_REQUEST", requestId, note, actorId);
         }
+    }
+
+    /**
+     * LV-08: gives back days a cancelled (or partly cancelled) approved request had deducted — {@code perYear}
+     * leave year -> days. {@code start}: the request's original start, which decided the plan rule at approval.
+     * Annual types get the days back via {@link #credit} (carried-forward first, then the current year);
+     * per-occurrence types reduce the occurrence's used days. Unpaid and unlimited types deducted nothing.
+     */
+    @Transactional
+    public void release(UUID employeeUserId, LeaveType type, LocalDate start, Map<Integer, BigDecimal> perYear) {
+        release(employeeUserId, type, start, perYear, null, null);
+    }
+
+    /** LV-11: as above, with the cancelled request and the actor for its CANCELLED ledger entries. */
+    @Transactional
+    public void release(UUID employeeUserId, LeaveType type, LocalDate start, Map<Integer, BigDecimal> perYear,
+                        UUID requestId, UUID actorId) {
+        if (!type.isPaid() || type.isOptionalHoliday() || unlimitedInPlan(employeeUserId, type, start)) return;
+        if (type.isPerOccurrence()) {
+            BigDecimal total = perYear.values().stream().reduce(ZERO, BigDecimal::add);
+            occurrenceRepository.findCovering(employeeUserId, type.getId(), start).ifPresent(o -> {
+                o.setUsedDays(o.getUsedDays().subtract(total).max(ZERO));
+                occurrenceRepository.save(o);
+            });
+            return;
+        }
+        perYear.forEach((year, days) -> {
+            if (days.signum() > 0) {
+                creditBack(employeeUserId, type, year, days, LeaveLedgerEntry.CANCELLED, "LEAVE_REQUEST", requestId,
+                        "Leave cancelled, days given back", actorId);
+            }
+        });
+    }
+
+    /** LV-15: how far below zero the type's balance may go beyond the year's whole entitlement on {@code date}. */
+    public BigDecimal negativeLimit(UUID employeeUserId, LeaveType type, LocalDate date) {
+        if (!type.isAnnualBalance()) return ZERO;
+        return planRuleService.ruleFor(employeeUserId, type.getId(), date)
+                .map(r -> r.limits().negativeLimit()).orElse(ZERO);
+    }
+
+    private static LocalDate segmentStart(LocalDate start, int year) {
+        return start.isAfter(yearStart(year)) ? start : yearStart(year);
     }
 
     /** LV-02: the employee's plan gives this paid type without limit — nothing is checked or deducted. */
@@ -396,6 +474,12 @@ public class LeaveBalanceService {
      */
     @Transactional
     public BigDecimal debitUpTo(UUID employeeUserId, LeaveType type, LocalDate date, BigDecimal max) {
+        return debitUpTo(employeeUserId, type, date, max, null);
+    }
+
+    /** LV-11: as above, with the penalty for its PENALTY ledger entries. */
+    @Transactional
+    public BigDecimal debitUpTo(UUID employeeUserId, LeaveType type, LocalDate date, BigDecimal max, UUID penaltyId) {
         if (!type.isAnnualBalance() || max == null || max.signum() <= 0) return ZERO;
         if (!eligibilityService.isEligible(employeeUserId, type)) return ZERO; // falls through to the next type or LOP
         LeaveBalance b = ensureBalance(employeeUserId, type, leaveYearOf(date));
@@ -407,6 +491,11 @@ public class LeaveBalanceService {
         b.setCarriedForwardUsedDays(b.getCarriedForwardUsedDays().add(fromCf));
         b.setUsedDays(b.getUsedDays().add(fromCurrent));
         leaveBalanceRepository.save(b);
+        String note = "Attendance penalty on " + date;
+        ledger.record(employeeUserId, type, leaveYearOf(date), date, LeaveLedgerEntry.PENALTY, LeaveLedgerEntry.CARRIED,
+                fromCf.negate(), "PENALTY", penaltyId, note, null);
+        ledger.record(employeeUserId, type, leaveYearOf(date), date, LeaveLedgerEntry.PENALTY, LeaveLedgerEntry.CURRENT,
+                fromCurrent.negate(), "PENALTY", penaltyId, note, null);
         return fromCf.add(fromCurrent);
     }
 
@@ -418,14 +507,85 @@ public class LeaveBalanceService {
     // which bucket gets the credit back; the total is always exact. Store the split if expiry disputes arise.
     @Transactional
     public boolean credit(UUID employeeUserId, LeaveType type, int year, BigDecimal days) {
+        return credit(employeeUserId, type, year, days, null, null);
+    }
+
+    /** LV-11: a penalty reversal with the penalty and actor for its PENALTY (positive) ledger entries. */
+    @Transactional
+    public boolean credit(UUID employeeUserId, LeaveType type, int year, BigDecimal days, UUID penaltyId, UUID actorId) {
+        return creditBack(employeeUserId, type, year, days, LeaveLedgerEntry.PENALTY, "PENALTY", penaltyId,
+                "Attendance penalty reversed", actorId);
+    }
+
+    /** Puts days back, carried-forward first, then the current year, and records them (see {@link #credit}). */
+    private boolean creditBack(UUID employeeUserId, LeaveType type, int year, BigDecimal days, String entryType,
+                               String sourceType, UUID sourceId, String note, UUID actorId) {
         Optional<LeaveBalance> row = leaveBalanceRepository.findByEmployeeUserIdAndLeaveTypeIdAndYear(employeeUserId, type.getId(), year);
         row.ifPresent(b -> {
             BigDecimal toCf = b.getCarriedForwardUsedDays().min(days);
+            BigDecimal usedBefore = b.getUsedDays();
             b.setCarriedForwardUsedDays(b.getCarriedForwardUsedDays().subtract(toCf));
             b.setUsedDays(b.getUsedDays().subtract(days.subtract(toCf)).max(ZERO));
             leaveBalanceRepository.save(b);
+            LocalDate date = today();
+            ledger.record(employeeUserId, type, year, date, entryType, LeaveLedgerEntry.CARRIED, toCf, sourceType, sourceId, note, actorId);
+            ledger.record(employeeUserId, type, year, date, entryType, LeaveLedgerEntry.CURRENT,
+                    usedBefore.subtract(b.getUsedDays()), sourceType, sourceId, note, actorId);
         });
         return row.isPresent();
+    }
+
+    // ── Crediting dry run ───────────────────────────────────────────────────────────────────────
+
+    /**
+     * The crediting dry run ({@link LeaveAccrualService#preview}) with each line's balance today and after the credit:
+     * the balance the employee's Leave page shows for that type and leave year (credited − used + usable carried
+     * forward − pending), plus the days the period would credit. A leave year with no balance row yet starts at 0
+     * (less any leave already requested in it). Nothing is written.
+     *
+     * <p>The balances and pending requests of every line are loaded in two queries, not per line: a preview covers every
+     * employee for every type (two types and 760 employees on a hosted database ran past the 30-second transaction
+     * limit when each line looked its own up).
+     */
+    @Transactional(readOnly = true)
+    public com.nforce.onehr.dto.LeaveConfigDtos.AccrualPreview creditingPreview(LocalDate asOf) {
+        com.nforce.onehr.dto.LeaveConfigDtos.AccrualPreview p = accrualService.preview(asOf);
+        if (p.lines().isEmpty()) return p;
+        Map<UUID, LeaveType> types = leaveTypeRepository.findAll().stream()
+                .collect(Collectors.toMap(LeaveType::getId, Function.identity(), (a, b) -> a));
+        int minYear = p.lines().stream().mapToInt(com.nforce.onehr.dto.LeaveConfigDtos.AccrualPreviewLine::year).min().orElseThrow();
+        int maxYear = p.lines().stream().mapToInt(com.nforce.onehr.dto.LeaveConfigDtos.AccrualPreviewLine::year).max().orElseThrow();
+        Map<String, LeaveBalance> balances = new java.util.HashMap<>();
+        for (LeaveBalance b : leaveBalanceRepository.findByYearGreaterThanEqual(minYear)) {
+            if (b.getYear() <= maxYear) balances.put(balanceKey(b.getEmployeeUserId(), b.getLeaveType().getId(), b.getYear()), b);
+        }
+        Map<String, List<LeaveRequest>> pendings = new java.util.HashMap<>();
+        for (LeaveRequest r : leaveRequestRepository.findAllPendingOverlapping(yearStart(minYear), yearEnd(maxYear))) {
+            if (r.getLeaveType() == null) continue;
+            pendings.computeIfAbsent(r.getEmployeeUserId() + "|" + r.getLeaveType().getId(), k -> new ArrayList<>()).add(r);
+        }
+        List<com.nforce.onehr.dto.LeaveConfigDtos.AccrualPreviewLine> lines = p.lines().stream()
+                .map(l -> {
+                    LeaveType type = types.get(l.leaveTypeId());
+                    if (type == null) return l;
+                    LeaveBalance b = balances.get(balanceKey(l.employeeUserId(), type.getId(), l.year()));
+                    if (b == null) {
+                        b = LeaveBalance.builder().employeeUserId(l.employeeUserId()).leaveType(type).year(l.year())
+                                .totalDays(ZERO).usedDays(ZERO).carriedForwardDays(ZERO).carriedForwardUsedDays(ZERO)
+                                .carriedForwardExpiredDays(ZERO).build();
+                    }
+                    LocalDate from = yearStart(l.year()), to = yearEnd(l.year());
+                    List<LeaveRequest> inYear = pendings.getOrDefault(l.employeeUserId() + "|" + type.getId(), List.of()).stream()
+                            .filter(r -> !r.getStartDate().isAfter(to) && !r.getEndDate().isBefore(from)).toList();
+                    // the balance shown is what is left of credited days; credits still to come don't enter it
+                    return l.withBalance(position(b, inYear, null, LeaveAccrualService.Projection.NONE).remaining());
+                })
+                .toList();
+        return new com.nforce.onehr.dto.LeaveConfigDtos.AccrualPreview(p.asOf(), p.employees(), p.creditDays(), p.paused(), lines, p.period());
+    }
+
+    private static String balanceKey(UUID employeeUserId, UUID leaveTypeId, int year) {
+        return employeeUserId + "|" + leaveTypeId + "|" + year;
     }
 
     // ── Display ─────────────────────────────────────────────────────────────────────────────────
@@ -527,6 +687,9 @@ public class LeaveBalanceService {
     public LeaveBalanceResponse toResponse(LeaveBalance b) {
         AnnualPosition p = position(b, null);
         LeaveType t = b.getLeaveType();
+        // LV-15: on top of the year's whole entitlement, the plan may allow a negative balance (rule on today / 1 Jan).
+        LocalDate asOf = b.getYear() == leaveYearOf(today()) ? today() : yearStart(b.getYear());
+        BigDecimal negativeLimit = b.getEmployeeUserId() == null ? ZERO : negativeLimit(b.getEmployeeUserId(), t, asOf);
         return LeaveBalanceResponse.builder()
                 .balanceId(b.getId())
                 .leaveTypeId(t.getId())
@@ -536,6 +699,7 @@ public class LeaveBalanceService {
                 .classification(t.getClassification())
                 .entitlementBasis(LeaveType.BASIS_ANNUAL)
                 .year(b.getYear())
+                .yearLabel(yearLabel(b.getYear()))
                 .totalDays(b.getTotalDays())
                 .usedDays(b.getUsedDays().add(b.getCarriedForwardUsedDays()))
                 .pendingDays(p.pendingDays())
@@ -548,7 +712,8 @@ public class LeaveBalanceService {
                 .creditFrequency(p.projection().frequency())
                 .annualQuotaDays(b.getTotalDays().add(p.upcomingCredits()))
                 .upcomingCreditDays(p.upcomingCredits())
-                .availableToApplyDays(p.availableToApply())
+                .availableToApplyDays(p.availableToApply().add(negativeLimit))
+                .negativeLimitDays(negativeLimit)
                 .nextCreditDate(p.projection().nextCreditDate())
                 .nextCreditDays(p.projection().nextCreditDays())
                 .build();
@@ -566,7 +731,7 @@ public class LeaveBalanceService {
                 .leaveTypeName(type.getName())
                 .classification(type.getClassification())
                 .entitlementBasis(LeaveType.BASIS_PER_OCCURRENCE)
-                .year(leaveYearOf(today))
+                .year(leaveYearOf(today)).yearLabel(yearLabel(leaveYearOf(today)))
                 .totalDays(p.entitlement())
                 .usedDays(p.used())
                 .pendingDays(p.pending())
@@ -584,7 +749,7 @@ public class LeaveBalanceService {
                 .classification(type.getClassification())
                 .entitlementBasis("UNLIMITED")
                 .unlimited(true)
-                .year(year)
+                .year(year).yearLabel(yearLabel(year))
                 .build();
     }
 

@@ -553,7 +553,7 @@ public class AssetService {
     }
 
     private void assertCanDecideRequest(User actor, UUID requestOwnerUserId) {
-        ApprovalGuards.assertCanDecide(actor, effectivePermissionService.coverage(actor.getRoles()), "assets",
+        ApprovalGuards.assertCanDecide(actor, effectivePermissionService.coverageOf(actor), "assets",
                 requestOwnerUserId, null,
                 () -> historyRepo.findByEmployeeUserIdAndEffectiveToIsNull(requestOwnerUserId)
                         .map(EmployeeManagerHistory::getManagerUserId)

@@ -1,13 +1,16 @@
 import { useState } from 'react';
-import { History, Shield } from 'lucide-react';
+import { History, Shield, Undo2 } from 'lucide-react';
 import { AuditLogView } from '../components/audit/AuditLogView';
 import { AccessChangesView } from '../components/audit/AccessChangesView';
+import { ReversalsView } from '../components/audit/ReversalsView';
 
-type View = 'access' | 'activity';
+type View = 'access' | 'activity' | 'reversals';
 
 const VIEWS = [
   { key: 'access' as const, label: 'Access changes', icon: Shield, color: 'var(--risk)' },
   { key: 'activity' as const, label: 'My audit activity', icon: History, color: 'var(--brand)' },
+  // HR Revert: every revert / redo / recall (audit_security:VIEW:ALL holders always qualify).
+  { key: 'reversals' as const, label: 'Reversals', icon: Undo2, color: 'var(--warn)' },
 ];
 
 /** Audit & Security: the Super Admin's org-wide access changes, plus their own audited activity. Only holders of
@@ -29,6 +32,8 @@ export default function AuditSecurityPage() {
       </div>
       {view === 'access' ? (
         <AccessChangesView />
+      ) : view === 'reversals' ? (
+        <ReversalsView />
       ) : (
         <AuditLogView config={{
           title: 'Audit & Security',

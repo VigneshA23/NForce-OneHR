@@ -8,6 +8,7 @@ import com.nforce.onehr.dto.LeaveConfigDtos.AccrualRunResult;
 import com.nforce.onehr.dto.LeaveEmployeeProfile;
 import com.nforce.onehr.entity.LeaveAccrualCredit;
 import com.nforce.onehr.entity.LeaveBalance;
+import com.nforce.onehr.entity.LeaveLedgerEntry;
 import com.nforce.onehr.entity.LeaveEntitlementPolicy;
 import com.nforce.onehr.entity.LeavePlan;
 import com.nforce.onehr.entity.LeaveType;
@@ -51,7 +52,7 @@ import static java.math.BigDecimal.ZERO;
  * <ul>
  *   <li><b>Share of month m</b> = round2(quota·m/12) − round2(quota·(m−1)/12), so the year always adds up
  *       to the quota exactly (15 → 1.25 each month; 10 → 0.83, 0.84, 0.83 …).</li>
- *   <li><b>Eligible months</b>: from the joining month to December, stopping after the month of the last
+ *   <li><b>Eligible months</b>: from the joining month to the leave year's last month, stopping after the month of the last
  *       working day. A month whose plan doesn't include the type (or whose "applies to" rules exclude the
  *       employee) is not credited.</li>
  *   <li><b>Joining and exit months</b> (LV-04, per plan): by MONTHS they count whole — or not at all when the
@@ -72,6 +73,9 @@ import static java.math.BigDecimal.ZERO;
  * running this again (nightly, on view, from "Run now", on two instances) never double-credits.
  * Employees no longer active, or no longer eligible for the type, get no new credits; what they already
  * have stays. Plan changes re-credit months already credited through {@link #reconcile}.
+ *
+ * <p>YE-06: a month {@code m} of {@code year} is the m-th month of that leave year ({@link LeaveYear}): month 1 is
+ * April for an April–March leave year, January (the calendar's numbering) for the default.
  */
 @Slf4j
 @Service
@@ -90,6 +94,7 @@ public class LeaveAccrualService {
     private final PlatformTransactionManager transactionManager;
     private final LeaveJobMonitor jobMonitor;
     private final LeaveAccrualPauseFacts pauseFacts;
+    private final LeaveLedger ledger;
 
     // ── The schedule (pure) ─────────────────────────────────────────────────────────────────────
 
@@ -120,10 +125,10 @@ public class LeaveAccrualService {
          * or the exit month.
          */
         BigDecimal fraction(int year, int m, LocalDate joining, LocalDate lastWorkingDay) {
-            boolean joinMonth = joining != null && joining.getYear() == year && joining.getMonthValue() == m;
-            boolean exitMonth = lastWorkingDay != null && lastWorkingDay.getYear() == year && lastWorkingDay.getMonthValue() == m;
+            boolean joinMonth = LeaveYear.inMonth(joining, year, m);
+            boolean exitMonth = LeaveYear.inMonth(lastWorkingDay, year, m);
             if (!joinMonth && !exitMonth) return BigDecimal.ONE;
-            int length = java.time.YearMonth.of(year, m).lengthOfMonth();
+            int length = LeaveYear.yearMonth(year, m).lengthOfMonth();
             int from = joinMonth ? joining.getDayOfMonth() : 1;
             int to = exitMonth ? lastWorkingDay.getDayOfMonth() : length;
             if (to < from) return ZERO;
@@ -210,9 +215,9 @@ public class LeaveAccrualService {
     public static Map<Integer, BigDecimal> schedule(IntFunction<MonthRule> ruleOfMonth, LocalDate joining,
                                                     LocalDate lastWorkingDay, int year) {
         TreeMap<Integer, BigDecimal> out = new TreeMap<>();
-        int first = joining == null || joining.getYear() < year ? 1 : joining.getYear() == year ? joining.getMonthValue() : 13;
-        int last = lastWorkingDay == null || lastWorkingDay.getYear() > year ? 12
-                : lastWorkingDay.getYear() == year ? lastWorkingDay.getMonthValue() : 0;
+        int first = joining == null || LeaveYear.of(joining) < year ? 1 : LeaveYear.of(joining) == year ? LeaveYear.monthIndex(joining) : 13;
+        int last = lastWorkingDay == null || LeaveYear.of(lastWorkingDay) > year ? 12
+                : LeaveYear.of(lastWorkingDay) == year ? LeaveYear.monthIndex(lastWorkingDay) : 0;
         Map<Integer, MonthRule> rules = new HashMap<>();
         Set<Integer> partial = new HashSet<>();
         for (int m = first; m <= last; m++) {
@@ -312,13 +317,13 @@ public class LeaveAccrualService {
         for (List<Integer> group : periodGroups(schedule.keySet(), rules)) {
             int first = group.get(0), last = group.get(group.size() - 1);
             MonthRule r = rules.get(first);
-            LocalDate periodStart = LocalDate.of(year, r.periodStart(first), 1);
+            LocalDate periodStart = LeaveYear.monthStart(year, r.periodStart(first));
             if (r.atEnd()) {
-                LocalDate end = java.time.YearMonth.of(year, last).atEndOfMonth();
+                LocalDate end = LeaveYear.yearMonth(year, last).atEndOfMonth();
                 if (lastWorkingDay != null && lastWorkingDay.isBefore(end)) end = lastWorkingDay;
-                out.add(new Credit(List.copyOf(group), r, end.plusDays(1), LocalDate.of(year, first, 1), end));
+                out.add(new Credit(List.copyOf(group), r, end.plusDays(1), LeaveYear.monthStart(year, first), end));
             } else {
-                out.add(new Credit(List.copyOf(group), r, LocalDate.of(year, first, 1),
+                out.add(new Credit(List.copyOf(group), r, LeaveYear.monthStart(year, first),
                         periodStart.minusMonths(r.periodMonths()), periodStart.minusDays(1)));
             }
         }
@@ -405,9 +410,9 @@ public class LeaveAccrualService {
      */
     static MonthRule monthRule(LeavePlanCatalog catalog, UUID employeeUserId, LeaveEmployeeProfile profile, LeaveType type,
                                int year, int m, boolean requireEligible) {
-        LocalDate date = LocalDate.of(year, m, 1);
+        LocalDate date = LeaveYear.monthStart(year, m);
         LocalDate joining = profile != null ? profile.joiningDate() : null;
-        if (joining != null && joining.getYear() == year && joining.getMonthValue() == m && joining.isAfter(date)) date = joining;
+        if (LeaveYear.inMonth(joining, year, m) && joining.isAfter(date)) date = joining;
         final LocalDate on = date;
         Optional<LeavePlanCatalog.TypeRule> rule = requireEligible
                 ? LeaveEligibilityService.applicableRule(catalog, employeeUserId, profile, type.getId(), date)
@@ -496,8 +501,11 @@ public class LeaveAccrualService {
         for (int m : sortedMonths(months)) {
             BigDecimal days = schedule.get(m);
             if (days == null || days.signum() == 0) continue;
-            if (creditRepository.insertIfAbsent(UUID.randomUUID(), employeeUserId, type.getId(), year, m, days) == 1) {
+            UUID creditId = UUID.randomUUID();
+            if (creditRepository.insertIfAbsent(creditId, employeeUserId, type.getId(), year, m, days) == 1) {
                 added = added.add(days);
+                ledger.record(employeeUserId, type, year, LeaveYear.monthStart(year, m), LeaveLedgerEntry.ACCRUAL,
+                        LeaveLedgerEntry.CURRENT, days, "ACCRUAL_CREDIT", creditId, "Credited for " + monthLabel(year, m), null);
             }
         }
         if (added.signum() != 0) {
@@ -545,10 +553,11 @@ public class LeaveAccrualService {
         return new Projection(next.rule().freq(), upcoming, next.creditDate(), nextDays);
     }
 
-    /** The frequency to show for a year: this month's rule for the current year, January's for a later year, December's for an earlier one. */
+    /** The frequency to show for a year: this month's rule for the current year, the first month's for a later year, the last month's for an earlier one. */
     private String frequencyShownFor(LeavePlanCatalog catalog, UUID employeeUserId, LeaveType type, int year) {
         LocalDate today = today();
-        LocalDate date = year == today.getYear() ? today : year > today.getYear() ? LocalDate.of(year, 1, 1) : LocalDate.of(year, 12, 31);
+        int current = LeaveYear.of(today);
+        LocalDate date = year == current ? today : year > current ? LeaveYear.start(year) : LeaveYear.end(year);
         return catalog.ruleFor(employeeUserId, type.getId(), date)
                 .map(LeavePlanCatalog.TypeRule::creditFrequency).orElse(LeaveEntitlementPolicy.YEARLY);
     }
@@ -556,7 +565,8 @@ public class LeaveAccrualService {
     @Transactional(readOnly = true)
     public List<AccrualCreditResponse> history(UUID employeeUserId, UUID leaveTypeId, int year) {
         return creditRepository.findByEmployeeUserIdAndLeaveTypeIdAndYearOrderByMonthAsc(employeeUserId, leaveTypeId, year).stream()
-                .map(c -> new AccrualCreditResponse(c.getYear(), c.getMonth(), c.getDays(), c.getSource(), c.getCreditedAt()))
+                .map(c -> new AccrualCreditResponse(c.getYear(), c.getMonth(), c.getDays(), c.getSource(), c.getCreditedAt(),
+                        monthLabel(c.getYear(), c.getMonth())))
                 .toList();
     }
 
@@ -599,7 +609,7 @@ public class LeaveAccrualService {
             List<LeaveAccrualCredit> rows = creditRepository.findByEmployeeUserIdAndLeaveTypeIdAndYearOrderByMonthAsc(
                     b.getEmployeeUserId(), type.getId(), year);
             if (rows.isEmpty()) continue;
-            int fromMonth = year == fromYear ? from.getMonthValue() : 1;
+            int fromMonth = year == fromYear ? LeaveYear.monthIndex(from) : 1;
             boolean migrated = rows.stream().anyMatch(r -> LeaveAccrualCredit.SOURCE_MIGRATION.equals(r.getSource()));
             BigDecimal before = b.getTotalDays();
             if (migrated) {
@@ -613,6 +623,9 @@ public class LeaveAccrualService {
                 }
                 creditRepository.saveAll(rows);
                 b.setTotalDays(newCredited);
+                ledger.record(b.getEmployeeUserId(), type, year, LeaveBalanceService.yearStart(year), LeaveLedgerEntry.ACCRUAL,
+                        LeaveLedgerEntry.CURRENT, newCredited.subtract(before), "ACCRUAL_CREDIT", null,
+                        "Re-credited month by month under the leave plan", null);
             } else {
                 BigDecimal delta = ZERO;
                 List<LeaveAccrualCredit> touched = new ArrayList<>();
@@ -623,6 +636,9 @@ public class LeaveAccrualService {
                     BigDecimal share = schedule.getOrDefault(r.getMonth(), ZERO);
                     if (share.compareTo(r.getDays()) == 0) continue;
                     delta = delta.add(share.subtract(r.getDays()));
+                    ledger.record(b.getEmployeeUserId(), type, year, LeaveYear.monthStart(year, r.getMonth()), LeaveLedgerEntry.ACCRUAL,
+                            LeaveLedgerEntry.CURRENT, share.subtract(r.getDays()), "ACCRUAL_CREDIT", r.getId(),
+                            "Re-credited for " + monthLabel(year, r.getMonth()) + " (plan or dates changed)", null);
                     r.setDays(share);
                     touched.add(r);
                 }
@@ -640,7 +656,7 @@ public class LeaveAccrualService {
 
     // ── Batch ───────────────────────────────────────────────────────────────────────────────────
 
-    /** Nightly, so a missed run catches up the next night. In January it also finishes the previous year. */
+    /** Nightly, so a missed run catches up the next night. In a leave year's first month it also finishes the previous year. */
     @Scheduled(cron = "${app.leave.accrual.cron:0 15 0 * * *}", zone = "${app.attendance.zone:Asia/Kolkata}")
     public void scheduledRun() {
         try {
@@ -650,24 +666,73 @@ public class LeaveAccrualService {
         }
     }
 
+    /** What one run credited, for its history entry: the months, the leave types, the days and the employees. */
+    static final class RunTally {
+        java.time.YearMonth firstMonth, lastMonth;
+        final Set<String> leaveTypes = new java.util.TreeSet<>();
+        final Set<UUID> employees = new HashSet<>();
+        BigDecimal days = ZERO;
+
+        void credited(Posting posting, BigDecimal added) {
+            if (added.signum() == 0) return;
+            days = days.add(added);
+            employees.add(posting.employeeUserId());
+            leaveTypes.add(posting.type().getName());
+            for (Due d : posting.dues()) {
+                if (d.paused()) continue;
+                for (int m : d.months()) {
+                    java.time.YearMonth ym = LeaveYear.yearMonth(posting.year(), m);
+                    if (firstMonth == null || ym.isBefore(firstMonth)) firstMonth = ym;
+                    if (lastMonth == null || ym.isAfter(lastMonth)) lastMonth = ym;
+                }
+            }
+        }
+
+        String period() {
+            return firstMonth == null ? "Nothing was due" : rangeLabel(firstMonth, lastMonth);
+        }
+    }
+
     /** Credits everything due for every active, eligible employee. {@code actorId} null = scheduler. */
     public AccrualRunResult run(UUID actorId) {
         LocalDate today = today();
         int year = LeaveBalanceService.leaveYearOf(today);
         Set<UUID> failed = new LinkedHashSet<>();
-        AccrualRunResult result = runYear(year, today, failed);
-        if (today.getMonthValue() == 1) {
-            AccrualRunResult previous = runYear(year - 1, today, failed);
+        RunTally tally = new RunTally();
+        AccrualRunResult result = runYear(year, today, failed, tally);
+        if (LeaveYear.monthIndex(today) == 1) {
+            AccrualRunResult previous = runYear(year - 1, today, failed, tally);
             result = new AccrualRunResult(year, result.employeesChecked() + previous.employeesChecked(),
                     result.creditsAdded() + previous.creditsAdded(), result.failures() + previous.failures(), List.of(),
                     result.creditsPaused() + previous.creditsPaused());
         }
-        // YE-07: every run leaves one audit entry (its "last run" status) and alerts Super Admins on failures.
-        List<String> failedCodes = jobMonitor.recordRun(LeaveJobMonitor.ACCRUAL, "Leave crediting", actorId, Map.of(
-                "year", year, "employeesChecked", result.employeesChecked(),
-                "creditsAdded", result.creditsAdded(), "creditsPaused", result.creditsPaused(), "failures", result.failures()), failed);
+        // YE-07: every run leaves one audit entry (its "last run" status, and the run's line in the Audit History of
+        // whoever ran it by hand) and alerts Super Admins on failures.
+        List<String> failedCodes = jobMonitor.recordRun(LeaveJobMonitor.ACCRUAL, "Leave crediting", actorId,
+                runDetails(actorId == null, result, tally), failed);
         return new AccrualRunResult(result.year(), result.employeesChecked(), result.creditsAdded(), result.failures(), failedCodes,
                 result.creditsPaused());
+    }
+
+    /**
+     * The run's history entry, in reading order: how it ran (manual or the nightly job), how it ended, the months and
+     * leave types credited, and the counts. The last five keys are what the "last run" line under Run crediting now reads.
+     */
+    static Map<String, Object> runDetails(boolean scheduled, AccrualRunResult result, RunTally tally) {
+        Map<String, Object> d = new java.util.LinkedHashMap<>();
+        d.put("runType", scheduled ? "Nightly job" : "Manual");
+        d.put("status", result.failures() == 0 ? "Completed"
+                : result.creditsAdded() > 0 ? "Completed with failures" : "Failed");
+        d.put("period", tally.period());
+        d.put("leaveTypes", tally.leaveTypes.isEmpty() ? "None" : String.join(", ", tally.leaveTypes));
+        d.put("employeesCredited", tally.employees.size());
+        d.put("daysCredited", tally.days.stripTrailingZeros().toPlainString());
+        d.put("year", result.year());
+        d.put("employeesChecked", result.employeesChecked());
+        d.put("creditsAdded", result.creditsAdded());
+        d.put("creditsPaused", result.creditsPaused());
+        d.put("failures", result.failures());
+        return d;
     }
 
     /** Every (employee, type) of {@code year} with something due by {@code asOf}; nothing is written. */
@@ -690,7 +755,7 @@ public class LeaveAccrualService {
         return out;
     }
 
-    private AccrualRunResult runYear(int year, LocalDate today, Set<UUID> failed) {
+    private AccrualRunResult runYear(int year, LocalDate today, Set<UUID> failed, RunTally tally) {
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         int checked = 0, added = 0, paused = 0, failures = 0;
         for (Posting posting : plans(year, today)) {
@@ -699,6 +764,7 @@ public class LeaveAccrualService {
                 BigDecimal[] r = tx.execute(s -> post(posting));
                 if (r != null && r[0].signum() != 0) added++;
                 if (r != null) paused += r[1].intValue();
+                if (r != null) tally.credited(posting, r[0]);
             } catch (Exception e) {
                 failures++;
                 failed.add(posting.employeeUserId());
@@ -710,15 +776,20 @@ public class LeaveAccrualService {
     }
 
     /**
-     * LV-03 dry run: what a crediting run on {@code asOf} (default today) would post, without writing anything. One line
-     * per credit: credited, or paused with the reason. In January it includes what is still due for the previous year.
+     * LV-03 dry run: what crediting up to {@code asOf} (default today) would post, without writing anything. One line per
+     * employee, leave type and leave year, with every credit due in the period added up (paused credits listed in the
+     * reason). It covers each leave year from the current one to that of {@code asOf}, and in a leave year's first month
+     * what is still due for the previous one (as a run then does).
      */
     @Transactional(readOnly = true)
     public AccrualPreview preview(LocalDate asOf) {
         LocalDate on = asOf != null ? asOf : today();
         int year = LeaveBalanceService.leaveYearOf(on);
-        List<Posting> postings = new ArrayList<>(plans(year, on));
-        if (on.getMonthValue() == 1) postings.addAll(plans(year - 1, on));
+        java.util.TreeSet<Integer> years = new java.util.TreeSet<>(List.of(year));
+        if (LeaveYear.monthIndex(on) == 1) years.add(year - 1);
+        for (int y = LeaveBalanceService.leaveYearOf(today()); y < year; y++) years.add(y);
+        List<Posting> postings = new ArrayList<>();
+        for (int y : years) postings.addAll(plans(y, on));
         Set<UUID> ids = new HashSet<>();
         postings.forEach(p -> ids.add(p.employeeUserId()));
         Map<UUID, String> names = new HashMap<>(), codes = new HashMap<>();
@@ -729,24 +800,80 @@ public class LeaveAccrualService {
         List<AccrualPreviewLine> lines = new ArrayList<>();
         BigDecimal credited = ZERO;
         int pausedCount = 0;
+        java.time.YearMonth firstMonth = null;
         for (Posting p : postings) {
-            for (Due d : p.dues()) {
-                lines.add(new AccrualPreviewLine(p.employeeUserId(), names.get(p.employeeUserId()), codes.get(p.employeeUserId()),
-                        p.type().getId(), p.type().getName(), p.year(), d.months(), d.days(), d.credit().creditDate(),
-                        d.credit().rule().freq(), d.paused() ? "PAUSED" : "CREDIT", d.pauseReason()));
-                if (d.paused()) pausedCount++;
-                else credited = credited.add(d.days());
-            }
+            if (p.dues().isEmpty()) continue;
+            AccrualPreviewLine line = previewLine(p, names.get(p.employeeUserId()), codes.get(p.employeeUserId()));
+            lines.add(line);
+            credited = credited.add(line.days());
+            pausedCount += (int) p.dues().stream().filter(Due::paused).count();
+            java.time.YearMonth first = LeaveYear.yearMonth(p.year(), line.months().get(0));
+            if (firstMonth == null || first.isBefore(firstMonth)) firstMonth = first;
         }
         lines.sort(java.util.Comparator.comparing((AccrualPreviewLine l) -> l.employeeName() == null ? "" : l.employeeName())
-                .thenComparing(AccrualPreviewLine::leaveTypeName).thenComparing(AccrualPreviewLine::year)
-                .thenComparing(l -> l.months().get(0)));
-        return new AccrualPreview(on, ids.size(), credited, pausedCount, lines);
+                .thenComparing(AccrualPreviewLine::leaveTypeName).thenComparing(AccrualPreviewLine::year));
+        java.time.YearMonth lastMonth = java.time.YearMonth.from(on);
+        String period = firstMonth == null ? null : rangeLabel(firstMonth, firstMonth.isAfter(lastMonth) ? firstMonth : lastMonth);
+        return new AccrualPreview(on, (int) lines.stream().map(AccrualPreviewLine::employeeUserId).distinct().count(),
+                credited, pausedCount, lines, period);
+    }
+
+    /** One employee's credits of one type and leave year in the period, added up (paused months not counted). */
+    static AccrualPreviewLine previewLine(Posting p, String employeeName, String employeeCode) {
+        List<Integer> months = new ArrayList<>();
+        BigDecimal days = ZERO;
+        List<String> pauses = new ArrayList<>();
+        LocalDate firstDate = null, lastDate = null;
+        int creditedDues = 0, pausedDues = 0;
+        for (Due d : p.dues()) {
+            months.addAll(d.months());
+            LocalDate date = d.credit().creditDate();
+            if (firstDate == null || date.isBefore(firstDate)) firstDate = date;
+            if (lastDate == null || date.isAfter(lastDate)) lastDate = date;
+            if (d.paused()) {
+                pausedDues++;
+                pauses.add(periodLabel(p.year(), d.months()) + ": " + d.pauseReason());
+            } else {
+                creditedDues++;
+                days = days.add(d.days());
+            }
+        }
+        months.sort(Integer::compare);
+        String status = pausedDues == 0 ? AccrualPreviewLine.CREDIT
+                : creditedDues == 0 ? AccrualPreviewLine.PAUSED : AccrualPreviewLine.PARTLY_PAUSED;
+        String reason = pauses.isEmpty() ? null
+                : pauses.size() == 1 && creditedDues == 0 ? p.dues().get(0).pauseReason() : String.join("; ", pauses);
+        Due last = p.dues().get(p.dues().size() - 1);
+        return new AccrualPreviewLine(p.employeeUserId(), employeeName, employeeCode, p.type().getId(), p.type().getName(),
+                p.year(), months, days, lastDate, last.credit().rule().freq(), status, reason,
+                rangeLabel(LeaveYear.yearMonth(p.year(), months.get(0)), LeaveYear.yearMonth(p.year(), months.get(months.size() - 1))),
+                firstDate);
+    }
+
+    /** "Jan – Mar 2027", "Jan – Jan 2027" or, across calendar years, "Dec 2026 – Feb 2027". */
+    static String rangeLabel(java.time.YearMonth from, java.time.YearMonth to) {
+        java.time.format.DateTimeFormatter month = java.time.format.DateTimeFormatter.ofPattern("MMM", java.util.Locale.ENGLISH);
+        java.time.format.DateTimeFormatter monthYear = java.time.format.DateTimeFormatter.ofPattern("MMM yyyy", java.util.Locale.ENGLISH);
+        return from.getYear() == to.getYear()
+                ? from.format(month) + " – " + to.format(monthYear)
+                : from.format(monthYear) + " – " + to.format(monthYear);
     }
 
     static List<Integer> sortedMonths(Set<Integer> months) {
         List<Integer> out = new ArrayList<>(months);
         out.sort(Integer::compare);
         return out;
+    }
+
+    /** "Nov 2026": month {@code month} (1 = first) of leave year {@code year}. */
+    static String monthLabel(int year, int month) {
+        return LeaveYear.yearMonth(year, month).format(java.time.format.DateTimeFormatter.ofPattern("MMM yyyy", java.util.Locale.ENGLISH));
+    }
+
+    /** "Apr 2026" or "Jan 2027 – Mar 2027": the calendar months of a credit's leave-year months. */
+    static String periodLabel(int year, List<Integer> months) {
+        if (months.isEmpty()) return "";
+        String first = monthLabel(year, months.get(0));
+        return months.size() == 1 ? first : first + " – " + monthLabel(year, months.get(months.size() - 1));
     }
 }

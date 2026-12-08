@@ -29,6 +29,8 @@ public class MeController {
     private final UserRepository userRepository;
     private final EffectivePermissionService effectivePermissionService;
     private final PermissionCatalogue permissionCatalogue;
+    private final com.nforce.onehr.security.GovernanceFenceService governanceFenceService;
+    private final com.nforce.onehr.repository.EmployeeRepository employeeRepository;
 
     /**
      * Which pages need which permission, from permission-catalogue.yml, so the sidebar and the route guard
@@ -47,12 +49,21 @@ public class MeController {
         User user = userRepository.findByEmail(auth.getName())
                 .orElseThrow(() -> new NoSuchElementException("User not found: " + auth.getName()));
 
+        // US-E13: an ex-employee has no permissions and a single "Ex-employee" role.
+        if (employeeRepository.findExitedAt(user.getId()) != null) {
+            return new MyPermissionsResponse(com.nforce.onehr.service.ExitAccessService.EX_EMPLOYEE_ROLE,
+                    List.of(com.nforce.onehr.service.ExitAccessService.EX_EMPLOYEE_ROLE), java.util.Map.of(), java.util.Map.of());
+        }
+
         List<String> roleCodes = user.getRoles().stream().map(Role::getCode).sorted().toList();
         String primaryRole = RoleUtils.primaryRoleCode(user.getRoles(), "EMPLOYEE");
 
         return new MyPermissionsResponse(primaryRole, roleCodes,
-                effectivePermissionService.effectivePermissions(user.getRoles()),
+                effectivePermissionService.effectivePermissionsOf(user),
                 effectivePermissionService.effectivePermissions(
-                        user.getRoles().stream().filter(r -> !r.isSystem()).toList()));
+                        user.getRoles().stream().filter(r -> !r.isSystem()).toList()),
+                governanceFenceService.isOwner(user.getId()),
+                governanceFenceService.rules().keySet().stream().sorted().toList(),
+                new java.util.TreeMap<>(governanceFenceService.delegationScopes(user.getId())));
     }
 }

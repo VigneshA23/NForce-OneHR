@@ -19,6 +19,8 @@ import EmployeeMasterPage from './pages/EmployeeMasterPage';
 import ExceptionDashboardPage from './pages/ExceptionDashboardPage';
 import UserManagementPage from './pages/UserManagementPage';
 import RolesPermissionsPage from './pages/RolesPermissionsPage';
+import GovernancePage from './pages/GovernancePage';
+import HighRiskConfirmHost from './components/HighRiskConfirmHost';
 import ProfilePage from './pages/ProfilePage';
 import EmployeeProfileViewPage from './pages/EmployeeProfileViewPage';
 import UserPreferencesPage from './pages/UserPreferencesPage';
@@ -35,6 +37,7 @@ import PayrollRunDetailPage from './pages/payroll/PayrollRunDetailPage';
 import PayrollSetupPage from './pages/payroll/PayrollSetupPage';
 import StatutoryCompliancePage from './pages/payroll/StatutoryCompliancePage';
 import PayrollReportsPage from './pages/payroll/PayrollReportsPage';
+import LopReversalPage from './pages/payroll/LopReversalPage';
 import MyFinancesPage from './pages/MyFinancesPage';
 import FinanceAdminPage from './pages/FinanceAdminPage';
 import DocumentsPage from './pages/DocumentsPage';
@@ -82,6 +85,9 @@ import PayrollReviewDisputePreview from './pages/payroll/PayrollReviewDisputePre
 import EarlyWarningPreview from './pages/penalization/EarlyWarningPreview';
 import EarlyGoingBreakPreview from './pages/penalization/EarlyGoingBreakPreview';
 import PenaltyAnalyticsPreview from './pages/my-team/PenaltyAnalyticsPreview';
+import WfhPolicyPreview from './pages/wfh/WfhPolicyPreview';
+import WfhRangePreview from './pages/wfh/WfhRangePreview';
+import WfhCancelPreview from './pages/wfh/WfhCancelPreview';
 // Design-review mock only (PN-04) - auto-assignment rules, resolve explanations and history.
 import AssignmentRulesPreview from './pages/penalization/AssignmentRulesPreview';
 import { hasPermission } from './lib/permissions';
@@ -140,6 +146,7 @@ function RequirePasswordChanged({ children }: { children: React.ReactNode }) {
 export default function App() {
   return (
     <ToastProvider>
+    <HighRiskConfirmHost />
     <BrowserRouter>
       <Routes>
         {/* Public — landing + role guides */}
@@ -195,6 +202,9 @@ export default function App() {
         <Route path="/early-warning-preview" element={<EarlyWarningPreview />} />
         <Route path="/early-going-break-preview" element={<EarlyGoingBreakPreview />} />
         <Route path="/penalty-analytics-preview" element={<PenaltyAnalyticsPreview />} />
+        <Route path="/wfh-policy-preview" element={<WfhPolicyPreview />} />
+        <Route path="/wfh-range-preview" element={<WfhRangePreview />} />
+        <Route path="/wfh-cancel-preview" element={<WfhCancelPreview />} />
         <Route path="/assignment-rules-preview" element={<AssignmentRulesPreview />} />
 
         {/* Auth required, password-change gate */}
@@ -231,6 +241,7 @@ export default function App() {
           <Route path="/payroll-setup" element={<PayrollSetupPage />} />
           <Route path="/statutory-compliance" element={<StatutoryCompliancePage />} />
           <Route path="/payroll-reports" element={<PayrollReportsPage />} />
+          <Route path="/payroll-lop-reversal" element={<LopReversalPage />} />
           {/* US-F01: self-service for every role. Tabs live in the URL (/myfinances/pay/payslips ...); the
               Super Admin "Employee Finances" view (US-F15) will be a separate /finances/:userId route. */}
           <Route path="/myfinances/*"  element={<MyFinancesPage />} />
@@ -253,6 +264,7 @@ export default function App() {
           <Route path="/talent-performance" element={<TalentPerformancePage />} />
           <Route path="/access"         element={<UserManagementPage />} />
           <Route path="/roles"          element={<RolesPermissionsPage />} />
+          <Route path="/governance"     element={<GovernancePage />} />
           <Route path="/masters"        element={<OrgSetupPage />} />
           <Route path="/profile"        element={<ProfilePage />} />
           <Route path="/profile/:userId" element={<EmployeeProfileViewPage />} />

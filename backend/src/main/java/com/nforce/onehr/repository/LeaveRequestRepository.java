@@ -76,6 +76,9 @@ public interface LeaveRequestRepository extends JpaRepository<LeaveRequest, UUID
             UUID employeeUserId, Collection<String> statuses, LocalDate startDateAtOrBefore, LocalDate endDateAtOrAfter,
             UUID excludedId);
 
+    /** LV-14: requests for one optional holiday in these statuses. */
+    long countByHolidayIdAndStatusIn(UUID holidayId, java.util.Collection<String> statuses);
+
     // LV-02 rule checks: the employee's PENDING/APPROVED requests (any type) overlapping [from, to] —
     // request counts per month/year, adjacent leave for clubbing and consecutive-day limits.
     @Query("SELECT r FROM LeaveRequest r JOIN FETCH r.leaveType WHERE r.employeeUserId = :employeeUserId "
@@ -93,6 +96,11 @@ public interface LeaveRequestRepository extends JpaRepository<LeaveRequest, UUID
                                               @Param("leaveTypeId") UUID leaveTypeId,
                                               @Param("from") LocalDate from,
                                               @Param("to") LocalDate to);
+
+    // The same for every employee and leave type at once: the crediting preview works out the balance of every
+    // line from one query instead of one per (employee, type).
+    @Query("SELECT r FROM LeaveRequest r WHERE r.status = 'PENDING' AND r.startDate <= :to AND r.endDate >= :from")
+    List<LeaveRequest> findAllPendingOverlapping(@Param("from") LocalDate from, @Param("to") LocalDate to);
 
     // Backs ExpectedWorkHoursService#loadPartialHourLeaveByEmployeeDate: approved HOURLY/
     // QUARTER_DAY leave overlapping [from, to] for a set of employees.
@@ -112,4 +120,9 @@ public interface LeaveRequestRepository extends JpaRepository<LeaveRequest, UUID
             @Param("status") String status,
             @Param("startDate") LocalDate startDate,
             @Param("endDate") LocalDate endDate);
+
+    /** HR Revert: the request row locked for the rest of the transaction. */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("SELECT r FROM LeaveRequest r WHERE r.id = :id")
+    java.util.Optional<LeaveRequest> findLockedById(@org.springframework.data.repository.query.Param("id") java.util.UUID id);
 }

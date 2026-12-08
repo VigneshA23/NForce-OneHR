@@ -1,6 +1,6 @@
 import type { LucideIcon } from 'lucide-react';
 import {
-  Home, Clock, Calendar, HelpCircle, FileText, Users, GitBranch, Shield, AlertTriangle, Package, Activity, Briefcase, TrendingUp, UserX, Sparkles, Handshake, KeyRound, Wallet, Settings, ShieldCheck, BarChart3, Timer, CalendarClock, CalendarCheck, LogOut,
+  Home, Clock, Calendar, HelpCircle, FileText, Users, GitBranch, Shield, AlertTriangle, Package, Activity, Briefcase, TrendingUp, UserX, Sparkles, Handshake, KeyRound, Wallet, Settings, ShieldCheck, BarChart3, Timer, CalendarClock, CalendarCheck, LogOut, RotateCcw, Landmark,
 } from 'lucide-react';
 
 export type Role = 'Employee' | 'Manager' | 'HR Admin' | 'Super Admin';
@@ -110,6 +110,7 @@ export const NAV: Record<Role, NavItem[]> = {
     item('payroll-setup', 'Payroll Setup', Settings, 1),
     item('statutory-compliance', 'Statutory Compliance', ShieldCheck, 1),
     item('payroll-reports', 'Payroll Reports', BarChart3, 1),
+    item('payroll-lop-reversal', 'LOP Reversal', RotateCcw, 1),
     item('finances', 'Employee Finances', Wallet, 1),
     item('myfinances', 'My Finances', Wallet, 1),
     item('requests', 'HR Service Requests', HelpCircle, 1),
@@ -124,6 +125,8 @@ export const NAV: Record<Role, NavItem[]> = {
     item('talent-performance', 'Performance', TrendingUp, 1),
     item('access', 'User Management', Shield, 1),
     item('roles', 'Roles & Permissions', KeyRound, 1),
+    // Account Owners only (not a role): lib/access.ts shows it when /api/me/permissions says accountOwner.
+    item('governance', 'Account Governance', Landmark, 1),
     item('attendance', 'Attendance Administration', Clock, 1),
     item('overtime-management', 'Overtime Management', Timer, 1),
     item('leave', 'Leave & Holidays', Calendar, 1),
@@ -135,6 +138,7 @@ export const NAV: Record<Role, NavItem[]> = {
     item('payroll-setup', 'Payroll Setup', Settings, 1),
     item('statutory-compliance', 'Statutory Compliance', ShieldCheck, 1),
     item('payroll-reports', 'Payroll Reports', BarChart3, 1),
+    item('payroll-lop-reversal', 'LOP Reversal', RotateCcw, 1),
     item('finances', 'Employee Finances', Wallet, 1),
     item('myfinances', 'My Finances', Wallet, 1),
     item('workflows', 'Workflow Studio', GitBranch, 1),
@@ -202,12 +206,12 @@ const NAV_HIERARCHY: HierarchyEntry[] = [
       { key: 'people-organization', label: 'Organization', icon: GitBranch, children: ['hierarchy', 'organization', 'directory', 'talent-performance'] },
     ],
   },
-  { key: 'administration', label: 'Administration', icon: Shield, children: ['access', 'roles', 'masters', 'workflows', 'templates', 'integrations', 'featurelab'] },
+  { key: 'administration', label: 'Administration', icon: Shield, children: ['access', 'roles', 'governance', 'masters', 'workflows', 'templates', 'integrations', 'featurelab'] },
   { key: 'time-leave', label: 'Time & Leave', icon: Clock, children: ['attendance', 'overtime-management', 'leave', 'comp-off', 'comp-off-management', 'exceptions'] },
   { key: 'requests-approvals', label: 'Requests & Approvals', icon: FileText, children: ['approvals', 'requests'] },
   { key: 'insights', label: 'Insights', icon: FileText, children: ['audit', 'reports', 'api-usage'] },
   { key: 'employee-services', label: 'Employee Services', icon: Package, children: ['onboarding', 'assets', 'allocations', 'bench', 'bench-opportunities', 'my-skills', 'performance', 'documents', 'policies', 'my-documents', 'exit'] },
-  { key: 'payroll', label: 'Payroll', icon: Wallet, children: ['payroll-runs', 'payroll-setup', 'statutory-compliance', 'payroll-reports'] },
+  { key: 'payroll', label: 'Payroll', icon: Wallet, children: ['payroll-runs', 'payroll-setup', 'statutory-compliance', 'payroll-reports', 'payroll-lop-reversal'] },
   { key: 'finance', label: 'Finance', icon: Wallet, children: ['myfinances', 'finances'] },
   'help',
 ];

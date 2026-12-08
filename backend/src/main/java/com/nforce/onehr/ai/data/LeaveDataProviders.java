@@ -72,8 +72,11 @@ public final class LeaveDataProviders {
                     .map(LeaveDataProviders::describeBalance)
                     .collect(Collectors.joining("\n")));
 
-            int year = LocalDate.now(attendanceRulesService.getDefaultZoneId()).getYear();
-            LocalDate from = LocalDate.of(year, 1, 1), to = LocalDate.of(year, 12, 31);
+            // YE-06: the current leave year (January-December unless the organisation configured another start month).
+            int year = com.nforce.onehr.service.LeaveBalanceService.leaveYearOf(LocalDate.now(attendanceRulesService.getDefaultZoneId()));
+            String yearLabel = com.nforce.onehr.service.LeaveBalanceService.yearLabel(year);
+            LocalDate from = com.nforce.onehr.service.LeaveBalanceService.yearStart(year);
+            LocalDate to = com.nforce.onehr.service.LeaveBalanceService.yearEnd(year);
             // Active (not cancelled or reversed) only: a reversal already returned its days.
             List<AttendancePenalty> deducted = employeeRepository.findByUser_Email(context.getActorEmail())
                     .map(e -> attendancePenaltyRepository.findByEmployeeUserIdAndIncidentDateBetweenAndStatus(
@@ -86,9 +89,9 @@ public final class LeaveDataProviders {
             out.append("\n\nUsed days above include attendance penalty deductions as well as approved leave. A penalty "
                     + "deduction is not leave taken.");
             out.append(deducted.isEmpty()
-                    ? "\nAttendance penalties deducted from your leave balance in %d: none.".formatted(year)
-                    : "\nAttendance penalties deducted from your leave balance in %d (active) - exactly %d, %s day(s) in total:"
-                            .formatted(year, deducted.size(), penaltyDays.stripTrailingZeros().toPlainString()));
+                    ? "\nAttendance penalties deducted from your leave balance in %s: none.".formatted(yearLabel)
+                    : "\nAttendance penalties deducted from your leave balance in %s (active) - exactly %d, %s day(s) in total:"
+                            .formatted(yearLabel, deducted.size(), penaltyDays.stripTrailingZeros().toPlainString()));
             for (int i = 0; i < deducted.size(); i++) {
                 AttendancePenalty p = deducted.get(i);
                 out.append("\n%d. %s: %s penalty - %s day(s) deducted from leave%s%s".formatted(i + 1, p.getIncidentDate(),
@@ -100,13 +103,14 @@ public final class LeaveDataProviders {
 
             List<LeaveRequestResponse> approved = Objects.requireNonNullElse(leaveService.listMyRequests(context.getActorEmail()),
                     List.<LeaveRequestResponse>of()).stream()
-                    .filter(r -> "APPROVED".equals(r.getStatus()) && r.getStartDate() != null && r.getStartDate().getYear() == year)
+                    .filter(r -> "APPROVED".equals(r.getStatus()) && r.getStartDate() != null
+                            && com.nforce.onehr.service.LeaveBalanceService.leaveYearOf(r.getStartDate()) == year)
                     .toList();
             BigDecimal leaveDays = approved.stream().map(r -> r.getTotalDays() == null ? BigDecimal.ZERO : r.getTotalDays())
                     .reduce(BigDecimal.ZERO, BigDecimal::add);
             out.append(approved.isEmpty()
-                    ? "\nApproved leave requests in %d: none - no used days come from leave taken.".formatted(year)
-                    : "\nApproved leave requests in %d: exactly %d, %s day(s) in total.".formatted(year, approved.size(),
+                    ? "\nApproved leave requests in %s: none - no used days come from leave taken.".formatted(yearLabel)
+                    : "\nApproved leave requests in %s: exactly %d, %s day(s) in total.".formatted(yearLabel, approved.size(),
                             leaveDays.stripTrailingZeros().toPlainString()));
             return Optional.of(out.toString());
         }

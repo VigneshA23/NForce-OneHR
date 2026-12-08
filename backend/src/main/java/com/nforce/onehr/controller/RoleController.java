@@ -101,7 +101,7 @@ public class RoleController {
     @PreAuthorize("hasAuthority('roles:CONFIGURE:ALL')")
     public RoleDetail setPermissions(@PathVariable Integer roleId, @Valid @RequestBody UpdateRolePermissionsRequest req,
                                      Principal principal) {
-        return roleAdminService.setPermissions(roleId, req.grants(), req.version(), req.reason(), principal.getName());
+        return roleAdminService.setPermissions(roleId, req.grants(), req.version(), req.reason(), req.confirmHighRisk(), principal.getName());
     }
 
     /** Puts a role back to one of its saved versions (permissions, name, active flag; never membership). Super Admin only. */
@@ -109,34 +109,37 @@ public class RoleController {
     @PreAuthorize("hasAuthority('roles:CONFIGURE:ALL')")
     public RoleRestoreResult restore(@PathVariable Integer roleId, @PathVariable int versionNo,
                                      @Valid @RequestBody RestoreRoleVersionRequest req, Principal principal) {
-        return roleAdminService.restore(roleId, versionNo, req.version(), req.reason(), principal.getName());
+        return roleAdminService.restore(roleId, versionNo, req.version(), req.reason(), req.confirmHighRisk(), principal.getName());
     }
 
     @DeleteMapping("/api/roles/{roleId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasAuthority('roles:DELETE:ALL')")
     public void delete(@PathVariable Integer roleId, @RequestParam(defaultValue = "false") boolean removeFromUsers,
+                       @RequestParam(required = false) String reason, @RequestParam(required = false) Boolean confirmHighRisk,
                        Principal principal) {
-        roleAdminService.delete(roleId, removeFromUsers, principal.getName());
+        roleAdminService.delete(roleId, removeFromUsers, reason, confirmHighRisk, principal.getName());
     }
 
     @PostMapping("/api/roles/{roleId}/members")
     @PreAuthorize("hasAuthority('user_roles:EDIT:ALL')")
     public RoleDetail addMember(@PathVariable Integer roleId, @Valid @RequestBody AddRoleMemberRequest req, Principal principal) {
-        return roleAdminService.addMember(roleId, req.userId(), principal.getName());
+        return roleAdminService.addMember(roleId, req.userId(), req.reason(), req.confirmHighRisk(), principal.getName());
     }
 
     @PostMapping("/api/roles/{roleId}/members/bulk")
     @PreAuthorize("hasAuthority('user_roles:EDIT:ALL')")
     public List<BulkMemberResult> bulkMembers(@PathVariable Integer roleId, @Valid @RequestBody BulkRoleMembersRequest req,
                                               Principal principal) {
-        return roleAdminService.bulkMembers(roleId, req.userIds(), req.remove(), principal.getName());
+        return roleAdminService.bulkMembers(roleId, req.userIds(), req.remove(), req.reason(), req.confirmHighRisk(), principal.getName());
     }
 
     @DeleteMapping("/api/roles/{roleId}/members/{userId}")
     @PreAuthorize("hasAuthority('user_roles:EDIT:ALL')")
-    public RoleDetail removeMember(@PathVariable Integer roleId, @PathVariable UUID userId, Principal principal) {
-        return roleAdminService.removeMember(roleId, userId, principal.getName());
+    public RoleDetail removeMember(@PathVariable Integer roleId, @PathVariable UUID userId,
+                                   @RequestParam(required = false) String reason, @RequestParam(required = false) Boolean confirmHighRisk,
+                                   Principal principal) {
+        return roleAdminService.removeMember(roleId, userId, reason, confirmHighRisk, principal.getName());
     }
 
     @GetMapping("/api/users/{userId}/roles")
@@ -149,6 +152,6 @@ public class RoleController {
     @PreAuthorize("hasAuthority('user_roles:EDIT:ALL')")
     public UserRolesResponse setUserRoles(@PathVariable UUID userId, @Valid @RequestBody UpdateUserRolesRequest req,
                                           Principal principal) {
-        return userManagementService.setUserRoles(userId, req.roleIds(), principal.getName());
+        return userManagementService.setUserRoles(userId, req.roleIds(), req.reason(), req.confirmHighRisk(), principal.getName());
     }
 }

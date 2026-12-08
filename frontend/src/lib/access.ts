@@ -39,9 +39,17 @@ export function canAccessPath(
   permissions: MyPermissionsResponse | null | undefined,
   catalogue: AccessCatalogue | null | undefined,
 ): boolean {
+  // Account Governance belongs to the 1–2 Account Owners, which is not a permission any role can hold.
+  // Cosmetic only: every /api/governance endpoint is owner-gated on the server.
+  if (isOwnerOnlyPath(pathname)) return !!permissions?.accountOwner;
   const route = matchRoute(pathname, catalogue);
   if (!route) return true;
   return hasAnyPermission(permissions, route.requires.map(parseAuthority));
+}
+
+/** Pages only an Account Owner may open (V346). */
+export function isOwnerOnlyPath(pathname: string): boolean {
+  return pathname === '/governance' || pathname.startsWith('/governance/');
 }
 
 export function accessReady(

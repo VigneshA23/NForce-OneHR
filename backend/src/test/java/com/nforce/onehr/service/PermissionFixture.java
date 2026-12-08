@@ -34,6 +34,8 @@ final class PermissionFixture {
     /** Custom "user admin": can manage users and assign roles, but holds no HR-module permissions. */
     final Role userAdmin = Role.builder().id(10).code("CUSTOM_USER_ADMIN").displayName("User Admin").build();
     final Role inactiveCustom = Role.builder().id(11).code("CUSTOM_OLD").displayName("Old Role").active(false).build();
+    /** Custom "payroll team": holds payroll (a module an Account Owner fence can govern, V346). */
+    final Role payrollTeam = Role.builder().id(12).code("CUSTOM_PAYROLL_TEAM").displayName("Payroll Team").build();
 
     PermissionFixture() {
         module("leave", false);
@@ -41,11 +43,13 @@ final class PermissionFixture {
         module("user_management", true);
         module("user_roles", true);
         module("roles", true);
+        module("payroll", true);
         for (String a : List.of("VIEW", "APPROVE", "CONFIGURE")) permission("leave", a);
         for (String a : List.of("VIEW", "EDIT", "CREATE")) permission("employees", a);
         for (String a : List.of("VIEW", "CREATE", "EDIT", "DELETE")) permission("user_management", a);
         for (String a : List.of("VIEW", "EDIT")) permission("user_roles", a);
         for (String a : List.of("VIEW", "CREATE", "EDIT", "DELETE", "CONFIGURE")) permission("roles", a);
+        for (String a : List.of("VIEW", "CONFIGURE")) permission("payroll", a);
 
         grant(manager, "leave", "APPROVE", "TEAM");
         grant(hrAdmin, "leave", "APPROVE", "ALL");
@@ -56,6 +60,7 @@ final class PermissionFixture {
         grant(userAdmin, "employees", "VIEW", "ALL"); // a node whose catalogue range allows a narrower (TEAM) grant
         grant(userAdmin, "roles", "CONFIGURE", "ALL");
         grant(inactiveCustom, "user_management", "DELETE", "ALL");
+        grant(payrollTeam, "payroll", "VIEW", "ALL");
     }
 
     private void module(String code, boolean ready) {

@@ -84,6 +84,7 @@ public class LeaveYearEndWizardService {
     private final AuditSnapshotSerializer auditSnapshot;
     private final int rollbackDays;
     private final boolean emailEnabled;
+    private final LeaveLedger ledger;
 
     public LeaveYearEndWizardService(LeaveYearEndRunRepository runRepository, LeaveYearEndRunLineRepository lineRepository,
                                      LeaveCarryForwardTransferRepository transferRepository, LeaveEncashmentRepository encashmentRepository,
@@ -93,7 +94,7 @@ public class LeaveYearEndWizardService {
                                      LeaveEncashmentService encashmentService, NotificationService notificationService,
                                      EmailService emailService, AuditService auditService, AuditSnapshotSerializer auditSnapshot,
                                      @Value("${app.leave.year-end.rollback-days:7}") int rollbackDays,
-                                     @Value("${app.leave.notices.email:true}") boolean emailEnabled) {
+                                     @Value("${app.leave.notices.email:true}") boolean emailEnabled, LeaveLedger ledger) {
         this.runRepository = runRepository;
         this.lineRepository = lineRepository;
         this.transferRepository = transferRepository;
@@ -111,6 +112,7 @@ public class LeaveYearEndWizardService {
         this.auditSnapshot = auditSnapshot;
         this.rollbackDays = rollbackDays;
         this.emailEnabled = emailEnabled;
+        this.ledger = ledger;
     }
 
     // ── The split (pure) ────────────────────────────────────────────────────────────────────────
@@ -188,8 +190,11 @@ public class LeaveYearEndWizardService {
                 Optional<LeavePlanCatalog.TypeRule> rule = yearEndService.closingRule(employeeId, type, fromYear);
                 LeaveBalance balance = balanceService.ensureBalance(employeeId, type, fromYear);
                 BigDecimal closing = yearEndService.unusedAtYearEnd(balance);
-                if (rule.isEmpty() && closing.signum() == 0) continue;
-                lines.add(line(run.getId(), employeeId, type, fromYear, closing, rule));
+                BigDecimal advance = yearEndService.advanceAtYearEnd(balance); // LV-15: a negative balance carries over
+                if (rule.isEmpty() && closing.signum() == 0 && advance.signum() == 0) continue;
+                LeaveYearEndRunLine line = line(run.getId(), employeeId, type, fromYear, closing, rule);
+                line.setAdvanceDays(advance);
+                lines.add(line);
             }
         }
         lineRepository.saveAll(lines);
@@ -219,7 +224,7 @@ public class LeaveYearEndWizardService {
         line.setNote(null);
         if (line.getEncashDays().signum() <= 0) return;
         if (line.getMonthlyBase() == null) {
-            line.setNote("No salary structure with a Basic component on 31 Dec: the days are recorded as encashed but nothing is paid.");
+            line.setNote("No salary structure with a Basic component on the last day of the leave year: the days are recorded as encashed but nothing is paid.");
             return;
         }
         int divisor = line.getEncashDivisor() == null ? 30 : line.getEncashDivisor();
@@ -292,11 +297,15 @@ public class LeaveYearEndWizardService {
                 skipped++;
                 continue;
             }
-            transferRepository.save(LeaveCarryForwardTransfer.builder().employeeUserId(line.getEmployeeUserId()).leaveType(type)
+            LeaveCarryForwardTransfer transfer = transferRepository.save(LeaveCarryForwardTransfer.builder()
+                    .employeeUserId(line.getEmployeeUserId()).leaveType(type)
                     .fromYear(fromYear).unusedDays(line.getClosingDays()).carriedDays(line.getCarryDays())
                     .encashedDays(line.getEncashDays()).lapsedDays(line.getLapseDays())
                     .expiresOn(line.getCarryDays().signum() > 0 ? line.getExpiresOn() : null)
+                    .advanceCarriedDays(advanceOf(line))
                     .runId(runId).adjusted(line.isAdjusted()).build());
+            ledger.yearEnd(line.getEmployeeUserId(), type, fromYear, line.getCarryDays(), line.getEncashDays(),
+                    line.getLapseDays(), transfer == null ? null : transfer.getId(), actor.getId(), false);
             // next year's row for everyone in the run, carrying something or not
             LeaveBalance next = balanceService.ensureBalance(line.getEmployeeUserId(), type, fromYear + 1);
             if (line.getCarryDays().signum() > 0) {
@@ -304,6 +313,8 @@ public class LeaveYearEndWizardService {
                 next.setCarriedForwardExpiresOn(line.getExpiresOn());
                 balanceRepository.save(next);
             }
+            if (advanceOf(line).signum() > 0) moveAdvance(line.getEmployeeUserId(), type, fromYear, next,
+                    advanceOf(line), transfer.getId(), actor.getId(), false);
             if (line.getEncashAmount() != null && line.getEncashAmount().signum() > 0) {
                 encashments.add(LeaveEncashment.builder().runId(runId).employeeUserId(line.getEmployeeUserId())
                         .leaveTypeId(line.getLeaveTypeId()).fromYear(fromYear).days(line.getEncashDays())
@@ -325,6 +336,26 @@ public class LeaveYearEndWizardService {
         return detail(run, 0, 0);
     }
 
+    /**
+     * LV-15: advance leave (a negative balance) leaves the closed year — its used days go down, so it closes at zero —
+     * and becomes days already used in the next year, where the credits pay it off first. {@code reverse}: rollback.
+     */
+    private void moveAdvance(UUID employeeId, LeaveType type, int fromYear, LeaveBalance next, BigDecimal days, UUID transferId,
+                             UUID actorId, boolean reverse) {
+        BigDecimal signed = reverse ? days.negate() : days;
+        balanceRepository.findByEmployeeUserIdAndLeaveTypeIdAndYear(employeeId, type.getId(), fromYear).ifPresent(old -> {
+            old.setUsedDays(old.getUsedDays().subtract(signed));
+            balanceRepository.save(old);
+        });
+        next.setUsedDays(next.getUsedDays().add(signed));
+        balanceRepository.save(next);
+        ledger.advanceCarried(employeeId, type, fromYear, days, transferId, actorId, reverse);
+    }
+
+    private static BigDecimal advanceOf(LeaveYearEndRunLine l) {
+        return l.getAdvanceDays() == null ? ZERO : l.getAdvanceDays();
+    }
+
     /** Each employee's outcome, one sentence per leave type. */
     static Map<UUID, List<String>> notices(List<LeaveYearEndRunLine> lines, Map<UUID, LeaveType> types, int fromYear) {
         Map<UUID, List<String>> out = new LinkedHashMap<>();
@@ -341,6 +372,10 @@ public class LeaveYearEndWizardService {
                         + (l.getEncashAmount() != null ? " (" + rupees(l.getEncashAmount()) + ", paid with your next salary)" : ""));
             }
             if (l.getLapseDays().signum() > 0) parts.add(plain(l.getLapseDays()) + " day(s) lapsed");
+            if (advanceOf(l).signum() > 0) {
+                parts.add(plain(advanceOf(l)) + " day(s) of advance leave carried into " + (fromYear + 1)
+                        + ", paid off by its credits first");
+            }
             String sentence = name + " " + fromYear + ": " + (parts.isEmpty() ? "no unused days to carry forward." : String.join("; ", parts) + ".");
             out.computeIfAbsent(l.getEmployeeUserId(), k -> new ArrayList<>()).add(sentence);
         }
@@ -407,6 +442,13 @@ public class LeaveYearEndWizardService {
                     problems.subList(0, Math.min(3, problems.size()))) + (problems.size() > 3 ? " (and " + (problems.size() - 3) + " more)" : "") + ".");
         }
         for (LeaveCarryForwardTransfer t : transfers) {
+            ledger.yearEnd(t.getEmployeeUserId(), t.getLeaveType(), t.getFromYear(), t.getCarriedDays(), t.getEncashedDays(),
+                    t.getLapsedDays(), t.getId(), actor.getId(), true);
+            if (t.getAdvanceCarriedDays() != null && t.getAdvanceCarriedDays().signum() > 0) {
+                balanceRepository.findByEmployeeUserIdAndLeaveTypeIdAndYear(t.getEmployeeUserId(), t.getLeaveType().getId(), t.getFromYear() + 1)
+                        .ifPresent(nb -> moveAdvance(t.getEmployeeUserId(), t.getLeaveType(), t.getFromYear(), nb,
+                                t.getAdvanceCarriedDays(), t.getId(), actor.getId(), true));
+            }
             LeaveBalance next = nextBalances.get(t.getId());
             if (next != null) {
                 BigDecimal left = next.getCarriedForwardDays().subtract(t.getCarriedDays()).max(ZERO);
@@ -477,7 +519,7 @@ public class LeaveYearEndWizardService {
                         l.getClosingDays(), l.getSuggestedCarry(), l.getSuggestedEncash(), l.getCarryDays(), l.getEncashDays(),
                         l.getLapseDays(), l.getExpiresOn(), l.getEncashBasis(), l.getEncashDivisor(), l.getMonthlyBase(),
                         l.getEncashAmount(), l.getNote(), l.isAdjusted(),
-                        encashmentStatus.get(l.getEmployeeUserId() + ":" + l.getLeaveTypeId())))
+                        encashmentStatus.get(l.getEmployeeUserId() + ":" + l.getLeaveTypeId()), advanceOf(l)))
                 .sorted(Comparator.comparing(YearEndRunLineDto::employeeName).thenComparing(YearEndRunLineDto::leaveTypeName))
                 .toList();
     }

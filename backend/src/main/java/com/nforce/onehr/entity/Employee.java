@@ -90,6 +90,10 @@ public class Employee {
     @Column(name = "last_working_day")
     private LocalDate lastWorkingDay;
 
+    /** Set by the scheduled exit job at the end of the last working day (US-E13); null for current employees. */
+    @Column(name = "exited_at")
+    private java.time.LocalDateTime exitedAt;
+
     // Self-service profile fields — employee updates these themselves
     @Column(name = "phone", length = 30)
     private String phone;

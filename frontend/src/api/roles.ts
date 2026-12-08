@@ -1,4 +1,5 @@
 import { API_ORIGIN } from './config';
+import { confirmationQuery, highRiskErrorFrom, withHighRiskConfirm } from '../lib/highRisk';
 const BASE = `${API_ORIGIN}/api`;
 
 function authHeaders(token: string) {
@@ -8,6 +9,9 @@ function authHeaders(token: string) {
 async function handle<T>(res: Response): Promise<T> {
   let body: unknown = null;
   try { body = await res.json(); } catch { /* empty / non-json */ }
+  // 428: a high-risk change (fenced / high-sensitivity permissions, the Super Admin role) — withHighRiskConfirm asks for a reason.
+  const highRisk = highRiskErrorFrom(res.status, body);
+  if (highRisk) throw highRisk;
   if (!res.ok) throw new Error((body as { message?: string } | null)?.message ?? `Request failed (${res.status})`);
   return body as T;
 }
@@ -112,31 +116,38 @@ export const rolesApi = {
   markConvertedManagerReviewed: (userId: string, token: string) =>
     fetch(`${BASE}/roles/converted-managers/${userId}/reviewed`, { method: 'POST', headers: authHeaders(token) }).then(handle<null>),
 
+  // Writes below that can be high-risk go through withHighRiskConfirm: on 428 the app-wide dialog asks for a
+  // reason and the request is re-sent once with { reason, confirmHighRisk: true }.
   create: (payload: { name: string; description?: string; grants: Grant[] }, token: string) =>
-    fetch(`${BASE}/roles`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify(payload) }).then(handle<RoleDetail>),
+    withHighRiskConfirm(c => fetch(`${BASE}/roles`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify({ ...payload, ...c }) }).then(handle<RoleDetail>)),
 
   update: (id: number, payload: { name: string; description?: string; version: number; reason?: string }, token: string) =>
     fetch(`${BASE}/roles/${id}`, { method: 'PUT', headers: authHeaders(token), body: JSON.stringify(payload) }).then(handle<RoleDetail>),
 
   setPermissions: (id: number, grants: Grant[], version: number, token: string, reason?: string) =>
-    fetch(`${BASE}/roles/${id}/permissions`, { method: 'PUT', headers: authHeaders(token), body: JSON.stringify({ grants, version, reason }) }).then(handle<RoleDetail>),
+    withHighRiskConfirm(c => fetch(`${BASE}/roles/${id}/permissions`, { method: 'PUT', headers: authHeaders(token),
+      body: JSON.stringify({ grants, version, reason, ...c }) }).then(handle<RoleDetail>), { initialReason: reason }),
 
   /** Puts the role back to a saved version (Super Admin only). Saved as a new version; membership is untouched. */
   restore: (id: number, versionNo: number, version: number, reason: string | undefined, token: string) =>
-    fetch(`${BASE}/roles/${id}/versions/${versionNo}/restore`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify({ version, reason }) }).then(handle<RoleRestoreResult>),
+    withHighRiskConfirm(c => fetch(`${BASE}/roles/${id}/versions/${versionNo}/restore`, { method: 'POST', headers: authHeaders(token),
+      body: JSON.stringify({ version, reason, ...c }) }).then(handle<RoleRestoreResult>), { initialReason: reason }),
 
   setStatus: (id: number, active: boolean, version: number, token: string) =>
     fetch(`${BASE}/roles/${id}/status`, { method: 'PATCH', headers: authHeaders(token), body: JSON.stringify({ active, version }) }).then(handle<RoleDetail>),
 
   /** `removeFromUsers`: take the role off every holder first (each is signed out), then delete. */
   remove: (id: number, token: string, removeFromUsers = false) =>
-    fetch(`${BASE}/roles/${id}${removeFromUsers ? '?removeFromUsers=true' : ''}`, { method: 'DELETE', headers: authHeaders(token) }).then(handle<null>),
+    withHighRiskConfirm(c => fetch(`${BASE}/roles/${id}?removeFromUsers=${removeFromUsers}${confirmationQuery(c)}`,
+      { method: 'DELETE', headers: authHeaders(token) }).then(handle<null>)),
 
   addMember: (id: number, userId: string, token: string) =>
-    fetch(`${BASE}/roles/${id}/members`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify({ userId }) }).then(handle<RoleDetail>),
+    withHighRiskConfirm(c => fetch(`${BASE}/roles/${id}/members`, { method: 'POST', headers: authHeaders(token),
+      body: JSON.stringify({ userId, ...c }) }).then(handle<RoleDetail>)),
 
   removeMember: (id: number, userId: string, token: string) =>
-    fetch(`${BASE}/roles/${id}/members/${userId}`, { method: 'DELETE', headers: authHeaders(token) }).then(handle<RoleDetail>),
+    withHighRiskConfirm(c => fetch(`${BASE}/roles/${id}/members/${userId}?${confirmationQuery(c).slice(1)}`,
+      { method: 'DELETE', headers: authHeaders(token) }).then(handle<RoleDetail>)),
 
   history: (id: number, token: string) =>
     fetch(`${BASE}/roles/${id}/history`, { headers: authHeaders(token) }).then(handle<RoleHistoryEntry[]>),
@@ -147,11 +158,13 @@ export const rolesApi = {
 
   /** Add or remove one role for several users; each user succeeds or fails on its own. */
   bulkMembers: (id: number, userIds: string[], remove: boolean, token: string) =>
-    fetch(`${BASE}/roles/${id}/members/bulk`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify({ userIds, remove }) }).then(handle<BulkMemberResult[]>),
+    withHighRiskConfirm(c => fetch(`${BASE}/roles/${id}/members/bulk`, { method: 'POST', headers: authHeaders(token),
+      body: JSON.stringify({ userIds, remove, ...c }) }).then(handle<BulkMemberResult[]>)),
 
   userRoles: (userId: string, token: string) =>
     fetch(`${BASE}/users/${userId}/roles`, { headers: authHeaders(token) }).then(handle<UserRoles>),
 
   setUserRoles: (userId: string, roleIds: number[], token: string) =>
-    fetch(`${BASE}/users/${userId}/roles`, { method: 'PUT', headers: authHeaders(token), body: JSON.stringify({ roleIds }) }).then(handle<UserRoles>),
+    withHighRiskConfirm(c => fetch(`${BASE}/users/${userId}/roles`, { method: 'PUT', headers: authHeaders(token),
+      body: JSON.stringify({ roleIds, ...c }) }).then(handle<UserRoles>)),
 };

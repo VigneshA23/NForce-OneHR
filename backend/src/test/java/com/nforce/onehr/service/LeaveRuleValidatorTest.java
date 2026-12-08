@@ -92,8 +92,8 @@ class LeaveRuleValidatorTest {
     @Test
     void hourly_notAllowed_andMinimumHours() {
         var c = new LeaveRuleValidator.Candidate(EMP, sick, MON, MON, new BigDecimal("0.25"), false, new BigDecimal("2"), false, null);
-        assertEquals("Sick Leave can't be taken by the hour.", check(c, LeavePlanCatalog.Limits.NONE, List.of()).orElseThrow());
-        assertEquals("Sick Leave by the hour must be at least 3 hour(s).", check(c, limits(m -> {
+        assertEquals("Sick Leave can't be taken by the hour or as a quarter day.", check(c, LeavePlanCatalog.Limits.NONE, List.of()).orElseThrow());
+        assertEquals("Sick Leave in hours (or a quarter day) must be at least 3 hour(s).", check(c, limits(m -> {
             m.put("allowHourly", true);
             m.put("minHours", new BigDecimal("3"));
             return m;
@@ -122,17 +122,24 @@ class LeaveRuleValidatorTest {
     }
 
     @Test
-    void maxRequestsPerMonthAndYear_countPendingAndApprovedOfTheSameType() {
+    void notice_doesNotApplyToBackdatedLeave() {
+        var l = limits(m -> { m.put("notice", 30); return m; });
+        var backdated = candidate(sick, TODAY.minusDays(3), TODAY.minusDays(1), "3");
+        assertTrue(check(backdated, l, List.of()).isEmpty(), "LV-09: leave already started needs no notice");
+    }
+
+    @Test
+    void maxRequestsPerMonth_countsPendingAndApprovedOfTheSameType_andThereIsNoYearlyCap() {
         var perMonth = limits(m -> { m.put("perMonth", 1); return m; });
         List<LeaveRequest> others = List.of(existing(sick, MON.plusDays(14), MON.plusDays(14), "1"),
                 existing(casual, MON.plusDays(21), MON.plusDays(21), "1"));
         assertEquals("You can make at most 1 Sick Leave request(s) a month; March 2027 already has 1.",
                 check(candidate(sick, MON, MON, "1"), perMonth, others).orElseThrow());
+        // The yearly cap is gone (the leave year's balance limits a year): even a stored value isn't enforced.
         var perYear = limits(m -> { m.put("perYear", 2); return m; });
         List<LeaveRequest> two = List.of(existing(sick, LocalDate.of(2027, 1, 11), LocalDate.of(2027, 1, 11), "1"),
                 existing(sick, LocalDate.of(2027, 2, 8), LocalDate.of(2027, 2, 8), "1"));
-        assertEquals("You can make at most 2 Sick Leave request(s) a year; 2027 already has 2.",
-                check(candidate(sick, MON, MON, "1"), perYear, two).orElseThrow());
+        assertTrue(check(candidate(sick, MON, MON, "1"), perYear, two).isEmpty());
     }
 
     @Test
@@ -171,7 +178,7 @@ class LeaveRuleValidatorTest {
             m.put("maxMb", 5);
             return m;
         });
-        assertEquals("Sick Leave over 2 days needs an attachment (PDF, JPG, max 5 MB).",
+        assertEquals("Sick Leave over 2 days needs an attachment (PDF, JPG, max 10 MB).",
                 check(candidate(sick, MON, MON.plusDays(3), "4"), l, List.of()).orElseThrow());
         assertTrue(check(candidate(sick, MON, MON.plusDays(1), "2"), l, List.of()).isEmpty());
         var withFile = new LeaveRuleValidator.Candidate(EMP, sick, MON, MON.plusDays(3), new BigDecimal("4"), false, null, true, null);
@@ -182,8 +189,10 @@ class LeaveRuleValidatorTest {
     void checkFile_typeAndSize() {
         var l = limits(m -> { m.put("types", "pdf,jpg"); m.put("maxMb", 2); return m; });
         assertEquals("Sick Leave attachments must be PDF, JPG.", LeaveRuleValidator.checkFile(l, "Sick Leave", "note.docx", 10));
-        assertEquals("Sick Leave attachments can be at most 2 MB.",
-                LeaveRuleValidator.checkFile(l, "Sick Leave", "note.PDF", 3L * 1024 * 1024));
+        // The size limit is always 10 MB, whatever an older plan stored.
+        assertNull(LeaveRuleValidator.checkFile(l, "Sick Leave", "note.PDF", 3L * 1024 * 1024));
+        assertEquals("Sick Leave attachments can be at most 10 MB.",
+                LeaveRuleValidator.checkFile(l, "Sick Leave", "note.PDF", 11L * 1024 * 1024));
         assertNull(LeaveRuleValidator.checkFile(l, "Sick Leave", "note.pdf", 1024));
         // No rule: any type, 10 MB.
         assertNull(LeaveRuleValidator.checkFile(LeavePlanCatalog.Limits.NONE, "Sick Leave", "x.zip", 9L * 1024 * 1024));

@@ -30,4 +30,18 @@ public class AttendanceRequestResponse {
     private LocalDateTime reviewedAt;
     private String reviewComment;
     private LocalDateTime createdAt;
+    /** WFH-01: the request went over a policy limit and was allowed with a justification, flagged to HR. */
+    private boolean overLimit;
+    private String overLimitJustification;
+    /** WFH-01: approved by the policy itself rather than by a person. */
+    private boolean autoApproved;
+    /** WFH-03: the other days of the same multi-day request share this id. */
+    private java.util.UUID requestGroupId;
+    /** WFH-04: set when the request was withdrawn (it was pending) or cancelled (it was approved). */
+    private String cancelledByName;
+    private LocalDateTime cancelledAt;
+    private String cancelReason;
+    private String statusBeforeCancel;
+    /** WFH-04: what the employee can do with it now: WITHDRAW (pending), CANCEL (approved, date not passed), HR_ONLY (date passed), or null. */
+    private String cancelAction;
 }

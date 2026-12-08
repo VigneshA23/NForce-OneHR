@@ -89,7 +89,7 @@ class LeaveYearEndWizardServiceTest {
     @BeforeEach
     void setUp() {
         service = new LeaveYearEndWizardService(runRepo, lineRepo, transferRepo, encashmentRepo, balanceRepo, typeRepo, employeeRepo,
-                userRepo, yearEnd, balances, encashment, notifications, email, audit, new AuditSnapshotSerializer(new ObjectMapper()), 7, true);
+                userRepo, yearEnd, balances, encashment, notifications, email, audit, new AuditSnapshotSerializer(new ObjectMapper()), 7, true, org.mockito.Mockito.mock(LeaveLedger.class));
         lenient().when(userRepo.findByEmail("hr@test.com")).thenReturn(Optional.of(hr));
         lenient().when(balances.today()).thenReturn(LocalDate.of(FROM + 1, 1, 5));
         lenient().when(typeRepo.findAll()).thenReturn(List.of(paid));
@@ -286,5 +286,34 @@ class LeaveYearEndWizardServiceTest {
     void encashmentAmount_isDaysTimesTheMonthlyBasisOverTheDivisor() {
         assertDays("3461.54", LeaveEncashmentService.amount(new BigDecimal("3"), new BigDecimal("30000"), 26));
         assertDays("1500", LeaveEncashmentService.amount(new BigDecimal("1.5"), new BigDecimal("30000"), 30));
+    }
+
+    // ── LV-15: a negative balance carries into the next year ──
+
+    @Test
+    void advanceLeave_carriesIntoTheNextYearAsUsedDays_andRollbackPutsItBack() {
+        population();
+        LeaveBalance raviOld = LeaveBalance.builder().id(UUID.randomUUID()).employeeUserId(ravi).leaveType(paid).year(FROM)
+                .totalDays(new BigDecimal("15")).usedDays(new BigDecimal("17")).carriedForwardDays(BigDecimal.ZERO)
+                .carriedForwardUsedDays(BigDecimal.ZERO).carriedForwardExpiredDays(BigDecimal.ZERO).build();
+        table.put(ravi + ":" + FROM, raviOld);
+        when(yearEnd.advanceAtYearEnd(any())).thenAnswer(inv -> {
+            LeaveBalance b = inv.getArgument(0);
+            return b.getEmployeeUserId().equals(ravi) ? new BigDecimal("2") : BigDecimal.ZERO;
+        });
+
+        YearEndRunDetail preview = service.preview(FROM, "hr@test.com");
+        assertDays("2", preview.lines().stream().filter(l -> l.employeeUserId().equals(ravi)).findFirst().orElseThrow().advanceDays());
+
+        service.confirm(run.getId(), "hr@test.com");
+        assertDays("15", raviOld.getUsedDays());                              // the closed year ends at zero
+        assertDays("2", table.get(ravi + ":" + (FROM + 1)).getUsedDays());   // next year's credits pay it off
+        assertDays("2", transfers.stream().filter(t -> t.getEmployeeUserId().equals(ravi)).findFirst().orElseThrow().getAdvanceCarriedDays());
+        verify(notifications).send(eq(ravi), eq("LEAVE_YEAR_END_OUTCOME"), any(),
+                eq("Paid Leave 2025: 2 day(s) of advance leave carried into 2026, paid off by its credits first."), eq("/leave"));
+
+        service.rollback(run.getId(), "hr@test.com");
+        assertDays("17", raviOld.getUsedDays());
+        assertDays("0", table.get(ravi + ":" + (FROM + 1)).getUsedDays());
     }
 }

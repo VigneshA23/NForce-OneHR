@@ -105,7 +105,16 @@ class LeaveServiceTest {
     @Mock private LeaveRuleValidator ruleValidator;
     @Mock private LeavePlanRuleService planRuleService;
     @Mock private com.nforce.onehr.repository.LeaveRequestAttachmentRepository attachmentRepository;
+    @Mock private com.nforce.onehr.repository.LeaveCancellationRepository cancellationRepository;
+    @Mock private LeavePayrollLocks payrollLocks;
+    @Mock private LeaveApprovalChainService approvalChain;
+    @Mock private LeaveShiftHours shiftHours;
+    @Mock private ApprovalDelegationService delegationService;
+    @Mock private OptionalHolidayService optionalHolidays;
     @InjectMocks private LeaveService leaveService;
+
+    @Mock private com.nforce.onehr.service.revert.RevertJournal revertJournal;
+
 
     private final UUID employeeId = UUID.randomUUID();
     private final UUID managerId = UUID.randomUUID();
@@ -125,6 +134,8 @@ class LeaveServiceTest {
 
     @BeforeEach
     void setUp() {
+        // LV-13: an 8-hour day unless a test gives the employee another shift length.
+        lenient().when(shiftHours.hoursPerDay(any(), any())).thenReturn(new BigDecimal("8.00"));
         employeeUser = User.builder().id(employeeId).email(employeeEmail).build();
         // A real Manager: holds the seeded MANAGER role, hence leave:APPROVE:TEAM. A reporting line alone
         // grants nothing - see the approve_* denial tests below for managers WITHOUT the permission.
@@ -654,20 +665,67 @@ class LeaveServiceTest {
         verify(leaveRequestRepository, never()).save(any());
     }
 
+    /** Fixes the balance engine's "today" so the YE-04 viewing window doesn't depend on when the test runs. */
+    private void todayIs(LocalDate today) {
+        LeaveBalanceService real = (LeaveBalanceService) org.springframework.test.util.ReflectionTestUtils
+                .getField(leaveService, "leaveBalanceService");
+        LeaveBalanceService fixed = spy(real);
+        lenient().doReturn(today).when(fixed).today();
+        org.springframework.test.util.ReflectionTestUtils.setField(leaveService, "leaveBalanceService", fixed);
+    }
+
     @Test
     void listMyBalances_nextYear_isTheReadOnlyExpectedView_andOtherYearsAreRefused() {
+        todayIs(LocalDate.of(2026, 11, 15));
         when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
         when(leaveTypeRepository.findByActiveTrueOrderByNameAsc()).thenReturn(List.of(annual));
-        int current = LocalDate.now().getYear();
 
-        List<LeaveBalanceResponse> next = leaveService.listMyBalances(employeeEmail, current + 1);
+        List<LeaveBalanceResponse> next = leaveService.listMyBalances(employeeEmail, 2027);
         assertEquals(1, next.size());
         assertTrue(next.get(0).isExpected());
         verify(leaveBalanceRepository, never()).insertIfAbsent(any(), any(), anyInt(), any());
 
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
-                () -> leaveService.listMyBalances(employeeEmail, current + 2));
-        assertEquals("Leave balances can be viewed for " + current + " or " + (current + 1) + " only.", ex.getMessage());
+                () -> leaveService.listMyBalances(employeeEmail, 2028));
+        assertEquals("Leave balances can be viewed for 2026 or 2027 only.", ex.getMessage());
+    }
+
+    /** YE-04 gap: next year's expected balance is not served before 1 November, even when the API is called directly. */
+    @Test
+    void nextYearsBalances_areRefusedBefore1November_forTheEmployeeAndForMyTeam() {
+        todayIs(LocalDate.of(2026, 6, 15));
+        lenient().when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
+        lenient().when(userRepository.findByEmail(managerEmail)).thenReturn(Optional.of(managerUser));
+
+        IllegalArgumentException mine = assertThrows(IllegalArgumentException.class,
+                () -> leaveService.listMyBalances(employeeEmail, 2027));
+        assertEquals("Leave balances for 2027 can be viewed from 1 November 2026.", mine.getMessage());
+        IllegalArgumentException team = assertThrows(IllegalArgumentException.class,
+                () -> leaveService.listTeamBalances(managerEmail, 2027));
+        assertEquals("Leave balances for 2027 can be viewed from 1 November 2026.", team.getMessage());
+        verify(historyRepository, never()).findCurrentDirectReportIds(any());
+
+        IllegalArgumentException other = assertThrows(IllegalArgumentException.class,
+                () -> leaveService.listMyBalances(employeeEmail, 2025));
+        assertEquals("Leave balances can be viewed for 2026 only.", other.getMessage());
+    }
+
+    @Test
+    void requireViewableYear_opensNextYearOn1November_andFollowsTheConfiguredLeaveYear() {
+        assertThrows(IllegalArgumentException.class, () -> LeaveService.requireViewableYear(2027, LocalDate.of(2026, 10, 31)));
+        assertEquals(2027, LeaveService.requireViewableYear(2027, LocalDate.of(2026, 11, 1)));
+        assertEquals(2026, LeaveService.requireViewableYear(null, LocalDate.of(2026, 6, 15)));
+        assertEquals(2026, LeaveService.requireViewableYear(2026, LocalDate.of(2026, 6, 15)));
+
+        LeaveYear.setStartMonth(4); // April-March: FY 2026-27 ends 31 March 2027, so FY 2027-28 opens on 1 February 2027
+        try {
+            IllegalArgumentException early = assertThrows(IllegalArgumentException.class,
+                    () -> LeaveService.requireViewableYear(2027, LocalDate.of(2027, 1, 31)));
+            assertEquals("Leave balances for FY 2027-28 can be viewed from 1 February 2027.", early.getMessage());
+            assertEquals(2027, LeaveService.requireViewableYear(2027, LocalDate.of(2027, 2, 1)));
+        } finally {
+            LeaveYear.setStartMonth(1);
+        }
     }
 
     @Test
@@ -679,6 +737,116 @@ class LeaveServiceTest {
         assertEquals(0, BigDecimal.ONE.compareTo(split.get(2027)));
         assertNull(LeaveService.yearBreakdown(LeaveRequest.builder().startDate(LocalDate.of(2026, 12, 1))
                 .endDate(LocalDate.of(2026, 12, 3)).totalDays(new BigDecimal("3")).build()));
+    }
+
+    /**
+     * 24-Dec-2026 .. 02-Jan-2027 with weekly offs on 26/27 Dec and 2 Jan: 8 + 2 calendar days in the range, but only
+     * 6 + 1 = 7 are charged. The per-year split must follow the charged days so it adds up to the request's total.
+     */
+    @Test
+    void requestResponse_perYearBreakdown_isTheDaysActuallyCharged_notTheCalendarDaysOfTheRange() {
+        java.util.NavigableMap<LocalDate, BigDecimal> working = new java.util.TreeMap<>();
+        for (LocalDate d : List.of(LocalDate.of(2026, 12, 24), LocalDate.of(2026, 12, 25), LocalDate.of(2026, 12, 28),
+                LocalDate.of(2026, 12, 29), LocalDate.of(2026, 12, 30), LocalDate.of(2026, 12, 31), LocalDate.of(2027, 1, 1))) {
+            working.put(d, BigDecimal.ONE);
+        }
+        LeaveRequest crossYear = LeaveRequest.builder().startDate(LocalDate.of(2026, 12, 24)).endDate(LocalDate.of(2027, 1, 2))
+                .totalDays(new BigDecimal("7"))
+                .dayCounts(new LeaveDayCounts(working, new java.util.TreeMap<>()).toJson()).build();
+
+        Map<Integer, BigDecimal> split = LeaveService.yearBreakdown(crossYear);
+
+        assertEquals(0, new BigDecimal("6").compareTo(split.get(2026)));
+        assertEquals(0, BigDecimal.ONE.compareTo(split.get(2027)));
+        assertEquals(0, crossYear.getTotalDays().compareTo(split.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add)));
+    }
+
+    // ── YE-03 enhancement: multi-day requests that start / end with a half day ──────────────────
+
+    private CreateLeaveRequestRequest edgeRequest(LocalDate start, LocalDate end, String startSession, String endSession) {
+        CreateLeaveRequestRequest req = request(start, end, false, "Travel");
+        req.setStartSession(startSession);
+        req.setEndSession(endSession);
+        return req;
+    }
+
+    @Test
+    void submitRequest_twoDaysStartingSecondHalfEndingFirstHalf_takesOneDay_andStoresTheSessions() {
+        when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
+        when(leaveTypeRepository.findByCode("ANNUAL")).thenReturn(Optional.of(annual));
+        when(leaveBalanceRepository.findByEmployeeUserIdAndLeaveTypeIdAndYear(eq(employeeId), eq(annual.getId()), any()))
+                .thenReturn(Optional.of(balanceOf(new BigDecimal("20"), BigDecimal.ZERO)));
+        when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
+        ArgumentCaptor<LeaveRequest> captor = ArgumentCaptor.forClass(LeaveRequest.class);
+
+        LocalDate mon = weekdayFrom(LocalDate.now().plusDays(1));
+        stubWorkingDays(mon);
+        LeaveRequestResponse resp = leaveService.submitRequest(edgeRequest(mon, mon.plusDays(1), "SECOND_HALF", "FIRST_HALF"), employeeEmail);
+
+        assertEquals(0, new BigDecimal("1").compareTo(resp.getTotalDays()));
+        assertEquals("SECOND_HALF", resp.getStartSession());
+        assertEquals("FIRST_HALF", resp.getEndSession());
+        verify(leaveRequestRepository).save(captor.capture());
+        LeaveRequest saved = captor.getValue();
+        assertFalse(saved.isHalfDay());
+        assertEquals(LeaveDurationType.FULL_DAY, saved.getDurationType());
+        assertEquals("SECOND_HALF", saved.getStartSession());
+        assertEquals("FIRST_HALF", saved.getEndSession());
+        LeaveDayCounts counts = LeaveDayCounts.parse(saved.getDayCounts());
+        assertEquals(0, new BigDecimal("0.5").compareTo(counts.working().get(mon)));
+        assertEquals(0, new BigDecimal("0.5").compareTo(counts.working().get(mon.plusDays(1))));
+        // The plan's "half day allowed" rule applies to half-day edges too.
+        ArgumentCaptor<LeaveRuleValidator.Candidate> c = ArgumentCaptor.forClass(LeaveRuleValidator.Candidate.class);
+        verify(ruleValidator).validate(c.capture(), any(), eq(false));
+        assertTrue(c.getValue().halfDay());
+    }
+
+    @Test
+    void submitRequest_fullDaySessions_areStoredAsFullDays() {
+        when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
+        when(leaveTypeRepository.findByCode("ANNUAL")).thenReturn(Optional.of(annual));
+        when(leaveBalanceRepository.findByEmployeeUserIdAndLeaveTypeIdAndYear(eq(employeeId), eq(annual.getId()), any()))
+                .thenReturn(Optional.of(balanceOf(new BigDecimal("20"), BigDecimal.ZERO)));
+        when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        LocalDate mon = weekdayFrom(LocalDate.now().plusDays(1));
+        stubWorkingDays(mon);
+        // Starting in the first half and ending in the second half is the whole of both days.
+        LeaveRequestResponse resp = leaveService.submitRequest(edgeRequest(mon, mon.plusDays(2), "FIRST_HALF", "SECOND_HALF"), employeeEmail);
+        assertEquals(0, new BigDecimal("3").compareTo(resp.getTotalDays()));
+        assertNull(resp.getStartSession());
+        assertNull(resp.getEndSession());
+    }
+
+    @Test
+    void submitRequest_halfDayEdges_areRefusedOnOneDate_withHalfDay_orWhenThePlanDisallowsHalfDays() {
+        when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
+        when(leaveTypeRepository.findByCode("ANNUAL")).thenReturn(Optional.of(annual));
+        LocalDate mon = weekdayFrom(LocalDate.now().plusDays(1));
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> leaveService.submitRequest(edgeRequest(mon, mon, "SECOND_HALF", null), employeeEmail));
+        assertTrue(e.getMessage().contains("more than one date"), e.getMessage());
+
+        CreateLeaveRequestRequest both = edgeRequest(mon, mon.plusDays(1), "SECOND_HALF", null);
+        both.setHalfDay(true);
+        both.setHalfDaySession(LeaveHalfDaySession.FIRST_HALF);
+        assertThrows(IllegalArgumentException.class, () -> leaveService.submitRequest(both, employeeEmail));
+
+        e = assertThrows(IllegalArgumentException.class,
+                () -> leaveService.submitRequest(edgeRequest(mon, mon.plusDays(1), "MORNING", null), employeeEmail));
+        assertTrue(e.getMessage().contains("First Half or Second Half"), e.getMessage());
+    }
+
+    @Test
+    void edgesOf_mapsTheSessionsToHalfDayEdges() {
+        LocalDate mon = weekdayFrom(LocalDate.now().plusDays(1));
+        assertEquals(new LeaveDayCalculator.Edges(true, true), LeaveService.edgesOf(edgeRequest(mon, mon.plusDays(1), "SECOND_HALF", "FIRST_HALF")));
+        assertEquals(new LeaveDayCalculator.Edges(true, false), LeaveService.edgesOf(edgeRequest(mon, mon.plusDays(1), "SECOND_HALF", "SECOND_HALF")));
+        assertEquals(new LeaveDayCalculator.Edges(false, true), LeaveService.edgesOf(edgeRequest(mon, mon.plusDays(1), "FIRST_HALF", "FIRST_HALF")));
+        assertEquals(LeaveDayCalculator.Edges.NONE, LeaveService.edgesOf(edgeRequest(mon, mon.plusDays(1), null, "")));
+        // The full-day sessions on a single date are fine (nothing is halved).
+        assertEquals(LeaveDayCalculator.Edges.NONE, LeaveService.edgesOf(edgeRequest(mon, mon, "FIRST_HALF", "SECOND_HALF")));
     }
 
     @Test
@@ -2746,5 +2914,429 @@ class LeaveServiceTest {
         assertEquals(incident, row.getStartDate());
         assertEquals(0, new BigDecimal("1.00").compareTo(row.getTotalDays()));
         assertEquals("Attendance penalty: No attendance", row.getEmployeeReason());
+    }
+
+    // ── LV-09: back-dated leave ──
+
+    /** Puts the fixture employee's Annual Leave under a back-dated window of {@code days}. */
+    private void stubBackdateWindow(int days) {
+        LeavePlanCatalog.Limits l = new LeavePlanCatalog.Limits("QUOTA", null, null, null, null, null, null, null, true, false,
+                null, null, null, null, Set.of(), LeavePlanCatalog.Sandwich.OFF, days);
+        when(planRuleService.ruleFor(eq(employeeId), eq(annual.getId()), any())).thenReturn(Optional.of(new LeavePlanCatalog.TypeRule(
+                UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), annual.getId(), new BigDecimal("20"), "YEARLY",
+                false, null, null, null, null, l)));
+    }
+
+    @Test
+    void lv09_backdatedWithinTheWindow_isAccepted() {
+        when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
+        when(leaveTypeRepository.findByCode("ANNUAL")).thenReturn(Optional.of(annual));
+        when(leaveBalanceRepository.findByEmployeeUserIdAndLeaveTypeIdAndYear(eq(employeeId), eq(annual.getId()), any()))
+                .thenReturn(Optional.of(balanceOf(new BigDecimal("20"), BigDecimal.ZERO)));
+        when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> {
+            LeaveRequest r = inv.getArgument(0);
+            r.setCreatedAt(java.time.LocalDateTime.now());
+            return r;
+        });
+        stubBackdateWindow(7);
+        LocalDate start = weekdayFrom(LocalDate.now().minusDays(13));
+        stubWorkingDays(start);
+        LocalDate past = LocalDate.now().minusDays(3);
+        stubWorkingDays(past);
+
+        LeaveRequestResponse resp = leaveService.submitRequest(request(past, past, false, "Was sick"), employeeEmail);
+
+        assertEquals("PENDING", resp.getStatus());
+        assertTrue(resp.isBackdated());
+    }
+
+    @Test
+    void lv09_backdatedBeyondTheWindow_isRefusedWithTheEarliestDate() {
+        when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
+        when(leaveTypeRepository.findByCode("ANNUAL")).thenReturn(Optional.of(annual));
+        stubBackdateWindow(7);
+        LocalDate past = LocalDate.now().minusDays(8);
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> leaveService.submitRequest(request(past, past, false, "Was sick"), employeeEmail));
+        assertTrue(ex.getMessage().contains("up to 7 days back"), ex.getMessage());
+        verify(leaveRequestRepository, never()).save(any());
+    }
+
+    private LeaveRequest backdatedPending() {
+        LocalDate day = LocalDate.now().minusDays(5);
+        LeaveRequest pending = LeaveRequest.builder().id(UUID.randomUUID()).employeeUserId(employeeId)
+                .leaveType(lossOfPay).startDate(day).endDate(day.plusDays(1))
+                .totalDays(new BigDecimal("2")).status("PENDING").employeeReason("Was sick")
+                .createdAt(java.time.LocalDateTime.now()).build();
+        when(leaveRequestRepository.findById(pending.getId())).thenReturn(Optional.of(pending));
+        lenient().when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(payrollLocks.lockedCycles(eq(employeeId), any(), any())).thenReturn(List.of("1 Nov 2026 to 30 Nov 2026"));
+        return pending;
+    }
+
+    @Test
+    void lv09_managerCannotApproveBackdatedLeaveInALockedPayroll() {
+        LeaveRequest pending = backdatedPending();
+        when(userRepository.findByEmail(managerEmail)).thenReturn(Optional.of(managerUser));
+        when(historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(employeeId))
+                .thenReturn(Optional.of(EmployeeManagerHistory.builder().employeeUserId(employeeId).managerUserId(managerId).build()));
+
+        IllegalStateException ex = assertThrows(IllegalStateException.class, () -> leaveService.approve(pending.getId(), managerEmail));
+        assertTrue(ex.getMessage().contains("HR must approve"), ex.getMessage());
+        assertEquals("PENDING", pending.getStatus());
+    }
+
+    @Test
+    void lv09_hrApprovesBackdatedLeaveInALockedPayroll_andPenaltiesAreRechecked() {
+        LeaveRequest pending = backdatedPending();
+        User hrAdmin = userWithRole(strangerId, strangerEmail, "HR_ADMIN");
+        when(userRepository.findByEmail(strangerEmail)).thenReturn(Optional.of(hrAdmin));
+
+        LeaveRequestResponse approved = leaveService.approve(pending.getId(), strangerEmail);
+
+        assertEquals("APPROVED", approved.getStatus());
+        verify(exceptionService).reevaluateAndReverseIfInvalid(eq(employeeId), eq(pending.getStartDate()),
+                eq(ExceptionService.LEAVE_REEVALUATION_TYPES), eq(strangerId), any(), eq("ATTENDANCE_PENALTY_REVERSED"));
+        verify(exceptionService).reevaluateAndReverseIfInvalid(eq(employeeId), eq(pending.getEndDate()),
+                eq(ExceptionService.LEAVE_REEVALUATION_TYPES), eq(strangerId), any(), eq("ATTENDANCE_PENALTY_REVERSED"));
+    }
+
+    // ── LV-12: multi-level approval and delegation ──
+
+    private LeaveRequest lv12Pending() {
+        return LeaveRequest.builder().id(UUID.randomUUID()).employeeUserId(employeeId)
+                .leaveType(annual).startDate(LocalDate.now().plusDays(7)).endDate(LocalDate.now().plusDays(8))
+                .totalDays(new BigDecimal("2")).status("PENDING").employeeReason("Trip").build();
+    }
+
+    @Test
+    void lv12_approvingAnIntermediateLevel_keepsTheRequestPendingAndDeductsNothing() {
+        User manager = userWithRole(managerId, "mgr@x.com", "MANAGER");
+        LeaveRequest pending = lv12Pending();
+        when(userRepository.findByEmail("mgr@x.com")).thenReturn(Optional.of(manager));
+        when(leaveRequestRepository.findById(pending.getId())).thenReturn(Optional.of(pending));
+        when(approvalChain.isChained(pending.getId())).thenReturn(true);
+        LeaveApprovalChainService.Decider decider = new LeaveApprovalChainService.Decider(
+                com.nforce.onehr.entity.LeaveRequestApproval.builder().id(UUID.randomUUID()).levelNo(1).build(), null);
+        when(approvalChain.requireDecider(manager, pending, false)).thenReturn(decider);
+        when(approvalChain.approve(pending, manager, decider)).thenReturn(false);
+
+        LeaveRequestResponse out = leaveService.approve(pending.getId(), "mgr@x.com");
+
+        assertEquals("PENDING", out.getStatus());
+        verify(leaveBalanceRepository, never()).save(any());
+        verify(auditService, never()).log(any(), eq("LEAVE_REQUEST_APPROVED"), any(), any(), any());
+    }
+
+    @Test
+    void lv12_approvingTheLastLevel_approvesTheLeaveAndUsesTheBalance() {
+        User hr = userWithRole(strangerId, strangerEmail, "HR_ADMIN");
+        LeaveRequest pending = lv12Pending();
+        LeaveBalance balance = balanceOf(new BigDecimal("20"), BigDecimal.ZERO);
+        when(userRepository.findByEmail(strangerEmail)).thenReturn(Optional.of(hr));
+        when(leaveRequestRepository.findById(pending.getId())).thenReturn(Optional.of(pending));
+        when(leaveBalanceRepository.findByEmployeeUserIdAndLeaveTypeIdAndYear(eq(employeeId), eq(annual.getId()), any()))
+                .thenReturn(Optional.of(balance));
+        when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(approvalChain.isChained(pending.getId())).thenReturn(true);
+        LeaveApprovalChainService.Decider decider = new LeaveApprovalChainService.Decider(
+                com.nforce.onehr.entity.LeaveRequestApproval.builder().id(UUID.randomUUID()).levelNo(2).build(), null);
+        when(approvalChain.requireDecider(hr, pending, true)).thenReturn(decider);
+        when(approvalChain.approve(pending, hr, decider)).thenReturn(true);
+
+        assertEquals("APPROVED", leaveService.approve(pending.getId(), strangerEmail).getStatus());
+        assertEquals(new BigDecimal("2"), balance.getUsedDays());
+        verify(auditService).log(eq(strangerId), eq("LEAVE_REQUEST_APPROVED"), eq(pending.getId()), any(), any());
+    }
+
+    @Test
+    void lv12_theManagersDelegate_mayDecideASingleLevelRequest() {
+        User delegate = userWithRole(strangerId, strangerEmail, "MANAGER");
+        LeaveRequest pending = lv12Pending();
+        LeaveBalance balance = balanceOf(new BigDecimal("20"), BigDecimal.ZERO);
+        when(userRepository.findByEmail(strangerEmail)).thenReturn(Optional.of(delegate));
+        when(leaveRequestRepository.findById(pending.getId())).thenReturn(Optional.of(pending));
+        when(historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(employeeId))
+                .thenReturn(Optional.of(EmployeeManagerHistory.builder().employeeUserId(employeeId).managerUserId(managerId).build()));
+        when(delegationService.isDelegate(eq(managerId), eq(strangerId), any())).thenReturn(true);
+        when(leaveBalanceRepository.findByEmployeeUserIdAndLeaveTypeIdAndYear(eq(employeeId), eq(annual.getId()), any()))
+                .thenReturn(Optional.of(balance));
+        when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        assertEquals("APPROVED", leaveService.approve(pending.getId(), strangerEmail).getStatus());
+        assertEquals(strangerId, pending.getDecidedBy());
+    }
+
+    @Test
+    void lv12_queue_showsTheDelegatorsChainLevelAndHidesAReportsRequestWaitingElsewhere() {
+        User manager = userWithRole(managerId, "mgr@x.com", "MANAGER");
+        LeaveRequest atHr = lv12Pending();                     // the manager's report, now at the HR level
+        LeaveRequest forDelegator = lv12Pending();             // someone else's, waiting for the delegator
+        forDelegator.setEmployeeUserId(UUID.randomUUID());
+        when(userRepository.findByEmail("mgr@x.com")).thenReturn(Optional.of(manager));
+        when(delegationService.delegatorsFor(eq(managerId), any())).thenReturn(Set.of(strangerId));
+        when(historyRepository.findByManagerUserIdAndEffectiveToIsNull(managerId))
+                .thenReturn(List.of(EmployeeManagerHistory.builder().employeeUserId(employeeId).managerUserId(managerId).build()));
+        when(leaveRequestRepository.findByEmployeeUserIdInAndStatusOrderByCreatedAtAsc(any(), eq("PENDING"))).thenReturn(List.of(atHr));
+        when(approvalChain.chainedIds(any())).thenReturn(Set.of(atHr.getId()));
+        when(approvalChain.awaiting(eq(managerId), any())).thenReturn(Map.of(forDelegator.getId(), Optional.of(strangerId)));
+        when(leaveRequestRepository.findAllById(any())).thenReturn(List.of(forDelegator));
+        List<Object[]> names = new java.util.ArrayList<>();
+        names.add(new Object[]{strangerId, "Ravi Kumar"});
+        when(employeeRepository.findNamesByUserIds(any())).thenReturn(names);
+
+        List<LeaveRequestResponse> queue = leaveService.listPendingApprovals("mgr@x.com");
+
+        assertEquals(1, queue.size());
+        assertEquals(forDelegator.getId(), queue.get(0).getId());
+        assertEquals("Ravi Kumar", queue.get(0).getApprovingForName());
+    }
+
+    // ── LV-13: hours at the employee's shift length, and quarter days ──
+
+    private CreateLeaveRequestRequest lv13Request(BigDecimal hours, boolean quarter) {
+        when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
+        lenient().when(leaveBalanceRepository.findByEmployeeUserIdAndLeaveTypeIdAndYear(eq(employeeId), eq(annual.getId()), any()))
+                .thenReturn(Optional.of(balanceOf(new BigDecimal("20"), BigDecimal.ZERO)));
+        lenient().when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
+        LocalDate day = LocalDate.now().plusDays(10).with(TemporalAdjusters.nextOrSame(DayOfWeek.WEDNESDAY));
+        lenient().when(shiftHours.hoursPerDay(employeeId, day)).thenReturn(new BigDecimal("9.00"));
+        CreateLeaveRequestRequest req = request(day, day, false, "Appointment");
+        req.setHours(hours);
+        req.setQuarterDay(quarter);
+        return req;
+    }
+
+    @Test
+    void lv13_hours_convertAtTheEmployeesShiftLengthThatDay() {
+        LeaveRequestResponse resp = leaveService.submitRequest(lv13Request(new BigDecimal("3"), false), employeeEmail);
+
+        assertEquals(new BigDecimal("0.33"), resp.getTotalDays());   // 3 of a 9-hour shift
+        assertEquals(new BigDecimal("3"), resp.getHours());
+    }
+
+    @Test
+    void lv13_hours_mustBeLessThanTheShift() {
+        CreateLeaveRequestRequest req = lv13Request(new BigDecimal("9"), false);
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> leaveService.submitRequest(req, employeeEmail));
+        assertTrue(e.getMessage().contains("less than 9 hours"), e.getMessage());
+    }
+
+    @Test
+    void lv13_aQuarterDay_isAQuarterOfADay_andAQuarterOfTheShiftInHours() {
+        CreateLeaveRequestRequest req = lv13Request(null, true);
+
+        LeaveRequestResponse resp = leaveService.submitRequest(req, employeeEmail);
+
+        assertEquals(new BigDecimal("0.25"), resp.getTotalDays());
+        assertEquals(LeaveDurationType.QUARTER_DAY, resp.getDurationType());
+        assertEquals(new BigDecimal("2.25"), resp.getHours());
+        ArgumentCaptor<LeaveRuleValidator.Candidate> c = ArgumentCaptor.forClass(LeaveRuleValidator.Candidate.class);
+        verify(ruleValidator).validate(c.capture(), any(), eq(false));
+        assertEquals(new BigDecimal("2.25"), c.getValue().hours(), "checked against the type's hourly switch and minimum hours");
+    }
+
+    // ── LV-14: optional holidays through the leave flow ──
+
+    private final LeaveType optionalHoliday = LeaveType.builder().id(UUID.randomUUID())
+            .code(LeaveType.OPTIONAL_HOLIDAY_CODE).name("Optional Holiday").systemKey("OPT_HOL").build();
+    private final Holiday diwali = Holiday.builder().id(UUID.randomUUID()).holidayName("Diwali").optional(true).build();
+
+    private CreateLeaveRequestRequest lv14Request(boolean needsApproval) {
+        LocalDate day = LocalDate.now().plusDays(10).with(TemporalAdjusters.nextOrSame(DayOfWeek.WEDNESDAY));
+        diwali.setHolidayDate(day);
+        when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
+        when(leaveTypeRepository.findByCode(LeaveType.OPTIONAL_HOLIDAY_CODE)).thenReturn(Optional.of(optionalHoliday));
+        lenient().when(optionalHolidays.requireTakeable(eq(employeeId), eq(day), any(), any())).thenReturn(diwali);
+        lenient().when(optionalHolidays.needsApproval(employeeId)).thenReturn(needsApproval);
+        lenient().when(optionalHolidays.names(any())).thenReturn(Map.of(diwali.getId(), "Diwali"));
+        lenient().when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> {
+            LeaveRequest r = inv.getArgument(0);
+            if (r.getId() == null) r.setId(UUID.randomUUID());
+            return r;
+        });
+        lenient().when(historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(employeeId))
+                .thenReturn(Optional.of(EmployeeManagerHistory.builder().employeeUserId(employeeId).managerUserId(managerId).build()));
+        return request(LeaveType.OPTIONAL_HOLIDAY_CODE, day, day, false, "Festival");
+    }
+
+    @Test
+    void lv14_anOptionalHoliday_needingApproval_waitsForTheManager_withoutTouchingABalance() {
+        LeaveRequestResponse resp = leaveService.submitRequest(lv14Request(true), employeeEmail);
+
+        assertEquals("PENDING", resp.getStatus());
+        assertEquals("Diwali", resp.getHolidayName());
+        assertEquals(0, BigDecimal.ONE.compareTo(resp.getTotalDays()));
+        ArgumentCaptor<LeaveRequest> saved = ArgumentCaptor.forClass(LeaveRequest.class);
+        verify(leaveRequestRepository, atLeastOnce()).save(saved.capture());
+        assertEquals(diwali.getId(), saved.getValue().getHolidayId());
+        verify(leaveBalanceRepository, never()).save(any());
+        verify(notificationService).send(eq(managerId), eq("LEAVE_REQUEST_SUBMITTED"), any(), any(), any());
+    }
+
+    @Test
+    void lv14_whereNoApprovalIsNeeded_itIsApprovedOnSubmit_andTheManagerIsTold() {
+        LeaveRequestResponse resp = leaveService.submitRequest(lv14Request(false), employeeEmail);
+
+        assertEquals("APPROVED", resp.getStatus());
+        assertNull(resp.getDecidedByName(), "nobody decided it");
+        verify(auditService).log(isNull(), eq("LEAVE_REQUEST_APPROVED"), any(), any(), any());
+        verify(notificationService).send(eq(managerId), eq("LEAVE_OPTIONAL_HOLIDAY_TAKEN"), any(), contains("Diwali"), any());
+        verify(notificationService, never()).send(any(), eq("LEAVE_REQUEST_SUBMITTED"), any(), any(), any());
+        verify(approvalChain, never()).route(any(), any(), anyBoolean());
+    }
+
+    @Test
+    void lv14_anOptionalHoliday_isOneWholeDay_andAnUntakeableOneIsRefused() {
+        CreateLeaveRequestRequest half = lv14Request(true);
+        half.setHalfDay(true);
+        half.setHalfDaySession(LeaveHalfDaySession.FIRST_HALF);
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> leaveService.submitRequest(half, employeeEmail))
+                .getMessage().contains("one whole day"));
+
+        CreateLeaveRequestRequest full = lv14Request(true);
+        when(optionalHolidays.requireTakeable(eq(employeeId), any(), any(), any()))
+                .thenThrow(new IllegalArgumentException("You've already used your 2 optional holidays for 2027"));
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> leaveService.submitRequest(full, employeeEmail))
+                .getMessage().contains("already used"));
+        verify(leaveRequestRepository, never()).save(any());
+    }
+
+    @Test
+    void lv14_anOptionalHolidayRequest_cantBeEdited() {
+        CreateLeaveRequestRequest req = lv14Request(true);
+        LeaveRequest existing = LeaveRequest.builder().id(UUID.randomUUID()).employeeUserId(employeeId).leaveType(optionalHoliday)
+                .startDate(req.getStartDate()).endDate(req.getStartDate()).totalDays(BigDecimal.ONE).status("PENDING").build();
+        when(leaveRequestRepository.findById(existing.getId())).thenReturn(Optional.of(existing));
+
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> leaveService.update(existing.getId(), req, employeeEmail))
+                .getMessage().contains("can't be edited"));
+    }
+
+    @Test
+    void lv14_approval_rechecksTheHolidayAndAllowance_notPlanRules_andDeductsNothing() {
+        LocalDate day = LocalDate.now().plusDays(10);
+        LeaveRequest pending = LeaveRequest.builder().id(UUID.randomUUID()).employeeUserId(employeeId).leaveType(optionalHoliday)
+                .startDate(day).endDate(day).totalDays(BigDecimal.ONE).status("PENDING").employeeReason("Festival")
+                .holidayId(diwali.getId()).durationType(LeaveDurationType.FULL_DAY).build();
+        when(userRepository.findByEmail(managerEmail)).thenReturn(Optional.of(managerUser));
+        when(leaveRequestRepository.findById(pending.getId())).thenReturn(Optional.of(pending));
+        when(historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(employeeId))
+                .thenReturn(Optional.of(EmployeeManagerHistory.builder().employeeUserId(employeeId).managerUserId(managerId).build()));
+        when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        assertEquals("APPROVED", leaveService.approve(pending.getId(), managerEmail).getStatus());
+
+        verify(optionalHolidays).requireTakeable(employeeId, day, diwali.getId(), pending.getId());
+        verify(ruleValidator, never()).validate(any(), any(), anyBoolean());
+        verify(leaveBalanceRepository, never()).save(any());
+    }
+
+    @Test
+    void lv13_aQuarterDay_isOneDate_andNotAlsoAHalfDayOrHours() {
+        CreateLeaveRequestRequest withHours = lv13Request(new BigDecimal("2"), true);
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> leaveService.submitRequest(withHours, employeeEmail))
+                .getMessage().contains("quarter day or by the hour"));
+        CreateLeaveRequestRequest half = lv13Request(null, true);
+        half.setHalfDay(true);
+        half.setHalfDaySession(LeaveHalfDaySession.FIRST_HALF);
+        assertThrows(IllegalArgumentException.class, () -> leaveService.submitRequest(half, employeeEmail));
+        CreateLeaveRequestRequest twoDays = lv13Request(null, true);
+        twoDays.setEndDate(twoDays.getStartDate().plusDays(1));
+        assertEquals("A quarter day must use the same start and end date",
+                assertThrows(IllegalArgumentException.class, () -> leaveService.submitRequest(twoDays, employeeEmail)).getMessage());
+    }
+    // ── HR Revert / Undo ─────────────────────────────────────────────────────────────────────────
+
+    @Test
+    void approve_journalsTheDecision_forLeaveRevertAndForApprovalRecall() {
+        LeaveRequest pending = LeaveRequest.builder().id(UUID.randomUUID()).employeeUserId(employeeId)
+                .leaveType(annual).startDate(LocalDate.now()).endDate(LocalDate.now())
+                .totalDays(new BigDecimal("4")).status("PENDING").employeeReason("Trip").build();
+        when(userRepository.findByEmail(managerEmail)).thenReturn(Optional.of(managerUser));
+        when(leaveRequestRepository.findById(pending.getId())).thenReturn(Optional.of(pending));
+        when(historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(employeeId))
+                .thenReturn(Optional.of(EmployeeManagerHistory.builder().employeeUserId(employeeId).managerUserId(managerId).build()));
+        when(leaveBalanceRepository.findByEmployeeUserIdAndLeaveTypeIdAndYear(eq(employeeId), eq(annual.getId()), any()))
+                .thenReturn(Optional.of(balanceOf(new BigDecimal("20"), BigDecimal.ZERO)));
+        when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        leaveService.approve(pending.getId(), managerEmail);
+
+        ArgumentCaptor<com.nforce.onehr.service.revert.RevertJournal.Entry> e =
+                ArgumentCaptor.forClass(com.nforce.onehr.service.revert.RevertJournal.Entry.class);
+        verify(revertJournal, times(2)).record(e.capture());
+        assertEquals(List.of("leave/LEAVE_APPROVED", "approvals/LEAVE_DECISION"),
+                e.getAllValues().stream().map(x -> x.module() + "/" + x.operationType()).toList());
+        for (var x : e.getAllValues()) {
+            assertEquals(pending.getId().toString(), x.targetId());
+            assertEquals(employeeId, x.subjectUserId());
+            assertEquals("PENDING", x.before().get("status"));
+            assertEquals("APPROVED", x.after().get("status"));
+            assertEquals(managerId, x.after().get("decidedBy"));
+            assertFalse(x.redoable());
+        }
+    }
+
+    @Test
+    void reject_journalsARecallableDecision_only() {
+        LeaveRequest pending = LeaveRequest.builder().id(UUID.randomUUID()).employeeUserId(employeeId)
+                .leaveType(annual).startDate(LocalDate.now().plusDays(3)).endDate(LocalDate.now().plusDays(3))
+                .totalDays(BigDecimal.ONE).status("PENDING").employeeReason("Trip").build();
+        when(userRepository.findByEmail(managerEmail)).thenReturn(Optional.of(managerUser));
+        when(leaveRequestRepository.findById(pending.getId())).thenReturn(Optional.of(pending));
+        when(historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(employeeId))
+                .thenReturn(Optional.of(EmployeeManagerHistory.builder().employeeUserId(employeeId).managerUserId(managerId).build()));
+        when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        leaveService.reject(pending.getId(), "Team is short that week", managerEmail);
+
+        ArgumentCaptor<com.nforce.onehr.service.revert.RevertJournal.Entry> e =
+                ArgumentCaptor.forClass(com.nforce.onehr.service.revert.RevertJournal.Entry.class);
+        verify(revertJournal).record(e.capture());
+        assertEquals("approvals/LEAVE_DECISION", e.getValue().module() + "/" + e.getValue().operationType());
+        assertEquals("REJECTED", e.getValue().after().get("status"));
+        assertEquals("Team is short that week", e.getValue().after().get("decisionReason"));
+    }
+
+    @Test
+    void recallDecision_givesTheDaysBack_clearsTheDecision_andRoutesTheRequestAgain() {
+        LeaveBalanceService balances = mock(LeaveBalanceService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(leaveService, "leaveBalanceService", balances);
+        java.util.TreeMap<LocalDate, BigDecimal> days = new java.util.TreeMap<>();
+        days.put(LocalDate.of(2026, 12, 30), BigDecimal.ONE);
+        days.put(LocalDate.of(2026, 12, 31), BigDecimal.ONE);
+        LeaveRequest approved = LeaveRequest.builder().id(UUID.randomUUID()).employeeUserId(employeeId)
+                .leaveType(annual).startDate(LocalDate.of(2026, 12, 30)).endDate(LocalDate.of(2026, 12, 31))
+                .totalDays(new BigDecimal("2")).dayCounts(new LeaveDayCounts(days, new java.util.TreeMap<>()).toJson())
+                .status("APPROVED").decidedBy(managerId).decisionReason(null).build();
+        when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        leaveService.recallDecision(approved, managerUser, "Approved against the wrong team calendar");
+
+        verify(balances).release(eq(employeeId), eq(annual), eq(LocalDate.of(2026, 12, 30)), any(), eq(approved.getId()), eq(managerId));
+        assertEquals("PENDING", approved.getStatus());
+        assertNull(approved.getDecidedBy());
+        assertNull(approved.getDecidedAt());
+        verify(approvalChain).route(approved, managerUser, true);
+        verify(leaveYearEndService).refreshTransfers(employeeId, annual, approved.getStartDate(), approved.getEndDate());
+        verify(auditService).log(eq(managerId), eq("LEAVE_REQUEST_RECALLED"), eq(approved.getId()), any(), any());
+    }
+
+    @Test
+    void recallDecision_ofARejection_givesNothingBack() {
+        LeaveBalanceService balances = mock(LeaveBalanceService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(leaveService, "leaveBalanceService", balances);
+        LeaveRequest rejected = LeaveRequest.builder().id(UUID.randomUUID()).employeeUserId(employeeId)
+                .leaveType(annual).startDate(LocalDate.now().plusDays(5)).endDate(LocalDate.now().plusDays(5))
+                .totalDays(BigDecimal.ONE).status("REJECTED").decidedBy(managerId).decisionReason("No cover").build();
+        when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        leaveService.recallDecision(rejected, managerUser, "Cover has been arranged since");
+
+        verifyNoInteractions(balances);
+        assertEquals("PENDING", rejected.getStatus());
+        assertNull(rejected.getDecisionReason());
     }
 }

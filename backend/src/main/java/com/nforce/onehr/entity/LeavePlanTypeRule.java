@@ -105,6 +105,18 @@ public class LeavePlanTypeRule {
     @Column(name = "attachment_max_mb")
     private Integer attachmentMaxMb;
 
+    /** LV-09: leave may start up to this many days before the day it is applied for; null / 0 = not back-dated. */
+    @Column(name = "backdate_window_days")
+    private Integer backdateWindowDays;
+
+    /**
+     * LV-15: how far below zero the balance may go once the year's whole entitlement is used (0 = not at all). The
+     * debt carries into the next year and is paid off by its credits; at exit it is recovered.
+     */
+    @Column(name = "negative_balance_limit_days", nullable = false)
+    @Builder.Default
+    private BigDecimal negativeBalanceLimitDays = BigDecimal.ZERO;
+
     // ── LV-06: dated "applies to" conditions, checked on the leave's start date ──
 
     /** Months of service since joining before the type can be taken; null = none. */

@@ -65,6 +65,11 @@ public class LeavePlan {
     @Builder.Default
     private String prorationRounding = ROUND_NEAREST_HALF;
 
+    /** LV-08: cancellations of future approved leave are approved at once instead of going to the manager. */
+    @Column(name = "cancellation_auto_approve", nullable = false)
+    @Builder.Default
+    private boolean cancellationAutoApprove = false;
+
     @Column(name = "created_by")
     private UUID createdBy;
 

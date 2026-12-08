@@ -30,6 +30,14 @@ public class Holiday {
     @Builder.Default
     private boolean active = true;
 
+    /**
+     * LV-14: an optional (restricted) holiday is not a day off for everyone at the location; employees choose up to
+     * the location's yearly allowance of them through the leave flow. Every "is this a holiday" check skips it.
+     */
+    @Column(name = "is_optional", nullable = false)
+    @Builder.Default
+    private boolean optional = false;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

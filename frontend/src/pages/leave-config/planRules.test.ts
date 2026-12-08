@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { EMPTY_ELIGIBILITY, appliesToSummary, sameEligibility } from './AppliesTo';
 import type { LeavePreview, LeaveRuleSummary, LeaveType, PlanTypeRule } from '../../api/leave';
 import {
-  DEFAULT_ACCRUAL, DEFAULT_YEAR_END, EMPTY_LIMITS, EMPTY_RULE_ELIGIBILITY, accrualSummary, attachmentProblem, firstOfNextMonth, formsFor, hourlyDays, limitsPayload, modeFor, previewNotes, prorationExample, ruleLines, toPayload, yearEndPayload, yearEndSummary,
+  DEFAULT_ACCRUAL, DEFAULT_YEAR_END, EMPTY_LIMITS, EMPTY_RULE_ELIGIBILITY, NO_LEAVE_TYPES, accrualSummary, attachmentProblem, extensionsOf, fileTypesOf, firstOfNextMonth, formsFor, hourlyDays, limitsPayload, modeFor, previewNotes, prorationExample, ruleLines, summaryOf, toPayload, yearEndPayload, yearEndSummary,
 } from './planRules';
 
 const paid: LeaveType = { id: 'p', code: 'PAID', name: 'Paid Leave', classification: 'PAID', entitlementBasis: 'ANNUAL', active: true };
@@ -40,6 +40,12 @@ describe('plan rule forms (LV-01)', () => {
     expect(toPayload([{ ...forms[0], carryForwardExpiryMonths: '30' }], types).error).toMatch(/^Paid Leave: carried-forward days/);
   });
 
+  it('refuses a plan with no leave type ticked', () => {
+    const none = formsFor(types, [paidRule]).map(f => ({ ...f, included: false }));
+    expect(toPayload(none, types)).toEqual({ rules: [], error: NO_LEAVE_TYPES });
+    expect(toPayload([], types).error).toBe('Select at least one leave type for this plan.');
+  });
+
   it('defaults a change to the 1st of next month, across a year end', () => {
     expect(firstOfNextMonth(new Date(2026, 10, 27))).toBe('2026-12-01');
     expect(firstOfNextMonth(new Date(2026, 11, 5))).toBe('2027-01-01');
@@ -57,11 +63,24 @@ describe('request rules (LV-02)', () => {
     });
   });
 
-  it('normalises file types, drops minimum hours without hourly leave, and a type blocking itself', () => {
+  it('sends the ticked file types as extensions, drops minimum hours without hourly leave, and a type blocking itself', () => {
     const l = limitsPayload(paid, {
-      ...EMPTY_LIMITS, attachmentAllowedTypes: ' PDF, .jpg,pdf ', minHours: '2', notNextToTypeIds: ['p', 'u'],
+      ...EMPTY_LIMITS, attachmentFileTypes: ['IMAGE', 'PDF'], minHours: '2', notNextToTypeIds: ['p', 'u'],
     }, 'QUOTA');
-    expect(l).toMatchObject({ attachmentAllowedTypes: 'pdf,jpg', minHours: null, notNextToTypeIds: ['u'] });
+    expect(l).toMatchObject({ attachmentAllowedTypes: 'pdf,jpg,jpeg,png', minHours: null, notNextToTypeIds: ['u'] });
+  });
+
+  it('maps stored extensions to file-type checkboxes, dropping anything unknown', () => {
+    expect(fileTypesOf(' PDF, .jpg,abc, xyz ')).toEqual(['PDF', 'IMAGE']);
+    expect(fileTypesOf('docx')).toEqual(['WORD']);
+    expect(fileTypesOf(null)).toEqual([]);
+    expect(extensionsOf([])).toBeNull();
+    expect(extensionsOf(['EXCEL', 'WORD'])).toBe('doc,docx,xls,xlsx');
+  });
+
+  it('never sends a yearly request cap or a file size: the size is always 10 MB', () => {
+    const l = limitsPayload(paid, EMPTY_LIMITS, 'QUOTA');
+    expect(l).toMatchObject({ maxRequestsPerYear: null, attachmentMaxMb: null });
   });
 
   it('rejects limits that contradict each other, naming the type', () => {
@@ -69,7 +88,20 @@ describe('request rules (LV-02)', () => {
       .toBe("Paid Leave: the minimum days per request can't be more than the maximum");
     expect(limitsPayload(paid, { ...EMPTY_LIMITS, noticeAppliesOverDays: '2' }, 'QUOTA')).toMatch(/notice days/);
     expect(limitsPayload(paid, { ...EMPTY_LIMITS, maxRequestsPerMonth: '1.5' }, 'QUOTA')).toMatch(/whole number/);
-    expect(limitsPayload(paid, { ...EMPTY_LIMITS, attachmentAllowedTypes: 'pdf, ../exe' }, 'QUOTA')).toMatch(/isn't a file extension/);
+    // LV-09: a back-dated window is whole days up to 365; 0 / blank means not back-dated.
+    expect(limitsPayload(paid, { ...EMPTY_LIMITS, backdateWindowDays: '400' }, 'QUOTA')).toMatch(/back-dated days/);
+    expect((limitsPayload(paid, { ...EMPTY_LIMITS, backdateWindowDays: '7' }, 'QUOTA') as { backdateWindowDays: number }).backdateWindowDays).toBe(7);
+    expect((limitsPayload(paid, { ...EMPTY_LIMITS, backdateWindowDays: '0' }, 'QUOTA') as { backdateWindowDays: number | null }).backdateWindowDays).toBeNull();
+  });
+
+  it('allows a negative balance only on regular paid leave with days (LV-15)', () => {
+    expect((limitsPayload(paid, { ...EMPTY_LIMITS, negativeBalanceLimitDays: '1.5' }, 'QUOTA') as { negativeBalanceLimitDays: number }).negativeBalanceLimitDays).toBe(1.5);
+    expect((limitsPayload(paid, { ...EMPTY_LIMITS, negativeBalanceLimitDays: '' }, 'QUOTA') as { negativeBalanceLimitDays: number | null }).negativeBalanceLimitDays).toBeNull();
+    expect(limitsPayload(unpaid, { ...EMPTY_LIMITS, negativeBalanceLimitDays: '2' }, 'QUOTA')).toMatch(/negative balance/);
+    expect(limitsPayload(paid, { ...EMPTY_LIMITS, entitlementMode: 'UNLIMITED', negativeBalanceLimitDays: '2' }, 'UNLIMITED')).toMatch(/negative balance/);
+    expect(limitsPayload(paid, { ...EMPTY_LIMITS, negativeBalanceLimitDays: '400' }, 'QUOTA')).toMatch(/days below zero/);
+    expect(ruleLines(summaryOf({ ...(limitsPayload(paid, { ...EMPTY_LIMITS, negativeBalanceLimitDays: '2' }, 'QUOTA') as object) } as never, () => '')))
+      .toContain('Balance can go up to 2 days below zero (advance leave)');
   });
 
   it('earned-only and unlimited paid leave need no days; unlimited leave cannot carry forward', () => {
@@ -91,7 +123,7 @@ describe('request rules (LV-02)', () => {
     };
     expect(formsFor(types, [saved])[0].limits).toMatchObject({
       maxDaysPerRequest: '3', maxRequestsPerMonth: '2', noticeDays: '7', allowHalfDay: false, allowHourly: true, minHours: '2',
-      attachmentAllowedTypes: 'pdf', notNextToTypeIds: ['u'],
+      attachmentFileTypes: ['PDF'], notNextToTypeIds: ['u'],
     });
   });
 
@@ -109,7 +141,7 @@ describe('request rules (LV-02)', () => {
       'Apply 7 days ahead for more than 2 days',
       'No half days',
       'Can be taken by the hour (at least 2 hours)',
-      'Attachment needed over 2 days (PDF, JPG, max 5 MB)',
+      'Attachment needed over 2 days (PDF, JPG, max 10 MB)',
       'Not next to Casual Leave',
     ]);
     expect(ruleLines({ ...summary, maxDaysPerRequest: null, maxRequestsPerMonth: null, noticeDays: null, allowHalfDay: true,
@@ -118,7 +150,9 @@ describe('request rules (LV-02)', () => {
 
   it('checks a file before upload and converts hours to days', () => {
     expect(attachmentProblem(summary, 'Sick Leave', 'scan.docx', 100)).toBe('Sick Leave attachments must be PDF, JPG.');
-    expect(attachmentProblem(summary, 'Sick Leave', 'scan.PDF', 6 * 1024 * 1024)).toBe('Sick Leave attachments can be at most 5 MB.');
+    // The size limit is always 10 MB, whatever an older plan stored.
+    expect(attachmentProblem(summary, 'Sick Leave', 'scan.PDF', 6 * 1024 * 1024)).toBeNull();
+    expect(attachmentProblem(summary, 'Sick Leave', 'scan.PDF', 11 * 1024 * 1024)).toBe('Sick Leave attachments can be at most 10 MB.');
     expect(attachmentProblem(summary, 'Sick Leave', 'scan.pdf', 1024)).toBeNull();
     expect(hourlyDays(2, 8)).toBe(0.25);
     expect(hourlyDays(3, 8)).toBe(0.38);

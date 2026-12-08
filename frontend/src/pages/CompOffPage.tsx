@@ -21,7 +21,7 @@ const COLOR: Record<string, string> = {
 const DAY_LABEL = { WEEKDAY: 'Working day', WEEKLY_OFF: 'Weekly off', HOLIDAY: 'Holiday' } as const;
 const EVENT_LABEL: Record<string, string> = {
   CREDIT_GENERATED: 'Credit generated', CREDIT_APPROVED: 'Credit approved', CREDIT_REJECTED: 'Credit rejected',
-  CREDIT_UTILIZED: 'Used for leave', CREDIT_EXPIRED: 'Expired', ADJUSTED_ADD: 'Adjusted (added)',
+  CREDIT_UTILIZED: 'Used for leave', CREDIT_RESTORED: 'Returned (leave cancelled)', CREDIT_EXPIRED: 'Expired', ADJUSTED_ADD: 'Adjusted (added)',
   ADJUSTED_DEDUCT: 'Adjusted (deducted)', OT_SELECTED: 'Overtime selected',
 };
 
@@ -186,7 +186,7 @@ function RequestsTable({ rows }: { rows: LeaveRequestRecord[] }) {
       <tbody>{rows.map(r => (
         <tr key={r.id}>
           <td style={td}>{r.startDate}</td><td style={td}>{r.endDate}</td>
-          <td style={td}>{days(Number(r.totalDays))}{r.halfDay ? ' (half)' : ''}</td>
+          <td style={td}>{days(Number(r.totalDays))}{r.halfDay ? ' (half)' : r.hours ? ` (${r.hours} h)` : ''}</td>
           <td style={{ ...td, whiteSpace: 'normal' }}>{r.employeeReason}</td>
           <td style={td}><Badge text={r.status} /></td>
           <td style={{ ...td, whiteSpace: 'normal' }}>{r.decisionReason ?? (r.decidedByName ? `By ${r.decidedByName}` : '—')}</td>
@@ -202,21 +202,36 @@ function ApplyForm({ token, available, allowPartial, onDone, fail }:
   const today = iso(new Date());
   const [start, setStart] = useState(today);
   const [end, setEnd] = useState(today);
-  const [half, setHalf] = useState(false);
+  const [mode, setMode] = useState<'full' | 'half' | 'hours'>('full');
+  const [hoursText, setHoursText] = useState('1');
+  const [hoursPerDay, setHoursPerDay] = useState(8);
+  const [minHours, setMinHours] = useState<number | null>(null);
+  const half = mode === 'half';
+  const byHours = mode === 'hours';
+  const hours = Number(hoursText);
+  const hoursValid = Number.isFinite(hours) && hours > 0 && hours < hoursPerDay && (minHours == null || hours >= minHours);
+  useEffect(() => {
+    leaveApi.listMyTypes(token).then(ts => {
+      const r = ts.find(t => t.code === 'COMP_OFF')?.rules;
+      if (r?.hoursPerDay) setHoursPerDay(r.hoursPerDay);
+      setMinHours(r?.allowHourly ? r.minHours ?? null : null);
+    }).catch(() => undefined);
+  }, [token]);
   const [session, setSession] = useState<'FIRST_HALF' | 'SECOND_HALF'>('FIRST_HALF');
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const requested = useMemo(() => half ? 0.5 : Math.max(0, Math.round((new Date(end).getTime() - new Date(start).getTime()) / 86400000) + 1), [half, start, end]);
+  const requested = useMemo(() => byHours ? (hoursValid ? hours / hoursPerDay : 0) : half ? 0.5 : Math.max(0, Math.round((new Date(end).getTime() - new Date(start).getTime()) / 86400000) + 1), [byHours, hoursValid, hours, hoursPerDay, half, start, end]);
   const exceeds = requested > available;
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!reason.trim()) { showToast('error', 'A reason is required'); return; }
+    if (byHours && !hoursValid) { showToast('error', `Enter hours of at least ${minHours ?? 0.25} and less than ${hoursPerDay}`); return; }
     setSaving(true);
     leaveApi.submit({
-      leaveTypeCode: 'COMP_OFF', startDate: start, endDate: half ? start : end, halfDay: half,
-      halfDaySession: half ? session : undefined, reason: reason.trim(),
+      leaveTypeCode: 'COMP_OFF', startDate: start, endDate: half || byHours ? start : end, halfDay: half,
+      halfDaySession: half ? session : undefined, hours: byHours ? hours : undefined, reason: reason.trim(),
     }, token)
       .then(() => { showToast('success', 'Comp-Off leave submitted for approval'); setReason(''); onDone(); })
       .catch(fail).finally(() => setSaving(false));
@@ -225,12 +240,17 @@ function ApplyForm({ token, available, allowPartial, onDone, fail }:
   return (
     <form onSubmit={submit} style={{ display: 'flex', flexWrap: 'wrap', gap: 14, alignItems: 'end' }}>
       <div><label style={label}>From</label><input type="date" style={input} value={start} min={today} onChange={e => { setStart(e.target.value); if (e.target.value > end) setEnd(e.target.value); }} /></div>
-      {!half && <div><label style={label}>To</label><input type="date" style={input} value={end} min={start} onChange={e => setEnd(e.target.value)} /></div>}
+      {mode === 'full' && <div><label style={label}>To</label><input type="date" style={input} value={end} min={start} onChange={e => setEnd(e.target.value)} /></div>}
       {allowPartial && (
         <div><label style={label}>Duration</label>
-          <select style={input} value={half ? 'half' : 'full'} onChange={e => setHalf(e.target.value === 'half')}>
-            <option value="full">Full day(s)</option><option value="half">Half day</option>
+          <select style={input} value={mode} onChange={e => setMode(e.target.value as typeof mode)}>
+            <option value="full">Full day(s)</option><option value="half">Half day</option><option value="hours">Custom hours</option>
           </select>
+        </div>
+      )}
+      {byHours && (
+        <div><label style={label}>Hours (shift {hoursPerDay} h)</label>
+          <input type="number" style={{ ...input, width: 100 }} min={minHours ?? 0.25} max={hoursPerDay} step={0.25} value={hoursText} onChange={e => setHoursText(e.target.value)} />
         </div>
       )}
       {half && (
@@ -241,7 +261,7 @@ function ApplyForm({ token, available, allowPartial, onDone, fail }:
         </div>
       )}
       <div style={{ flex: '1 1 220px' }}><label style={label}>Reason</label><input style={{ ...input, width: '100%' }} value={reason} onChange={e => setReason(e.target.value)} /></div>
-      <button type="submit" style={btn} disabled={saving || exceeds || requested === 0}>Request {days(requested)} day(s)</button>
+      <button type="submit" style={btn} disabled={saving || exceeds || requested === 0}>Request {byHours && hoursValid ? `${hours} h (${days(requested)} day)` : `${days(requested)} day(s)`}</button>
       {exceeds && <span style={{ fontSize: 12, color: '#E5534B' }}>You have {days(available)} day(s) available.</span>}
     </form>
   );
