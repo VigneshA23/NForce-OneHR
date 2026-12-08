@@ -202,14 +202,12 @@ function ApplyForm({ token, available, allowPartial, onDone, fail }:
   const today = iso(new Date());
   const [start, setStart] = useState(today);
   const [end, setEnd] = useState(today);
-  const [mode, setMode] = useState<'full' | 'half' | 'oneHalf' | 'hours'>('full');
+  const [mode, setMode] = useState<'full' | 'half' | 'hours'>('full');
   const [hoursText, setHoursText] = useState('1');
   const [hoursPerDay, setHoursPerDay] = useState(8);
   const [minHours, setMinHours] = useState<number | null>(null);
   const half = mode === 'half';
   const byHours = mode === 'hours';
-  const oneHalf = mode === 'oneHalf';
-  const nextDay = iso(new Date(Date.parse(start + 'T00:00:00Z') + 86400000));
   const hours = Number(hoursText);
   const hoursValid = Number.isFinite(hours) && hours > 0 && hours < hoursPerDay && (minHours == null || hours >= minHours);
   useEffect(() => {
@@ -223,7 +221,7 @@ function ApplyForm({ token, available, allowPartial, onDone, fail }:
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const requested = useMemo(() => byHours ? (hoursValid ? hours / hoursPerDay : 0) : oneHalf ? 1.5 : half ? 0.5 : Math.max(0, Math.round((new Date(end).getTime() - new Date(start).getTime()) / 86400000) + 1), [byHours, hoursValid, hours, hoursPerDay, half, oneHalf, start, end]);
+  const requested = useMemo(() => byHours ? (hoursValid ? hours / hoursPerDay : 0) : half ? 0.5 : Math.max(0, Math.round((new Date(end).getTime() - new Date(start).getTime()) / 86400000) + 1), [byHours, hoursValid, hours, hoursPerDay, half, start, end]);
   const exceeds = requested > available;
 
   const submit = (e: React.FormEvent) => {
@@ -232,8 +230,7 @@ function ApplyForm({ token, available, allowPartial, onDone, fail }:
     if (byHours && !hoursValid) { showToast('error', `Enter hours of at least ${minHours ?? 0.25} and less than ${hoursPerDay}`); return; }
     setSaving(true);
     leaveApi.submit({
-      leaveTypeCode: 'COMP_OFF', startDate: start, endDate: oneHalf ? nextDay : half || byHours ? start : end, halfDay: half,
-      endSession: oneHalf ? 'FIRST_HALF' : undefined,
+      leaveTypeCode: 'COMP_OFF', startDate: start, endDate: half || byHours ? start : end, halfDay: half,
       halfDaySession: half ? session : undefined, hours: byHours ? hours : undefined, reason: reason.trim(),
     }, token)
       .then(() => { showToast('success', 'Comp-Off leave submitted for approval'); setReason(''); onDone(); })
@@ -243,12 +240,11 @@ function ApplyForm({ token, available, allowPartial, onDone, fail }:
   return (
     <form onSubmit={submit} style={{ display: 'flex', flexWrap: 'wrap', gap: 14, alignItems: 'end' }}>
       <div><label style={label}>From</label><input type="date" style={input} value={start} min={today} onChange={e => { setStart(e.target.value); if (e.target.value > end) setEnd(e.target.value); }} /></div>
-      {oneHalf && <div style={{ fontSize: 12, color: 'var(--txt-mut)', alignSelf: 'center' }}>Full day on {start} + first half of {nextDay}</div>}
       {mode === 'full' && <div><label style={label}>To</label><input type="date" style={input} value={end} min={start} onChange={e => setEnd(e.target.value)} /></div>}
       {allowPartial && (
         <div><label style={label}>Duration</label>
           <select style={input} value={mode} onChange={e => setMode(e.target.value as typeof mode)}>
-            <option value="full">Full day(s)</option><option value="oneHalf">1.5 days</option><option value="half">Half day</option><option value="hours">Custom hours</option>
+            <option value="full">Full day(s)</option><option value="half">Half day</option><option value="hours">Custom hours</option>
           </select>
         </div>
       )}
