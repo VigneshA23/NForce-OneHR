@@ -1186,7 +1186,7 @@ public class LeaveService {
             // Comp-Off credits are spent only now, on approval, soonest expiry first.
             compOffService.consumeForApprovedLeave(request, actor.getId());
         } else {
-            // V350: what this approval actually took in advance (other requests may have been decided since it was made).
+            // V354: what this approval actually took in advance (other requests may have been decided since it was made).
             BigDecimal advance = leaveBalanceService.consume(request.getEmployeeUserId(), request.getLeaveType(),
                     request.getStartDate(), request.getEndDate(), request.getTotalDays(),
                     LeaveDayCounts.parse(request.getDayCounts()), request.getId(), actor.getId());

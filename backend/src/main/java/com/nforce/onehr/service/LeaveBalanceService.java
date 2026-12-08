@@ -323,7 +323,7 @@ public class LeaveBalanceService {
     }
 
     /**
-     * V350: the days of a (new or edited) request that its balance doesn't cover yet — what is left of credited and
+     * V354: the days of a (new or edited) request that its balance doesn't cover yet — what is left of credited and
      * carried-forward days after the employee's other pending requests — so they are taken in advance. 0 for types
      * without a yearly balance (unpaid, per-occurrence, optional holiday, unlimited in the plan).
      */
@@ -358,7 +358,7 @@ public class LeaveBalanceService {
 
     /**
      * LV-11: as above, with the approved request and the approver for its AVAILED ledger entries. Returns the days
-     * taken in advance: those not covered by the current year's credited days (or carried-forward days), V350.
+     * taken in advance: those not covered by the current year's credited days (or carried-forward days), V354.
      */
     @Transactional
     public BigDecimal consume(UUID employeeUserId, LeaveType type, LocalDate start, LocalDate end, BigDecimal totalDays,

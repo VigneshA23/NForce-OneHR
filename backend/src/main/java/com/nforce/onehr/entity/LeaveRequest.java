@@ -59,7 +59,7 @@ public class LeaveRequest {
     @Column(name = "total_days", nullable = false)
     private BigDecimal totalDays;
 
-    /** V350: days of this request not covered by credited (or carried-forward) days — taken in advance; 0 = none. */
+    /** V354: days of this request not covered by credited (or carried-forward) days — taken in advance; 0 = none. */
     @Column(name = "advance_days", nullable = false)
     @Builder.Default
     private BigDecimal advanceDays = BigDecimal.ZERO;

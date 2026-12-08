@@ -267,7 +267,7 @@ export interface LeaveRequestRecord {
   /** A multi-day request that ends at midday: FIRST_HALF (its last date is half a day); null = full. */
   endSession?: 'FIRST_HALF' | null;
   totalDays: number;
-  /** V350: days taken in advance (not covered by credited days when applied / approved); 0 or null = none. */
+  /** V354: days taken in advance (not covered by credited days when applied / approved); 0 or null = none. */
   advanceDays?: number | null;
   /** LV-07: weekly offs / holidays included in totalDays by the sandwich rule. */
   sandwichedDays?: number | null;
