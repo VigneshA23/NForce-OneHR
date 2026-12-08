@@ -913,6 +913,22 @@ export interface AccrualCredit {
   label?: string;
 }
 
+/** LV-06: one employee an "applies to" rule covers today, with the facts the rule looks at. */
+export interface EligibleEmployee {
+  userId: string;
+  name: string;
+  employeeCode: string | null;
+  gender: string | null;
+  maritalStatus: string | null;
+  grade: string | null;
+  employmentType: string | null;
+  departmentId: string | null;
+  locationId: string | null;
+  joiningDate: string | null;
+  /** Hand-picked under "Always include". */
+  alwaysIncluded: boolean;
+}
+
 export interface DirectoryEmployee {
   userId: string;
   name: string;
@@ -932,6 +948,10 @@ export const leaveConfigApi = {
 
   previewEligibility: (config: EligibilityConfig, token: string) =>
     send<{ eligibleCount: number; totalCount: number }>('POST', `${CONFIG}/types/eligibility-preview`, token, config),
+
+  /** LV-06: who those rules cover today, by name. */
+  eligibleEmployees: (config: EligibilityConfig, token: string) =>
+    send<EligibleEmployee[]>('POST', `${CONFIG}/types/eligibility-preview/employees`, token, config),
 
   runAccrual: (token: string) => send<AccrualRunResult>('POST', `${CONFIG}/accrual/run`, token),
   /** LV-03 dry run: what crediting on asOf (default today) would post; writes nothing. */

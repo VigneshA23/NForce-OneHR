@@ -97,6 +97,13 @@ public class LeaveConfigController {
         return leaveTypeService.previewEligibility(config);
     }
 
+    /** Who those rules cover today, by name (the count's "View list"), so HR can check them before saving. */
+    @PostMapping("/types/eligibility-preview/employees")
+    @PreAuthorize("hasAuthority('leave_configuration:VIEW:ALL')")
+    public List<com.nforce.onehr.dto.LeaveConfigDtos.EligibleEmployee> eligibleEmployees(@Valid @RequestBody EligibilityConfig config) {
+        return leaveTypeService.eligibleEmployees(config);
+    }
+
     // ── Year-end ──
 
     @GetMapping("/carry-forward/transfers")
