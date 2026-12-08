@@ -209,11 +209,11 @@ public class ExpenseService {
         BigDecimal openAmount = open.stream().map(ExpenseClaim::getAmount)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        // Windowed on expenseDate (a plain LocalDate, the day the expense was actually incurred),
-        // not the claim's decision/clearance timestamp - see the repository query's own comment.
+        // Windowed on when the claim was cleared for payroll (not the expense date): the clearance month
+        // is the payroll month the employee is paid in - see the repository query's own comment.
         YearMonth now = YearMonth.now(ZoneId.of("UTC"));
-        LocalDate from = now.atDay(1);
-        LocalDate to = now.atEndOfMonth().plusDays(1);
+        Instant from = now.atDay(1).atStartOfDay(ZoneId.of("UTC")).toInstant();
+        Instant to = now.atEndOfMonth().plusDays(1).atStartOfDay(ZoneId.of("UTC")).toInstant();
         BigDecimal approvedAmt = claimRepo.sumApprovedThisMonth(actorId, from, to);
         long approvedCount = claimRepo.countApprovedThisMonth(actorId, from, to);
 

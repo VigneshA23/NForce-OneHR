@@ -21,6 +21,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.access.AccessDeniedException;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.ZoneId;
@@ -443,22 +444,21 @@ class ExpenseServiceTest {
         assertEquals("%PDF-1.4 fake pdf bytes", new String(receipt.data()));
     }
 
-    // ── "Approved This Month" tile: windowed by expenseDate, not the clearance/payment date ──
+    // ── "Approved This Month" tile: windowed by the clearance date, not the expense date ──
 
     @Test
-    void employeeTileSummary_windowsApprovedThisMonthByExpenseDate_notFinalDecidedAt() {
+    void employeeTileSummary_windowsApprovedThisMonthByClearanceDate_notExpenseDate() {
         when(userRepo.findByEmail(actorEmail)).thenReturn(Optional.of(employeeUser));
         when(claimRepo.findByEmployeeUserIdInAndStatus(List.of(employeeUser.getId()), "SUBMITTED"))
                 .thenReturn(new ArrayList<>());
         when(claimRepo.findByEmployeeUserIdInAndStatus(List.of(employeeUser.getId()), "MANAGER_APPROVED"))
                 .thenReturn(new ArrayList<>());
-        // A claim incurred this month but only cleared next month (or vice versa) must still be
-        // windowed on when it was spent - the repository query itself is the actual fix (this test
-        // only pins down the LocalDate window ExpenseService hands it, since sumApprovedThisMonth/
-        // countApprovedThisMonth are mocked here, not exercised against real JPA date semantics).
-        when(claimRepo.sumApprovedThisMonth(eq(employeeUser.getId()), any(LocalDate.class), any(LocalDate.class)))
+        // A claim spent last month but cleared this month must count this month - the repository query
+        // filters on the clearance date; this test pins down the Instant window ExpenseService hands it
+        // (the repository calls are mocked, not run against real JPA date semantics).
+        when(claimRepo.sumApprovedThisMonth(eq(employeeUser.getId()), any(Instant.class), any(Instant.class)))
                 .thenReturn(new BigDecimal("12300.00"));
-        when(claimRepo.countApprovedThisMonth(eq(employeeUser.getId()), any(LocalDate.class), any(LocalDate.class)))
+        when(claimRepo.countApprovedThisMonth(eq(employeeUser.getId()), any(Instant.class), any(Instant.class)))
                 .thenReturn(4L);
 
         Map<String, Object> result = expenseService.employeeTileSummary(actorEmail);
@@ -466,12 +466,12 @@ class ExpenseServiceTest {
         assertEquals(new BigDecimal("12300.00"), result.get("approvedThisMonthAmount"));
         assertEquals(4L, result.get("approvedThisMonthCount"));
 
-        ArgumentCaptor<LocalDate> fromCap = ArgumentCaptor.forClass(LocalDate.class);
-        ArgumentCaptor<LocalDate> toCap = ArgumentCaptor.forClass(LocalDate.class);
+        ArgumentCaptor<Instant> fromCap = ArgumentCaptor.forClass(Instant.class);
+        ArgumentCaptor<Instant> toCap = ArgumentCaptor.forClass(Instant.class);
         verify(claimRepo).sumApprovedThisMonth(eq(employeeUser.getId()), fromCap.capture(), toCap.capture());
         YearMonth thisMonth = YearMonth.now(ZoneId.of("UTC"));
-        assertEquals(thisMonth.atDay(1), fromCap.getValue());
-        assertEquals(thisMonth.atEndOfMonth().plusDays(1), toCap.getValue());
+        assertEquals(thisMonth.atDay(1).atStartOfDay(ZoneId.of("UTC")).toInstant(), fromCap.getValue());
+        assertEquals(thisMonth.atEndOfMonth().plusDays(1).atStartOfDay(ZoneId.of("UTC")).toInstant(), toCap.getValue());
     }
 
     // ── Workflow Studio multi-layer approval: Manager -> HR Admin -> Super Admin ─────────
