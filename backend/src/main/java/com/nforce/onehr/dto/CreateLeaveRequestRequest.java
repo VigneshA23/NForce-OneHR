@@ -41,9 +41,6 @@ public class CreateLeaveRequestRequest {
     /** LV-13: a quarter of a day on a single date (0.25 day; offered where the type allows hourly leave). */
     private boolean quarterDay = false;
 
-    /** Comp-Off requests only: overtime hours worked on the weekly off / holiday being compensated (> 0). */
-    private BigDecimal otHours;
-
     @NotBlank
     private String reason;
 }

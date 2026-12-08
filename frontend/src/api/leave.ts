@@ -272,8 +272,6 @@ export interface LeaveRequestRecord {
   durationType?: 'FULL_DAY' | 'HALF_DAY' | 'HOURLY' | 'QUARTER_DAY';
   /** LV-02 / LV-13: hours of an hourly or quarter-day request (totalDays is the day equivalent). */
   hours?: number | null;
-  /** Comp-Off requests: overtime hours the employee declared they worked. */
-  otHours?: number | null;
   /** LV-02: the attached file's name (download with leaveApi.downloadAttachment); null = none. */
   attachmentName?: string | null;
   /** Leave year -> days, only for a request spanning two leave years (each part uses its own year's balance). */
@@ -382,8 +380,6 @@ export interface SubmitLeaveRequestPayload {
   endSession?: 'FIRST_HALF' | 'SECOND_HALF';
   /** LV-02: hours on a single day (hourly leave); omit for a full or half day. */
   hours?: number | null;
-  /** Comp-Off requests: overtime hours worked (required for COMP_OFF). */
-  otHours?: number | null;
   /** LV-13: a quarter of a day on a single date (offered where the type allows hourly leave). */
   quarterDay?: boolean;
   reason: string;
