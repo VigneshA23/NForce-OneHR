@@ -494,6 +494,11 @@ public class LeavePlanService {
         return r.limits() == null ? RuleLimits.DEFAULTS : r.limits();
     }
 
+    /** 0.5, 1, 1.5, … (positive and a whole number of half hours). */
+    static boolean isHalfHourStep(BigDecimal hours) {
+        return hours.signum() > 0 && hours.multiply(BigDecimal.valueOf(2)).stripTrailingZeros().scale() <= 0;
+    }
+
     /** LV-02: the limits must make sense together. */
     private void validateLimits(LeaveType type, RuleLimits l) {
         String n = type.getName() + ": ";
@@ -505,6 +510,13 @@ public class LeavePlanService {
         }
         if (l.minHours() != null && !l.allowHourly()) {
             throw new IllegalArgumentException(n + "minimum hours only applies when leave by the hour is allowed.");
+        }
+        // Leave by the hour always has a minimum, in 0.5-hour steps (requests are in 0.5-hour steps too).
+        if (l.allowHourly() && l.minHours() == null) {
+            throw new IllegalArgumentException(n + "set the minimum hours when leave by the hour is allowed.");
+        }
+        if (l.minHours() != null && !isHalfHourStep(l.minHours())) {
+            throw new IllegalArgumentException(n + "minimum hours must be at least 0.5 and in steps of 0.5 (e.g. 1, 1.5, 2).");
         }
         if (l.negativeBalanceLimitDays() != null && l.negativeBalanceLimitDays().signum() > 0
                 && (!type.isAnnualBalance() || !LeavePlanTypeRule.MODE_QUOTA.equals(modeOf(type, l)))) {

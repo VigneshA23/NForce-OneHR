@@ -625,6 +625,10 @@ class LeaveServiceTest {
         CreateLeaveRequestRequest fullDay = request(day, day, false, "x");
         fullDay.setHours(new BigDecimal("8"));
         assertThrows(IllegalArgumentException.class, () -> leaveService.submitRequest(fullDay, employeeEmail));
+        CreateLeaveRequestRequest offStep = request(day, day, false, "x");
+        offStep.setHours(new BigDecimal("1.25"));
+        assertEquals("Leave by the hour is in steps of 0.5 hour (e.g. 1, 1.5, 2).",
+                assertThrows(IllegalArgumentException.class, () -> leaveService.submitRequest(offStep, employeeEmail)).getMessage());
     }
 
     @Test

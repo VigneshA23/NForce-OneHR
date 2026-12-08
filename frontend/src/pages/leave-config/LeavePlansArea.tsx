@@ -36,7 +36,7 @@ function RequestRules({ type, limits, onChange, allTypes, readOnly }: {
     <div>
       <label style={labelS}>{label}</label>
       <input type="number" min={0} step={step} style={small} value={limits[key] as string} placeholder={placeholder}
-        disabled={readOnly || disabled} aria-label={`${type.name} ${label.toLowerCase()}`}
+        disabled={readOnly || disabled} aria-label={`${type.name} ${label.replace(' *', '').toLowerCase()}`}
         onChange={e => set({ [key]: e.target.value } as Partial<LimitsForm>)} />
     </div>
   );
@@ -66,7 +66,7 @@ function RequestRules({ type, limits, onChange, allTypes, readOnly }: {
             onChange={e => set({ allowHourly: e.target.checked, minHours: e.target.checked ? limits.minHours : '' })} />
           By the hour
         </label>
-        {field('minHours', 'Min hours', 'Any', 0.5, !limits.allowHourly)}
+        {field('minHours', limits.allowHourly ? 'Min hours *' : 'Min hours', limits.allowHourly ? 'e.g. 1' : '–', 0.5, !limits.allowHourly)}
       </div>
       <div style={row}>
         {field('attachmentRequiredOverDays', 'Attachment needed over (days)', 'Never')}
