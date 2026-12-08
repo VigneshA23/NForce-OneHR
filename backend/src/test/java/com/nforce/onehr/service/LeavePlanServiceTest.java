@@ -204,6 +204,16 @@ class LeavePlanServiceTest {
         assertTrue(e.getMessage().contains("isn't part of a leave plan"), e.getMessage());
     }
 
+    @Test
+    void halfHourSteps() {
+        assertTrue(LeavePlanService.isHalfHourStep(new BigDecimal("0.5")));
+        assertTrue(LeavePlanService.isHalfHourStep(new BigDecimal("2.00")));
+        assertTrue(LeavePlanService.isHalfHourStep(new BigDecimal("7.5")));
+        assertFalse(LeavePlanService.isHalfHourStep(new BigDecimal("0.25")));
+        assertFalse(LeavePlanService.isHalfHourStep(new BigDecimal("2.3")));
+        assertFalse(LeavePlanService.isHalfHourStep(BigDecimal.ZERO));
+    }
+
     private static LeavePlanDtos.RuleLimits limits(BigDecimal minDays, BigDecimal maxDays, String mode, List<UUID> notNextTo,
                                                    BigDecimal minHours, boolean hourly, String types) {
         return new LeavePlanDtos.RuleLimits(mode, minDays, maxDays, null, null, null, null, null, true, hourly, minHours,
@@ -220,6 +230,12 @@ class LeavePlanServiceTest {
                 limits(null, null, null, List.of(paid.getId()), null, false, null)))); // blocks itself
         assertThrows(IllegalArgumentException.class, () -> service.validateRules(paidWith.apply(
                 limits(null, null, null, null, new BigDecimal("2"), false, null)))); // min hours without hourly
+        IllegalArgumentException noMin = assertThrows(IllegalArgumentException.class, () -> service.validateRules(paidWith.apply(
+                limits(null, null, null, null, null, true, null)))); // hourly without a minimum
+        assertTrue(noMin.getMessage().contains("set the minimum hours"), noMin.getMessage());
+        assertThrows(IllegalArgumentException.class, () -> service.validateRules(paidWith.apply(
+                limits(null, null, null, null, new BigDecimal("1.25"), true, null)))); // not a 0.5-hour step
+        assertEquals(1, service.validateRules(paidWith.apply(limits(null, null, null, null, new BigDecimal("1.5"), true, null))).size());
         assertThrows(IllegalArgumentException.class, () -> service.validateRules(paidWith.apply(
                 limits(null, null, null, null, null, false, "pdf, ../exe")))); // not an extension
         assertThrows(IllegalArgumentException.class, () -> service.validateRules(List.of(

@@ -622,6 +622,10 @@ public class LeaveService {
                     + " must use the same start and end date");
         }
         if (req.getHours() == null) return;
+        // A quarter day is a quarter of the shift (e.g. 2.25 h); hours asked for directly go in 0.5-hour steps.
+        if (req.getHours().signum() > 0 && !LeavePlanService.isHalfHourStep(req.getHours())) {
+            throw new IllegalArgumentException("Leave by the hour is in steps of 0.5 hour (e.g. 1, 1.5, 2).");
+        }
         BigDecimal day = shiftHours.hoursPerDay(employeeUserId, req.getStartDate());
         if (req.getHours().signum() <= 0 || req.getHours().compareTo(day) >= 0) {
             throw new IllegalArgumentException("Leave by the hour must be more than 0 and less than "

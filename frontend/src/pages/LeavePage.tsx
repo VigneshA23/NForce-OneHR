@@ -20,7 +20,7 @@ import { subscribeToNewNotifications } from '../lib/notificationEvents';
 import { allowanceLine, approvalNote, choiceLabel, firstAvailable, isOptionalHolidayType } from '../utils/optionalHolidays';
 import { advanceImpact, backdateEarliest, daysAsHours, daysByYear, fmtHours, halfDayEdgesLabel, leaveYearLabel, leaveYearOf, partialDayLabel, quarterDayHours, roundDays, viewableBalanceYears, withHalfDayEdges, yearBreakdownLabel } from '../utils/leaveDays';
 import { useLeaveYear } from '../hooks/useLeaveYear';
-import { ATTACHMENT_MAX_MB, attachmentProblem, hourlyDays, previewNotes, ruleLines } from './leave-config/planRules';
+import { ATTACHMENT_MAX_MB, attachmentProblem, hourlyDays, isHalfHourStep, previewNotes, ruleLines } from './leave-config/planRules';
 
 // Notification types that mean "this employee's own leave balance/status may have changed" —
 // mirrors the backend's LeaveService notification events (LEAVE_APPROVED/LEAVE_REJECTED). Every
@@ -499,6 +499,10 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
     }
     if (hourly && rules?.minHours != null && Number(form.hours) < rules.minHours) {
       setError(`${selectedType?.name ?? 'This leave'} in hours must be at least ${fmtHours(rules.minHours)} hour(s).`);
+      return;
+    }
+    if (hourly && !isHalfHourStep(Number(form.hours))) {
+      setError('Leave by the hour is in steps of 0.5 hour (e.g. 1, 1.5, 2).');
       return;
     }
     const fileProblem = file && rules ? attachmentProblem(rules, selectedType?.name ?? 'This leave', file.name, file.size) : null;

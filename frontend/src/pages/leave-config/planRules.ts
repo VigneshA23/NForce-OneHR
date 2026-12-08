@@ -231,7 +231,12 @@ function num(v: string, label: string, min: number, max: number, int = false): n
   return n;
 }
 
-type NumericLimit = 'minDaysPerRequest' | 'maxDaysPerRequest' | 'maxRequestsPerMonth' | 'maxConsecutiveDays'
+/** 0.5, 1, 1.5, … (positive and a whole number of half hours). */
+export function isHalfHourStep(hours: number): boolean {
+  return hours > 0 && Number.isInteger(hours * 2);
+}
+
+type NumericLimit ='minDaysPerRequest' | 'maxDaysPerRequest' | 'maxRequestsPerMonth' | 'maxConsecutiveDays'
   | 'noticeDays' | 'noticeAppliesOverDays' | 'minHours' | 'attachmentRequiredOverDays' | 'sandwichMinDays'
   | 'backdateWindowDays' | 'negativeBalanceLimitDays';
 
@@ -255,6 +260,13 @@ export function limitsPayload(t: LeaveType, f: LimitsForm, mode: EntitlementMode
     const n = num(f[key], label, min, max, int);
     if (typeof n === 'string') return `${t.name}: ${n}`;
     out[key] = n;
+  }
+  // Leave by the hour always has a minimum, in 0.5-hour steps (requests are in 0.5-hour steps too).
+  if (f.allowHourly && out.minHours == null) {
+    return `${t.name}: set the minimum hours when leave by the hour is allowed`;
+  }
+  if (f.allowHourly && out.minHours != null && !isHalfHourStep(out.minHours)) {
+    return `${t.name}: minimum hours must be in steps of 0.5 (e.g. 1, 1.5, 2)`;
   }
   if (out.minDaysPerRequest != null && out.maxDaysPerRequest != null && out.minDaysPerRequest > out.maxDaysPerRequest) {
     return `${t.name}: the minimum days per request can't be more than the maximum`;

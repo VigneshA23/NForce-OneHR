@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { EMPTY_ELIGIBILITY, appliesToSummary, sameEligibility } from './AppliesTo';
 import type { LeavePreview, LeaveRuleSummary, LeaveType, PlanTypeRule } from '../../api/leave';
 import {
-  DEFAULT_ACCRUAL, DEFAULT_YEAR_END, EMPTY_LIMITS, EMPTY_RULE_ELIGIBILITY, NO_LEAVE_TYPES, accrualSummary, attachmentProblem, extensionsOf, fileTypesOf, firstOfNextMonth, formsFor, hourlyDays, limitsPayload, modeFor, previewNotes, prorationExample, ruleLines, summaryOf, toPayload, yearEndPayload, yearEndSummary,
+  DEFAULT_ACCRUAL, DEFAULT_YEAR_END, EMPTY_LIMITS, EMPTY_RULE_ELIGIBILITY, NO_LEAVE_TYPES, accrualSummary, attachmentProblem, extensionsOf, fileTypesOf, firstOfNextMonth, formsFor, hourlyDays, isHalfHourStep, limitsPayload, modeFor, previewNotes, prorationExample, ruleLines, summaryOf, toPayload, yearEndPayload, yearEndSummary,
 } from './planRules';
 
 const paid: LeaveType = { id: 'p', code: 'PAID', name: 'Paid Leave', classification: 'PAID', entitlementBasis: 'ANNUAL', active: true };
@@ -68,6 +68,20 @@ describe('request rules (LV-02)', () => {
       ...EMPTY_LIMITS, attachmentFileTypes: ['IMAGE', 'PDF'], minHours: '2', notNextToTypeIds: ['p', 'u'],
     }, 'QUOTA');
     expect(l).toMatchObject({ attachmentAllowedTypes: 'pdf,jpg,jpeg,png', minHours: null, notNextToTypeIds: ['u'] });
+  });
+
+  it('requires minimum hours, in 0.5-hour steps, when leave by the hour is allowed', () => {
+    expect(limitsPayload(paid, { ...EMPTY_LIMITS, allowHourly: true }, 'QUOTA'))
+      .toBe('Paid Leave: set the minimum hours when leave by the hour is allowed');
+    expect(limitsPayload(paid, { ...EMPTY_LIMITS, allowHourly: true, minHours: '1.25' }, 'QUOTA'))
+      .toBe('Paid Leave: minimum hours must be in steps of 0.5 (e.g. 1, 1.5, 2)');
+    expect(limitsPayload(paid, { ...EMPTY_LIMITS, allowHourly: true, minHours: '1.5' }, 'QUOTA'))
+      .toMatchObject({ allowHourly: true, minHours: 1.5 });
+  });
+
+  it('counts hours in 0.5-hour steps', () => {
+    expect([0.5, 1, 1.5, 7.5].every(isHalfHourStep)).toBe(true);
+    expect([0, 0.25, 1.3, 2.75].some(isHalfHourStep)).toBe(false);
   });
 
   it('maps stored extensions to file-type checkboxes, dropping anything unknown', () => {
