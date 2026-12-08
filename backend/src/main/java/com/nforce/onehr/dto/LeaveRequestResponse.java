@@ -30,6 +30,8 @@ public class LeaveRequestResponse {
     /** A multi-day request that ends at midday: FIRST_HALF; null = its last date is a full day. */
     private String endSession;
     private BigDecimal totalDays;
+    /** V350: days taken in advance (not covered by credited days when applied / approved); 0 = a normal request. */
+    private BigDecimal advanceDays;
     /** LV-07: weekly offs / holidays included in totalDays by the sandwich rule (0 when none). */
     private BigDecimal sandwichedDays;
     /** FULL_DAY / HALF_DAY / HOURLY / QUARTER_DAY. */

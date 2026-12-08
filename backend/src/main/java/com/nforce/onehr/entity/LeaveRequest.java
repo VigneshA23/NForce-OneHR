@@ -59,6 +59,11 @@ public class LeaveRequest {
     @Column(name = "total_days", nullable = false)
     private BigDecimal totalDays;
 
+    /** V350: days of this request not covered by credited (or carried-forward) days — taken in advance; 0 = none. */
+    @Column(name = "advance_days", nullable = false)
+    @Builder.Default
+    private BigDecimal advanceDays = BigDecimal.ZERO;
+
     // Backfilled from is_half_day (see V140__add_leave_duration_type.sql); is_half_day remains
     // authoritative for every pre-existing consumer. Only ExpectedWorkHoursService reads this, to
     // know how much to shrink (rather than zero out) a day's expected work hours for approved

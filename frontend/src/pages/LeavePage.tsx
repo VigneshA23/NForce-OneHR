@@ -7,6 +7,7 @@ import {
   Wallet, X, CalendarDays, ListChecks, Paperclip, Undo2, XCircle, RotateCcw
 } from 'lucide-react';
 import { CancelLeaveDialog } from '../components/leave/CancelLeaveDialog';
+import { WithdrawLeaveDialog } from '../components/leave/WithdrawLeaveDialog';
 import { LedgerDialog } from '../components/leave/LedgerDialog';
 import { cancellationLine, ownActions, pendingCancellation, shownStatus } from '../utils/leaveCancel';
 import { approvalProgressLine, stepStatusText, stepWho } from '../utils/leaveApprovalChain';
@@ -138,17 +139,19 @@ function LeaveBalanceRingCard({ balance, accent, hoursPerDay }: { balance: Leave
   // Ring total = days credited so far this year + carried-forward, so "available of total" adds up.
   const total = Number(balance.totalDays) + carried;
   const balanceDays = Number(balance.remainingDays);
-  const available = Math.max(0, balanceDays);
-  // V314: monthly crediting. A negative balance = days taken in advance of credits still to come.
-  const inAdvance = balanceDays < 0 ? roundDays(-balanceDays) : 0;
+  // V314: monthly crediting. A negative balance = days taken in advance of credits still to come (LV-15: or
+  // beyond them, down to the plan's negative limit). Shown as it is, so leave in advance takes it below zero.
+  const available = roundDays(balanceDays);
+  const negative = available < 0;
+  const inAdvance = negative ? -available : 0;
   // Credited in parts through the year (monthly, quarterly, half-yearly), not all at once (LV-03).
   const periodic = balance.creditFrequency != null && balance.creditFrequency !== 'YEARLY';
   const quota = balance.annualQuotaDays != null ? Number(balance.annualQuotaDays) : null;
   // roundDays strips the IEEE-754 noise this subtraction can reintroduce even on two already-exact
   // BigDecimal-derived values (e.g. 15 - 13.7 rendering as 1.3000000000000007) - see utils/leaveDays.ts.
   const consumed = roundDays(Math.max(0, total - available));
-  const isEmptyQuota = total <= 0 && !(quota != null && quota > 0);
-  const availablePct = isEmptyQuota ? 0 : Math.min(100, Math.round((available / total) * 100));
+  const isEmptyQuota = total <= 0 && !(quota != null && quota > 0) && !negative;
+  const availablePct = isEmptyQuota || total <= 0 ? 0 : Math.min(100, Math.max(0, Math.round((available / total) * 100)));
   const ringOffset = RING_CIRCUMFERENCE * (1 - availablePct / 100);
   const ringColor = isEmptyQuota ? 'var(--line2)' : availablePct <= 15 ? 'var(--risk)' : accent;
 
@@ -166,7 +169,7 @@ function LeaveBalanceRingCard({ balance, accent, hoursPerDay }: { balance: Leave
           )}
         </svg>
         <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
-          <span style={{ fontSize: 19, fontWeight: 800, color: 'var(--txt)', fontFamily: 'Inter, sans-serif', lineHeight: 1 }}>{available}</span>
+          <span data-testid="leave-balance-available" style={{ fontSize: 19, fontWeight: 800, color: negative ? 'var(--risk)' : 'var(--txt)', fontFamily: 'Inter, sans-serif', lineHeight: 1 }}>{available}</span>
           <span style={{ fontSize: 8.5, color: 'var(--txt-dim)', marginTop: 1 }}>of {total}d</span>
         </div>
       </div>
@@ -191,7 +194,7 @@ function LeaveBalanceRingCard({ balance, accent, hoursPerDay }: { balance: Leave
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--txt-mut)' }}>
               <span style={{ width: 7, height: 7, borderRadius: 2, background: ringColor, flexShrink: 0 }} />
-              Available <span style={{ marginLeft: 'auto', color: 'var(--txt)', fontWeight: 700 }}>{available}d</span>
+              Available <span data-testid="leave-balance-available-row" style={{ marginLeft: 'auto', color: negative ? 'var(--risk)' : 'var(--txt)', fontWeight: 700 }}>{available}d</span>
             </div>
             {hoursPerDay != null && (
               // LV-13: the type can be taken in hours, so the balance is shown in hours too (at the shift length).
@@ -580,7 +583,9 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
               </Field>
               {checked.map(c => (
                 <div key={c.year} className={`nf-lv-bal${c.exceeds ? ' over' : ''}`}>
-                  {leaveYearLabel(c.year)} {c.balance!.leaveTypeName}: {roundDays(Math.max(0, c.available))} day{roundDays(Math.max(0, c.available)) === 1 ? '' : 's'} {c.balance!.expected ? 'expected' : 'available'}
+                  {leaveYearLabel(c.year)} {c.balance!.leaveTypeName}: {!c.balance!.expected && c.available < 0
+                    ? <>balance {roundDays(c.available)} days (taken in advance)</>
+                    : <>{roundDays(Math.max(0, c.available))} day{roundDays(Math.max(0, c.available)) === 1 ? '' : 's'} {c.balance!.expected ? 'expected' : 'available'}</>}
                   {!c.balance!.expected && c.applyLimit > Math.max(0, c.available) && (
                     <> · up to {roundDays(c.applyLimit)} including credits still to come this year{c.negativeLimit > 0 ? ` and ${roundDays(c.negativeLimit)} below zero` : ''}</>
                   )}
@@ -885,9 +890,11 @@ export default function LeavePage({ optionalHolidayId, onOptionalHolidayHandled 
       showToast('error', e instanceof Error ? e.message : String(e));
     }
   }
-  function withdrawRequest(r: LeaveRequestRecord) {
-    if (!window.confirm(`Withdraw your ${r.leaveTypeName} request for ${r.startDate}${r.endDate !== r.startDate ? ` to ${r.endDate}` : ''}?`)) return;
-    void runAction(() => leaveApi.withdraw(r.id, token), 'Leave request withdrawn');
+  // Withdrawing asks first, in the app's own dialog (not the browser's native confirm).
+  const [withdrawing, setWithdrawing] = useState<LeaveRequestRecord | null>(null);
+  async function confirmWithdraw(r: LeaveRequestRecord) {
+    await runAction(() => leaveApi.withdraw(r.id, token), 'Leave request withdrawn');
+    setWithdrawing(null);
   }
   function keepLeave(r: LeaveRequestRecord) {
     const c = pendingCancellation(r);
@@ -903,7 +910,8 @@ export default function LeavePage({ optionalHolidayId, onOptionalHolidayHandled 
 
   // ── Own-leave KPIs — derived client-side from `balances`/`requests` already loaded above. ──
   // Regular paid balances only: unlimited unpaid leave and per-occurrence (Maternity) entitlement aren't a yearly allowance.
-  const totalAvailable = useMemo(() => roundDays(balances.filter(isRegularPaid).reduce((s, b) => s + Math.max(0, Number(b.remainingDays)), 0)), [balances]);
+  // Not clamped at 0: leave taken in advance shows as a negative balance here too, as on the balance cards.
+  const totalAvailable = useMemo(() => roundDays(balances.filter(isRegularPaid).reduce((s, b) => s + Number(b.remainingDays), 0)), [balances]);
   const totalUsed = useMemo(() => roundDays(balances.filter(isRegularPaid).reduce((s, b) => s + Math.max(0, Number(b.usedDays)), 0)), [balances]);
   const myPendingCount = useMemo(() => requests.filter(r => r.status === 'PENDING').length, [requests]);
   const { showToast } = useToast();
@@ -1063,6 +1071,15 @@ export default function LeavePage({ optionalHolidayId, onOptionalHolidayHandled 
                         <span className="nf-opp-ico"><CalendarDays size={17} /></span>
                         <span>
                           {r.leaveTypeName}
+                          {Number(r.advanceDays ?? 0) > 0 && (
+                            <>
+                              {' '}
+                              <span data-testid="leave-history-advance" title={`${roundDays(Number(r.advanceDays))} day${Number(r.advanceDays) === 1 ? '' : 's'} taken in advance of credited leave`}
+                                style={{ color: 'var(--warn, #b7791f)' }}>
+                                (Advance)
+                              </span>
+                            </>
+                          )}
                           {r.holidayName && <span style={{ display: 'block', fontSize: 11.5, fontWeight: 600, color: 'var(--txt-mut)' }}>{r.holidayName}</span>}
                           {r.originalLeaveTypeName && r.originalLeaveTypeName !== r.leaveTypeName && (
                             <span style={{ display: 'block', fontSize: 11, color: 'var(--txt-dim)' }}>was {r.originalLeaveTypeName}</span>
@@ -1141,7 +1158,7 @@ export default function LeavePage({ optionalHolidayId, onOptionalHolidayHandled 
                           const items = [
                             // LV-14: an optional holiday request isn't edited — it is withdrawn and chosen again.
                             ...(a.withdraw && !isOptionalHolidayType(r.leaveTypeCode) ? [{ label: 'Edit', icon: Pencil, onClick: () => setEditingRequest(r) }] : []),
-                            ...(a.withdraw ? [{ label: 'Withdraw', icon: Undo2, onClick: () => withdrawRequest(r) }] : []),
+                            ...(a.withdraw ? [{ label: 'Withdraw', icon: Undo2, onClick: () => setWithdrawing(r) }] : []),
                             ...(a.cancel ? [{ label: 'Cancel leave', icon: XCircle, onClick: () => setCancelling(r) }] : []),
                             ...(a.keep ? [{ label: 'Keep leave (take back cancellation)', icon: RotateCcw, onClick: () => keepLeave(r) }] : []),
                           ];
@@ -1180,6 +1197,9 @@ export default function LeavePage({ optionalHolidayId, onOptionalHolidayHandled 
       {showLedger && (
         <LedgerDialog title="My leave ledger" years={[currentYear - 1, currentYear, currentYear + 1]}
           initialYear={currentYear} load={loadMyLedger} fileStem="my-leave-ledger" onClose={() => setShowLedger(false)} />
+      )}
+      {withdrawing && (
+        <WithdrawLeaveDialog request={withdrawing} onClose={() => setWithdrawing(null)} onConfirm={() => confirmWithdraw(withdrawing)} />
       )}
       {cancelling && (
         <CancelLeaveDialog request={cancelling} asHr={false} token={token} onClose={() => setCancelling(null)}

@@ -323,6 +323,23 @@ public class LeaveBalanceService {
     }
 
     /**
+     * V350: the days of a (new or edited) request that its balance doesn't cover yet — what is left of credited and
+     * carried-forward days after the employee's other pending requests — so they are taken in advance. 0 for types
+     * without a yearly balance (unpaid, per-occurrence, optional holiday, unlimited in the plan).
+     */
+    @Transactional
+    public BigDecimal advanceDays(UUID employeeUserId, LeaveType type, LocalDate start, LocalDate end,
+                                  BigDecimal totalDays, UUID excludeRequestId, LeaveDayCounts counts) {
+        if (!type.isAnnualBalance() || type.isOptionalHoliday() || unlimitedInPlan(employeeUserId, type, start)) return ZERO;
+        BigDecimal advance = ZERO;
+        for (Map.Entry<Integer, BigDecimal> seg : daysByYear(start, end, totalDays, counts).entrySet()) {
+            BigDecimal remaining = position(ensureBalance(employeeUserId, type, seg.getKey()), excludeRequestId).remaining();
+            advance = advance.add(seg.getValue().subtract(remaining.max(ZERO)).max(ZERO));
+        }
+        return advance;
+    }
+
+    /**
      * Approval: deducts the request. Per leave year, carried-forward days (only for dates on/before
      * expiry) and current-year days are used in the type's configured priority. Throws
      * IllegalStateException when the days no longer fit (the caller's transaction rolls back).
@@ -339,11 +356,14 @@ public class LeaveBalanceService {
         consume(employeeUserId, type, start, end, totalDays, counts, null, null);
     }
 
-    /** LV-11: as above, with the approved request and the approver for its AVAILED ledger entries. */
+    /**
+     * LV-11: as above, with the approved request and the approver for its AVAILED ledger entries. Returns the days
+     * taken in advance: those not covered by the current year's credited days (or carried-forward days), V350.
+     */
     @Transactional
-    public void consume(UUID employeeUserId, LeaveType type, LocalDate start, LocalDate end, BigDecimal totalDays,
-                        LeaveDayCounts counts, UUID requestId, UUID actorId) {
-        if (!type.isPaid() || type.isOptionalHoliday() || unlimitedInPlan(employeeUserId, type, start)) return;
+    public BigDecimal consume(UUID employeeUserId, LeaveType type, LocalDate start, LocalDate end, BigDecimal totalDays,
+                              LeaveDayCounts counts, UUID requestId, UUID actorId) {
+        if (!type.isPaid() || type.isOptionalHoliday() || unlimitedInPlan(employeeUserId, type, start)) return ZERO;
         if (type.isPerOccurrence()) {
             LeaveOccurrence o = occurrenceRepository.findCovering(employeeUserId, type.getId(), start)
                     .orElseGet(() -> openOccurrence(employeeUserId, type, start));
@@ -352,8 +372,9 @@ public class LeaveBalanceService {
             }
             o.setUsedDays(o.getUsedDays().add(totalDays));
             occurrenceRepository.save(o);
-            return;
+            return ZERO;
         }
+        BigDecimal advance = ZERO;
         for (Map.Entry<Integer, BigDecimal> seg : daysByYear(start, end, totalDays, counts).entrySet()) {
             LeaveBalance b = ensureBalance(employeeUserId, type, seg.getKey());
             BigDecimal days = seg.getValue();
@@ -379,6 +400,7 @@ public class LeaveBalanceService {
             if (fromCurrent.compareTo(current.add(upcoming).add(negativeLimit(employeeUserId, type, segmentStart))) > 0) {
                 throw insufficient();
             }
+            advance = advance.add(fromCurrent.subtract(current.max(ZERO)).max(ZERO));
             b.setCarriedForwardUsedDays(b.getCarriedForwardUsedDays().add(fromCf));
             b.setUsedDays(b.getUsedDays().add(fromCurrent));
             leaveBalanceRepository.save(b);
@@ -389,6 +411,7 @@ public class LeaveBalanceService {
             ledger.record(employeeUserId, type, seg.getKey(), date, LeaveLedgerEntry.AVAILED, LeaveLedgerEntry.CURRENT,
                     fromCurrent.negate(), "LEAVE_REQUEST", requestId, note, actorId);
         }
+        return advance;
     }
 
     /**
