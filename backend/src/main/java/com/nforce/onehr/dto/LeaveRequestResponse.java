@@ -36,8 +36,6 @@ public class LeaveRequestResponse {
     private String durationType;
     /** LV-02 / LV-13: hours of an hourly or quarter-day request (totalDays is their day equivalent); null otherwise. */
     private BigDecimal hours;
-    /** Comp-Off requests: overtime hours the employee declared; null otherwise. */
-    private BigDecimal otHours;
     /** LV-02: the attached file's name (download at /api/leave/requests/{id}/attachment); null = none. */
     private String attachmentName;
     /**

@@ -50,7 +50,6 @@ export interface ApprovalItem {
   leaveReason?: string;
   /** LV-02: hours of an hourly leave request. */
   leaveHours?: number | null;
-  leaveOtHours?: number | null;
   /** LV-02: the leave request's attachment name; download with leaveApi.downloadAttachment. */
   leaveAttachmentName?: string | null;
   /** LV-08: a request to cancel approved leave — `id` is the cancellation's; the leave fields show the leave as it stands. */

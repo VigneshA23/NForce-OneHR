@@ -72,10 +72,6 @@ public class LeaveRequest {
     @Column(name = "leave_hours")
     private BigDecimal leaveHours;
 
-    /** Comp-Off requests: overtime hours the employee declared they worked; null for every other request. */
-    @Column(name = "ot_hours")
-    private BigDecimal otHours;
-
     /**
      * LV-07: the dates this request is charged for, {"working": {date: days}, "sandwiched": {date: days}}
      * (see {@code LeaveDayCounts}); null for requests made before V323, which held only working days.

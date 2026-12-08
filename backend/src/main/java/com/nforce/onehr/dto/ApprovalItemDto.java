@@ -47,8 +47,6 @@ public class ApprovalItemDto {
     private String leaveReason;
     /** LV-02: hours of an hourly leave request; null otherwise. */
     private BigDecimal leaveHours;
-    /** Comp-Off leave requests: overtime hours the employee declared; null otherwise. */
-    private BigDecimal leaveOtHours;
     /** LV-13: FULL_DAY / HALF_DAY / HOURLY / QUARTER_DAY. */
     private String leaveDurationType;
     /** LV-14: the optional holiday an Optional Holiday request is for. */

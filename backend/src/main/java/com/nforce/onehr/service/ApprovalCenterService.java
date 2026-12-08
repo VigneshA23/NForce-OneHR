@@ -174,7 +174,6 @@ public class ApprovalCenterService {
                 .leaveEndSession(r.getEndSession())
                 .leaveReason(r.getEmployeeReason())
                 .leaveHours(r.getHours())
-                .leaveOtHours(r.getOtHours())
                 .leaveDurationType(r.getDurationType())
                 .leaveHolidayName(r.getHolidayName())
                 .leaveAttachmentName(r.getAttachmentName())
