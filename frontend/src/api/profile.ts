@@ -173,6 +173,16 @@ export const profileApi = {
       body: JSON.stringify(payload),
     }).then(handle<ProfileData>),
 
+  /** HR corrects another employee's name, date of birth, gender or marital status (blank / null clears it). */
+  updateForEmployee: (token: string, userId: string, payload: {
+    firstName: string; middleName: string; lastName: string; dateOfBirth: string | null; gender: string | null; maritalStatus: string | null;
+  }) =>
+    fetch(`${BASE}/${userId}/personal-details`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(payload),
+    }).then(handle<ProfileData>),
+
   uploadPhoto: (token: string, file: File) => {
     const form = new FormData();
     form.append('file', file);
