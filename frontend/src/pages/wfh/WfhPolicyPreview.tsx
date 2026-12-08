@@ -17,6 +17,7 @@ import WfhPoliciesArea from './WfhPoliciesArea';
 import { PreviewChrome, PreviewSection } from '../penalization/PreviewChrome';
 import { EMPLOYEES, mockHandle, onMockChange, resolveFor } from './wfhMock';
 import type { WfhDayMode, WfhPolicy } from '../../api/attendanceRequests';
+import { openPicker } from '../../utils/openPicker';
 
 const card: React.CSSProperties = { background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 16, boxShadow: '0 1px 2px rgba(0,0,0,.05), 0 12px 28px -18px rgba(0,0,0,.28)' };
 const field: React.CSSProperties = { background: 'var(--raised)', border: '1px solid var(--line2)', borderRadius: 8, padding: '8px 10px', fontSize: 13, color: 'var(--txt)', width: '100%', boxSizing: 'border-box', outline: 'none' };
@@ -100,22 +101,22 @@ function Checker({ version }: { version: number }) {
   const o = OUTCOME[out.kind];
   const n = (set: (v: number) => void) => (e: React.ChangeEvent<HTMLInputElement>) => set(Math.max(0, Number(e.target.value) || 0));
   return (
-    <div data-testid="checker" style={{ ...card, padding: 18, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 18, alignItems: 'start' }}>
+    <div data-testid="checker" style={{ ...card, padding: 18, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(300px, 100%), 1fr))', gap: 18, alignItems: 'start' }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(150px, 100%), 1fr))', gap: 10 }}>
           <div><span style={lab}>Employee</span>
             <select aria-label="Employee" style={field} value={employeeId} onChange={(e) => setEmployeeId(e.target.value)}>
               {EMPLOYEES.map((e) => <option key={e.id} value={e.id}>{e.name} ({e.type.replace('_', ' ').toLowerCase()})</option>)}
             </select>
           </div>
-          <div><span style={lab}>Request date</span><input aria-label="Request date" type="date" style={field} value={date} onChange={(e) => setDate(e.target.value)} /></div>
+          <div><span style={lab}>Request date</span><input aria-label="Request date" type="date" onClick={openPicker} style={field} value={date} onChange={(e) => setDate(e.target.value)} /></div>
           <div><span style={lab}>Duration</span>
             <select aria-label="Duration" style={field} value={mode} onChange={(e) => setMode(e.target.value as WfhDayMode)}>
               <option value="FULL_DAY">Full day</option><option value="FIRST_HALF">First half</option><option value="SECOND_HALF">Second half</option>
             </select>
           </div>
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(100px, 1fr))', gap: 10 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100px, 100%), 1fr))', gap: 10 }}>
           <div><span style={lab}>Used this week</span><input aria-label="Used this week" type="number" min={0} step={0.5} style={field} value={usedWeek} onChange={n(setUsedWeek)} /></div>
           <div><span style={lab}>Used this month</span><input aria-label="Used this month" type="number" min={0} step={0.5} style={field} value={usedMonth} onChange={n(setUsedMonth)} /></div>
           <div><span style={lab}>Used this year</span><input aria-label="Used this year" type="number" min={0} step={0.5} style={field} value={usedYear} onChange={n(setUsedYear)} /></div>

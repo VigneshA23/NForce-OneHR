@@ -26,6 +26,10 @@ public class WfhPolicy {
     public static final String MODE_FULL_DAY = "FULL_DAY";
     public static final String MODE_FIRST_HALF = "FIRST_HALF";
     public static final String MODE_SECOND_HALF = "SECOND_HALF";
+    public static final String PD_LATE_ARRIVE = "LATE_ARRIVE";
+    public static final String PD_INTERVENING_TIMEOFF = "INTERVENING_TIMEOFF";
+    public static final String PD_LEAVING_EARLY = "LEAVING_EARLY";
+    public static final int DEFAULT_PARTIAL_DAY_MINUTES = 120;
     public static final String NOTICE_CALENDAR = "CALENDAR";
     public static final String NOTICE_WORKING = "WORKING";
     public static final String APPROVAL_MANAGER = "MANAGER_APPROVAL";
@@ -86,6 +90,23 @@ public class WfhPolicy {
     @Builder.Default
     private String overLimitBehaviour = OVER_LIMIT_BLOCK;
 
+    // WFH-07: Partial Day. Minutes per month; null = unlimited. Seeded at 120, the old Java constant.
+    @Column(name = "partial_day_monthly_minutes")
+    @Builder.Default
+    private Integer partialDayMonthlyMinutes = DEFAULT_PARTIAL_DAY_MINUTES;
+    @Column(name = "allow_late_arrive", nullable = false)
+    @Builder.Default
+    private boolean allowLateArrive = true;
+    @Column(name = "allow_intervening_timeoff", nullable = false)
+    @Builder.Default
+    private boolean allowInterveningTimeoff = true;
+    @Column(name = "allow_leaving_early", nullable = false)
+    @Builder.Default
+    private boolean allowLeavingEarly = true;
+    // Calendar days between the request and the Partial Day. 0 = no notice rule (past dates stay allowed).
+    @Column(name = "partial_day_notice_days", nullable = false)
+    private int partialDayNoticeDays;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
     @Column(name = "updated_at", nullable = false)
@@ -122,6 +143,15 @@ public class WfhPolicy {
         if (allowFullDay) modes.add(MODE_FULL_DAY);
         if (allowFirstHalf) modes.add(MODE_FIRST_HALF);
         if (allowSecondHalf) modes.add(MODE_SECOND_HALF);
+        return modes;
+    }
+
+    /** The Partial Day modes an employee may request, in display order. */
+    public Set<String> partialDayModes() {
+        Set<String> modes = new LinkedHashSet<>();
+        if (allowLateArrive) modes.add(PD_LATE_ARRIVE);
+        if (allowInterveningTimeoff) modes.add(PD_INTERVENING_TIMEOFF);
+        if (allowLeavingEarly) modes.add(PD_LEAVING_EARLY);
         return modes;
     }
 

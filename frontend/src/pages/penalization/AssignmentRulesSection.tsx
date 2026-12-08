@@ -224,7 +224,7 @@ function RuleModal({ rule, domain, noun, policies, departments, locations, shift
       {children}
     </div>
   );
-  const cell = (l: string, c: React.ReactNode) => <div style={{ minWidth: 0 }}><label style={label}>{l}</label>{c}</div>;
+  const cell = (l: string, c: React.ReactNode) => <label style={{ minWidth: 0, display: 'block' }}><span style={label}>{l}</span>{c}</label>;
   return (
     <div role="dialog" aria-modal="true" onClick={onClose} style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(8,10,20,.55)', backdropFilter: 'blur(3px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
       <div onClick={e => e.stopPropagation()} style={{ width: 'min(600px,100%)', maxHeight: '92vh', display: 'flex', flexDirection: 'column', background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 16, overflow: 'hidden', boxShadow: '0 30px 70px -20px rgba(0,0,0,.55)' }}>

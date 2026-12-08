@@ -16,11 +16,11 @@ const inputStyle: React.CSSProperties = {
 const labelText: React.CSSProperties = { fontSize: 12, fontWeight: 600, color: 'var(--txt-mut)', display: 'block', marginBottom: 5 };
 
 function fmtDate(iso: string | null | undefined): string {
-  if (!iso) return '–';
+  if (!iso) return '-';
   return new Date(iso).toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
-// ── Name/description prompt — shared shell for Create/Clone (Rename lives in EditPolicyModal) ──
+// ── Name/description prompt - shared shell for Create/Clone (Rename lives in EditPolicyModal) ──
 function NamePromptModal({ title, initialName, initialDescription, confirmLabel, onClose, onConfirm }: {
   title: string; initialName: string; initialDescription: string; confirmLabel: string;
   onClose: () => void; onConfirm: (name: string, description: string) => Promise<void>;
@@ -118,8 +118,8 @@ function ConfirmDeleteModal({ policy, onClose, onConfirm }: { policy: Penalisati
   );
 }
 
-// ── Edit — full policy configuration for one specific policy, in a large modal.
-// Also owns Rename (name/description) — folded in here instead of its own Actions button, so
+// ── Edit - full policy configuration for one specific policy, in a large modal.
+// Also owns Rename (name/description) - folded in here instead of its own Actions button, so
 // Actions only ever holds Edit/Clone/Deactivate-Activate/Delete. ──
 function EditPolicyModal({ policy: initialPolicy, token, onClose }: { policy: PenalisationPolicySummary; token: string; onClose: () => void }) {
   const { showToast } = useToast();
@@ -163,7 +163,7 @@ function EditPolicyModal({ policy: initialPolicy, token, onClose }: { policy: Pe
           <button onClick={requestClose} aria-label="Close" style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: 'var(--txt-dim)', padding: 4 }}><X size={16} /></button>
         </div>
 
-        {/* Rename — name/description */}
+        {/* Rename - name/description */}
         <div style={{ background: 'var(--raised)', border: '1px solid var(--line)', borderRadius: 8, padding: 14, marginBottom: 18 }}>
           <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--txt-dim)', textTransform: 'uppercase', letterSpacing: '.04em', marginBottom: 10 }}>
             Rename
@@ -260,7 +260,7 @@ export default function PolicyListSection({ token, onViewAllocations }: {
   }
 
   useEffect(() => { if (token) load(); }, [token]);
-  // Section 7: read-only, deploy-time config — see penalisationPoliciesApi.getFallbackStrategy.
+  // Section 7: read-only, deploy-time config - see penalisationPoliciesApi.getFallbackStrategy.
   useEffect(() => {
     if (!token) return;
     penalisationPoliciesApi.getFallbackStrategy(token).then(r => setFallbackStrategy(r.strategy)).catch(() => { /* informational only */ });

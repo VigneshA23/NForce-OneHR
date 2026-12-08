@@ -88,6 +88,9 @@ public class ApprovalItemDto {
     private String wfhDayMode;
     private Boolean wfhOverLimit;
     private String wfhOverLimitJustification;
+    // WFH-05: WFH asked for on an office (anchor) day, with the exception reason.
+    private Boolean wfhAnchorDay;
+    private String wfhAnchorReason;
     // WFH-03: the days of one multi-day request. When set, {@code id} is the group id and the manager
     // decides the days together or one by one (POST /attendance/requests/wfh-range/{id}/decide).
     private String wfhGroupId;

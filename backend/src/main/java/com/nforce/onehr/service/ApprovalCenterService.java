@@ -269,6 +269,9 @@ public class ApprovalCenterService {
             item.setWfhOverLimit(rows.stream().anyMatch(AttendanceRequestResponse::isOverLimit));
             rows.stream().map(AttendanceRequestResponse::getOverLimitJustification).filter(j -> j != null && !j.isBlank()).findFirst()
                     .ifPresent(item::setWfhOverLimitJustification);
+            item.setWfhAnchorDay(rows.stream().anyMatch(AttendanceRequestResponse::isAnchorDay));
+            rows.stream().map(AttendanceRequestResponse::getAnchorExceptionReason).filter(j -> j != null && !j.isBlank()).findFirst()
+                    .ifPresent(item::setWfhAnchorReason);
             out.add(item);
         });
         return out;
@@ -287,6 +290,8 @@ public class ApprovalCenterService {
                 .wfhDayMode("WFH".equals(r.getRequestType()) ? r.getPartialDayMode() : null)
                 .wfhOverLimit("WFH".equals(r.getRequestType()) ? r.isOverLimit() : null)
                 .wfhOverLimitJustification(r.getOverLimitJustification())
+                .wfhAnchorDay("WFH".equals(r.getRequestType()) ? r.isAnchorDay() : null)
+                .wfhAnchorReason(r.getAnchorExceptionReason())
                 .regularizationReason(r.getReason())
                 .build();
     }

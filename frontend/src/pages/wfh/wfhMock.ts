@@ -37,6 +37,7 @@ const base = (): Omit<WfhPolicy, 'id' | 'name'> => ({
   limitPerWeek: null, limitPerMonth: 2, limitPerYear: null, noticeDays: 2, noticeDayType: 'CALENDAR', backDatedDays: 0,
   allowedModes: ['FULL_DAY', 'FIRST_HALF', 'SECOND_HALF'], approvalMode: 'MANAGER_APPROVAL', restrictedWeekdays: [],
   restrictDayBeforeHoliday: false, restrictDayAfterHoliday: false, overLimitBehaviour: 'BLOCK',
+  partialDayMonthlyMinutes: 120, partialDayAllowedModes: ['LATE_ARRIVE', 'INTERVENING_TIMEOFF', 'LEAVING_EARLY'], partialDayNoticeDays: 0,
 });
 
 let policies: WfhPolicy[] = [];
@@ -51,8 +52,8 @@ const changed = () => listeners.forEach((cb) => cb());
 export function resetMock() {
   policies = [
     { id: 'p-default', name: 'Default WFH policy', defaultPolicy: true, updatedAt: new Date().toISOString(), ...base() },
-    { id: 'p-contractor', name: 'Contractors', defaultPolicy: false, updatedAt: new Date().toISOString(), ...base(), limitPerMonth: null, noticeDays: 0, backDatedDays: 2, approvalMode: 'AUTO_APPROVE' },
-    { id: 'p-india', name: 'Full-time India', defaultPolicy: false, updatedAt: new Date().toISOString(), ...base(), limitPerMonth: 2, limitPerWeek: 1, restrictedWeekdays: ['MONDAY'], overLimitBehaviour: 'ALLOW_WITH_JUSTIFICATION' },
+    { id: 'p-contractor', name: 'Contractors', defaultPolicy: false, updatedAt: new Date().toISOString(), ...base(), limitPerMonth: null, noticeDays: 0, backDatedDays: 2, approvalMode: 'AUTO_APPROVE', partialDayMonthlyMinutes: 240, partialDayNoticeDays: 0 },
+    { id: 'p-india', name: 'Full-time India', defaultPolicy: false, updatedAt: new Date().toISOString(), ...base(), limitPerMonth: 2, limitPerWeek: 1, restrictedWeekdays: ['MONDAY'], overLimitBehaviour: 'ALLOW_WITH_JUSTIFICATION', partialDayMonthlyMinutes: 90, partialDayAllowedModes: ['LATE_ARRIVE', 'LEAVING_EARLY'], partialDayNoticeDays: 1 },
   ];
   rules = [
     { id: 'r1', name: 'Contractors', priority: 10, targetId: 'p-contractor', active: true, departmentId: null, locationId: null, shiftId: null, employmentType: 'CONTRACT', grade: null },
@@ -129,6 +130,8 @@ const fail = (message: string, status = 400): Reply => ({ status, body: { messag
 function validate(p: WfhPolicy): string | null {
   for (const v of [p.limitPerWeek, p.limitPerMonth, p.limitPerYear]) if (v != null && (v * 2) % 1 !== 0) return 'Limits are counted in days, and a half day counts 0.5, so use whole or half days';
   if (!p.allowedModes?.length) return 'Allow at least one duration: full day, first half or second half';
+  if (!p.partialDayAllowedModes?.length) return 'Allow at least one Partial Day mode: Late Arrival, Intervening Time-off or Leaving Early';
+  if (p.partialDayMonthlyMinutes != null && p.partialDayMonthlyMinutes < 0) return 'Partial Day minutes cannot be negative';
   if ((p.restrictedWeekdays ?? []).length >= 7) return 'Restricting every day of the week would block all Work From Home';
   if (!p.name?.trim()) return 'Policy name is required';
   return null;
