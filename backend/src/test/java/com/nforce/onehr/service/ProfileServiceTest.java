@@ -35,6 +35,7 @@ class ProfileServiceTest {
     @Mock private AuditService auditService;
     @Mock private AuditSnapshotSerializer auditSnapshot;
     @Mock private ProfileChangeRequestService profileChangeRequestService;
+    @Mock private NotificationService notificationService;
 
     @InjectMocks private ProfileService service;
 
@@ -138,5 +139,82 @@ class ProfileServiceTest {
         assertNotNull(resp.getPanNumber());
         assertNotNull(resp.getUanNumber());
         assertNotNull(resp.getEsiNumber());
+    }
+
+    // ── HR corrects an employee's personal details ──
+
+    private final UUID hrId = UUID.randomUUID();
+
+    private com.nforce.onehr.dto.HrPersonalDetailsRequest hrRequest(String marital) {
+        com.nforce.onehr.dto.HrPersonalDetailsRequest r = new com.nforce.onehr.dto.HrPersonalDetailsRequest();
+        r.setFirstName("Asha");
+        r.setLastName("Rao");
+        r.setGender("Female");
+        r.setMaritalStatus(marital);
+        r.setDateOfBirth(java.time.LocalDate.of(1994, 5, 2));
+        return r;
+    }
+
+    private Employee asha() {
+        return Employee.builder().userId(userId).firstName("Asha").lastName("Rao").fullName("Asha Rao").gender("Female")
+                .maritalStatus("Single").dateOfBirth(java.time.LocalDate.of(1994, 5, 2)).build();
+    }
+
+    @Test
+    void hrUpdate_correctsMaritalStatus_auditsFieldNamesOnly_andTellsTheEmployee() {
+        Employee emp = asha();
+        when(userRepository.findByEmail("hr@test.com")).thenReturn(Optional.of(User.builder().id(hrId).email("hr@test.com").build()));
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user()));
+        when(employeeRepository.findById(userId)).thenReturn(Optional.of(emp));
+        when(auditSnapshot.toJson(any())).thenAnswer(inv -> inv.getArgument(0).toString());
+
+        ProfileResponse resp = service.updatePersonalDetailsByHr("hr@test.com", userId, hrRequest("Married"));
+
+        assertEquals("Married", emp.getMaritalStatus());
+        assertEquals("Married", resp.getMaritalStatus());
+        verify(auditService).log(eq(hrId), eq("EMPLOYEE_PERSONAL_DETAILS_UPDATED"), eq(userId), isNull(),
+                eq("{changedFields=Marital status}"));
+        verify(notificationService).send(eq(userId), eq("PROFILE_UPDATED_BY_HR"), any(), eq("HR updated your marital status."), any());
+    }
+
+    @Test
+    void hrUpdate_withNothingChanged_writesNothing() {
+        when(userRepository.findByEmail("hr@test.com")).thenReturn(Optional.of(User.builder().id(hrId).email("hr@test.com").build()));
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user()));
+        when(employeeRepository.findById(userId)).thenReturn(Optional.of(asha()));
+
+        service.updatePersonalDetailsByHr("hr@test.com", userId, hrRequest("Single"));
+
+        verify(employeeRepository, never()).save(any());
+        verifyNoInteractions(auditService, notificationService);
+    }
+
+    @Test
+    void hrUpdate_refusesUnknownValues_andAFutureBirthDate_andRecomputesTheFullName() {
+        when(userRepository.findByEmail("hr@test.com")).thenReturn(Optional.of(User.builder().id(hrId).email("hr@test.com").build()));
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user()));
+        Employee emp = asha();
+        when(employeeRepository.findById(userId)).thenReturn(Optional.of(emp));
+        lenient().when(auditSnapshot.toJson(any())).thenReturn("{}");
+
+        assertThrows(IllegalArgumentException.class, () -> service.updatePersonalDetailsByHr("hr@test.com", userId, hrRequest("Engaged")));
+        com.nforce.onehr.dto.HrPersonalDetailsRequest future = hrRequest("Single");
+        future.setDateOfBirth(java.time.LocalDate.now().plusDays(1));
+        assertThrows(IllegalArgumentException.class, () -> service.updatePersonalDetailsByHr("hr@test.com", userId, future));
+
+        com.nforce.onehr.dto.HrPersonalDetailsRequest renamed = hrRequest("");
+        renamed.setMiddleName("K");
+        service.updatePersonalDetailsByHr("hr@test.com", userId, renamed);
+        assertEquals("Asha K Rao", emp.getFullName());
+        assertNull(emp.getMaritalStatus(), "a blank value clears it");
+    }
+
+    @Test
+    void hrUpdate_valuesMatchIgnoringCase_andAnUntouchedOldValueIsKept() {
+        assertEquals("Male", ProfileService.allowedValue("MALE", null, ProfileService.GENDERS, "Gender"));
+        assertEquals("Married", ProfileService.allowedValue(" married ", null, ProfileService.MARITAL_STATUSES, "Marital status"));
+        assertEquals("M", ProfileService.allowedValue("M", "M", ProfileService.GENDERS, "Gender"), "an old value HR didn't change");
+        assertNull(ProfileService.allowedValue("", "Male", ProfileService.GENDERS, "Gender"));
+        assertThrows(IllegalArgumentException.class, () -> ProfileService.allowedValue("M", "Male", ProfileService.GENDERS, "Gender"));
     }
 }

@@ -93,6 +93,32 @@ class LeaveAdvanceTest {
     }
 
     @Test
+    void advanceDays_areTheDaysTheCreditedBalanceDoesNotCover_afterOtherPendingRequests() {
+        LocalDate from = LocalDate.of(Y, 2, 10);
+        // 2 credited: a 2-day request is fully covered, a 5-day one takes 3 in advance.
+        assertEquals(0, BigDecimal.ZERO.compareTo(service.advanceDays(emp, paid, from, from.plusDays(1), new BigDecimal("2"), null, null)));
+        assertEquals(0, new BigDecimal("3").compareTo(service.advanceDays(emp, paid, from, from.plusDays(4), new BigDecimal("5"), null, null)));
+
+        // Balance already at 0 (both credited days used): a single day is all in advance.
+        balance.setUsedDays(new BigDecimal("2"));
+        assertEquals(0, BigDecimal.ONE.compareTo(service.advanceDays(emp, paid, from, from, BigDecimal.ONE, null, null)));
+
+        // Unpaid leave never has advance days.
+        assertEquals(0, BigDecimal.ZERO.compareTo(service.advanceDays(emp, unpaid, from, from, BigDecimal.ONE, null, null)));
+    }
+
+    @Test
+    void approval_returnsTheDaysTakenInAdvance() {
+        when(balanceRepo.save(any(LeaveBalance.class))).thenAnswer(inv -> inv.getArgument(0));
+        BigDecimal advance = service.consume(emp, paid, LocalDate.of(Y, 2, 10), LocalDate.of(Y, 2, 14), new BigDecimal("5"),
+                null, null, null);
+        assertEquals(0, new BigDecimal("3").compareTo(advance));
+        // The next approval, with the balance already negative, is all in advance.
+        advance = service.consume(emp, paid, LocalDate.of(Y, 3, 10), LocalDate.of(Y, 3, 11), new BigDecimal("2"), null, null, null);
+        assertEquals(0, new BigDecimal("2").compareTo(advance));
+    }
+
+    @Test
     void approvalBeyondTheYearsQuota_isRefused() {
         assertThrows(IllegalStateException.class,
                 () -> service.consume(emp, paid, LocalDate.of(Y, 2, 10), LocalDate.of(Y, 2, 22), new BigDecimal("13")));

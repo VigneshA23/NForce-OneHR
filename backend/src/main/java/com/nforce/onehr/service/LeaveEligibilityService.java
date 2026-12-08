@@ -224,14 +224,22 @@ public class LeaveEligibilityService {
     /** How many current employees {@code config} would cover, out of all current employees. */
     @Transactional(readOnly = true)
     public int[] preview(EligibilityConfig config) {
+        int total = (int) employeeRepository.findLeaveProfiles().stream().filter(LeaveEmployeeProfile::employed).count();
+        return new int[] {matching(config).size(), total};
+    }
+
+    /**
+     * The current employees {@code config} covers today — the people behind {@link #preview}'s count: matched by its
+     * "who" rules (or hand-picked) and not held back today by tenure or probation.
+     */
+    @Transactional(readOnly = true)
+    public List<LeaveEmployeeProfile> matching(EligibilityConfig config) {
         Rules rules = toRules(clean(config));
-        int eligible = 0, total = 0;
-        for (LeaveEmployeeProfile p : employeeRepository.findLeaveProfiles()) {
-            if (!p.employed()) continue;
-            total++;
-            if (rules.matches(p.userId(), p) && rules.gate(p.userId(), p, today()).isEmpty()) eligible++;
-        }
-        return new int[] {eligible, total};
+        LocalDate today = today();
+        return employeeRepository.findLeaveProfiles().stream()
+                .filter(LeaveEmployeeProfile::employed)
+                .filter(p -> rules.matches(p.userId(), p) && rules.gate(p.userId(), p, today).isEmpty())
+                .toList();
     }
 
     /** Trimmed, de-duplicated, nulls dropped; an employee both included and excluded is excluded. */

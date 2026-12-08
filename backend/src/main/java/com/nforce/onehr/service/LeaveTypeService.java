@@ -177,6 +177,27 @@ public class LeaveTypeService {
         return new EligibilityPreview(counts[0], counts[1]);
     }
 
+    /** The employees behind {@link #previewEligibility}'s count, by name (the plan editor's "View list"). */
+    @Transactional(readOnly = true)
+    public List<com.nforce.onehr.dto.LeaveConfigDtos.EligibleEmployee> eligibleEmployees(EligibilityConfig config) {
+        List<com.nforce.onehr.dto.LeaveEmployeeProfile> people = eligibilityService.matching(config);
+        if (people.isEmpty()) return List.of();
+        java.util.Set<UUID> ids = people.stream().map(com.nforce.onehr.dto.LeaveEmployeeProfile::userId)
+                .collect(java.util.stream.Collectors.toSet());
+        Map<UUID, String> names = new java.util.HashMap<>(), codes = new java.util.HashMap<>();
+        employeeRepository.findNamesByUserIds(ids).forEach(r -> names.put((UUID) r[0], (String) r[1]));
+        employeeRepository.findCodesByUserIds(ids).forEach(r -> codes.put((UUID) r[0], (String) r[1]));
+        java.util.Set<UUID> included = config == null || config.includeEmployeeIds() == null
+                ? java.util.Set.of() : java.util.Set.copyOf(config.includeEmployeeIds());
+        return people.stream()
+                .map(p -> new com.nforce.onehr.dto.LeaveConfigDtos.EligibleEmployee(p.userId(), names.getOrDefault(p.userId(), "Unknown"),
+                        codes.get(p.userId()), p.gender(), p.maritalStatus(), p.grade(), p.employmentType(), p.departmentId(),
+                        p.locationId(), p.joiningDate(), included.contains(p.userId())))
+                .sorted(java.util.Comparator.comparing(com.nforce.onehr.dto.LeaveConfigDtos.EligibleEmployee::name,
+                        String.CASE_INSENSITIVE_ORDER))
+                .toList();
+    }
+
     // ── Employee balances ───────────────────────────────────────────────────────────────────────
 
     /** The monthly credits behind one balance row. */
