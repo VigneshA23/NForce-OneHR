@@ -48,6 +48,7 @@ public class UserManagementService {
     private final ShiftRepository shiftRepository;
     private final PasswordEncoder passwordEncoder;
     private final AuditService auditService;
+    private final ProbationService probationService;
     private final AuditSnapshotSerializer auditSnapshot;
     private final EmailService emailService;
     private final NotificationService notificationService;
@@ -229,7 +230,9 @@ public class UserManagementService {
             selectedShift = shift;
         }
 
+        probationService.applyOnCreate(emp, req.getProbationEndDate(), req.getNoProbation());
         emp = employeeRepository.save(emp);
+        probationService.recordCreated(emp, actor.getId());
         applicationEventPublisher.publishEvent(new com.nforce.onehr.service.assignment.EmployeeAttributesChangedEvent(emp.getUserId())); // PN-04
         leaveService.initializeDefaultBalances(newUser.getId());
 
@@ -622,7 +625,10 @@ public class UserManagementService {
         assertCanManage(actor, target, "edit");
 
         String before = auditSnapshot.toJson(Map.of("joiningDate", emp.getJoiningDate().toString()));
+        LocalDate oldJoiningDate = emp.getJoiningDate();
         emp.setJoiningDate(req.getNewJoiningDate());
+        // A probation end date still on the policy default moves with the joining date.
+        probationService.onJoiningDateChanged(emp, oldJoiningDate, actor.getId());
         emp = employeeRepository.save(emp);
         applicationEventPublisher.publishEvent(new com.nforce.onehr.service.assignment.EmployeeAttributesChangedEvent(emp.getUserId())); // PN-04
 

@@ -64,6 +64,8 @@ class DelegationCeilingTest {
 
     @Mock com.nforce.onehr.service.revert.RevertJournal revertJournal;
 
+    @Mock ProbationService probationService;
+
     @InjectMocks RoleAdminService roles;
     @InjectMocks UserManagementService users;
 

@@ -205,6 +205,18 @@ public class Employee {
     @Column(name = "confirmation_date")
     private LocalDate confirmationDate;
 
+    // Probation management (V355): how many times probation was extended, and the end date the
+    // daily ProbationScheduler last sent its "ending soon" / "ended" notice for (idempotency).
+    @Column(name = "probation_extension_count", nullable = false)
+    @Builder.Default
+    private int probationExtensionCount = 0;
+
+    @Column(name = "probation_reminder_sent_for")
+    private LocalDate probationReminderSentFor;
+
+    @Column(name = "probation_due_notified_for")
+    private LocalDate probationDueNotifiedFor;
+
     // Deliberately NO timezone field. The finalized Location/Timezone model (see V169's migration
     // comment) makes Location the single, non-bypassable source of an employee's effective
     // attendance timezone — Employee → Location → Location.timezone — so there is no per-employee

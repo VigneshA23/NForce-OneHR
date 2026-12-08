@@ -21,6 +21,8 @@ import { TabBar } from '../components/TabBar';
 import DashTile from '../components/DashTile';
 import { StatusBadge, inactiveDimStyle, InactiveEditBanner } from '../components/EmployeeStatus';
 import './onboarding.css';
+import { useSearchParams } from 'react-router-dom';
+import { ProbationView } from './probation/ProbationView';
 
 // ── Small shared bits ──────────────────────────────────────
 
@@ -538,6 +540,12 @@ export default function OnboardingPage() {
   const can = useCan();
   const { showToast } = useToast();
   const [tab, setTab] = useState<OnboardingTab>('pending');
+  // Onboarding → Probation: the org-wide probation list (needs employees:VIEW:ALL). ?tab=probation is
+  // where probation notifications link to.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const canSeeProbation = can('employees', 'VIEW');
+  const view: 'onboarding' | 'probation' = canSeeProbation && searchParams.get('tab') === 'probation' ? 'probation' : 'onboarding';
+  const setView = (v: 'onboarding' | 'probation') => setSearchParams(v === 'probation' ? { tab: 'probation' } : {}, { replace: true });
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
 
@@ -635,6 +643,18 @@ export default function OnboardingPage() {
         </PageTitleBlock>
       </div>
 
+      {canSeeProbation && (
+        <TabBar
+          ariaLabel="Onboarding or probation"
+          className="nf-pilltabs"
+          style={{ marginBottom: 16 }}
+          active={view}
+          onChange={setView}
+          tabs={[{ key: 'onboarding', label: 'Onboarding' }, { key: 'probation', label: 'Probation' }]}
+        />
+      )}
+
+      {view === 'probation' ? <ProbationView token={token} canEdit={can('employees', 'EDIT')} /> : <>
       <div className="nf-kpi-2x2-mobile nf-ob-kpis">
         <Kpi tone="var(--brand)" icon={<Users size={15} />} label="Pending onboarding" value={stats?.pendingCount ?? 0} note="Not yet started" />
         <Kpi tone="var(--info)" icon={<ClipboardList size={15} />} label="Onboarding started" value={stats?.startedCount ?? 0} note="In progress right now" />
@@ -802,6 +822,7 @@ export default function OnboardingPage() {
           <PaginationBar page={page} totalPages={totalPages} onPrev={() => setPage(p => p - 1)} onNext={() => setPage(p => p + 1)} />
         </div>
       )}
+      </>}
     </div>
   );
 }

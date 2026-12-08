@@ -65,6 +65,10 @@ export interface CreateEmployeePayload {
   workMode?: string;
   joiningDate: string;
   managerId?: string;
+  /** Probation (V355): last day of probation; omitted = the probation policy default. */
+  probationEndDate?: string;
+  /** True = the employee is not on probation (overrides the policy default). */
+  noProbation?: boolean;
   /** Admin-only. IANA zone id, e.g. "Asia/Kolkata"; omit/blank to leave unset (falls back to Location, then the org default). */
   timezone?: string;
 

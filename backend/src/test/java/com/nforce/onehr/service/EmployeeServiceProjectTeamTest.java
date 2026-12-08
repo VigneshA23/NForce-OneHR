@@ -54,6 +54,8 @@ class EmployeeServiceProjectTeamTest {
 
     @Mock com.nforce.onehr.service.revert.RevertJournal revertJournal;
 
+    @Mock ProbationService probationService;
+
     @InjectMocks private EmployeeService employeeService;
 
     private final UUID selfId = UUID.randomUUID();

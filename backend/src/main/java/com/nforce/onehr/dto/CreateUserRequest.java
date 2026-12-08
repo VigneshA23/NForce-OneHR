@@ -57,6 +57,12 @@ public class CreateUserRequest {
 
     private UUID managerId;
 
+    // Probation (V355): an explicit last day of probation (on or after joiningDate), or
+    // noProbation=true for none. Both omitted = the probation policy's default for the
+    // employment type — see ProbationService#applyOnCreate.
+    private LocalDate probationEndDate;
+    private Boolean noProbation;
+
     // Deliberately NO timezone field — see CreateEmployeeRequest's identical comment. locationId
     // above (mandatory here) is the only timezone-relevant input.
 

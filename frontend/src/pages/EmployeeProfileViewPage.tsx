@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Mail, Phone as PhoneIcon, MapPin, Hash, UserRound, IdCard, Briefcase, TrendingUp, ArrowLeft,
   Building2, Clock, Network, Sparkles, Award, BookOpen, CheckCircle2, Target, ExternalLink,
@@ -23,6 +23,7 @@ import type { ProfileData } from '../api/profile';
 import { TabBar } from '../components/TabBar';
 import { useCan } from '../lib/access';
 import { HrPersonalDetailsModal } from './profile/HrPersonalDetailsModal';
+import { ProbationCard } from './profile/ProbationCard';
 
 type TabKey = 'about' | 'profile' | 'job' | 'skills';
 const TABS: { key: TabKey; label: string; icon: LucideIcon }[] = [
@@ -170,8 +171,9 @@ function ProfileContent({ profile, hasSensitiveAccess, onEditPrimary }: {
   );
 }
 
-function JobContent({ profile, l2Manager, directReports }: {
+function JobContent({ profile, l2Manager, directReports, token, canViewProbation, canManageProbation }: {
   profile: ProfileData; l2Manager: PersonCard | null | undefined; directReports: PersonCard[];
+  token: string; canViewProbation: boolean; canManageProbation: boolean;
 }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
@@ -182,11 +184,17 @@ function JobContent({ profile, l2Manager, directReports }: {
           <ReadField label="Employment Type" value={profile.employmentType?.replace('_', ' ')} />
           <ReadField label="Employment Status" value={profile.active ? 'Active' : 'Inactive'} />
           <ReadField label="Date of Joining" value={profile.joiningDate} />
-          <ReadField label="Confirmation Date" value={profile.confirmationDate} />
           <ReadField label="Reporting Manager" value={profile.managerName} />
           <ReadField label="Work Mode" value={profile.workMode} />
         </div>
       </Card>
+
+      {/* Probation: HR (employees:VIEW:ALL) sees status + history; employees:EDIT:ALL can confirm / extend / change it. */}
+      {canViewProbation && (
+        <ProbationCard userId={profile.userId} token={token} manage={canManageProbation}
+          fallback={{ status: profile.probationStatus, probationEndDate: profile.probationEndDate, confirmationDate: profile.confirmationDate,
+            joiningDate: profile.joiningDate, extensionCount: profile.probationExtensionCount }} />
+      )}
 
       <Card title="Employee Time" icon={Clock}>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 16 }} className="nf-grid-2col-collapse">
@@ -344,12 +352,18 @@ export default function EmployeeProfileViewPage() {
   const { userId } = useParams<{ userId: string }>();
   const navigate = useNavigate();
   const token = useAuthStore(s => s.token) ?? '';
+  const can = useCan();
   const { showToast } = useToast();
   const { accent } = useAccentColor();
 
   const [data, setData] = useState<DirectoryProfileData | null>(null);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<TabKey>('about');
+  const [searchParams] = useSearchParams();
+  // ?tab=job lets the Probation list and probation notifications land straight on the Job tab.
+  const [activeTab, setActiveTab] = useState<TabKey>(() => {
+    const t = searchParams.get('tab');
+    return TABS.some(x => x.key === t) ? (t as TabKey) : 'about';
+  });
   const [l2Manager, setL2Manager] = useState<PersonCard | null | undefined>(undefined);
   const [directReports, setDirectReports] = useState<PersonCard[]>([]);
   const [editingPrimary, setEditingPrimary] = useState(false);
@@ -502,7 +516,8 @@ export default function EmployeeProfileViewPage() {
               dateOfBirth: u.dateOfBirth, gender: u.gender, maritalStatus: u.maritalStatus },
           } : d)} />
       )}
-      {activeTab === 'job' && <JobContent profile={p} l2Manager={l2Manager} directReports={directReports} />}
+      {activeTab === 'job' && <JobContent profile={p} l2Manager={l2Manager} directReports={directReports} token={token}
+        canViewProbation={can('employees', 'VIEW')} canManageProbation={can('employees', 'EDIT')} />}
       {activeTab === 'skills' && <SkillsContent data={data} />}
     </div>
   );

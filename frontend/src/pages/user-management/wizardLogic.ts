@@ -29,11 +29,14 @@ export function validateStep1(form: Pick<CreateUserPayload, 'fullName' | 'email'
 }
 
 /** Step 2 — Employment & Job Details. Same required-field rules AddModal already enforced. */
-export function validateStep2(form: Pick<CreateUserPayload, 'departmentId' | 'designationId' | 'locationId' | 'joiningDate'>): string | null {
+export function validateStep2(form: Pick<CreateUserPayload, 'departmentId' | 'designationId' | 'locationId' | 'joiningDate' | 'probationEndDate' | 'noProbation'>): string | null {
   if (!form.locationId) return 'Location is required - Leave & Holidays depends on it.';
   if (!form.departmentId) return 'Department is required.';
   if (!form.designationId) return 'Designation is required.';
   if (!form.joiningDate) return 'Joining Date is required.';
+  if (!form.noProbation && form.probationEndDate && form.probationEndDate < form.joiningDate) {
+    return 'Probation end date cannot be before the joining date.';
+  }
   return null;
 }
 

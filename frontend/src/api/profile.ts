@@ -1,3 +1,4 @@
+import type { ProbationStatus } from './probation';
 import { API_ORIGIN } from './config';
 const BASE = `${API_ORIGIN}/api/profile`;
 
@@ -67,6 +68,9 @@ export interface ProfileData {
   exitInProgress?: boolean;
   exitLastWorkingDay?: string | null;
   confirmationDate: string | null;
+  /** NOT_APPLICABLE | ON_PROBATION | EXTENDED | OVERDUE | CONFIRMED, as of today. */
+  probationStatus?: ProbationStatus;
+  probationExtensionCount?: number;
   businessUnitName: string | null;
   shiftName: string | null;
   weeklyOffPolicyName: string | null;

@@ -45,6 +45,8 @@ class EmployeeServicePotentialManagersTest {
 
     @Mock com.nforce.onehr.service.revert.RevertJournal revertJournal;
 
+    @Mock ProbationService probationService;
+
     @InjectMocks private EmployeeService employeeService;
 
     private static User user(String email, Role... roles) {
