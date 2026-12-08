@@ -78,6 +78,10 @@ public class ProfileResponse {
     private boolean exitInProgress;
     private LocalDate exitLastWorkingDay;
     private LocalDate confirmationDate;
+
+    // Probation (V355): NOT_APPLICABLE | ON_PROBATION | EXTENDED | OVERDUE | CONFIRMED, as of today.
+    private String probationStatus;
+    private int probationExtensionCount;
     private String businessUnitName;
     private String shiftName;
     private String weeklyOffPolicyName;

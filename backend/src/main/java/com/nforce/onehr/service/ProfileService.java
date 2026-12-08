@@ -572,6 +572,8 @@ public class ProfileService {
                 .exitInProgress(emp.getNoticePeriodStartDate() != null && emp.getLastWorkingDay() != null)
                 .exitLastWorkingDay(emp.getLastWorkingDay())
                 .confirmationDate(emp.getConfirmationDate())
+                .probationStatus(ProbationService.status(emp, java.time.LocalDate.now()).name())
+                .probationExtensionCount(emp.getProbationExtensionCount())
                 .businessUnitName(emp.getBusinessUnit() != null ? emp.getBusinessUnit().getName() : null)
                 .shiftName(emp.getShift() != null ? emp.getShift().getName() : null)
                 .weeklyOffPolicyName(emp.getWeeklyOffPolicy() != null ? emp.getWeeklyOffPolicy().getName() : null)

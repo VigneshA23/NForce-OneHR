@@ -57,6 +57,7 @@ class EmployeeServiceUpdateTest {
 
     @Mock private org.springframework.context.ApplicationEventPublisher applicationEventPublisher;
     @Mock com.nforce.onehr.service.revert.RevertJournal revertJournal;
+    @Mock ProbationService probationService;
     @InjectMocks private EmployeeService employeeService;
 
     private final UUID targetUserId = UUID.randomUUID();

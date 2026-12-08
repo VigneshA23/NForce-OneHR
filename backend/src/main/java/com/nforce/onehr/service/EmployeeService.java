@@ -47,6 +47,7 @@ public class EmployeeService {
     private final AuditSnapshotSerializer auditSnapshot;
     private final EmailService emailService;
     private final LeaveService leaveService;
+    private final ProbationService probationService;
     private final EmployeeCodeGenerator employeeCodeGenerator;
     // Only for createEmployee's initial EmployeeShiftAssignment (effective the admin's own chosen
     // Effective From date, when a Shift is explicitly chosen at creation) — mirrors
@@ -180,7 +181,9 @@ public class EmployeeService {
             emp.setShift(shift);
             selectedShift = shift;
         }
+        probationService.applyOnCreate(emp, req.getProbationEndDate(), req.getNoProbation());
         emp = employeeRepository.save(emp);
+        probationService.recordCreated(emp, actor.getId());
         applicationEventPublisher.publishEvent(new com.nforce.onehr.service.assignment.EmployeeAttributesChangedEvent(emp.getUserId())); // PN-04
         leaveService.initializeDefaultBalances(newUser.getId());
 
