@@ -37,6 +37,7 @@ import java.util.UUID;
 public class WfhPolicyService {
 
     private static final BigDecimal HALF = new BigDecimal("0.5");
+    private static final Set<String> PARTIAL_DAY_MODES = Set.of(WfhPolicy.PD_LATE_ARRIVE, WfhPolicy.PD_INTERVENING_TIMEOFF, WfhPolicy.PD_LEAVING_EARLY);
     private static final Set<String> MODES = Set.of(WfhPolicy.MODE_FULL_DAY, WfhPolicy.MODE_FIRST_HALF, WfhPolicy.MODE_SECOND_HALF);
 
     private final WfhPolicyRepository wfhPolicyRepository;
@@ -179,6 +180,17 @@ public class WfhPolicyService {
                 throw new IllegalArgumentException("Unknown duration: " + mode);
             }
         }
+        if (dto.getPartialDayAllowedModes() == null || dto.getPartialDayAllowedModes().isEmpty()) {
+            throw new IllegalArgumentException("Allow at least one Partial Day mode: Late Arrive, Intervening Time-off or Leaving Early");
+        }
+        for (String mode : dto.getPartialDayAllowedModes()) {
+            if (!PARTIAL_DAY_MODES.contains(mode)) {
+                throw new IllegalArgumentException("Unknown Partial Day mode: " + mode);
+            }
+        }
+        if (dto.getPartialDayMonthlyMinutes() != null && dto.getPartialDayMonthlyMinutes() < 0) {
+            throw new IllegalArgumentException("Partial Day minutes cannot be negative");
+        }
         // Blocking every working day would make the policy impossible to use; refuse it rather than ship a dead switch.
         if (parseWeekdays(dto.getRestrictedWeekdays()).size() >= 7) {
             throw new IllegalArgumentException("Restricting every day of the week would block all Work From Home");
@@ -224,6 +236,11 @@ public class WfhPolicyService {
         policy.setAllowFullDay(dto.getAllowedModes().contains(WfhPolicy.MODE_FULL_DAY));
         policy.setAllowFirstHalf(dto.getAllowedModes().contains(WfhPolicy.MODE_FIRST_HALF));
         policy.setAllowSecondHalf(dto.getAllowedModes().contains(WfhPolicy.MODE_SECOND_HALF));
+        policy.setPartialDayMonthlyMinutes(dto.getPartialDayMonthlyMinutes());
+        policy.setAllowLateArrive(dto.getPartialDayAllowedModes().contains(WfhPolicy.PD_LATE_ARRIVE));
+        policy.setAllowInterveningTimeoff(dto.getPartialDayAllowedModes().contains(WfhPolicy.PD_INTERVENING_TIMEOFF));
+        policy.setAllowLeavingEarly(dto.getPartialDayAllowedModes().contains(WfhPolicy.PD_LEAVING_EARLY));
+        policy.setPartialDayNoticeDays(dto.getPartialDayNoticeDays());
         policy.setApprovalMode(dto.getApprovalMode());
         policy.setRestrictedWeekdaySet(parseWeekdays(dto.getRestrictedWeekdays()));
         policy.setRestrictDayBeforeHoliday(dto.isRestrictDayBeforeHoliday());
@@ -242,6 +259,9 @@ public class WfhPolicyService {
         dto.setNoticeDayType(p.getNoticeDayType());
         dto.setBackDatedDays(p.getBackDatedDays());
         dto.setAllowedModes(List.copyOf(p.allowedModes()));
+        dto.setPartialDayMonthlyMinutes(p.getPartialDayMonthlyMinutes());
+        dto.setPartialDayAllowedModes(List.copyOf(p.partialDayModes()));
+        dto.setPartialDayNoticeDays(p.getPartialDayNoticeDays());
         dto.setApprovalMode(p.getApprovalMode());
         dto.setRestrictedWeekdays(p.restrictedWeekdaySet().stream().map(Enum::name).toList());
         dto.setRestrictDayBeforeHoliday(p.isRestrictDayBeforeHoliday());
@@ -263,6 +283,9 @@ public class WfhPolicyService {
         m.put("noticeDayType", p.getNoticeDayType());
         m.put("backDatedDays", p.getBackDatedDays());
         m.put("allowedModes", String.join(",", p.allowedModes()));
+        m.put("partialDayMonthlyMinutes", p.getPartialDayMonthlyMinutes());
+        m.put("partialDayModes", String.join(",", p.partialDayModes()));
+        m.put("partialDayNoticeDays", p.getPartialDayNoticeDays());
         m.put("approvalMode", p.getApprovalMode());
         m.put("restrictedWeekdays", p.getRestrictedWeekdays());
         m.put("restrictDayBeforeHoliday", p.isRestrictDayBeforeHoliday());

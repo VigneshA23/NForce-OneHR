@@ -24,7 +24,13 @@ public final class WfhRangeDtos {
      */
     public record RangeRequest(@NotNull LocalDate fromDate, @NotNull LocalDate toDate, String mode, String firstDayMode,
                                String lastDayMode, @NotBlank @Size(max = 2000) String reason, UUID managerUserId,
-                               UUID notifyUserId, @Size(max = 1000) String overLimitJustification) {}
+                               UUID notifyUserId, @Size(max = 1000) String overLimitJustification,
+                               @Size(max = 1000) String anchorExceptionReason) {
+        public RangeRequest(LocalDate fromDate, LocalDate toDate, String mode, String firstDayMode, String lastDayMode,
+                            String reason, UUID managerUserId, UUID notifyUserId, String overLimitJustification) {
+            this(fromDate, toDate, mode, firstDayMode, lastDayMode, reason, managerUserId, notifyUserId, overLimitJustification, null);
+        }
+    }
 
     /** One working day of the request and how much of it counts (1 for a full day, 0.5 for a half). */
     public record Day(LocalDate date, String mode, BigDecimal fraction) {}
@@ -38,7 +44,16 @@ public final class WfhRangeDtos {
      * request can be submitted, with a justification if {@code requiresJustification}.
      */
     public record Preview(List<Day> days, List<Skipped> skipped, BigDecimal totalDays, String error, boolean overLimit,
-                          List<String> overLimitReasons, boolean requiresJustification, boolean autoApproved) {}
+                          List<String> overLimitReasons, boolean requiresJustification, boolean autoApproved,
+                          List<LocalDate> anchorDates, String anchorDayNames) {
+        public Preview(List<Day> days, List<Skipped> skipped, BigDecimal totalDays, String error, boolean overLimit,
+                       List<String> overLimitReasons, boolean requiresJustification, boolean autoApproved) {
+            this(days, skipped, totalDays, error, overLimit, overLimitReasons, requiresJustification, autoApproved, List.of(), null);
+        }
+
+        /** WFH-05: some of the days are office days, so a reason is needed and the approver sees a flag. */
+        public boolean requiresAnchorReason() { return anchorDates != null && !anchorDates.isEmpty(); }
+    }
 
     /** The saved request: one row per working day, sharing {@code groupId}. */
     public record Result(UUID groupId, List<AttendanceRequestResponse> requests, List<Skipped> skipped, boolean autoApproved) {}

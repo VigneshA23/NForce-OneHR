@@ -107,6 +107,14 @@ public final class LeaveConfigDtos {
     public record EligibilityPreview(int eligibleCount, int totalCount) {}
 
     /**
+     * One employee an "applies to" rule covers today, with the facts the rule looks at, so HR can check it before saving.
+     * {@code alwaysIncluded}: hand-picked under "Always include" (the other conditions don't apply to them).
+     */
+    public record EligibleEmployee(UUID userId, String name, String employeeCode, String gender, String maritalStatus,
+                                   String grade, String employmentType, UUID departmentId, UUID locationId, LocalDate joiningDate,
+                                   boolean alwaysIncluded) {}
+
+    /**
      * One month's credit, for the balance's credit history. {@code month}: its position in the leave year (1 = first,
      * YE-06); {@code label}: the calendar month, "Apr 2026".
      */

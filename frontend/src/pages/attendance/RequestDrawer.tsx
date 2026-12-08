@@ -125,7 +125,7 @@ export function RdActionForm({ mode, comment, setComment, submitting, onClose, o
 }) {
   return (
     <div className="nf-qd-form">
-      <label>{mode === 'APPROVE' ? 'Comment (optional)' : 'Reason for rejection *'}</label>
+      <label>{mode === 'APPROVE' ? 'Comment (optional)' : 'Reason for rejection (required)'}</label>
       <textarea value={comment} onChange={e => setComment(e.target.value)} rows={3} placeholder={mode === 'APPROVE' ? 'Add a note for the employee' : 'Tell the employee why'} />
       <div className="nf-qd-form-btns">
         <button type="button" onClick={onClose} className="nf-qd-ghost">Cancel</button>

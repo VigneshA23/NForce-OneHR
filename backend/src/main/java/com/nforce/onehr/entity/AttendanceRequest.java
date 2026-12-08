@@ -90,6 +90,13 @@ public class AttendanceRequest {
     @Column(name = "wfh_over_limit_justification", columnDefinition = "TEXT")
     private String wfhOverLimitJustification;
 
+    // WFH-05: the day is an office (anchor) day for the employee; the exception reason is flagged to the approver.
+    @Column(name = "anchor_day", nullable = false)
+    private boolean anchorDay;
+
+    @Column(name = "anchor_exception_reason", columnDefinition = "TEXT")
+    private String anchorExceptionReason;
+
     @Column(name = "auto_approved", nullable = false)
     private boolean autoApproved;
 

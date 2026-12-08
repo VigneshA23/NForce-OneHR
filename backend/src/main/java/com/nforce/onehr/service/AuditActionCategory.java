@@ -74,6 +74,9 @@ public enum AuditActionCategory {
             "ASSET_RETIRED", "ASSET_DELETED", "ASSET_REQUEST_FULFILLED",
             // EmployeeService — HR Admin's employee create/update path
             "EMPLOYEE_CREATED", "EMPLOYEE_UPDATED",
+            // ProfileService — HR correcting an employee's name, date of birth, gender or marital status from their
+            // profile (field names only in the snapshot, never the values).
+            "EMPLOYEE_PERSONAL_DETAILS_UPDATED",
             // UserManagementService — Super Admin's parallel *update* path for the same kind of
             // edit (same fields, via a different screen/endpoint) as EMPLOYEE_UPDATED above, so
             // it's classified as Employee Management rather than access-control despite

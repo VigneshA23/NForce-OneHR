@@ -3,7 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import {
   Mail, Phone as PhoneIcon, MapPin, Hash, UserRound, IdCard, Briefcase, TrendingUp, ArrowLeft,
   Building2, Clock, Network, Sparkles, Award, BookOpen, CheckCircle2, Target, ExternalLink,
-  Copy, Check,
+  Copy, Check, Pencil,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
@@ -21,6 +21,8 @@ import { hierarchyApi, type PersonCard } from '../api/hierarchy';
 import { directoryProfileApi, type DirectoryProfileData } from '../api/directoryProfile';
 import type { ProfileData } from '../api/profile';
 import { TabBar } from '../components/TabBar';
+import { useCan } from '../lib/access';
+import { HrPersonalDetailsModal } from './profile/HrPersonalDetailsModal';
 
 type TabKey = 'about' | 'profile' | 'job' | 'skills';
 const TABS: { key: TabKey; label: string; icon: LucideIcon }[] = [
@@ -59,9 +61,12 @@ function CopyValueButton({ value }: { value: string }) {
   );
 }
 
-function Card({ title, icon, badge, children }: { title: string; icon?: LucideIcon; badge?: string; children: React.ReactNode }) {
+function Card({ title, icon, badge, action, children }: {
+  title: string; icon?: LucideIcon; badge?: string; action?: React.ReactNode; children: React.ReactNode;
+}) {
   return (
-    <div className="nf-profile-card" style={{ background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 10, padding: '20px 24px' }}>
+    <div className="nf-profile-card" style={{ background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 10, padding: '20px 24px', position: 'relative' }}>
+      {action && <div style={{ position: 'absolute', top: 18, right: 20 }}>{action}</div>}
       <SectionHeader title={title} icon={icon} badge={badge} />
       {children}
     </div>
@@ -96,10 +101,19 @@ function AboutContent({ profile }: { profile: ProfileData }) {
   );
 }
 
-function ProfileContent({ profile, hasSensitiveAccess }: { profile: ProfileData; hasSensitiveAccess: boolean }) {
+function ProfileContent({ profile, hasSensitiveAccess, onEditPrimary }: {
+  profile: ProfileData; hasSensitiveAccess: boolean;
+  /** HR may correct the employee's basic details (shown only to those allowed). */
+  onEditPrimary?: () => void;
+}) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-      <Card title="Primary Details" icon={IdCard}>
+      <Card title="Primary Details" icon={IdCard} action={onEditPrimary && (
+        <button type="button" onClick={onEditPrimary} data-testid="hr-edit-primary"
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: 'var(--raised)', border: '1px solid var(--line2)', borderRadius: 7, padding: '6px 12px', fontSize: 12.5, fontWeight: 600, color: 'var(--txt)', cursor: 'pointer' }}>
+          <Pencil size={13} /> Edit
+        </button>
+      )}>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 16 }} className="nf-grid-2col-collapse">
           <ReadField label="First Name" value={profile.firstName} />
           <ReadField label="Middle Name" value={profile.middleName} />
@@ -338,6 +352,9 @@ export default function EmployeeProfileViewPage() {
   const [activeTab, setActiveTab] = useState<TabKey>('about');
   const [l2Manager, setL2Manager] = useState<PersonCard | null | undefined>(undefined);
   const [directReports, setDirectReports] = useState<PersonCard[]>([]);
+  const [editingPrimary, setEditingPrimary] = useState(false);
+  // HR (employee master edit + sensitive data) can correct the employee's basic details here.
+  const canEditEmployees = useCan()('employees', 'EDIT', 'ALL');
 
   useEffect(() => {
     if (!userId) return;
@@ -476,7 +493,15 @@ export default function EmployeeProfileViewPage() {
       </div>
 
       {activeTab === 'about' && <AboutContent profile={p} />}
-      {activeTab === 'profile' && <ProfileContent profile={p} hasSensitiveAccess={hasSensitiveAccess} />}
+      {activeTab === 'profile' && <ProfileContent profile={p} hasSensitiveAccess={hasSensitiveAccess}
+        onEditPrimary={canEditEmployees && hasSensitiveAccess && userId ? () => setEditingPrimary(true) : undefined} />}
+      {editingPrimary && userId && (
+        <HrPersonalDetailsModal profile={p} userId={userId} token={token} onClose={() => setEditingPrimary(false)}
+          onSaved={u => setData(d => d ? {
+            ...d, profile: { ...d.profile, firstName: u.firstName, middleName: u.middleName, lastName: u.lastName, fullName: u.fullName,
+              dateOfBirth: u.dateOfBirth, gender: u.gender, maritalStatus: u.maritalStatus },
+          } : d)} />
+      )}
       {activeTab === 'job' && <JobContent profile={p} l2Manager={l2Manager} directReports={directReports} />}
       {activeTab === 'skills' && <SkillsContent data={data} />}
     </div>

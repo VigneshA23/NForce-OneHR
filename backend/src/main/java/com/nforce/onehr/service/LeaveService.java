@@ -345,6 +345,8 @@ public class LeaveService {
                 totalDays, req.isHalfDay() || edges.any(), partialHours(req, actor.getId()), hasFile, null), today, false);
 
         validateEntitlement(actor.getId(), type, req.getStartDate(), req.getEndDate(), totalDays, null, count.counts());
+        BigDecimal advanceDays = leaveBalanceService.advanceDays(actor.getId(), type, req.getStartDate(), req.getEndDate(),
+                totalDays, null, count.counts());
         // LV-14: which optional holiday this is, and whether the location lets it through without approval.
         UUID holidayId = type.isOptionalHoliday()
                 ? optionalHolidays.requireTakeable(actor.getId(), req.getStartDate(), null, null).getId() : null;
@@ -360,6 +362,7 @@ public class LeaveService {
                 .startSession(edges.startHalf() ? LeaveHalfDaySession.SECOND_HALF : null)
                 .endSession(edges.endHalf() ? LeaveHalfDaySession.FIRST_HALF : null)
                 .totalDays(totalDays)
+                .advanceDays(advanceDays)
                 .status("PENDING")
                 .employeeReason(req.getReason().trim())
                 // is_half_day stays authoritative for half days; HOURLY (LV-02) keeps its hours in leave_hours.
@@ -467,6 +470,8 @@ public class LeaveService {
                 totalDays, req.isHalfDay() || edges.any(), partialHours(req, actor.getId()), hasFile, existingId), today, false);
 
         validateEntitlement(actor.getId(), type, req.getStartDate(), req.getEndDate(), totalDays, existingId, count.counts());
+        BigDecimal advanceDays = leaveBalanceService.advanceDays(actor.getId(), type, req.getStartDate(), req.getEndDate(),
+                totalDays, existingId, count.counts());
 
         String before = auditSnapshot.toJson(Map.of(
                 "leaveTypeCode", existing.getLeaveType().getCode(),
@@ -488,6 +493,7 @@ public class LeaveService {
         existing.setStartSession(edges.startHalf() ? LeaveHalfDaySession.SECOND_HALF : null);
         existing.setEndSession(edges.endHalf() ? LeaveHalfDaySession.FIRST_HALF : null);
         existing.setTotalDays(totalDays);
+        existing.setAdvanceDays(advanceDays);
         existing.setEmployeeReason(req.getReason().trim());
         existing.setDurationType(durationTypeOf(req));
         existing.setLeaveHours(partialHours(req, actor.getId()));
@@ -1158,9 +1164,11 @@ public class LeaveService {
             // Comp-Off credits are spent only now, on approval, soonest expiry first.
             compOffService.consumeForApprovedLeave(request, actor.getId());
         } else {
-            leaveBalanceService.consume(request.getEmployeeUserId(), request.getLeaveType(),
+            // V354: what this approval actually took in advance (other requests may have been decided since it was made).
+            BigDecimal advance = leaveBalanceService.consume(request.getEmployeeUserId(), request.getLeaveType(),
                     request.getStartDate(), request.getEndDate(), request.getTotalDays(),
                     LeaveDayCounts.parse(request.getDayCounts()), request.getId(), actor.getId());
+            request.setAdvanceDays(advance == null ? BigDecimal.ZERO : advance);
         }
 
         String before = auditSnapshot.toJson(Map.of("status", "PENDING"));
@@ -1682,6 +1690,7 @@ public class LeaveService {
                 .startSession(r.getStartSession())
                 .endSession(r.getEndSession())
                 .totalDays(r.getTotalDays())
+                .advanceDays(r.getAdvanceDays())
                 .sandwichedDays(sandwichedOf(r))
                 .durationType(r.getDurationType())
                 .hours(hoursOf(r))
@@ -1727,6 +1736,7 @@ public class LeaveService {
                 .startSession(r.getStartSession())
                 .endSession(r.getEndSession())
                 .totalDays(r.getTotalDays())
+                .advanceDays(r.getAdvanceDays())
                 .sandwichedDays(sandwichedOf(r))
                 .durationType(r.getDurationType())
                 .hours(hoursOf(r))

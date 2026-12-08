@@ -1,5 +1,6 @@
 package com.nforce.onehr.service;
 
+import com.nforce.onehr.dto.HrPersonalDetailsRequest;
 import com.nforce.onehr.dto.OwnSensitiveProfileResponse;
 import com.nforce.onehr.dto.ProfileResponse;
 import com.nforce.onehr.dto.ProfileTimelineEvent;
@@ -47,6 +48,11 @@ public class ProfileService {
     private final AuditService auditService;
     private final AuditSnapshotSerializer auditSnapshot;
     private final ProfileChangeRequestService profileChangeRequestService;
+    private final NotificationService notificationService;
+
+    /** The values the profile forms offer (frontend profile/shared.tsx GENDERS / MARITAL_STATUSES). */
+    static final List<String> GENDERS = List.of("Male", "Female", "Non-binary", "Prefer not to say");
+    static final List<String> MARITAL_STATUSES = List.of("Single", "Married", "Divorced", "Widowed", "Prefer not to say");
 
     // Not readOnly: isClockedIn() below can trigger a real write (flagging a stale open attendance
     // session as MISSING_CHECKOUT) — the same write AttendanceService#getToday already relies on,
@@ -293,6 +299,79 @@ public class ProfileService {
             profileChangeRequestService.submit(user.getId(), sensitiveOld, sensitiveNew);
         }
         return withPendingFlag(user, toResponse(user, emp));
+    }
+
+    /**
+     * HR corrects an existing employee's basic personal details: name, date of birth, gender and marital status (for
+     * example a marital status that decides which leave types apply, LV-06). The caller holds employees:EDIT:ALL and
+     * employee_sensitive:VIEW:ALL (checked by the controller). Audited with the names of the fields that changed, never
+     * their values, and the employee is told what HR changed.
+     */
+    @Transactional
+    public ProfileResponse updatePersonalDetailsByHr(String actorEmail, java.util.UUID userId, HrPersonalDetailsRequest req) {
+        User actor = requireUser(actorEmail);
+        User target = userRepository.findById(userId)
+                .orElseThrow(() -> new java.util.NoSuchElementException("Employee not found"));
+        Employee emp = employeeRepository.findById(userId)
+                .orElseThrow(() -> new IllegalArgumentException("This user has no employee record to edit."));
+        String gender = allowedValue(req.getGender(), emp.getGender(), GENDERS, "Gender");
+        String marital = allowedValue(req.getMaritalStatus(), emp.getMaritalStatus(), MARITAL_STATUSES, "Marital status");
+        if (req.getDateOfBirth() != null && req.getDateOfBirth().isAfter(java.time.LocalDate.now())) {
+            throw new IllegalArgumentException("Date of birth can't be in the future.");
+        }
+        String first = req.getFirstName().trim(), last = req.getLastName().trim(), middle = blankToNull(req.getMiddleName());
+
+        Map<String, String> labels = new LinkedHashMap<>();
+        if (!java.util.Objects.equals(first, emp.getFirstName())) labels.put("firstName", "First name");
+        if (!java.util.Objects.equals(middle, blankToNull(emp.getMiddleName()))) labels.put("middleName", "Middle name");
+        if (!java.util.Objects.equals(last, emp.getLastName())) labels.put("lastName", "Last name");
+        if (!java.util.Objects.equals(req.getDateOfBirth(), emp.getDateOfBirth())) labels.put("dateOfBirth", "Date of birth");
+        // A different spelling of the same value ("MALE" -> "Male") is tidied when saving, not a change.
+        if (!sameIgnoringCase(gender, emp.getGender())) labels.put("gender", "Gender");
+        if (!sameIgnoringCase(marital, emp.getMaritalStatus())) labels.put("maritalStatus", "Marital status");
+
+        if (!labels.isEmpty()) {
+            emp.setFirstName(first);
+            emp.setMiddleName(middle);
+            emp.setLastName(last);
+            emp.setDateOfBirth(req.getDateOfBirth());
+            emp.setGender(gender);
+            emp.setMaritalStatus(marital);
+            emp.setFullName(deriveFullName(emp));
+            employeeRepository.save(emp);
+            // Field names only: these are personal details, and the audit trail never holds sensitive values.
+            auditService.log(actor.getId(), "EMPLOYEE_PERSONAL_DETAILS_UPDATED", userId, null,
+                    auditSnapshot.toJson(Map.of("changedFields", String.join(", ", labels.values()))));
+            if (!actor.getId().equals(userId)) {
+                notificationService.send(userId, "PROFILE_UPDATED_BY_HR", "Your profile was updated",
+                        "HR updated your " + String.join(", ", labels.values()).toLowerCase() + ".", "/profile");
+            }
+        }
+        ProfileResponse response = toResponse(target, emp);
+        response.setPassportNumber(emp.getPassportNumber());
+        response.setBankIfsc(emp.getBankIfsc());
+        return response;
+    }
+
+    /**
+     * One of {@code allowed}, matched ignoring case and stored as listed ("MALE" becomes "Male"); blank = null. A value
+     * that isn't listed is refused, unless it is the one already on record (older data HR didn't touch).
+     */
+    static String allowedValue(String submitted, String current, List<String> allowed, String label) {
+        String v = blankToNull(submitted);
+        if (v == null) return null;
+        for (String a : allowed) if (a.equalsIgnoreCase(v)) return a;
+        if (v.equals(blankToNull(current))) return v;
+        throw new IllegalArgumentException(label + " must be one of: " + String.join(", ", allowed) + ".");
+    }
+
+    private static boolean sameIgnoringCase(String a, String b) {
+        String x = blankToNull(a), y = blankToNull(b);
+        return x == null ? y == null : x.equalsIgnoreCase(y);
+    }
+
+    private static String blankToNull(String s) {
+        return s == null || s.isBlank() ? null : s.trim();
     }
 
     private static void queueIfChanged(Map<String, String> oldValues, Map<String, String> newValues,

@@ -73,12 +73,9 @@ public class AttendanceRequestService {
     private static final BigDecimal WFH_FULL_DAY = new BigDecimal("1.00");
     private static final BigDecimal WFH_HALF_DAY = new BigDecimal("0.50");
 
-    // Partial Day's allowance per calendar month, spendable on any day(s) within that month —
-    // enforced as a hard cap in submit() (a request that would push the month's total past this
-    // is rejected outright), same as WFH's cap below. The employee also sees usage-vs-allowance
-    // via getPartialDayBalance before submitting.
-    private static final BigDecimal PARTIAL_DAY_MONTHLY_LIMIT_HOURS = new BigDecimal("2");
-    private static final int PARTIAL_DAY_MONTHLY_LIMIT_MINUTES = 120;
+    // Partial Day's allowance per calendar month is now part of the WFH policy (WFH-07), resolved per employee and
+    // date. It is a hard cap in submit(): a request that would push the month's total past it is rejected. The
+    // employee also sees usage-vs-allowance via getPartialDayBalance before submitting.
 
     // WFH-01: WFH's limits, notice, durations, approval and restricted days are no longer fixed here.
     // They are the Work From Home policy HR configures (WfhPolicy), and the seeded default (V335)
@@ -101,6 +98,10 @@ public class AttendanceRequestService {
     // HR Revert/Undo: decisions are journaled so approvals:REVERT can recall them to Pending.
     private final com.nforce.onehr.service.revert.RevertJournal revertJournal;
     private final com.nforce.onehr.service.revert.PenaltyReversalTracker penaltyReversals;
+    // WFH-05
+    private final WfhAnchorService wfhAnchorService;
+    // WFH-06
+    private final WfhBlackoutService wfhBlackoutService;
 
     @Transactional
     public AttendanceRequestResponse submit(CreateAttendanceRequest req, String actorEmail) {
@@ -114,6 +115,8 @@ public class AttendanceRequestService {
         WfhPolicy wfhPolicy = null;
         WfhRequestRules.Result wfhResult = null;
         String overLimitJustification = null;
+        boolean anchorDay = false;
+        String anchorReason = null;
         if (TYPE_WFH.equals(type)) {
             LocalDate today = LocalDate.now(ZoneId.of(attendanceProps.getZone()));
             // One WFH request per date, full day or half day alike — unlike Partial Day (below),
@@ -130,6 +133,8 @@ public class AttendanceRequestService {
             // Duration, notice, back-dating, restricted days and the limits all come from the policy.
             wfhPolicy = wfhPolicyService.effectivePolicyFor(actor.getId(), req.getRequestDate());
             Employee requesterEmployee = employeeRepository.findById(actor.getId()).orElse(null);
+            // WFH-06: HR can block Work From Home on a date (audit week, a client visit).
+            rejectBlackoutDates(requesterEmployee, List.of(req.getRequestDate()));
             wfhResult = wfhRequestRules.check(requesterEmployee, wfhPolicy, actor.getId(), req.getRequestDate(),
                     partialDayMode, wfhDayFraction, today);
             if (wfhResult.overLimit()) {
@@ -139,6 +144,14 @@ public class AttendanceRequestService {
                     throw new IllegalArgumentException("This request goes over your Work From Home limit ("
                             + String.join("; ", wfhResult.overLimitReasons())
                             + "). Add a justification to submit it; HR will be notified.");
+                }
+            }
+            // WFH-05: on an office (anchor) day WFH is an exception: it needs a reason and is flagged to the approver.
+            anchorDay = requesterEmployee != null && wfhAnchorService.isAnchorDay(requesterEmployee, req.getRequestDate());
+            if (anchorDay) {
+                anchorReason = req.getAnchorExceptionReason() == null ? "" : req.getAnchorExceptionReason().trim();
+                if (anchorReason.isEmpty()) {
+                    throw new IllegalArgumentException(anchorMessage(wfhAnchorService.anchorDayNames(requesterEmployee)));
                 }
             }
         }
@@ -157,16 +170,34 @@ public class AttendanceRequestService {
                         "You already have a pending or approved Partial Day request for this date, mode, and duration.");
             }
 
-            BigDecimal usedThisMonth = partialDayHoursUsedInMonth(actor.getId(), req.getRequestDate());
-            if (usedThisMonth.add(partialDayHours).compareTo(PARTIAL_DAY_MONTHLY_LIMIT_HOURS) > 0) {
-                // "You have used your 120 minutes" only holds when the allowance is actually
-                // already exhausted — a fresh 0-used request for 200 minutes isn't "used up",
-                // it's just larger than the cap allows in one request.
-                boolean allowanceExhausted = usedThisMonth.compareTo(PARTIAL_DAY_MONTHLY_LIMIT_HOURS) >= 0;
-                throw new IllegalArgumentException(allowanceExhausted
-                        ? "You have used your " + PARTIAL_DAY_MONTHLY_LIMIT_MINUTES + " minutes. You are not allowed to raise a request for more than "
-                                + PARTIAL_DAY_MONTHLY_LIMIT_MINUTES + " minutes."
-                        : "You are not allowed to raise a request for more than " + PARTIAL_DAY_MONTHLY_LIMIT_MINUTES + " minutes.");
+            // WFH-07: the mode, notice and monthly minutes all come from the policy that applies to this employee.
+            WfhPolicy pdPolicy = wfhPolicyService.effectivePolicyFor(actor.getId(), req.getRequestDate());
+            if (!pdPolicy.partialDayModes().contains(partialDayMode)) {
+                throw new IllegalArgumentException("Your policy does not allow a " + partialDayModeLabel(partialDayMode)
+                        + " Partial Day request. Allowed: " + partialDayModeLabels(pdPolicy) + ".");
+            }
+            if (pdPolicy.getPartialDayNoticeDays() > 0) {
+                LocalDate pdToday = LocalDate.now(ZoneId.of(attendanceProps.getZone()));
+                LocalDate earliest = pdToday.plusDays(pdPolicy.getPartialDayNoticeDays());
+                if (req.getRequestDate().isBefore(earliest)) {
+                    throw new IllegalArgumentException("Partial Day needs " + pdPolicy.getPartialDayNoticeDays()
+                            + (pdPolicy.getPartialDayNoticeDays() == 1 ? " day" : " days") + " notice. The earliest date you can pick is "
+                            + earliest + ".");
+                }
+            }
+            Integer limitMinutes = pdPolicy.getPartialDayMonthlyMinutes();
+            if (limitMinutes != null) {
+                long usedMinutes = toMinutes(partialDayHoursUsedInMonth(actor.getId(), req.getRequestDate()));
+                long askMinutes = toMinutes(partialDayHours);
+                if (usedMinutes + askMinutes > limitMinutes) {
+                    // "You have used your N minutes" only holds when the allowance is actually already exhausted:
+                    // a fresh request larger than the cap is just too big for one request.
+                    boolean allowanceExhausted = usedMinutes >= limitMinutes;
+                    throw new IllegalArgumentException(allowanceExhausted
+                            ? "You have used your " + limitMinutes + " minutes. You are not allowed to raise a request for more than "
+                                    + limitMinutes + " minutes."
+                            : "You are not allowed to raise a request for more than " + limitMinutes + " minutes.");
+                }
             }
         }
 
@@ -183,8 +214,13 @@ public class AttendanceRequestService {
                 .status(STATUS_PENDING)
                 .build();
         boolean overLimit = wfhResult != null && wfhResult.overLimit();
-        boolean autoApproved = wfhPolicy != null && (WfhPolicy.APPROVAL_AUTO.equals(wfhPolicy.getApprovalMode())
+        // An office-day exception always goes to the approver, whatever the policy's approval mode says.
+        boolean autoApproved = wfhPolicy != null && !anchorDay && (WfhPolicy.APPROVAL_AUTO.equals(wfhPolicy.getApprovalMode())
                 || (WfhPolicy.APPROVAL_AUTO_WITHIN_LIMITS.equals(wfhPolicy.getApprovalMode()) && !overLimit));
+        if (anchorDay) {
+            entity.setAnchorDay(true);
+            entity.setAnchorExceptionReason(anchorReason);
+        }
         if (overLimit) {
             entity.setWfhOverLimit(true);
             entity.setWfhOverLimitJustification(overLimitJustification);
@@ -219,6 +255,12 @@ public class AttendanceRequestService {
                         "Work From Home over limit",
                         requesterName + " requested Work From Home for " + req.getRequestDate() + " over the policy limit. Reason: "
                                 + overLimitJustification + (autoApproved ? " (approved automatically)." : "."),
+                        "/approvals?type=" + type);
+            } else if (anchorDay) {
+                notificationService.send(recipientId, "ATTENDANCE",
+                        "Work From Home on an office day",
+                        requesterName + " asked for Work From Home on " + req.getRequestDate() + ", an office day for their team. Reason: "
+                                + anchorReason + ".",
                         "/approvals?type=" + type);
             } else if (autoApproved) {
                 notificationService.send(recipientId, "ATTENDANCE",
@@ -299,10 +341,39 @@ public class AttendanceRequestService {
     public PartialDayBalance getPartialDayBalance(String actorEmail, LocalDate forDate) {
         User actor = requireActor(actorEmail);
         BigDecimal used = partialDayHoursUsedInMonth(actor.getId(), forDate);
-        return new PartialDayBalance(used, PARTIAL_DAY_MONTHLY_LIMIT_HOURS, PARTIAL_DAY_MONTHLY_LIMIT_HOURS.subtract(used).max(BigDecimal.ZERO));
+        WfhPolicy policy = wfhPolicyService.effectivePolicyFor(actor.getId(), forDate);
+        Integer limitMinutes = policy.getPartialDayMonthlyMinutes();
+        // A null limit is unlimited: no limit and no remaining figure.
+        BigDecimal limit = limitMinutes == null ? null : BigDecimal.valueOf(limitMinutes).divide(BigDecimal.valueOf(60), 4, java.math.RoundingMode.HALF_UP);
+        BigDecimal remaining = limit == null ? null : limit.subtract(used).max(BigDecimal.ZERO);
+        return new PartialDayBalance(used, limit, remaining, List.copyOf(policy.partialDayModes()), policy.getPartialDayNoticeDays());
     }
 
-    public record PartialDayBalance(BigDecimal usedHours, BigDecimal limitHours, BigDecimal remainingHours) {}
+    /** limitHours and remainingHours are null when the policy has no monthly cap. */
+    public record PartialDayBalance(BigDecimal usedHours, BigDecimal limitHours, BigDecimal remainingHours,
+                                    List<String> allowedModes, int noticeDays) {
+        public PartialDayBalance(BigDecimal usedHours, BigDecimal limitHours, BigDecimal remainingHours) {
+            this(usedHours, limitHours, remainingHours, List.of("LATE_ARRIVE", "INTERVENING_TIMEOFF", "LEAVING_EARLY"), 0);
+        }
+    }
+
+    private static long toMinutes(BigDecimal hours) {
+        return hours.multiply(BigDecimal.valueOf(60)).setScale(0, java.math.RoundingMode.HALF_UP).longValue();
+    }
+
+    private static String partialDayModeLabel(String mode) {
+        return switch (mode) {
+            case "LATE_ARRIVE" -> "Late Arrival";
+            case "INTERVENING_TIMEOFF" -> "Intervening Time-off";
+            case "LEAVING_EARLY" -> "Leaving Early";
+            default -> mode;
+        };
+    }
+
+    private static String partialDayModeLabels(WfhPolicy policy) {
+        return policy.partialDayModes().stream().map(AttendanceRequestService::partialDayModeLabel)
+                .collect(java.util.stream.Collectors.joining(", "));
+    }
 
     /** WFH's remaining-balance line — days used this month vs. the enforced monthly cap. */
     @Transactional(readOnly = true)
@@ -625,6 +696,12 @@ public class AttendanceRequestService {
         return new WfhCancelActivity(toResponseList(cancelled), toResponseList(cancellable), hr);
     }
 
+    /** WFH-05: what the employee is told when a WFH request lands on an office day and has no reason. */
+    private static String anchorMessage(String dayNames) {
+        return (dayNames == null ? "This date is an office day for your team" : "Your team is in the office on " + dayNames)
+                + ". Add a reason to request Work From Home on it; your approver will see it flagged.";
+    }
+
     private static String cancelActionFor(AttendanceRequest req, LocalDate today) {
         boolean pending = STATUS_PENDING.equals(req.getStatus());
         if (!pending && !STATUS_APPROVED.equals(req.getStatus())) return null;
@@ -644,9 +721,12 @@ public class AttendanceRequestService {
         User actor = requireActor(actorEmail);
         try {
             WfhRequestRules.RangePlan plan = planRange(actor, req);
+            Employee me = employeeRepository.findById(actor.getId()).orElse(null);
+            List<LocalDate> anchors = wfhAnchorService.anchorDatesOf(me, plan.days().stream().map(WfhRequestRules.PlannedDay::date).toList());
             return new WfhRangeDtos.Preview(
                     plan.days().stream().map(d -> new WfhRangeDtos.Day(d.date(), d.mode(), d.fraction())).toList(),
-                    plan.skipped(), plan.totalDays(), null, plan.overLimit(), plan.overLimitReasons(), plan.overLimit(), plan.autoApproved());
+                    plan.skipped(), plan.totalDays(), null, plan.overLimit(), plan.overLimitReasons(), plan.overLimit(),
+                    plan.autoApproved() && anchors.isEmpty(), anchors, anchors.isEmpty() ? null : wfhAnchorService.anchorDayNames(me));
         } catch (IllegalArgumentException e) {
             return new WfhRangeDtos.Preview(List.of(), List.of(), BigDecimal.ZERO, e.getMessage(), false, List.of(), false, false);
         }
@@ -670,6 +750,17 @@ public class AttendanceRequestService {
                         + String.join("; ", plan.overLimitReasons()) + "). Add a justification to submit it; HR will be notified.");
             }
         }
+        // WFH-05: office (anchor) days in the range need a reason and are flagged to the approver.
+        Employee me = employeeRepository.findById(actor.getId()).orElse(null);
+        Set<LocalDate> anchors = new java.util.HashSet<>(wfhAnchorService.anchorDatesOf(me,
+                plan.days().stream().map(WfhRequestRules.PlannedDay::date).toList()));
+        String anchorReason = null;
+        if (!anchors.isEmpty()) {
+            anchorReason = req.anchorExceptionReason() == null ? "" : req.anchorExceptionReason().trim();
+            if (anchorReason.isEmpty()) {
+                throw new IllegalArgumentException(anchorMessage(wfhAnchorService.anchorDayNames(me)));
+            }
+        }
         UUID notifyUserId = resolveNotifyUser(req.notifyUserId());
         UUID approverId = resolveAssignedApprover(actor.getId(), req.managerUserId());
         UUID groupId = UUID.randomUUID();
@@ -686,7 +777,11 @@ public class AttendanceRequestService {
                 entity.setWfhOverLimit(true);
                 entity.setWfhOverLimitJustification(justification);
             }
-            if (plan.autoApproved()) {
+            if (anchors.contains(day.date())) {
+                entity.setAnchorDay(true);
+                entity.setAnchorExceptionReason(anchorReason);
+            }
+            if (plan.autoApproved() && !anchors.contains(day.date())) {
                 entity.setStatus(STATUS_APPROVED);
                 entity.setAutoApproved(true);
                 entity.setReviewedAt(now);
@@ -695,8 +790,8 @@ public class AttendanceRequestService {
             saved.add(requestRepository.save(entity));
             auditService.log(actor.getId(), "ATTENDANCE_REQUEST_SUBMITTED", entity.getId());
         }
-        notifyRangeSubmitted(actor, saved, plan, approverId, notifyUserId, justification);
-        return new WfhRangeDtos.Result(groupId, toResponseList(saved), plan.skipped(), plan.autoApproved());
+        notifyRangeSubmitted(actor, saved, plan, approverId, notifyUserId, justification, anchorReason);
+        return new WfhRangeDtos.Result(groupId, toResponseList(saved), plan.skipped(), plan.autoApproved() && anchors.isEmpty());
     }
 
     /**
@@ -756,8 +851,20 @@ public class AttendanceRequestService {
     private WfhRequestRules.RangePlan planRange(User actor, WfhRangeDtos.RangeRequest req) {
         LocalDate today = LocalDate.now(ZoneId.of(attendanceProps.getZone()));
         Employee employee = employeeRepository.findById(actor.getId()).orElse(null);
-        return wfhRequestRules.planRange(employee, actor.getId(), req.fromDate(), req.toDate(), req.mode(), req.firstDayMode(),
+        WfhRequestRules.RangePlan plan = wfhRequestRules.planRange(employee, actor.getId(), req.fromDate(), req.toDate(), req.mode(), req.firstDayMode(),
                 req.lastDayMode(), today, date -> wfhPolicyService.effectivePolicyFor(actor.getId(), date));
+        // WFH-06: a range that touches a blackout date is refused as a whole, naming the dates and the reason.
+        rejectBlackoutDates(employee, plan.days().stream().map(WfhRequestRules.PlannedDay::date).toList());
+        return plan;
+    }
+
+    /** WFH-06: throws when any of the dates is a blackout for the employee. */
+    private void rejectBlackoutDates(Employee employee, List<LocalDate> dates) {
+        java.util.Map<LocalDate, String> blocked = wfhBlackoutService.blockedDates(employee, dates);
+        if (blocked.isEmpty()) return;
+        String list = blocked.entrySet().stream().map(e -> e.getKey().format(RANGE_DAY) + " (" + e.getValue() + ")")
+                .collect(java.util.stream.Collectors.joining(", "));
+        throw new IllegalArgumentException("Work From Home is not allowed on " + list + ". Everyone is expected in the office then.");
     }
 
     /** "7 Dec 2026", or "7 Dec 2026 to 11 Dec 2026 (5 days)" for several. */
@@ -767,12 +874,13 @@ public class AttendanceRequestService {
     }
 
     private void notifyRangeSubmitted(User actor, List<AttendanceRequest> saved, WfhRequestRules.RangePlan plan, UUID approverId,
-                                      UUID notifyUserId, String justification) {
+                                      UUID notifyUserId, String justification, String anchorReason) {
         Employee requester = employeeRepository.findById(actor.getId()).orElse(null);
         String name = requester != null ? requester.getFullName() : "A colleague";
         String when = describeDays(saved.stream().map(AttendanceRequest::getRequestDate).sorted().toList());
         boolean overLimit = plan.overLimit();
-        boolean auto = plan.autoApproved();
+        boolean anchor = anchorReason != null;
+        boolean auto = plan.autoApproved() && !anchor;
         Set<UUID> recipients = new LinkedHashSet<>();
         if (approverId != null) recipients.add(approverId);
         Set<UUID> hrAdminIds = new LinkedHashSet<>(userRepository.findActiveHrAdminUserIds());
@@ -782,6 +890,10 @@ public class AttendanceRequestService {
                 notificationService.send(recipient, "ATTENDANCE", "Work From Home over limit",
                         name + " requested Work From Home for " + when + " over the policy limit. Reason: " + justification
                                 + (auto ? " (approved automatically)." : "."), "/approvals?type=" + TYPE_WFH);
+            } else if (anchor) {
+                notificationService.send(recipient, "ATTENDANCE", "Work From Home on an office day",
+                        name + " asked for Work From Home for " + when + ", which includes an office day for their team. Reason: "
+                                + anchorReason + ".", "/approvals?type=" + TYPE_WFH);
             } else if (auto) {
                 notificationService.send(recipient, "ATTENDANCE", "Work From Home approved automatically",
                         name + "'s Work From Home request for " + when + " was approved by the policy.", "/approvals?type=" + TYPE_WFH);
@@ -959,6 +1071,8 @@ public class AttendanceRequestService {
                     .createdAt(req.getCreatedAt())
                     .overLimit(req.isWfhOverLimit())
                     .overLimitJustification(req.getWfhOverLimitJustification())
+                    .anchorDay(req.isAnchorDay())
+                    .anchorExceptionReason(req.getAnchorExceptionReason())
                     .autoApproved(req.isAutoApproved())
                     .requestGroupId(req.getRequestGroupId())
                     .cancelledByName(req.getCancelledBy() == null ? null : nameById.get(req.getCancelledBy()))

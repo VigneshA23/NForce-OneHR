@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import { leaveConfigApi, type DirectoryEmployee, type EligibilityConfig } from '../../api/leave';
 import { MARITAL_STATUSES } from '../profile/shared';
+import { EligibleEmployeesDialog } from './EligibleEmployeesDialog';
 
 /**
  * "Applies to" for a leave type (V314): gender, departments, locations, employment types, plus
@@ -140,13 +141,17 @@ function EmployeePicker({ label, employees, selected, onChange, disabled }: {
 }
 
 /** The editor. Loads nothing itself except the live eligible-employee count. */
-export function AppliesToEditor({ value, onChange, departments, locations, employees, token, disabled, grades = [] }: {
+export function AppliesToEditor({ value, onChange, departments, locations, employees, token, disabled, grades = [], typeName }: {
   value: EligibilityConfig; onChange(next: EligibilityConfig): void;
   departments: NamedOption[]; locations: NamedOption[]; employees: DirectoryEmployee[]; token: string; disabled?: boolean;
   /** LV-06: the grades used by designations. */
   grades?: string[];
+  /** The leave type, for the employee list's title. */
+  typeName?: string;
 }) {
   const [count, setCount] = useState<{ eligibleCount: number; totalCount: number } | null>(null);
+  // LV-06: who the count is — the rules as they stand in the editor, frozen when the list is opened.
+  const [listing, setListing] = useState<EligibilityConfig | null>(null);
   const key = JSON.stringify(value);
   useEffect(() => {
     let live = true;
@@ -198,7 +203,20 @@ export function AppliesToEditor({ value, onChange, departments, locations, emplo
         onChange={excludeEmployeeIds => set({ excludeEmployeeIds, includeEmployeeIds: value.includeEmployeeIds.filter(id => !excludeEmployeeIds.includes(id)) })} />
       <p style={{ ...hintS, color: 'var(--txt-mut)', fontWeight: 600 }} aria-live="polite">
         {count ? `${count.eligibleCount} of ${count.totalCount} current employees` : ' '}
+        {count && count.eligibleCount > 0 && (
+          <>
+            {' · '}
+            <button type="button" onClick={() => setListing(value)} data-testid="applies-to-view-list"
+              style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: 'var(--brand)', fontWeight: 600, fontSize: 'inherit' }}>
+              View list
+            </button>
+          </>
+        )}
       </p>
+      {listing && (
+        <EligibleEmployeesDialog config={listing} typeName={typeName} departments={departments} locations={locations}
+          token={token} onClose={() => setListing(null)} />
+      )}
     </fieldset>
   );
 }

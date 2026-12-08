@@ -132,6 +132,23 @@ class LeaveEligibilityServiceTest {
         assertArrayEquals(new int[] {1, 2}, counts);
     }
 
+    @Test
+    void matching_listsThePeopleBehindTheCount_handPickedIncluded_excludedLeftOut() {
+        UUID a = UUID.randomUUID(), b = UUID.randomUUID(), c = UUID.randomUUID(), d = UUID.randomUUID(), left = UUID.randomUUID();
+        when(employeeRepo.findLeaveProfiles()).thenReturn(List.of(
+                new LeaveEmployeeProfile(a, "Female", null, null, "FULL_TIME", null, null, true, null),
+                new LeaveEmployeeProfile(b, "Male", null, null, "FULL_TIME", null, null, true, null),     // included by hand
+                new LeaveEmployeeProfile(c, "Female", null, null, "FULL_TIME", null, null, true, null),   // excluded by hand
+                new LeaveEmployeeProfile(d, "Male", null, null, "FULL_TIME", null, null, true, null),
+                new LeaveEmployeeProfile(left, "Female", null, null, "FULL_TIME", null, null, false, null)));
+        EligibilityConfig config = new EligibilityConfig(List.of("Female"), null, null, null, List.of(b), List.of(c));
+
+        List<UUID> people = service.matching(config).stream().map(LeaveEmployeeProfile::userId).toList();
+
+        assertEquals(List.of(a, b), people);
+        assertArrayEquals(new int[] {2, 4}, service.preview(config), "the count is the same people");
+    }
+
     // ── LV-06: marital status, grade, tenure on the start date, probation ──
 
     private UUID employee(String marital, String grade, LocalDate joining, LocalDate probationEnd, LocalDate confirmed) {

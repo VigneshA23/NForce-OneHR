@@ -37,14 +37,14 @@ export const DEFAULT_EARLY_WARNING: EarlyWarningConfig = {
 export interface BasicInfoConfig {
   earlyWarning?: EarlyWarningConfig;
   deductionMethod: 'LOSS_OF_PAY' | 'PAID_LEAVE';
-  /** LeaveType.code values in cascade priority order — only meaningful when deductionMethod is PAID_LEAVE. */
+  /** LeaveType.code values in cascade priority order - only meaningful when deductionMethod is PAID_LEAVE. */
   leavePriorityOrder: string[];
   bufferPeriodDays: number | null;
   noticePeriodForcesLopEnabled: boolean;
   /**
    * Request-only: an admin-chosen future effective date (YYYY-MM-DD) for the version being saved.
-   * Null (the default) defers to the backend's original behavior — effective the 1st of next
-   * calendar month. Never populated on a response's own basicInfo — the version's actual resolved
+   * Null (the default) defers to the backend's original behavior - effective the 1st of next
+   * calendar month. Never populated on a response's own basicInfo - the version's actual resolved
    * effective date is PenalizationPolicy.effectiveFrom at the top level.
    */
   requestedEffectiveFrom?: string | null;
@@ -99,7 +99,7 @@ export interface WorkHoursShortageConfig {
   applyPenaltyForLateArrivalEnabled: boolean;
   /** "Exclude hours worked outside the assigned shift timing" from the shortage calculation. */
   excludeHoursOutsideShiftEnabled: boolean;
-  /** "Penalize shortage caused by missing logs" — a day with no check-out is otherwise never evaluated for shortage. */
+  /** "Penalize shortage caused by missing logs" - a day with no check-out is otherwise never evaluated for shortage. */
   penalizeShortageCausedByMissingLogsEnabled: boolean;
 }
 
@@ -177,10 +177,10 @@ export interface PenalizationPolicyRequest {
 }
 
 // ── API ──────────────────────────────────────────────────────────────────
-// Every function takes an optional policyId (Section 5's Policy List) — omit it to operate on
+// Every function takes an optional policyId (Section 5's Policy List) - omit it to operate on
 // the org's original single policy, unchanged from before Policy List existed.
 
-/** Null when no policy has ever been saved — render "Not configured". */
+/** Null when no policy has ever been saved - render "Not configured". */
 export async function getCurrentPolicy(token: string, policyId?: string): Promise<PenalizationPolicy | null> {
   const res = await fetch(withPolicyId(`${BASE}/current`, policyId), { headers: authHeaders(token) });
   if (res.status === 404) return null;
@@ -188,7 +188,7 @@ export async function getCurrentPolicy(token: string, policyId?: string): Promis
 }
 
 /**
- * Section 25: the policy actually governing the calling employee's own attendance right now —
+ * Section 25: the policy actually governing the calling employee's own attendance right now -
  * any authenticated employee may call this (unlike every other function here, which requires
  * HR_ADMIN/SUPER_ADMIN). Null when no policy has ever been saved for their resolved policy.
  */

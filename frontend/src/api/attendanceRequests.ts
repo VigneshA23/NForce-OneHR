@@ -47,6 +47,9 @@ export interface AttendanceRequestRecord {
   /** WFH-01: went over a policy limit, allowed with a justification and flagged to HR. */
   overLimit?: boolean;
   overLimitJustification?: string | null;
+  /** WFH-05: asked for on an office (anchor) day, with the employee's exception reason. */
+  anchorDay?: boolean;
+  anchorExceptionReason?: string | null;
   /** WFH-01: approved by the policy itself rather than by a person. */
   autoApproved?: boolean;
   /** WFH-03: the other days of the same multi-day request share this id. */
@@ -81,8 +84,12 @@ export interface SubmitAttendanceRequestPayload {
 
 export interface PartialDayBalance {
   usedHours: number;
-  limitHours: number;
-  remainingHours: number;
+  /** WFH-07: null when the policy has no monthly cap. */
+  limitHours: number | null;
+  remainingHours: number | null;
+  /** WFH-07: the modes and minimum notice of the policy that applies to the employee on that date. */
+  allowedModes?: PartialDayMode[];
+  noticeDays?: number;
 }
 
 export interface WfhBalance {
@@ -113,6 +120,10 @@ export interface WfhPolicy {
   restrictDayBeforeHoliday: boolean;
   restrictDayAfterHoliday: boolean;
   overLimitBehaviour: WfhOverLimitBehaviour;
+  /** WFH-07: Partial Day minutes a month (null = unlimited), the modes allowed and the minimum notice in days. */
+  partialDayMonthlyMinutes: number | null;
+  partialDayAllowedModes: PartialDayMode[];
+  partialDayNoticeDays: number;
   defaultPolicy?: boolean;
   updatedAt?: string;
 }
@@ -146,6 +157,8 @@ export interface WfhRangePayload {
   managerUserId?: string;
   notifyUserId?: string;
   overLimitJustification?: string;
+  /** WFH-05: required when some of the days are office (anchor) days for the employee. */
+  anchorExceptionReason?: string;
 }
 
 export interface WfhRangeDay { date: string; mode: WfhDayMode; fraction: number }
@@ -162,6 +175,9 @@ export interface WfhRangePreview {
   overLimitReasons: string[];
   requiresJustification: boolean;
   autoApproved: boolean;
+  /** WFH-05: the dates in the range that are office days for the employee, and the days in words ("Tuesday, Thursday"). */
+  anchorDates?: string[];
+  anchorDayNames?: string | null;
 }
 
 export interface WfhRangeResult {

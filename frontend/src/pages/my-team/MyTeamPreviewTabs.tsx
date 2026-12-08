@@ -269,7 +269,7 @@ export function PenaltiesTab({ people, avatar, toast }: { people: TabPerson[]; a
 /* ══ Employee Assignments ══ */
 const SHIFTS = ['General (9:00 AM to 6:00 PM)', 'Morning (7:00 AM to 4:00 PM)', 'Late (11:00 AM to 8:00 PM)'];
 const OFFS = ['Sat and Sun', 'Fri and Sat', 'Sun only'];
-const POLICIES = ['Standard Penalisation', 'Relaxed Penalisation', 'No Penalisation'];
+const POLICIES = ['Standard Penalization', 'Relaxed Penalization', 'No Penalization'];
 export function AssignmentsTab({ people, avatar, toast }: { people: TabPerson[]; avatar: AvatarRenderer; toast: Toast }) {
   const [rows, setRows] = useState(() => people.map((p, i) => ({ p, shift: SHIFTS[i % 2], off: OFFS[0], policy: POLICIES[i % 3 === 2 ? 1 : 0] })));
   const [q, setQ] = useState(''); const [dept, setDept] = useState('');
@@ -277,7 +277,7 @@ export function AssignmentsTab({ people, avatar, toast }: { people: TabPerson[];
   const [bulk, setBulk] = useState<null | 'shift' | 'off' | 'policy'>(null); const [val, setVal] = useState('');
   const shown = rows.filter(r => (!dept || r.p.department === dept) && (!q || r.p.fullName.toLowerCase().includes(q.toLowerCase())));
   const opts = bulk === 'shift' ? SHIFTS : bulk === 'off' ? OFFS : POLICIES;
-  const label = bulk === 'shift' ? 'Update Shift' : bulk === 'off' ? 'Update Weekly Off' : 'Update Penalisation Policy';
+  const label = bulk === 'shift' ? 'Update Shift' : bulk === 'off' ? 'Update Weekly Off' : 'Update Penalization Policy';
   function apply() {
     setRows(rs => rs.map(r => (sel.has(r.p.userId) ? { ...r, ...(bulk === 'shift' ? { shift: val } : bulk === 'off' ? { off: val } : { policy: val }) } : r)));
     toast(`${label}: ${sel.size} employee${sel.size === 1 ? '' : 's'} updated (preview only)`); setBulk(null); setVal(''); setSel(new Set());
@@ -290,13 +290,13 @@ export function AssignmentsTab({ people, avatar, toast }: { people: TabPerson[];
         <label style={{ ...field, display: 'flex', alignItems: 'center', gap: 6, flex: '1 1 160px', maxWidth: 260 }}><Search size={13} /><input value={q} onChange={e => setQ(e.target.value)} placeholder="Search employee…" style={{ flex: 1, minWidth: 0, background: 'none', border: 'none', outline: 'none', color: 'var(--txt)', fontSize: 12.5 }} /></label>
         <Btn disabled={sel.size === 0} onClick={() => { setBulk('shift'); setVal(''); }}>Update Shift</Btn>
         <Btn disabled={sel.size === 0} onClick={() => { setBulk('off'); setVal(''); }}>Update Weekly Off</Btn>
-        <Btn disabled={sel.size === 0} onClick={() => { setBulk('policy'); setVal(''); }}>Update Penalisation Policy</Btn>
+        <Btn disabled={sel.size === 0} onClick={() => { setBulk('policy'); setVal(''); }}>Update Penalization Policy</Btn>
       </div>
       <div style={{ overflowX: 'auto' }}>
         <table style={{ borderCollapse: 'collapse', width: '100%' }}>
           <thead><tr>
             <th style={th}><input type="checkbox" aria-label="Select all" checked={shown.length > 0 && shown.every(r => sel.has(r.p.userId))} onChange={e => setSel(e.target.checked ? new Set(shown.map(r => r.p.userId)) : new Set())} /></th>
-            {['Employee', 'Department', 'Shift', 'Weekly off', 'Penalisation policy'].map(h => <th key={h} style={th}>{h}</th>)}
+            {['Employee', 'Department', 'Shift', 'Weekly off', 'Penalization policy'].map(h => <th key={h} style={th}>{h}</th>)}
           </tr></thead>
           <tbody>{shown.map(r => (
             <tr key={r.p.userId}>

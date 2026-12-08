@@ -66,8 +66,14 @@ public class EmployeeSkillService {
         UUID actorId = requireActor(actorEmail).getId();
         SkillMaster skill = requireActiveSkill(req.getSkillId());
         ProficiencyLevel level = requireActiveLevel(req.getProficiencyLevelId());
-        if (repository.existsByEmployeeUserIdAndSkillIdAndProficiencyLevelId(actorId, skill.getId(), level.getId())) {
-            throw duplicate(skill, level);
+        // A skill can be listed only once. Adding one the employee already has changes that entry's proficiency
+        // instead of creating a duplicate.
+        EmployeeSkill already = repository.findFirstByEmployeeUserIdAndSkillIdOrderByCreatedAtAsc(actorId, skill.getId()).orElse(null);
+        if (already != null) {
+            already.setProficiencyLevelId(level.getId());
+            already.setProficiencyLevel(level.getName());
+            repository.save(already);
+            return toResponse(already, Map.of(skill.getId(), skill.getName()), Map.of(level.getId(), level.getName()));
         }
         EmployeeSkill entity = EmployeeSkill.builder()
                 .employeeUserId(actorId)
@@ -88,8 +94,8 @@ public class EmployeeSkillService {
         // offers active options anyway, so this only matters for a pre-existing row.
         SkillMaster skill = requireSkill(req.getSkillId());
         ProficiencyLevel level = requireLevel(req.getProficiencyLevelId());
-        if (repository.existsByEmployeeUserIdAndSkillIdAndProficiencyLevelIdAndIdNot(actorId, skill.getId(), level.getId(), id)) {
-            throw duplicate(skill, level);
+        if (repository.existsByEmployeeUserIdAndSkillIdAndIdNot(actorId, skill.getId(), id)) {
+            throw duplicate(skill);
         }
         entity.setSkillId(skill.getId());
         entity.setSkillName(skill.getName());
@@ -140,9 +146,8 @@ public class EmployeeSkillService {
         return entity;
     }
 
-    private IllegalArgumentException duplicate(SkillMaster skill, ProficiencyLevel level) {
-        return new IllegalArgumentException("You have already added \"" + skill.getName() + "\" at "
-                + level.getName() + " proficiency");
+    private IllegalArgumentException duplicate(SkillMaster skill) {
+        return new IllegalArgumentException("\"" + skill.getName() + "\" is already in your skills. Edit that entry to change its proficiency.");
     }
 
     private SkillMaster requireSkill(UUID id) {

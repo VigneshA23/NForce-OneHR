@@ -267,6 +267,8 @@ export interface LeaveRequestRecord {
   /** A multi-day request that ends at midday: FIRST_HALF (its last date is half a day); null = full. */
   endSession?: 'FIRST_HALF' | null;
   totalDays: number;
+  /** V354: days taken in advance (not covered by credited days when applied / approved); 0 or null = none. */
+  advanceDays?: number | null;
   /** LV-07: weekly offs / holidays included in totalDays by the sandwich rule. */
   sandwichedDays?: number | null;
   durationType?: 'FULL_DAY' | 'HALF_DAY' | 'HOURLY' | 'QUARTER_DAY';
@@ -907,6 +909,22 @@ export interface AccrualCredit {
   label?: string;
 }
 
+/** LV-06: one employee an "applies to" rule covers today, with the facts the rule looks at. */
+export interface EligibleEmployee {
+  userId: string;
+  name: string;
+  employeeCode: string | null;
+  gender: string | null;
+  maritalStatus: string | null;
+  grade: string | null;
+  employmentType: string | null;
+  departmentId: string | null;
+  locationId: string | null;
+  joiningDate: string | null;
+  /** Hand-picked under "Always include". */
+  alwaysIncluded: boolean;
+}
+
 export interface DirectoryEmployee {
   userId: string;
   name: string;
@@ -926,6 +944,10 @@ export const leaveConfigApi = {
 
   previewEligibility: (config: EligibilityConfig, token: string) =>
     send<{ eligibleCount: number; totalCount: number }>('POST', `${CONFIG}/types/eligibility-preview`, token, config),
+
+  /** LV-06: who those rules cover today, by name. */
+  eligibleEmployees: (config: EligibilityConfig, token: string) =>
+    send<EligibleEmployee[]>('POST', `${CONFIG}/types/eligibility-preview/employees`, token, config),
 
   runAccrual: (token: string) => send<AccrualRunResult>('POST', `${CONFIG}/accrual/run`, token),
   /** LV-03 dry run: what crediting on asOf (default today) would post; writes nothing. */
