@@ -6513,7 +6513,7 @@ function AttendanceRequestsSection({ token, canApprove, isPreview = false }: { t
           onClick={() => setShowRequest(true)}
           style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'var(--brand)', color: '#fff', border: 'none', borderRadius: 7, padding: '7px 13px', fontSize: 11.5, fontWeight: 600, cursor: 'pointer' }}
         >
-          <CalendarPlus size={12} /> New Request
+          <CalendarPlus size={12} /> Request OT
         </button>
       </div>
 
@@ -6837,7 +6837,6 @@ function OvertimeRequestsSection({ token, canApprove, isPreview = false }: { tok
   const [pending, setPending] = useState<OvertimeRequestRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [showRequest, setShowRequest] = useState(false);
-  const [showCompOff, setShowCompOff] = useState(false);
   // Company OT / Comp-Off policy; until it loads (or in preview) behave as before: OT only.
   const [policy, setPolicy] = useState<{ overtimeEnabled: boolean; compOffEnabled: boolean } | null>(null);
   useEffect(() => {
@@ -6845,7 +6844,6 @@ function OvertimeRequestsSection({ token, canApprove, isPreview = false }: { tok
     compOffApi.policy(token).then(setPolicy).catch(() => { /* keep default */ });
   }, [token, isPreview]);
   const otEnabled = policy ? policy.overtimeEnabled : true;
-  const compOffOn = !!policy?.compOffEnabled;
   const [month, setMonth] = useState(ALL_MONTHS_VALUE);
   const [drawer, setDrawer] = useState<{ request: OvertimeRequestRecord; mode: 'VIEW' | 'APPROVE' | 'REJECT' } | null>(null);
   const [comment, setComment] = useState('');
@@ -6975,22 +6973,13 @@ function OvertimeRequestsSection({ token, canApprove, isPreview = false }: { tok
                 onClick={() => setShowRequest(true)}
                 style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'var(--brand)', color: '#fff', border: 'none', borderRadius: 7, padding: '7px 13px', fontSize: 11.5, fontWeight: 600, cursor: 'pointer' }}
               >
-                <CalendarPlus size={12} /> New Request
-              </button>
-            )}
-            {compOffOn && (
-              <button
-                onClick={() => setShowCompOff(true)}
-                style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'var(--brand)', color: '#fff', border: 'none', borderRadius: 7, padding: '7px 13px', fontSize: 11.5, fontWeight: 600, cursor: 'pointer' }}
-              >
-                <CalendarPlus size={12} /> Request Comp-Off
+                <CalendarPlus size={12} /> Request OT
               </button>
             )}
           </div>
         </div>
         {loading ? <div style={{ ...panelStyle, padding: 28, textAlign: 'center', color: 'var(--txt-dim)', fontSize: 12 }}>Loading…</div> : renderTable(filteredMyRequests, false)}
       </div>
-      {showCompOff && <CompOffRequestModal token={token} onClose={() => setShowCompOff(false)} />}
       {showRequest && (
         <OvertimeRequestModal
           token={token}
@@ -7282,67 +7271,6 @@ function OvertimeRequestModal({ onClose, onSaved, token, existingRequests }: {
               }}
             >
               {submitting ? 'Submitting…' : 'Submit for Approval'}
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>,
-    document.body,
-  );
-}
-
-// ─── Comp-Off request — shown when company policy has Comp-Off enabled. Needs no Overtime config. ──
-function CompOffRequestModal({ onClose, token }: { onClose: () => void; token: string }) {
-  const { showToast } = useToast();
-  const [workDate, setWorkDate] = useState(todayIsoDate());
-  const [hoursText, setHoursText] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const hours = Number(hoursText);
-  const hoursOk = hoursText.trim() !== '' && Number.isFinite(hours) && hours > 0 && hours <= 24;
-
-  async function handleSubmit() {
-    setError(null);
-    if (!hoursOk) { setError('Enter the hours to raise the Comp-Off for (greater than 0)'); return; }
-    setSubmitting(true);
-    try {
-      const res = await compOffApi.requestForDate(token, workDate, hours);
-      showToast('success', res.autoCredited > 0
-        ? 'Comp-Off requested - it will be credited once approved'
-        : 'Comp-Off request created - it will need approval before it is credited');
-      onClose();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to submit Comp-Off request';
-      setError(msg);
-      showToast('error', msg);
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  return createPortal(
-    <div style={overlayStyle}>
-      <div className="nf-modal" style={{ ...modalStyle, maxWidth: 460 }}>
-        <ModalHeader title="Request Comp-Off" onClose={onClose} />
-        <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {error && <OhNoError message={error} onDismiss={() => setError(null)} />}
-          <Field label="Date worked (additional working day, weekly off or holiday)">
-            <input type="date" value={workDate} max={todayIsoDate()} onChange={(e) => setWorkDate(e.target.value)} style={inputStyle} />
-          </Field>
-          <Field label="Enter hours (hours to raise the Comp-Off for)">
-            <input type="number" min={0.25} max={24} step={0.25} value={hoursText} placeholder="e.g. 12" onChange={(e) => setHoursText(e.target.value)} style={inputStyle} />
-          </Field>
-          <div style={{ background: 'rgba(224,169,59,.12)', border: '1px solid rgba(224,169,59,.35)', borderRadius: 7, padding: '8px 10px', fontSize: 11.5, color: 'var(--txt-mut)' }}>
-            Eligibility and credit (full or half day) are worked out from your attendance for that date under the company Comp-Off policy.
-          </div>
-          <div className="nf-modal-actions" style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
-            <button onClick={onClose} style={{ background: 'var(--raised2)', color: 'var(--txt-mut)', border: '1px solid var(--line2)', borderRadius: 7, padding: '9px 16px', fontSize: 12.5, cursor: 'pointer' }}>Cancel</button>
-            <button
-              onClick={handleSubmit}
-              disabled={submitting || !workDate || !hoursOk}
-              style={{ background: 'var(--brand)', color: '#fff', border: 'none', borderRadius: 7, padding: '9px 18px', fontSize: 12.5, fontWeight: 600, cursor: submitting ? 'not-allowed' : 'pointer', opacity: submitting ? 0.6 : 1 }}
-            >
-              {submitting ? 'Submitting…' : 'Submit Request'}
             </button>
           </div>
         </div>
