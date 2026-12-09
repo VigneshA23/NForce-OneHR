@@ -1,6 +1,7 @@
 package com.nforce.onehr.repository;
 
 import com.nforce.onehr.entity.LeavePlanAllocation;
+import com.nforce.onehr.service.AllocationRanges;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -26,10 +27,15 @@ public interface LeavePlanAllocationRepository extends JpaRepository<LeavePlanAl
     @Query("SELECT a FROM LeavePlanAllocation a WHERE a.employeeUserId = :employeeUserId "
             + "AND (:excludeId IS NULL OR a.id <> :excludeId) "
             + "AND (a.effectiveTo IS NULL OR a.effectiveTo >= :from) "
-            + "AND (:to IS NULL OR a.effectiveFrom <= :to) "
+            + "AND a.effectiveFrom <= :to "
             + "ORDER BY a.effectiveFrom")
-    List<LeavePlanAllocation> findOverlapping(@Param("employeeUserId") UUID employeeUserId,
+    List<LeavePlanAllocation> findOverlappingUntil(@Param("employeeUserId") UUID employeeUserId,
                                               @Param("from") LocalDate from,
                                               @Param("to") LocalDate to,
                                               @Param("excludeId") UUID excludeId);
+
+    /** {@link #findOverlappingUntil} with a null {@code to} (open-ended) as {@link AllocationRanges#OPEN_END}. */
+    default List<LeavePlanAllocation> findOverlapping(UUID employeeUserId, LocalDate from, LocalDate to, UUID excludeId) {
+        return findOverlappingUntil(employeeUserId, from, to == null ? AllocationRanges.OPEN_END : to, excludeId);
+    }
 }
