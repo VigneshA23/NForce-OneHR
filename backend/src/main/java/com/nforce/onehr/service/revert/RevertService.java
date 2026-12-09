@@ -122,20 +122,44 @@ public class RevertService {
     }
 
     /**
-     * The Approval Center's "Decided" list: decisions journaled in the last {@code days} days (1–365) that can still
-     * be recalled to Pending, newest first. Needs approvals:REVERT:ALL; the caller's own requests are left out.
+     * Approval Center decisions journaled under their own module (with that module's revert rules) rather than under
+     * approvals: an approved regularization (attendance) and every expense-claim decision (expenses).
+     */
+    public static final Map<String, Set<String>> APPROVAL_CENTER_DECISIONS = Map.of(
+            "attendance", Set.of(RegularizationRevertHandler.REGULARIZATION_APPROVED),
+            "expenses", Set.of(ExpenseRevertHandler.EXPENSE_DECISION));
+
+    /** The modules whose REVERT permission opens the Approval Center's "Recall a decision" list. */
+    public static final Set<String> DECIDED_MODULES = Set.of("approvals", "attendance", "expenses");
+
+    /**
+     * The Approval Center's "Recall a decision" list: every Approval Center decision journaled in the last {@code days}
+     * days (1–365) that can still be reverted, newest first — each type listed only to holders of its module's REVERT
+     * (approvals:REVERT:ALL for those recalled to Pending; attendance / expenses REVERT for the decisions above). Needs
+     * at least one of them; the caller's own requests are left out.
      */
     @Transactional(readOnly = true)
     public List<OperationView> decided(int days, String actorEmail) {
         User actor = actor(actorEmail);
-        requirePermission(actor, "approvals");
-        Set<String> types = handlers.keySet().stream().filter(k -> k.startsWith("approvals/"))
-                .map(k -> k.substring("approvals/".length())).collect(Collectors.toSet());
-        if (types.isEmpty()) return List.of();
+        Map<String, Set<String>> wanted = new LinkedHashMap<>();
+        if (permissions.hasAuthority(actor, authority("approvals"))) {
+            Set<String> types = handlers.keySet().stream().filter(k -> k.startsWith("approvals/"))
+                    .map(k -> k.substring("approvals/".length())).collect(Collectors.toSet());
+            if (!types.isEmpty()) wanted.put("approvals", types);
+        }
+        APPROVAL_CENTER_DECISIONS.forEach((module, types) -> {
+            if (permissions.hasAuthority(actor, authority(module))) wanted.put(module, types);
+        });
+        if (wanted.isEmpty() && DECIDED_MODULES.stream().noneMatch(m -> permissions.hasAuthority(actor, authority(m))))
+            throw new RevertRefusedException("You don't have permission to revert Approval Center decisions (approvals:REVERT:ALL).");
         Instant since = Instant.now().minus(Math.min(Math.max(days, 1), 365), ChronoUnit.DAYS);
-        return views(operations.findByModuleAndOperationTypeInAndStatusAndPerformedAtAfterOrderByPerformedAtDesc(
-                "approvals", types, RevertableOperation.ACTIVE, since).stream()
-                .filter(o -> !actor.getId().equals(o.getSubjectUserId())).toList());
+        List<RevertableOperation> found = new ArrayList<>();
+        wanted.forEach((module, types) -> found.addAll(operations.findByModuleAndOperationTypeInAndStatusAndPerformedAtAfterOrderByPerformedAtDesc(
+                module, types, RevertableOperation.ACTIVE, since)));
+        return views(found.stream()
+                .filter(o -> !actor.getId().equals(o.getSubjectUserId()))
+                .sorted(Comparator.comparing(RevertableOperation::getPerformedAt).reversed())
+                .toList());
     }
 
     /** What a revert (or redo) would do right now: changes, blockers, notes, who is told, and the state hash to confirm with. */

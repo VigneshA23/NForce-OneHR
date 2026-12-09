@@ -36,11 +36,13 @@ public class ApprovalCenterController {
     }
 
     /**
-     * Recent decisions HR may recall to Pending (HR Revert, approvals:REVERT:ALL). Recalling sends the request back
-     * through its approval workflow; it never decides it. The recall itself is POST /api/reverts/approvals/...
+     * Recent Approval Center decisions HR may revert (HR Revert): those recalled to Pending (approvals:REVERT:ALL), plus
+     * approved regularizations (attendance:REVERT:ALL) and expense-claim decisions (expenses:REVERT:ALL), each listed only
+     * to holders of its own permission. Recalling sends the request back through its approval workflow; it never decides
+     * it. The revert itself is POST /api/reverts/{module}/...
      */
     @GetMapping("/decided")
-    @PreAuthorize("hasAuthority('approvals:REVERT:ALL')")
+    @PreAuthorize("hasAnyAuthority('approvals:REVERT:ALL', 'attendance:REVERT:ALL', 'expenses:REVERT:ALL')")
     public List<OperationView> decided(@RequestParam(defaultValue = "30") int days, Principal principal) {
         return revertService.decided(days, principal.getName());
     }

@@ -61,6 +61,7 @@ public class ProfileChangeRequestService {
     private final AuditSnapshotSerializer auditSnapshot;
     private final NotificationService notificationService;
     private final EffectivePermissionService effectivePermissionService;
+    private final com.nforce.onehr.service.revert.RevertJournal revertJournal;
 
     /** Queues the change; a still-pending request for the same employee is replaced, not stacked. */
     @Transactional
@@ -125,10 +126,12 @@ public class ProfileChangeRequestService {
 
         Employee emp = employeeRepository.findById(req.getEmployeeUserId())
                 .orElseThrow(() -> new IllegalStateException("No employee record for this request"));
+        Map<String, Object> revertBefore = com.nforce.onehr.service.revert.ProfileChangeRecallHandler.state(req, emp);
         req.getNewValues().forEach((field, value) -> apply(emp, field, value));
         employeeRepository.save(emp);
 
         decide(req, APPROVED, actor, comment);
+        journal(req, emp, actor, revertBefore, "approved");
         auditService.log(actor.getId(), "PROFILE_SENSITIVE_CHANGE_APPROVED", req.getEmployeeUserId(), null,
                 fieldsJson(req.getNewValues().keySet()));
         notificationService.send(req.getEmployeeUserId(), "PROFILE_CHANGE_APPROVED",
@@ -145,7 +148,11 @@ public class ProfileChangeRequestService {
         ProfileChangeRequest req = requirePending(requestId);
         ApprovalGuards.assertNotOwn(actor.getId(), req.getEmployeeUserId(), "profile change request");
 
+        // HR Revert: the employee's current values are part of the recorded state, so a later edit blocks a recall.
+        Employee emp = employeeRepository.findById(req.getEmployeeUserId()).orElse(null);
+        Map<String, Object> revertBefore = com.nforce.onehr.service.revert.ProfileChangeRecallHandler.state(req, emp);
         decide(req, REJECTED, actor, comment);
+        journal(req, emp, actor, revertBefore, "rejected");
         auditService.log(actor.getId(), "PROFILE_SENSITIVE_CHANGE_REJECTED", req.getEmployeeUserId(), null,
                 auditSnapshot.toJson(Map.of("fields", List.copyOf(req.getNewValues().keySet()),
                         "reviewComment", comment != null ? comment : "")));
@@ -166,6 +173,49 @@ public class ProfileChangeRequestService {
         req.setReviewedAt(LocalDateTime.now());
         req.setReviewComment(comment);
         requestRepository.save(req);
+    }
+
+    /** HR Revert: an approval-queue field as it stands on the employee now (raw). */
+    public static String currentValue(Employee emp, String field) {
+        return switch (field) {
+            case "bankAccountNumber" -> emp.getBankAccountNumber();
+            case "bankName" -> emp.getBankName();
+            case "bankIfsc" -> emp.getBankIfsc();
+            case "nationalId" -> emp.getNationalId();
+            case "passportNumber" -> emp.getPassportNumber();
+            case "passportExpiry" -> emp.getPassportExpiry() == null ? null : emp.getPassportExpiry().toString();
+            default -> throw new IllegalStateException("Unknown profile change field: " + field);
+        };
+    }
+
+    /** A value as it may be shown outside the audited detail view (identifiers masked). */
+    public static String masked(String field, String value) {
+        return show(field, value, false);
+    }
+
+    /** The label of an approval-queue field. */
+    public static String fieldLabel(String field) {
+        return FIELD_LABELS.getOrDefault(field, field);
+    }
+
+    /** HR Revert: writes one approval-queue field back onto the employee. */
+    public static void applyField(Employee emp, String field, String value) {
+        apply(emp, field, value);
+    }
+
+    /** HR Revert: a recalled decision must not put a second request in the queue next to a newer pending one. */
+    @Transactional(readOnly = true)
+    public boolean hasOtherPending(UUID employeeId, UUID requestId) {
+        return requestRepository.findByEmployeeUserIdAndStatus(employeeId, PENDING).filter(r -> !r.getId().equals(requestId)).isPresent();
+    }
+
+    private void journal(ProfileChangeRequest req, Employee emp, User actor, Map<String, Object> before, String what) {
+        revertJournal.record(com.nforce.onehr.service.revert.RevertJournal.entry("approvals",
+                        com.nforce.onehr.service.revert.ProfileChangeRecallHandler.PROFILE_CHANGE_DECISION, "PROFILE_CHANGE_REQUEST", req.getId())
+                .subject(req.getEmployeeUserId()).actor(actor.getId())
+                .summary("Bank / ID details change " + what + " for " + employeeName(req.getEmployeeUserId()))
+                .before(before)
+                .after(com.nforce.onehr.service.revert.ProfileChangeRecallHandler.state(req, emp)));
     }
 
     private static void apply(Employee emp, String field, String value) {

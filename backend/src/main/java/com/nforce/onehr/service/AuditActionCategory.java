@@ -206,6 +206,7 @@ public enum AuditActionCategory {
             "RECORD_REVERTED", "RECORD_REDONE", "RECORD_REVERT_REJECTED",
             // Approvals REVERT: the module-level trail of a decision recalled to Pending.
             "LEAVE_REQUEST_RECALLED", "ATTENDANCE_REQUEST_RECALLED", "OVERTIME_RECALLED", "REGULARIZATION_RECALLED",
+            "LEAVE_CANCELLATION_RECALLED", "ASSET_REQUEST_RECALLED", "PROFILE_SENSITIVE_CHANGE_RECALLED", "HELP_CONTENT_DECISION_RECALLED",
             // Attendance / Penalization REVERT: the module-level trail (RegularizationRevertHandler, PenaltyRevertHandler).
             "REGULARIZATION_REVERTED", "REGULARIZATION_REDONE", "ATTENDANCE_PENALTY_REINSTATED",
             // Company policies (PolicyService had no audit before; D7: delete archives) and Policies / Documents REVERT.

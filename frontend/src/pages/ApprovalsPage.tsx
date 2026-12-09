@@ -33,6 +33,7 @@ import { formatDurationMinutes } from '../context/TimeFormatContext';
 import './ApprovalsPage.css';
 import { RecentChangesButton } from '../components/revert/RevertActions';
 import { revertApi } from '../api/revert';
+import { APPROVAL_CENTER_REVERT_MODULES } from '../lib/revert';
 
 const overlayStyle: React.CSSProperties = { position: 'fixed', inset: 0, background: 'rgba(0,0,0,.65)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 500 };
 const modalStyle: React.CSSProperties = { background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 12, width: '94vw', maxWidth: 520, boxShadow: '0 24px 64px rgba(0,0,0,.55)', maxHeight: '90vh', overflowY: 'auto' };
@@ -971,9 +972,11 @@ export default function ApprovalsPage() {
               Delegate my leave approvals
             </button>
           )}
-          {/* Approvals REVERT (approvals:REVERT:ALL): send a decided request back to Pending; the approval chain runs again. */}
-          <RecentChangesButton module="approvals" label="Recall a decision" title="Decided in the last 30 days"
-            subtitle="Recalling sends a decision back to Pending and re-runs its approval chain (an approval's balance or penalty effects are undone first). Your own requests aren't listed."
+          {/* HR Revert: every decision taken here, each for holders of its module's REVERT — approvals:REVERT:ALL recalls
+             a decision to Pending (the approval chain runs again); approved regularizations (attendance) and expense
+             claims (expenses) are reverted by their own module's rules. */}
+          <RecentChangesButton module="approvals" anyOf={APPROVAL_CENTER_REVERT_MODULES} label="Recall a decision" title="Decided in the last 30 days"
+            subtitle="Recalling sends a decision back to Pending and re-runs its approval chain (an approval's balance, profile or penalty effects are undone first). An approved regularization is reverted: the day's attendance goes back to what it was. Your own requests aren't listed."
             load={t => revertApi.decided(t)} onChanged={reloadQueue} style={{ display: 'block', marginTop: 10 }} />
       </PageTitleBlock>
       {delegating && <DelegationDialog token={token} onClose={() => { setDelegating(false); reloadQueue(); }} />}

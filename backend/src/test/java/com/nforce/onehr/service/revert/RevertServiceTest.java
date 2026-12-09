@@ -127,6 +127,49 @@ class RevertServiceTest {
         return u;
     }
 
+    // ── Approval Center "Recall a decision" ──────────────────────────────────────────────────────
+
+    private static RevertHandler handlerFor(String module, String type) {
+        RevertHandler h = mock(RevertHandler.class);
+        when(h.module()).thenReturn(module);
+        when(h.operationTypes()).thenReturn(Set.of(type));
+        return h;
+    }
+
+    private static RevertableOperation decision(String module, String type, UUID subject, int minutesAgo) {
+        return RevertableOperation.builder().id(UUID.randomUUID()).module(module).operationType(type).targetType("X")
+                .targetId(UUID.randomUUID().toString()).subjectUserId(subject).performedAt(Instant.now().minusSeconds(60L * minutesAgo))
+                .status(RevertableOperation.ACTIVE).version(0L).build();
+    }
+
+    @Test
+    void decided_listsEveryApprovalCenterDecision_eachToHoldersOfItsOwnModulesRevert() {
+        RevertService svc = new RevertService(List.of(handlerFor("approvals", "ASSET_REQUEST_DECISION"),
+                handlerFor("expenses", ExpenseRevertHandler.EXPENSE_DECISION),
+                handlerFor("attendance", RegularizationRevertHandler.REGULARIZATION_APPROVED)),
+                operations, transactions, users, employees, permissions, audit, notifications);
+        RevertableOperation asset = decision("approvals", "ASSET_REQUEST_DECISION", employee.getId(), 30);
+        RevertableOperation expense = decision("expenses", ExpenseRevertHandler.EXPENSE_DECISION, employee.getId(), 5);
+        RevertableOperation own = decision("expenses", ExpenseRevertHandler.EXPENSE_DECISION, hr.getId(), 1);
+        when(operations.findByModuleAndOperationTypeInAndStatusAndPerformedAtAfterOrderByPerformedAtDesc(eq("approvals"), any(), any(), any()))
+                .thenReturn(List.of(asset));
+        when(operations.findByModuleAndOperationTypeInAndStatusAndPerformedAtAfterOrderByPerformedAtDesc(eq("expenses"), any(), any(), any()))
+                .thenReturn(List.of(own, expense));
+        when(permissions.hasAuthority(hr, "approvals:REVERT:ALL")).thenReturn(true);
+        when(permissions.hasAuthority(hr, "expenses:REVERT:ALL")).thenReturn(true);
+
+        var out = svc.decided(30, hr.getEmail());
+
+        // Newest first across modules; the caller's own claim is left out; no attendance:REVERT, so no regularizations.
+        assertThat(out).extracting(o -> o.operationType()).containsExactly(ExpenseRevertHandler.EXPENSE_DECISION, "ASSET_REQUEST_DECISION");
+        assertThat(out).extracting(o -> o.module()).containsExactly("expenses", "approvals");
+        verify(operations, never()).findByModuleAndOperationTypeInAndStatusAndPerformedAtAfterOrderByPerformedAtDesc(eq("attendance"), any(), any(), any());
+        verify(operations).findByModuleAndOperationTypeInAndStatusAndPerformedAtAfterOrderByPerformedAtDesc(
+                eq("expenses"), eq(Set.of(ExpenseRevertHandler.EXPENSE_DECISION)), eq(RevertableOperation.ACTIVE), any());
+
+        assertThatThrownBy(() -> svc.decided(30, manager.getEmail())).isInstanceOf(RevertRefusedException.class);
+    }
+
     // ── Happy path ───────────────────────────────────────────────────────────────────────────────
 
     @Test

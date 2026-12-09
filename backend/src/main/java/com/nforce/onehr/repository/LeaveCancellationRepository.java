@@ -17,4 +17,9 @@ public interface LeaveCancellationRepository extends JpaRepository<LeaveCancella
     Optional<LeaveCancellation> findByLeaveRequestIdAndStatus(UUID leaveRequestId, String status);
 
     List<LeaveCancellation> findByStatusOrderByRequestedAtAsc(String status);
+
+    /** HR Revert: the row locked for the rest of the revert transaction. */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("SELECT x FROM LeaveCancellation x WHERE x.id = :id")
+    java.util.Optional<LeaveCancellation> findLockedById(@org.springframework.data.repository.query.Param("id") java.util.UUID id);
 }

@@ -18,7 +18,10 @@ import static com.nforce.onehr.service.revert.RevertStates.*;
  * again — it never decides the request itself. Covers leave (approved or rejected), Work From Home / Partial Day,
  * overtime, and rejected regularizations (an approved regularization changed attendance and is reverted through
  * Attendance instead). A recall is refused when payroll already covers the dates, and is never redoable: redoing
- * would skip the re-run approval.
+ * would skip the re-run approval. The Approval Center's other request types are recalled by sibling handlers in the
+ * same module ({@link LeaveCancellationRecallHandler}, {@link AssetRequestRecallHandler},
+ * {@link ProfileChangeRecallHandler}, {@link HelpContentRecallHandler}); approved regularizations and expense claims are
+ * listed with them but reverted by their own module ({@link RevertService#APPROVAL_CENTER_DECISIONS}).
  */
 @Component
 @RequiredArgsConstructor
@@ -228,6 +231,12 @@ public class ApprovalRecallHandler implements RevertHandler {
     }
 
     private void audit(RevertContext ctx, String action, UUID employee, UUID requestId, String was, String now) {
+        auditRecall(auditService, ctx, action, employee, requestId, was, now);
+    }
+
+    /** The audit row of a recall, written once the revert has committed (shared by every Approval Center recall handler). */
+    static void auditRecall(AuditService auditService, RevertContext ctx, String action, UUID employee, Object requestId,
+                            String was, String now) {
         String before = write(state("status", was, "requestId", requestId));
         String after = write(state("status", now, "requestId", requestId, "reason", ctx.reason()));
         AuditService.afterCommit(() -> auditService.log(ctx.actor().getId(), action, employee, before, after));

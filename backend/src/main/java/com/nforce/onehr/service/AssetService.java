@@ -38,6 +38,7 @@ public class AssetService {
     private final AuditSnapshotSerializer auditSnapshot;
     private final NotificationService notificationService;
     private final EffectivePermissionService effectivePermissionService;
+    private final com.nforce.onehr.service.revert.RevertJournal revertJournal;
 
     // ── Categories ────────────────────────────────────────
 
@@ -158,11 +159,13 @@ public class AssetService {
         AssetRequest req = requirePendingRequest(requestId);
         assertCanDecideRequest(actor, req.getEmployeeUserId());
 
+        Map<String, Object> revertBefore = com.nforce.onehr.service.revert.AssetRequestRecallHandler.state(req);
         String before = auditSnapshot.toJson(Map.of("status", "PENDING"));
         req.setStatus("APPROVED");
         req.setManagerDecidedBy(actor.getId());
         req.setManagerDecidedAt(Instant.now());
         requestRepo.save(req);
+        journalDecision(req, actor, revertBefore, "approved");
         String after = auditSnapshot.toJson(Map.of("status", "APPROVED", "managerDecidedBy", actor.getId().toString()));
         auditService.log(actor.getId(), "ASSET_REQUEST_APPROVED", req.getEmployeeUserId(), before, after);
         notificationService.send(req.getEmployeeUserId(), "ASSET_REQUEST_APPROVED",
@@ -178,12 +181,14 @@ public class AssetService {
         AssetRequest req = requirePendingRequest(requestId);
         assertCanDecideRequest(actor, req.getEmployeeUserId());
 
+        Map<String, Object> revertBefore = com.nforce.onehr.service.revert.AssetRequestRecallHandler.state(req);
         String before = auditSnapshot.toJson(Map.of("status", "PENDING"));
         req.setStatus("REJECTED");
         req.setManagerDecidedBy(actor.getId());
         req.setManagerDecidedAt(Instant.now());
         req.setRejectionReason(reason != null ? reason.trim() : null);
         requestRepo.save(req);
+        journalDecision(req, actor, revertBefore, "rejected");
         String after = auditSnapshot.toJson(Map.of(
                 "status", "REJECTED", "rejectionReason", req.getRejectionReason() != null ? req.getRejectionReason() : ""));
         auditService.log(actor.getId(), "ASSET_REQUEST_REJECTED", req.getEmployeeUserId(), before, after);
@@ -192,6 +197,16 @@ public class AssetService {
                 "Your " + categoryName(req.getCategoryId()) + " request was rejected." + (reason != null && !reason.isBlank() ? " Reason: " + reason.trim() : ""),
                 "/assets");
         return toRequestResponse(req, categoryName(req.getCategoryId()));
+    }
+
+    /** HR Revert (approvals:REVERT): an Approval Center decision on an asset request can be recalled to Pending. */
+    private void journalDecision(AssetRequest req, User actor, Map<String, Object> before, String what) {
+        revertJournal.record(com.nforce.onehr.service.revert.RevertJournal.entry("approvals",
+                        com.nforce.onehr.service.revert.AssetRequestRecallHandler.ASSET_REQUEST_DECISION, "ASSET_REQUEST", req.getId())
+                .subject(req.getEmployeeUserId()).actor(actor.getId())
+                .summary(categoryName(req.getCategoryId()) + " request " + what + " for " + employeeName(req.getEmployeeUserId()))
+                .before(before)
+                .after(com.nforce.onehr.service.revert.AssetRequestRecallHandler.state(req)));
     }
 
     // ── HR: Asset Inventory Management ───────────────────

@@ -147,14 +147,17 @@ export function useRecordRevert(module: RevertModule, targetType: string, target
 }
 
 /** "Recent changes" for a module page: its journaled operations of the last 30 days, including records no longer listed. */
-export function RecentChangesButton({ module, title, onChanged, style, label = 'Recent changes', subtitle, load }: {
+export function RecentChangesButton({ module, title, onChanged, style, label = 'Recent changes', subtitle, load, anyOf }: {
   module: RevertModule; title?: string; onChanged?: () => void; style?: CSSProperties;
   label?: string; subtitle?: string;
   /** Defaults to the module's recorded operations of the last 30 days. */
   load?: (token: string) => Promise<OperationView[]>;
+  /** Shown to holders of REVERT on any of these modules (default: `module` only) — for a list spanning modules. */
+  anyOf?: RevertModule[];
 }) {
   const token = useAuthStore(s => s.token) ?? '';
-  const allowed = useCan()(module, 'REVERT', 'ALL');
+  const can = useCan();
+  const allowed = (anyOf ?? [module]).some(m => can(m, 'REVERT', 'ALL'));
   const [open, setOpen] = useState(false);
   if (!allowed) return null;
   return (

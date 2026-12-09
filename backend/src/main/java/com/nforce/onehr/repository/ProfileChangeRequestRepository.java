@@ -18,4 +18,9 @@ public interface ProfileChangeRequestRepository extends JpaRepository<ProfileCha
     List<ProfileChangeRequest> findByEmployeeUserIdOrderByCreatedAtDesc(UUID employeeUserId);
 
     List<ProfileChangeRequest> findByStatusOrderByCreatedAtAsc(String status);
+
+    /** HR Revert: the row locked for the rest of the revert transaction. */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("SELECT x FROM ProfileChangeRequest x WHERE x.id = :id")
+    java.util.Optional<ProfileChangeRequest> findLockedById(@org.springframework.data.repository.query.Param("id") java.util.UUID id);
 }
