@@ -218,7 +218,7 @@ public class CompOffService {
             } else {
                 notificationService.send(emp.getUserId(), "COMP_OFF_CHOICE", "Choose OT or Comp-Off",
                         "You worked on " + date + ". Choose whether to receive overtime or " + credit.stripTrailingZeros().toPlainString()
-                                + " day Comp-Off for it.", "/comp-off");
+                                + " day Comp-Off for it.", "/leave");
             }
         }
         return new DetectResult(created, auto, unchanged, skipped);
@@ -347,7 +347,7 @@ public class CompOffService {
         String message = employeeName(employeeId) + " earned " + credit.getCreditDays().stripTrailingZeros().toPlainString()
                 + " day Comp-Off for " + credit.getWorkDate() + ". It needs your approval.";
         for (UUID r : recipients) {
-            notificationService.send(r, "COMP_OFF_APPROVAL", "Comp-Off awaiting approval", message, "/comp-off-management");
+            notificationService.send(r, "COMP_OFF_APPROVAL", "Comp-Off awaiting approval", message, "/leave");
         }
     }
 
@@ -386,7 +386,7 @@ public class CompOffService {
                 approve ? "Comp-Off credited" : "Comp-Off not approved",
                 approve ? "Your Comp-Off for " + credit.getWorkDate() + " has been approved and added to your balance."
                         : "Your Comp-Off for " + credit.getWorkDate() + " was not approved. Reason: " + req.comment().trim(),
-                "/comp-off");
+                "/leave");
         return toCreditDtos(List.of(credit)).get(0);
     }
 
@@ -426,7 +426,7 @@ public class CompOffService {
         auditService.log(actor.getId(), "COMP_OFF_ADJUSTED", req.employeeUserId());
         notificationService.send(req.employeeUserId(), "COMP_OFF_ADJUSTED", "Comp-Off balance adjusted",
                 "Your Comp-Off balance was adjusted by " + days.stripTrailingZeros().toPlainString() + " day(s). Reason: " + req.reason().trim(),
-                "/comp-off");
+                "/leave");
         return toCreditDtos(List.of(result)).get(0);
     }
 
@@ -444,7 +444,7 @@ public class CompOffService {
             creditRepository.save(c);
             event(c.getEmployeeUserId(), c.getId(), "CREDIT_EXPIRED", left, "Validity ended on " + c.getExpiresOn(), null);
             notificationService.send(c.getEmployeeUserId(), "COMP_OFF_EXPIRED", "Comp-Off expired",
-                    left.stripTrailingZeros().toPlainString() + " day(s) of Comp-Off expired on " + c.getExpiresOn() + ".", "/comp-off");
+                    left.stripTrailingZeros().toPlainString() + " day(s) of Comp-Off expired on " + c.getExpiresOn() + ".", "/leave");
             expired++;
         }
         int notice = policyService.settings().getExpiryNoticeDays();
@@ -453,7 +453,7 @@ public class CompOffService {
             if (c.remaining().signum() <= 0) continue;
             notificationService.send(c.getEmployeeUserId(), "COMP_OFF_EXPIRING", "Comp-Off expiring soon",
                     c.remaining().stripTrailingZeros().toPlainString() + " day(s) of Comp-Off expire on " + c.getExpiresOn()
-                            + ". Apply for leave before then.", "/comp-off");
+                            + ". Apply for leave before then.", "/leave");
             c.setExpiryNotified(true);
             creditRepository.save(c);
         }
