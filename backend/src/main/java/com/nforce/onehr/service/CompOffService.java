@@ -347,7 +347,7 @@ public class CompOffService {
         String message = employeeName(employeeId) + " earned " + credit.getCreditDays().stripTrailingZeros().toPlainString()
                 + " day Comp-Off for " + credit.getWorkDate() + ". It needs your approval.";
         for (UUID r : recipients) {
-            notificationService.send(r, "COMP_OFF_APPROVAL", "Comp-Off awaiting approval", message, "/leave");
+            notificationService.send(r, "COMP_OFF_APPROVAL", "Comp-Off awaiting approval", message, "/comp-off-management");
         }
     }
 

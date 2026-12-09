@@ -9,7 +9,6 @@ import ChangePasswordPage from './pages/ChangePasswordPage';
 import DashboardPage from './pages/DashboardPage';
 import OvertimeManagementPage from './pages/OvertimeManagementPage';
 import ExitPage from './pages/ExitPage';
-import CompOffPage from './pages/CompOffPage';
 import CompOffManagementPage from './pages/CompOffManagementPage';
 import AttendancePage from './pages/AttendancePage';
 import SuperAdminRegularizationPage from './pages/SuperAdminRegularizationPage';
@@ -256,7 +255,6 @@ export default function App() {
           <Route path="/employees"    element={<EmployeeMasterPage />} />
           {/* Route path must stay in sync with the 'exceptions' nav.config.ts entry — Shell gates rendering by matching nav item, not this route list */}
           <Route path="/overtime-management" element={<OvertimeManagementPage />} />
-          <Route path="/comp-off" element={<CompOffPage />} />
           <Route path="/comp-off-management" element={<CompOffManagementPage />} />
           <Route path="/exit/*" element={<ExitPage />} />
           <Route path="/exceptions"   element={<ExceptionDashboardPage />} />

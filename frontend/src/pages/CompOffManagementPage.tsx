@@ -35,9 +35,11 @@ export default function CompOffManagementPage() {
   const token = useAuthStore(s => s.token)!;
   const { showToast } = useToast();
   const can = useCan();
-  const canApprove = can('leave', 'APPROVE', 'TEAM');
-  const canConfigure = can('leave_configuration', 'CONFIGURE');
-  const canSetPolicy = can('compensation_policy', 'CONFIGURE');
+  // Everyone with access can view; only Super Admin (holds roles:VIEW:ALL) can edit, approve or change rules.
+  const isSuperAdmin = can('roles', 'VIEW', 'ALL');
+  const canApprove = isSuperAdmin;
+  const canConfigure = isSuperAdmin;
+  const canSetPolicy = isSuperAdmin;
   const [tab, setTab] = useState<Tab>('summary');
   const fail = useCallback((e: unknown) => showToast('error', e instanceof Error ? e.message : 'Something went wrong'), [showToast]);
 
