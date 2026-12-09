@@ -82,7 +82,7 @@ function typeSubLabel(item: MyRequestItem): string {
 // rather than auto-opening the modal).
 const NEW_REQUEST_LINKS: { type: Tab; label: string; path: string; hint: string }[] = [
   { type: 'LEAVE', label: 'Apply Leave', path: '/leave', hint: 'Time off for one or more days' },
-  { type: 'COMP_OFF', label: 'Comp-Off Request', path: '/comp-off', hint: 'Leave against extra hours worked' },
+  { type: 'COMP_OFF', label: 'Comp-Off Request', path: '/leave', hint: 'Leave against extra hours worked' },
   { type: 'WFH', label: 'WFH Request', path: '/attendance', hint: 'Work from home for a day' },
   { type: 'PARTIAL_DAY', label: 'Partial Day', path: '/attendance', hint: 'A few hours, not a full day' },
   { type: 'OVERTIME', label: 'Overtime', path: '/attendance', hint: 'Claim extra hours worked' },

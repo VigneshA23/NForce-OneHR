@@ -7308,8 +7308,8 @@ function CompOffRequestModal({ onClose, token }: { onClose: () => void; token: s
     try {
       const res = await compOffApi.requestForDate(token, workDate, hours);
       showToast('success', res.autoCredited > 0
-        ? 'Comp-Off requested - it will be credited once approved (see My Comp-Off)'
-        : 'Comp-Off request created - choose Comp-Off in My Comp-Off to claim it');
+        ? 'Comp-Off requested - it will be credited once approved'
+        : 'Comp-Off request created - it will need approval before it is credited');
       onClose();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to submit Comp-Off request';
