@@ -335,8 +335,6 @@ routes:
     requires: [finance:CONFIGURE:ALL]
   - path: /overtime-management
     requires: [overtime:APPROVE:ALL]
-  - path: /comp-off-management
-    requires: [leave:VIEW:TEAM]
   - path: /statutory-compliance
     requires: [payroll:CONFIGURE:ALL]
   - path: /payroll-reports
