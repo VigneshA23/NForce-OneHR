@@ -44,6 +44,8 @@ export interface ApprovalItem {
   /** Days charged per leave year for a cross-year request (they add up to leaveTotalDays); null for a single-year one. */
   leaveDaysByYear?: Record<string, number> | null;
   leaveHalfDay?: boolean;
+  /** Which half a single-day half-day leave covers. */
+  leaveHalfDaySession?: 'FIRST_HALF' | 'SECOND_HALF' | null;
   /** A multi-day leave that starts in the afternoon (SECOND_HALF) / ends at midday (FIRST_HALF). */
   leaveStartSession?: 'SECOND_HALF' | null;
   leaveEndSession?: 'FIRST_HALF' | null;

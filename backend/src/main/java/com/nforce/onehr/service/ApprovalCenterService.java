@@ -170,6 +170,7 @@ public class ApprovalCenterService {
                 .leaveTotalDays(r.getTotalDays())
                 .leaveDaysByYear(r.getDaysByYear())
                 .leaveHalfDay(r.isHalfDay())
+                .leaveHalfDaySession(r.getHalfDaySession())
                 .leaveStartSession(r.getStartSession())
                 .leaveEndSession(r.getEndSession())
                 .leaveReason(r.getEmployeeReason())
