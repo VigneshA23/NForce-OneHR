@@ -63,6 +63,7 @@ class LeaveCancellationServiceTest {
     @Mock private AttendanceProperties attendanceProperties;
     @Mock private EffectivePermissionService effectivePermissionService;
     @Mock private LeavePlanCatalog catalog;
+    @Mock private com.nforce.onehr.service.revert.RevertJournal revertJournal;
     @InjectMocks private LeaveCancellationService service;
 
     private final UUID employeeId = UUID.randomUUID();
@@ -356,6 +357,92 @@ class LeaveCancellationServiceTest {
         assertEquals("APPROVED", r.getStatus());
         verifyNoInteractions(leaveBalanceService);
         verify(notificationService).send(eq(employeeId), eq("LEAVE_CANCELLATION_REJECTED"), any(), contains("Release"), any());
+    }
+
+    // ── HR Revert: recalling the approver's decision (approvals:REVERT) ──
+
+    private com.nforce.onehr.service.revert.RevertJournal.Entry journaled() {
+        ArgumentCaptor<com.nforce.onehr.service.revert.RevertJournal.Entry> e =
+                ArgumentCaptor.forClass(com.nforce.onehr.service.revert.RevertJournal.Entry.class);
+        verify(revertJournal).record(e.capture());
+        return e.getValue();
+    }
+
+    @Test
+    void approvingAPartCancellationIsJournaled_andRecallingItRestoresTheLeaveAndChargesTheDaysAgain() {
+        LocalDate start = nextMonday(today);
+        LeaveRequest r = approved(paid, start, 4);
+        LeaveCancellation pending = LeaveCancellation.builder().id(UUID.randomUUID()).leaveRequestId(r.getId())
+                .cancelFrom(start.plusDays(2)).cancelTo(start.plusDays(3)).days(new BigDecimal("2"))
+                .reason("Back early").requestedBy(employeeId).build();
+        when(cancellationRepository.findById(pending.getId())).thenReturn(Optional.of(pending));
+
+        service.approveCancellation(pending.getId(), null, "mgr@test.com");
+
+        com.nforce.onehr.service.revert.RevertJournal.Entry entry = journaled();
+        assertEquals("approvals", entry.module());
+        assertEquals(com.nforce.onehr.service.revert.LeaveCancellationRecallHandler.LEAVE_CANCELLATION_DECISION, entry.operationType());
+        assertEquals(start.plusDays(1), r.getEndDate());
+        Map<String, Object> before = com.nforce.onehr.service.revert.RevertStates.normalize(entry.before());
+        assertEquals("PENDING", before.get("status"));
+        assertEquals(LeaveCancellation.APPROVED, com.nforce.onehr.service.revert.RevertStates.normalize(entry.after()).get("status"));
+
+        service.recallDecision(pending, r, before, hr);
+
+        assertEquals("APPROVED", r.getStatus());
+        assertEquals(start, r.getStartDate());
+        assertEquals(start.plusDays(3), r.getEndDate());
+        assertEquals(0, new BigDecimal("4").compareTo(r.getTotalDays()));
+        assertEquals(LeaveCancellation.PENDING, pending.getStatus());
+        assertNull(pending.getDecidedBy());
+        assertNull(pending.getDecidedAt());
+        ArgumentCaptor<LeaveDayCounts> charged = ArgumentCaptor.forClass(LeaveDayCounts.class);
+        verify(leaveBalanceService).consume(eq(employeeId), eq(paid), eq(start.plusDays(2)), eq(start.plusDays(3)),
+                argThat(d -> d.compareTo(new BigDecimal("2")) == 0), charged.capture(), eq(r.getId()), eq(hrId));
+        assertEquals(java.util.Set.of(start.plusDays(2), start.plusDays(3)), charged.getValue().working().keySet());
+    }
+
+    @Test
+    void theRecordedChargedDays_matchTheRowAsPostgresHandsItBack() {
+        // day_counts is jsonb: Postgres re-spaces the text, so a recorded string would never match the row again.
+        LeaveRequest r = approved(paid, nextMonday(today), 2);
+        LeaveCancellation c = LeaveCancellation.builder().id(UUID.randomUUID()).leaveRequestId(r.getId()).build();
+        Map<String, Object> recorded = LeaveCancellationService.revertState(c, r);
+        r.setDayCounts(r.getDayCounts().replace("\":1", "\": 1.0").replace(",", ", ").replace("\":{", "\": {"));
+        assertTrue(com.nforce.onehr.service.revert.RevertStates.differingFields(recorded, LeaveCancellationService.revertState(c, r)).isEmpty());
+    }
+
+    @Test
+    void recallingAWholeCancellation_chargesEveryDayAgain() {
+        LocalDate start = nextMonday(today);
+        LeaveRequest r = approved(paid, start, 2);
+        LeaveCancellation pending = LeaveCancellation.builder().id(UUID.randomUUID()).leaveRequestId(r.getId())
+                .cancelFrom(start).cancelTo(start.plusDays(1)).days(new BigDecimal("2")).reason("Plans changed").requestedBy(employeeId).build();
+        when(cancellationRepository.findById(pending.getId())).thenReturn(Optional.of(pending));
+        service.approveCancellation(pending.getId(), null, "mgr@test.com");
+        assertEquals(LeaveService.CANCELLED, r.getStatus());
+
+        service.recallDecision(pending, r, com.nforce.onehr.service.revert.RevertStates.normalize(journaled().before()), hr);
+
+        assertEquals("APPROVED", r.getStatus());
+        verify(leaveBalanceService).consume(eq(employeeId), eq(paid), eq(start), eq(start.plusDays(1)),
+                argThat(d -> d.compareTo(new BigDecimal("2")) == 0), any(), eq(r.getId()), eq(hrId));
+    }
+
+    @Test
+    void recallingARejectedCancellation_onlyPutsItBackInTheQueue() {
+        LeaveRequest r = approved(paid, nextMonday(today), 2);
+        LeaveCancellation pending = LeaveCancellation.builder().id(UUID.randomUUID()).leaveRequestId(r.getId())
+                .cancelFrom(r.getStartDate()).cancelTo(r.getEndDate()).days(new BigDecimal("2")).reason("Plans changed").requestedBy(employeeId).build();
+        when(cancellationRepository.findById(pending.getId())).thenReturn(Optional.of(pending));
+        service.rejectCancellation(pending.getId(), "Release is that week", "mgr@test.com");
+
+        service.recallDecision(pending, r, com.nforce.onehr.service.revert.RevertStates.normalize(journaled().before()), hr);
+
+        assertEquals(LeaveCancellation.PENDING, pending.getStatus());
+        assertNull(pending.getDecisionReason());
+        assertEquals("APPROVED", r.getStatus());
+        verifyNoInteractions(leaveBalanceService);
     }
 
     @Test

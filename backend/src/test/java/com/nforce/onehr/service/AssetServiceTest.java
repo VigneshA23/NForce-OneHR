@@ -55,6 +55,7 @@ class AssetServiceTest {
             "CUSTOM_TEAM_APPROVER", Map.of("assets:APPROVE", "TEAM"),
             "CUSTOM_OTHER", Map.of("holidays:VIEW", "ALL")));
 
+    @Mock private com.nforce.onehr.service.revert.RevertJournal revertJournal;
     @InjectMocks
     private AssetService assetService;
 

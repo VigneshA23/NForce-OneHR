@@ -9,7 +9,11 @@ import { hasPermission } from './permissions';
 
 export const REVERT_MODULES: Record<RevertModule, { label: string; targetTypes: string[] }> = {
   leave: { label: 'Leave', targetTypes: ['LEAVE_REQUEST'] },
-  approvals: { label: 'Approvals', targetTypes: ['LEAVE_REQUEST', 'ATTENDANCE_REQUEST', 'OVERTIME_REQUEST', 'REGULARIZATION_REQUEST'] },
+  approvals: {
+    label: 'Approvals',
+    targetTypes: ['LEAVE_REQUEST', 'ATTENDANCE_REQUEST', 'OVERTIME_REQUEST', 'REGULARIZATION_REQUEST', 'LEAVE_CANCELLATION',
+      'ASSET_REQUEST', 'PROFILE_CHANGE_REQUEST', 'HELP_CONTENT_APPROVAL'],
+  },
   attendance: { label: 'Attendance', targetTypes: ['REGULARIZATION'] },
   penalization: { label: 'Penalties', targetTypes: ['PENALTY'] },
   expenses: { label: 'Expenses', targetTypes: ['EXPENSE_CLAIM'] },
@@ -19,6 +23,12 @@ export const REVERT_MODULES: Record<RevertModule, { label: string; targetTypes: 
 };
 
 export const ALL_REVERT_MODULES = Object.keys(REVERT_MODULES) as RevertModule[];
+
+/**
+ * The modules whose REVERT opens the Approval Center's "Recall a decision" list (backend RevertService.DECIDED_MODULES):
+ * approvals recalls to Pending; approved regularizations and expense decisions are reverted by their own module.
+ */
+export const APPROVAL_CENTER_REVERT_MODULES: RevertModule[] = ['approvals', 'attendance', 'expenses'];
 
 /** The permission a module's revert actions need. EDIT or DELETE never imply it. */
 export function revertAuthority(module: RevertModule): string {
@@ -40,6 +50,10 @@ const OPERATION_LABELS: Record<string, string> = {
   ATTENDANCE_REQUEST_DECISION: 'WFH / partial-day decision',
   OVERTIME_DECISION: 'Overtime decision',
   REGULARIZATION_REJECTED: 'Regularization rejected',
+  LEAVE_CANCELLATION_DECISION: 'Leave cancellation decision',
+  ASSET_REQUEST_DECISION: 'Asset request decision',
+  PROFILE_CHANGE_DECISION: 'Bank / ID change decision',
+  HELP_CONTENT_DECISION: 'FAQ / guide decision',
   REGULARIZATION_APPROVED: 'Regularization approved',
   PENALTY_APPLIED: 'Penalty applied',
   PENALTY_CANCELLED: 'Penalty cancelled',

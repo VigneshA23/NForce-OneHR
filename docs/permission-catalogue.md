@@ -68,6 +68,20 @@ Only operations made after this release are revertible: each is journaled with i
 and audited as `RECORD_REVERTED` / `RECORD_REDONE`; the original audit row is never changed. Nobody can revert an
 operation on their own record. Policy delete now archives the policy (kept with its acknowledgments).
 
+**Approval Center → Recall a decision** lists every decision taken in the Approval Center in the last 30 days. Each
+type is listed only to holders of the permission that reverts it:
+
+| Decision | Permission | What the revert does |
+| --- | --- | --- |
+| Leave, leave cancellation, WFH / partial day, overtime, rejected regularization, asset request, bank / ID change, FAQ / guide | `approvals:REVERT:ALL` | Back to Pending; the approval chain runs again. An approved leave's days, an approved cancellation's days (charged again), an approved bank / ID change (previous details restored) and a partial day's waived penalties are undone first. A bank / ID change also needs `employee_sensitive:APPROVE:ALL`. |
+| Approved regularization | `attendance:REVERT:ALL` | The day's attendance goes back to what it was; the request is marked Reverted. |
+| Expense claim (either stage) | `expenses:REVERT:ALL` | Back to the stage that decided it; never once the claim is paid. |
+
+Only decisions made after this release are listed (they are journaled when taken). A recall is refused if the record
+changed since (e.g. the asset was handed over, the FAQ was published, the details were edited again), when payroll
+already covers the dates, or for a Comp-Off leave's cancellation. The pages where these were revertible before keep
+working as they did.
+
 ## Rolling out the 401 change
 
 Unauthenticated requests now return **401** (previously an empty 403). The frontend treats an empty 403 and a 401 the

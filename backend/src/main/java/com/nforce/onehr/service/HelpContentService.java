@@ -85,6 +85,7 @@ public class HelpContentService {
     private final UserRepository userRepo;
     private final EmployeeRepository employeeRepo;
     private final EffectivePermissionService effectivePermissionService;
+    private final com.nforce.onehr.service.revert.RevertJournal revertJournal;
 
     // ── Employee-facing reads (published only) ─────
 
@@ -569,14 +570,16 @@ public class HelpContentService {
         if (!"PENDING".equals(attempt.getStatus())) {
             throw new AccessDeniedException("This approval request has already been decided");
         }
+        HelpContent content = findOrThrow(attempt.getContentId());
+        Map<String, Object> revertBefore = com.nforce.onehr.service.revert.HelpContentRecallHandler.state(attempt, content);
         attempt.setStatus("APPROVED");
         attempt.setDecidedAt(Instant.now());
         approvalRepo.save(attempt);
 
-        HelpContent content = findOrThrow(attempt.getContentId());
         content.setStatus("APPROVED");
         content.setRejectionReason(null);
         repo.save(content);
+        journalDecision(attempt, content, actor, revertBefore, "approved");
 
         notificationService.send(content.getCreatedBy(), "HELP_CONTENT_APPROVED",
                 "Content approved",
@@ -593,21 +596,34 @@ public class HelpContentService {
         if (!"PENDING".equals(attempt.getStatus())) {
             throw new AccessDeniedException("This approval request has already been decided");
         }
+        HelpContent content = findOrThrow(attempt.getContentId());
+        Map<String, Object> revertBefore = com.nforce.onehr.service.revert.HelpContentRecallHandler.state(attempt, content);
         attempt.setStatus("REJECTED");
         attempt.setDecidedAt(Instant.now());
         attempt.setRejectionReason(req.getReason());
         approvalRepo.save(attempt);
 
-        HelpContent content = findOrThrow(attempt.getContentId());
         content.setStatus("DRAFT");
         content.setRejectionReason(req.getReason());
         repo.save(content);
+        journalDecision(attempt, content, actor, revertBefore, "rejected");
 
         notificationService.send(content.getCreatedBy(), "HELP_CONTENT_REJECTED",
                 "Content rejected",
                 "\"" + content.getTitle() + "\" was rejected: " + req.getReason(),
                 "/help");
         return toDetail(content);
+    }
+
+    /** HR Revert (approvals:REVERT): an Approval Center decision on an FAQ / guide can be recalled to Pending. */
+    private void journalDecision(HelpContentApproval attempt, HelpContent content, User actor, Map<String, Object> before, String what) {
+        String kind = "FAQ".equalsIgnoreCase(content.getType()) ? "FAQ" : "Guide";
+        revertJournal.record(com.nforce.onehr.service.revert.RevertJournal.entry("approvals",
+                        com.nforce.onehr.service.revert.HelpContentRecallHandler.HELP_CONTENT_DECISION, "HELP_CONTENT_APPROVAL", attempt.getId())
+                .subject(attempt.getSubmittedBy()).actor(actor.getId())
+                .summary(kind + " \"" + content.getTitle() + "\" " + what)
+                .before(before)
+                .after(com.nforce.onehr.service.revert.HelpContentRecallHandler.state(attempt, content)));
     }
 
     /**
