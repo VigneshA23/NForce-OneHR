@@ -75,7 +75,8 @@ public class LeaveRuleValidator {
         if (c.halfDay() && !l.allowHalfDay()) return Optional.of("Half-day " + name + " is not allowed.");
         if (c.hours() != null) {
             // LV-13: a quarter day is leave in hours too (a quarter of the shift), under the same switch and minimum.
-            if (!l.allowHourly()) return Optional.of(name + " can't be taken by the hour or as a quarter day.");
+            // Comp-Off can always be taken in custom hours (the Comp-Off policy decides partial days).
+            if (!l.allowHourly() && !CompOffService.isCompOffType(c.type())) return Optional.of(name + " can't be taken by the hour or as a quarter day.");
             if (l.minHours() != null && c.hours().compareTo(l.minHours()) < 0) {
                 return Optional.of(name + " in hours (or a quarter day) must be at least " + fmt(l.minHours()) + " hour(s).");
             }

@@ -169,7 +169,7 @@ public class LeaveService {
                             .classification(t.getClassification()).entitlementBasis(t.getEntitlementBasis())
                             .systemKey(t.getSystemKey()).active(true)
                             .rules(catalog.ruleFor(actor.getId(), t.getId(), today)
-                                    .map(r -> ruleSummary(r.limits(), typeNames, myHoursPerDay)).orElse(null))
+                                    .map(r -> ruleSummary(r.limits(), typeNames, myHoursPerDay, CompOffService.isCompOffType(t))).orElse(null))
                             .availableFrom(a.available() ? null : a.availableFrom())
                             .availabilityNote(a.available() ? null : a.reason())
                             .build();
@@ -185,10 +185,10 @@ public class LeaveService {
     }
 
     /** LV-02: the apply form's view of a type's rules. */
-    private LeaveRuleSummary ruleSummary(LeavePlanCatalog.Limits l, Map<UUID, String> typeNames, BigDecimal hoursPerDay) {
+    private LeaveRuleSummary ruleSummary(LeavePlanCatalog.Limits l, Map<UUID, String> typeNames, BigDecimal hoursPerDay, boolean compOff) {
         return new LeaveRuleSummary(l.entitlementMode(), l.minDaysPerRequest(), l.maxDaysPerRequest(),
                 l.maxRequestsPerMonth(), l.maxRequestsPerYear(), l.maxConsecutiveDays(), l.noticeDays(),
-                l.noticeAppliesOverDays(), l.allowHalfDay(), l.allowHourly(), l.minHours(), l.attachmentRequiredOverDays(),
+                l.noticeAppliesOverDays(), l.allowHalfDay(), l.allowHourly() || compOff, l.minHours(), l.attachmentRequiredOverDays(),
                 LeaveRuleValidator.allowedExtensions(l), l.attachmentMaxMb(),
                 l.clubbingBlocked().stream().map(id -> typeNames.getOrDefault(id, "another leave type")).sorted().toList(),
                 hoursPerDay, l.sandwich().enabled(), l.sandwich().appliesTo(), l.sandwich().minDays(), l.sandwich().acrossRequests(),
