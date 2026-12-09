@@ -40,6 +40,8 @@ public class ApprovalItemDto {
      */
     private java.util.Map<Integer, BigDecimal> leaveDaysByYear;
     private Boolean leaveHalfDay;
+    /** Which half a single-day half-day leave covers: FIRST_HALF / SECOND_HALF; null otherwise. */
+    private String leaveHalfDaySession;
     /** A multi-day leave starting in the afternoon: SECOND_HALF; null otherwise. */
     private String leaveStartSession;
     /** A multi-day leave ending at midday: FIRST_HALF; null otherwise. */

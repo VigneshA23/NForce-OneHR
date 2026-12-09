@@ -19,6 +19,7 @@ import { subscribeToNewNotifications } from '../lib/notificationEvents';
 import { allowanceLine, approvalNote, choiceLabel, firstAvailable, isOptionalHolidayType } from '../utils/optionalHolidays';
 import { advanceImpact, backdateEarliest, daysAsHours, daysByYear, fmtHours, halfDayEdgesLabel, leaveYearLabel, leaveYearOf, partialDayLabel, quarterDayHours, roundDays, viewableBalanceYears, withHalfDayEdges, yearBreakdownLabel } from '../utils/leaveDays';
 import { useLeaveYear } from '../hooks/useLeaveYear';
+import { compOffApi } from '../api/compOff';
 import { attachmentProblem, hourlyDays, previewNotes, ruleLines } from './leave-config/planRules';
 
 // Notification types that mean "this employee's own leave balance/status may have changed" —
@@ -397,6 +398,19 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
   }, [form.leaveTypeCode, form.startDate, effectiveEndDate, form.halfDay, form.halfDaySession, form.hours, quarterDay, startHalf, endHalf, token, editingId]);
   const counted = preview?.totalDays != null ? preview : null;
 
+  // Comp-Off draws from earned credits (not a yearly leave balance), so show the credits available
+  // to the employee. Early-UX only: the backend re-validates on submit and spends credit on approval.
+  const isCompOffType = form.leaveTypeCode === 'COMP_OFF';
+  const [compOffAvailable, setCompOffAvailable] = useState<number | null>(null);
+  useEffect(() => {
+    if (!isCompOffType) return;
+    let cancelled = false;
+    compOffApi.mine(token)
+      .then(m => { if (!cancelled) setCompOffAvailable(Number(m.balance.available)); })
+      .catch(() => { if (!cancelled) setCompOffAvailable(null); });
+    return () => { cancelled = true; };
+  }, [isCompOffType, token]);
+
   const segments = useMemo(() => counted
     ? new Map(Object.entries(counted.daysByYear).map(([y, d]) => [Number(y), Number(d)] as [number, number]))
     : hoursDays != null
@@ -582,6 +596,16 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
                   {c.exceeds && ' - not enough for this request'}
                 </div>
               ))}
+              {isCompOffType && compOffAvailable != null && (() => {
+                const requested = counted?.totalDays != null ? Number(counted.totalDays) : 0;
+                const over = requested > compOffAvailable;
+                return (
+                  <div className={`nf-lv-bal${over ? ' over' : ''}`} data-testid="comp-off-balance">
+                    Comp-Off balance: {roundDays(Math.max(0, compOffAvailable))} day{roundDays(Math.max(0, compOffAvailable)) === 1 ? '' : 's'} available
+                    {over && ' - not enough for this request'}
+                  </div>
+                );
+              })()}
               {yearChecks.some(c => c.loading) && <div className="nf-lv-bal">Checking balance…</div>}
               {checked.filter(c => c.impact).map(c => (
                 <div key={`impact-${c.year}`} className="nf-lv-warn" data-testid="leave-advance-impact">
