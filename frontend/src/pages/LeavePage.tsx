@@ -144,7 +144,6 @@ function LeaveBalanceRingCard({ balance, accent, hoursPerDay }: { balance: Leave
   // beyond them, down to the plan's negative limit). Shown as it is, so leave in advance takes it below zero.
   const available = roundDays(balanceDays);
   const negative = available < 0;
-  const inAdvance = negative ? -available : 0;
   // Credited in parts through the year (monthly, quarterly, half-yearly), not all at once (LV-03).
   const periodic = balance.creditFrequency != null && balance.creditFrequency !== 'YEARLY';
   const quota = balance.annualQuotaDays != null ? Number(balance.annualQuotaDays) : null;
@@ -205,11 +204,6 @@ function LeaveBalanceRingCard({ balance, accent, hoursPerDay }: { balance: Leave
             )}
             {pending > 0 && (
               <div style={{ fontSize: 11, color: 'var(--txt-dim)', marginTop: 4 }}>{roundDays(pending)}d awaiting approval</div>
-            )}
-            {inAdvance > 0 && (
-              <div style={{ fontSize: 11, color: 'var(--warn, #b7791f)', marginTop: 4, fontWeight: 600 }}>
-                {inAdvance}d taken in advance, covered by your next credits
-              </div>
             )}
             {!perOccurrence && quota != null && (periodic || balance.nextCreditDate) && (
               <div style={{ fontSize: 11, color: 'var(--txt-dim)', marginTop: 4 }}>

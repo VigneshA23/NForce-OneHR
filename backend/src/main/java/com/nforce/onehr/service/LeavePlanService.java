@@ -436,7 +436,7 @@ public class LeavePlanService {
                     .noticeAppliesOverDays(l.noticeDays() == null ? null : l.noticeAppliesOverDays())
                     .allowHalfDay(l.allowHalfDay() == null || l.allowHalfDay())
                     .allowHourly(l.allowHourly())
-                    .minHours(l.allowHourly() ? l.minHours() : null)
+                    .minHours(hourlyMinimum(l.allowHourly()))
                     .attachmentRequiredOverDays(l.attachmentRequiredOverDays())
                     .attachmentAllowedTypes(normalizedExtensions(l.attachmentAllowedTypes()))
                     .attachmentMaxMb(null) // always LeaveRuleValidator.ATTACHMENT_MAX_MB
@@ -494,6 +494,17 @@ public class LeavePlanService {
         return r.limits() == null ? RuleLimits.DEFAULTS : r.limits();
     }
 
+    /**
+     * Leave by the hour is at least half an hour, in 0.5-hour steps. Fixed, not set per plan: whatever minimum a
+     * request or an older version carries, the rule's minimum is this whenever hourly leave is allowed.
+     */
+    public static final BigDecimal HOURLY_MIN_HOURS = new BigDecimal("0.5");
+
+    /** The minimum hours of a rule that does (or doesn't) allow leave by the hour. */
+    static BigDecimal hourlyMinimum(boolean allowHourly) {
+        return allowHourly ? HOURLY_MIN_HOURS : null;
+    }
+
     /** 0.5, 1, 1.5, … (positive and a whole number of half hours). */
     static boolean isHalfHourStep(BigDecimal hours) {
         return hours.signum() > 0 && hours.multiply(BigDecimal.valueOf(2)).stripTrailingZeros().scale() <= 0;
@@ -507,16 +518,6 @@ public class LeavePlanService {
         }
         if (l.maxDaysPerRequest() != null && l.maxConsecutiveDays() != null && l.maxConsecutiveDays().compareTo(l.maxDaysPerRequest()) < 0) {
             throw new IllegalArgumentException(n + "the maximum days in a row can't be less than the maximum days per request.");
-        }
-        if (l.minHours() != null && !l.allowHourly()) {
-            throw new IllegalArgumentException(n + "minimum hours only applies when leave by the hour is allowed.");
-        }
-        // Leave by the hour always has a minimum, in 0.5-hour steps (requests are in 0.5-hour steps too).
-        if (l.allowHourly() && l.minHours() == null) {
-            throw new IllegalArgumentException(n + "set the minimum hours when leave by the hour is allowed.");
-        }
-        if (l.minHours() != null && !isHalfHourStep(l.minHours())) {
-            throw new IllegalArgumentException(n + "minimum hours must be at least 0.5 and in steps of 0.5 (e.g. 1, 1.5, 2).");
         }
         if (l.negativeBalanceLimitDays() != null && l.negativeBalanceLimitDays().signum() > 0
                 && (!type.isAnnualBalance() || !LeavePlanTypeRule.MODE_QUOTA.equals(modeOf(type, l)))) {
@@ -580,7 +581,7 @@ public class LeavePlanService {
     private RuleLimits limitsDto(LeavePlanTypeRule r) {
         return new RuleLimits(r.getEntitlementMode(), r.getMinDaysPerRequest(), r.getMaxDaysPerRequest(),
                 r.getMaxRequestsPerMonth(), null, r.getMaxConsecutiveDays(), r.getNoticeDays(),
-                r.getNoticeAppliesOverDays(), r.isAllowHalfDay(), r.isAllowHourly(), r.getMinHours(),
+                r.getNoticeAppliesOverDays(), r.isAllowHalfDay(), r.isAllowHourly(), hourlyMinimum(r.isAllowHourly()),
                 r.getAttachmentRequiredOverDays(), supportedExtensions(r.getAttachmentAllowedTypes()), null,
                 planRuleService.clubbingOf(r.getId()), r.isSandwichEnabled(),
                 r.getSandwichAppliesTo() == null ? LeavePlanTypeRule.SANDWICH_BOTH : r.getSandwichAppliesTo(),
@@ -651,7 +652,7 @@ public class LeavePlanService {
             m.put("noticeAppliesOverDays", l.noticeDays() == null ? null : plain(l.noticeAppliesOverDays()));
             m.put("allowHalfDay", l.allowHalfDay() == null || l.allowHalfDay());
             m.put("allowHourly", l.allowHourly());
-            m.put("minHours", l.allowHourly() ? plain(l.minHours()) : null);
+            m.put("minHours", plain(hourlyMinimum(l.allowHourly())));
             m.put("attachmentRequiredOverDays", plain(l.attachmentRequiredOverDays()));
             m.put("attachmentAllowedTypes", normalizedExtensions(l.attachmentAllowedTypes()));
             m.put("notNextTo", nullSafe(l.notNextToTypeIds()).stream().map(UUID::toString).distinct().sorted().toList());
