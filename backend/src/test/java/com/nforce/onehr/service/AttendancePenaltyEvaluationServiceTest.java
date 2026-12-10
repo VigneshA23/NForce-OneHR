@@ -228,40 +228,40 @@ class AttendancePenaltyEvaluationServiceTest {
         verifyNoInteractions(emailService);
     }
 
-    // ── Penalty email ─────────────────────────────────────────────────────────────────────────
+    // ── Penalty email: sent later by PenaltyEmailService's paced nightly queue, never from here ──
 
     @Test
-    void applyPenalty_emailsTheEmployee_whenAnAddressIsResolvable() {
+    void applyPenalty_neverEmailsDirectly_leavesItForTheNightlyQueue() {
         UUID employeeId = UUID.randomUUID();
         LocalDate date = LocalDate.of(2026, 8, 3);
         when(policyEngine.evaluate(any())).thenReturn(PolicyDecision.builder()
                 .type(PolicyDecisionType.APPLY_PENALTY).policyId(UUID.randomUUID()).policyVersion(1)
                 .deductionDays(new java.math.BigDecimal("1")).build());
         when(attendancePenaltyRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
-        Employee employee = Employee.builder().userId(employeeId).fullName("Jane Doe")
-                .user(User.builder().id(employeeId).email("jane.doe@example.com").build()).build();
-        when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(employee));
 
-        service.evaluate(PolicyEvaluationContext.builder()
+        Optional<AttendancePenalty> result = service.evaluate(PolicyEvaluationContext.builder()
                 .employeeUserId(employeeId).attendanceDate(date).discrepancyType(ExceptionType.LATE_ARRIVAL).build());
 
-        verify(emailService).sendPenaltyEmail(org.mockito.ArgumentMatchers.eq("jane.doe@example.com"), any(),
-                org.mockito.ArgumentMatchers.eq("Jane Doe"), org.mockito.ArgumentMatchers.eq(date), any(), any(), any(), any());
+        assertTrue(result.isPresent());
+        assertNull(result.get().getNotifiedAt(), "un-notified, so the nightly email step picks it up");
+        verifyNoInteractions(emailService);
     }
 
     @Test
-    void applyPenalty_noEmployeeProfile_noEmailSent() {
+    void bufferPending_returnsTheDecisionWithItsDueDate_andPersistsNothing() {
         UUID employeeId = UUID.randomUUID();
-        LocalDate date = LocalDate.of(2026, 8, 3);
+        LocalDate date = LocalDate.of(2026, 11, 24);
         when(policyEngine.evaluate(any())).thenReturn(PolicyDecision.builder()
-                .type(PolicyDecisionType.APPLY_PENALTY).policyId(UUID.randomUUID()).policyVersion(1).build());
-        when(attendancePenaltyRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
-        when(employeeRepository.findById(employeeId)).thenReturn(Optional.empty());
+                .type(PolicyDecisionType.BUFFER_PENDING).policyId(UUID.randomUUID()).policyVersion(1)
+                .penaltyDueOn(date.plusDays(2)).build());
 
-        service.evaluate(PolicyEvaluationContext.builder()
-                .employeeUserId(employeeId).attendanceDate(date).discrepancyType(ExceptionType.LATE_ARRIVAL).build());
+        AttendancePenaltyEvaluationService.Outcome outcome = service.evaluateWithDecision(PolicyEvaluationContext.builder()
+                .employeeUserId(employeeId).attendanceDate(date).discrepancyType(ExceptionType.NO_ATTENDANCE).build());
 
-        verifyNoInteractions(emailService);
+        assertEquals(PolicyDecisionType.BUFFER_PENDING, outcome.decision().getType());
+        assertEquals(date.plusDays(2), outcome.decision().getPenaltyDueOn());
+        assertTrue(outcome.penalty().isEmpty());
+        verify(attendancePenaltyRepository, org.mockito.Mockito.never()).saveAndFlush(any());
     }
 
     // ── Bug: multiple duplicate "Attendance Penalty Applied" emails for one incident ────────────
@@ -308,15 +308,12 @@ class AttendancePenaltyEvaluationServiceTest {
     }
 
     @Test
-    void applyPenalty_withinAnActiveTransaction_emailFiresExactlyOnceAfterCommit() {
+    void applyPenalty_withinAnActiveTransaction_notificationFiresExactlyOnceAfterCommit() {
         UUID employeeId = UUID.randomUUID();
         LocalDate date = LocalDate.of(2026, 8, 3);
         when(policyEngine.evaluate(any())).thenReturn(PolicyDecision.builder()
                 .type(PolicyDecisionType.APPLY_PENALTY).policyId(UUID.randomUUID()).policyVersion(1).build());
         when(attendancePenaltyRepository.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
-        Employee employee = Employee.builder().userId(employeeId).fullName("Jane Doe")
-                .user(User.builder().id(employeeId).email("jane.doe@example.com").build()).build();
-        when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(employee));
 
         org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
         try {
@@ -332,10 +329,8 @@ class AttendancePenaltyEvaluationServiceTest {
             org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
         }
 
-        verify(emailService, org.mockito.Mockito.times(1)).sendPenaltyEmail(
-                org.mockito.ArgumentMatchers.eq("jane.doe@example.com"), any(),
-                org.mockito.ArgumentMatchers.eq("Jane Doe"), org.mockito.ArgumentMatchers.eq(date), any(), any(), any(), any());
         verify(notificationService, org.mockito.Mockito.times(1)).send(org.mockito.ArgumentMatchers.eq(employeeId),
                 org.mockito.ArgumentMatchers.eq("ATTENDANCE_PENALTY_APPLIED"), any(), any(), any());
+        verifyNoInteractions(emailService);
     }
 }

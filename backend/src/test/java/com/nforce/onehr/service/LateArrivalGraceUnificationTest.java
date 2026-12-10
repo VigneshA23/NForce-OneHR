@@ -80,7 +80,6 @@ class LateArrivalGraceUnificationTest {
     private final UUID policyId = UUID.randomUUID();
     private final String hrEmail = "hr@test.com";
     private final LocalDate monthStart = LocalDate.of(2026, 8, 1);
-    private final LocalDate monthEnd = LocalDate.of(2026, 8, 31);
 
     private Shift shift;
     private Employee employee;
@@ -95,7 +94,7 @@ class LateArrivalGraceUnificationTest {
         PenaltyDeductionService penaltyDeductionService = new PenaltyDeductionService(leaveTypeRepository, TestLeaveBalances.over(leaveTypeRepository, leaveBalanceRepository), snapshotSerializer);
         AttendancePenaltyEvaluationService penaltyEvaluationService =
                 new AttendancePenaltyEvaluationService(policyEngine, attendancePenaltyRepository, penaltyDeductionService,
-                        notificationService, employeeService, employeeRepository, emailService, auditService, snapshotSerializer,
+                        notificationService, employeeService, employeeRepository, auditService, snapshotSerializer,
                         org.mockito.Mockito.mock(com.nforce.onehr.service.revert.RevertJournal.class));
         WorkingDayService workingDayService = new WorkingDayService(holidayRepository, leaveRequestRepository,
                 mock(EmployeeWeeklyOffPolicyAssignmentResolver.class), mock(WeeklyOffPolicyVersionResolver.class));
@@ -254,7 +253,7 @@ class LateArrivalGraceUnificationTest {
         assertEquals("LATE", record.getStatus(), "sanity: 11 minutes is past the 10-minute privilege");
         stubDay(date, record);
         // Below the exempt/batch threshold (count=1 of 3) — genuinely late, but no deduction yet.
-        when(attendanceRepository.countByEmployeeUserIdAndWorkDateBetweenAndStatus(employeeId, monthStart, monthEnd, "LATE"))
+        when(attendanceRepository.countByEmployeeUserIdAndWorkDateBetweenAndStatus(eq(employeeId), eq(monthStart), any(LocalDate.class), eq("LATE")))
                 .thenReturn(1L);
 
         exceptionService.getExceptionsForCaller(hrEmail, date, date);
@@ -270,7 +269,7 @@ class LateArrivalGraceUnificationTest {
         assertEquals("LATE", record.getStatus());
         assertEquals(59, record.getLateByMinutes(), "raw lateByMinutes stays the true magnitude, for display/audit only");
         stubDay(date, record);
-        when(attendanceRepository.countByEmployeeUserIdAndWorkDateBetweenAndStatus(employeeId, monthStart, monthEnd, "LATE"))
+        when(attendanceRepository.countByEmployeeUserIdAndWorkDateBetweenAndStatus(eq(employeeId), eq(monthStart), any(LocalDate.class), eq("LATE")))
                 .thenReturn(1L);
 
         exceptionService.getExceptionsForCaller(hrEmail, date, date);
@@ -293,7 +292,7 @@ class LateArrivalGraceUnificationTest {
             stubDay(date, attendanceAt(date, LocalTime.of(9, 15)));
         }
         // The cumulative genuine-late count as of each successive evaluation — 1..6.
-        when(attendanceRepository.countByEmployeeUserIdAndWorkDateBetweenAndStatus(employeeId, monthStart, monthEnd, "LATE"))
+        when(attendanceRepository.countByEmployeeUserIdAndWorkDateBetweenAndStatus(eq(employeeId), eq(monthStart), any(LocalDate.class), eq("LATE")))
                 .thenReturn(1L, 2L, 3L, 4L, 5L, 6L);
 
         for (LocalDate date : dates) {
@@ -327,7 +326,7 @@ class LateArrivalGraceUnificationTest {
 
         // Only genuine lates ever reach the count query — day2 never triggers detectExceptions'
         // LATE_ARRIVAL branch at all, so this stub is only ever consulted 3 times, not 4.
-        when(attendanceRepository.countByEmployeeUserIdAndWorkDateBetweenAndStatus(employeeId, monthStart, monthEnd, "LATE"))
+        when(attendanceRepository.countByEmployeeUserIdAndWorkDateBetweenAndStatus(eq(employeeId), eq(monthStart), any(LocalDate.class), eq("LATE")))
                 .thenReturn(1L, 2L, 3L);
 
         exceptionService.getExceptionsForCaller(hrEmail, day1, day1);
@@ -359,7 +358,7 @@ class LateArrivalGraceUnificationTest {
                 .lateArrivalEnabled(true).laGracePeriodMinutes(30).laExemptCount(0).laDeductionPerShifts(1)
                 .laDeductionDays(new BigDecimal("0.5")).build();
         when(versionRepository.findVersionsEffectiveAt(date.atStartOfDay())).thenReturn(List.of(version));
-        when(attendanceRepository.countByEmployeeUserIdAndWorkDateBetweenAndStatus(employeeId, monthStart, monthEnd, "LATE"))
+        when(attendanceRepository.countByEmployeeUserIdAndWorkDateBetweenAndStatus(eq(employeeId), eq(monthStart), any(LocalDate.class), eq("LATE")))
                 .thenReturn(1L);
 
         exceptionService.getExceptionsForCaller(hrEmail, date, date);
@@ -375,13 +374,14 @@ class LateArrivalGraceUnificationTest {
     void incidentCount_sourcedFromLiveAttendanceStatus_neverFromTheExceptionSnapshotTable() {
         LocalDate date = LocalDate.of(2026, 8, 3);
         stubDay(date, attendanceAt(date, LocalTime.of(9, 15)));
-        when(attendanceRepository.countByEmployeeUserIdAndWorkDateBetweenAndStatus(employeeId, monthStart, monthEnd, "LATE"))
+        when(attendanceRepository.countByEmployeeUserIdAndWorkDateBetweenAndStatus(eq(employeeId), eq(monthStart), any(LocalDate.class), eq("LATE")))
                 .thenReturn(1L);
 
         exceptionService.getExceptionsForCaller(hrEmail, date, date);
 
+        // A running count: month start up to this occurrence's own date, never later ones.
         verify(attendanceRepository, times(1))
-                .countByEmployeeUserIdAndWorkDateBetweenAndStatus(employeeId, monthStart, monthEnd, "LATE");
+                .countByEmployeeUserIdAndWorkDateBetweenAndStatus(employeeId, monthStart, date, "LATE");
         // Missing Logs' own count is untouched by this fix and legitimately still uses the
         // exception-snapshot table — only LATE_ARRIVAL must never be counted from it any more.
         verify(attendanceExceptionRepository, never()).countByEmployeeUserIdAndExceptionTypeAndExceptionDateBetween(
