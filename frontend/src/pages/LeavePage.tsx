@@ -378,11 +378,15 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
   // them — fetched shortly after the type, dates or duration change. Until it arrives (or if it fails) the form
   // falls back to its own calendar-day estimate.
   const [preview, setPreview] = useState<LeavePreview | null>(null);
+  // Set when the server could not count the dates. The form then says so instead of showing its own calendar-day
+  // figure, which would wrongly include weekly offs and holidays.
+  const [previewFailed, setPreviewFailed] = useState(false);
   const previewSeq = useRef(0);
   const editingId = editingRequest?.id;
   useEffect(() => {
     const seq = ++previewSeq.current;
     setPreview(null);
+    setPreviewFailed(false);
     if (!form.leaveTypeCode || !form.startDate || !effectiveEndDate || effectiveEndDate < form.startDate) return;
     const timer = setTimeout(() => {
       leaveApi.preview({
@@ -391,7 +395,7 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
         startSession: startHalf ? 'SECOND_HALF' : undefined, endSession: endHalf ? 'FIRST_HALF' : undefined,
       }, token, editingId)
         .then(p => { if (seq === previewSeq.current) setPreview(p); })
-        .catch(() => undefined);
+        .catch(() => { if (seq === previewSeq.current) setPreviewFailed(true); });
     }, 300);
     return () => clearTimeout(timer);
   }, [form.leaveTypeCode, form.startDate, effectiveEndDate, form.halfDay, form.halfDaySession, form.hours, quarterDay, startHalf, endHalf, token, editingId]);
@@ -607,7 +611,11 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
             <section className="nf-lv-sec">
               <div className="nf-lv-sec-hd">
                 <span className="nf-lv-sec-ico"><CalendarDays size={15} /></span><span className="nf-lv-sec-title">Dates</span>
-                {dayCount != null && (
+                {previewFailed && !hoursDays && form.startDate !== effectiveEndDate ? (
+                  <span className="nf-lv-days" data-testid="leave-day-count-unavailable" role="alert">
+                    Days could not be counted. Try again.
+                  </span>
+                ) : dayCount != null && (
                   <span className="nf-lv-days" data-testid="leave-day-count">
                     {counted?.summary ?? `${dayCount} day${dayCount === 1 ? '' : 's'}`}
                   </span>

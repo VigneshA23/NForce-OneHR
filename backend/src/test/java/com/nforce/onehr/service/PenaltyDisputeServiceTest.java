@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.access.AccessDeniedException;
 
@@ -55,6 +56,7 @@ class PenaltyDisputeServiceTest {
     @Mock private PayslipRepository payslipRepository;
     @Mock private NotificationService notificationService;
     @Mock private AuditService auditService;
+    @Spy private AuditSnapshotSerializer auditSnapshot = new AuditSnapshotSerializer(new com.fasterxml.jackson.databind.ObjectMapper());
     @Mock private EffectivePermissionService effectivePermissionService;
     @InjectMocks private PenaltyDisputeService service;
 

@@ -4,9 +4,11 @@ import { profileSkillsApi, type SkillEntry } from '../../../api/profile';
 import { skillMasterApi, proficiencyLevelApi, skillRequestApi, type SkillMasterOption, type ProficiencyLevelOption } from '../../../api/talentMasterData';
 import { EditModal, EditField, SelectField, SearchableSelectField, FieldLabel, INPUT_STYLE, nameCharsOnly } from '../shared';
 
-export function SkillModal({ token, existing, onClose, onSaved, onRequestSubmitted }: {
+export function SkillModal({ token, existing, listed, onClose, onSaved, onRequestSubmitted }: {
   token: string;
   existing: SkillEntry | null;
+  /** The employee's current skills. Adding one already in the list changes its level, so the message says so. */
+  listed?: SkillEntry[];
   onClose: () => void;
   onSaved: (s: SkillEntry) => void;
   /** Called after a "Request new skill" submission succeeds — lets the parent refresh "My Skill
@@ -55,7 +57,7 @@ export function SkillModal({ token, existing, onClose, onSaved, onRequestSubmitt
         ? await profileSkillsApi.update(token, existing.id, payload)
         : await profileSkillsApi.create(token, payload);
       onSaved(saved);
-      showToast('success', existing ? 'Skill updated' : 'Skill added');
+      showToast('success', existing || listed?.some(s => s.id === saved.id) ? 'Skill updated' : 'Skill added');
       onClose();
     } catch (e) {
       showToast('error', e instanceof Error ? e.message : 'Save failed');
