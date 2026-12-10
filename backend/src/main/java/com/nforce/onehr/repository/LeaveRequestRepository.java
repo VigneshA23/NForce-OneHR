@@ -24,6 +24,15 @@ public interface LeaveRequestRepository extends JpaRepository<LeaveRequest, UUID
     List<LeaveRequest> findByEmployeeUserIdOrderByCreatedAtDesc(@Param("employeeUserId") UUID employeeUserId);
 
     // Backs audit-log target search — resolves which leave requests belong to a set of employees.
+    /**
+     * Leave plan versions: the requests of these employees and leave types, in this status, starting in [from, to] —
+     * the leave a rule change may concern ("not recalculated"). Every parameter has a value (see the Postgres null gotcha).
+     */
+    @Query("SELECT COUNT(r) FROM LeaveRequest r WHERE r.employeeUserId IN :employeeUserIds AND r.leaveType.id IN :typeIds "
+            + "AND r.status = :status AND r.startDate >= :from AND r.startDate <= :to")
+    long countForPlanChange(@Param("employeeUserIds") Collection<UUID> employeeUserIds, @Param("typeIds") Collection<UUID> typeIds,
+                            @Param("status") String status, @Param("from") LocalDate from, @Param("to") LocalDate to);
+
     @Query("SELECT r.id FROM LeaveRequest r WHERE r.employeeUserId IN :employeeUserIds")
     Set<UUID> findIdsByEmployeeUserIdIn(Collection<UUID> employeeUserIds);
 
