@@ -15,6 +15,7 @@ import com.nforce.onehr.dto.LeavePlanDtos.SaveVersionRequest;
 import com.nforce.onehr.dto.LeavePlanDtos.UpdateAllocationRequest;
 import com.nforce.onehr.dto.LeavePlanDtos.UpdatePlanRequest;
 import com.nforce.onehr.dto.LeavePlanDtos.VersionDetail;
+import com.nforce.onehr.dto.LeavePlanDtos.VersionImpact;
 import com.nforce.onehr.dto.assignments.AssignmentBulkResultResponse;
 import com.nforce.onehr.service.LeaveExitService;
 import com.nforce.onehr.service.LeavePlanAllocationService;
@@ -124,11 +125,25 @@ public class LeavePlanController {
         return planService.update(id, req, principal.getName());
     }
 
-    /** New rules from a date (a new version, or replaces the version starting that day). */
+    /** The plan's rules: update the version viewed in place (mode UPDATE), or a new version from a date (CREATE). */
     @PostMapping("/plans/{id}/versions")
     @PreAuthorize("hasAuthority('leave_configuration:CONFIGURE:ALL')")
     public PlanDetail saveVersion(@PathVariable UUID id, @Valid @RequestBody SaveVersionRequest req, Principal principal) {
         return planService.saveVersion(id, req, principal.getName());
+    }
+
+    /** What saving these rules would change (dates, settings, later versions, employees and leave), saving nothing. */
+    @PostMapping("/plans/{id}/versions/preview")
+    @PreAuthorize("hasAuthority('leave_configuration:CONFIGURE:ALL')")
+    public VersionImpact previewVersion(@PathVariable UUID id, @Valid @RequestBody SaveVersionRequest req) {
+        return planService.previewVersion(id, req);
+    }
+
+    /** Deletes a scheduled version; the version before it runs on in its place. */
+    @DeleteMapping("/plan-versions/{versionId}")
+    @PreAuthorize("hasAuthority('leave_configuration:CONFIGURE:ALL')")
+    public PlanDetail deleteVersion(@PathVariable UUID versionId, Principal principal) {
+        return planService.deleteVersion(versionId, principal.getName());
     }
 
     @PostMapping("/plans/{id}/clone")

@@ -106,6 +106,8 @@ class LeaveConfigEndpointsSecurityTest {
                 Arguments.of("POST", "/api/leave-config/plans", "{\"name\":\"Interns\",\"rules\":[]}", CONFIGURE),
                 Arguments.of("PATCH", "/api/leave-config/plans/" + ID, "{\"name\":\"Interns 2\"}", CONFIGURE),
                 Arguments.of("POST", "/api/leave-config/plans/" + ID + "/versions", "{\"effectiveFrom\":\"2027-01-01\",\"rules\":[]}", CONFIGURE),
+                Arguments.of("POST", "/api/leave-config/plans/" + ID + "/versions/preview", "{\"effectiveFrom\":\"2027-01-01\",\"rules\":[]}", CONFIGURE),
+                Arguments.of("DELETE", "/api/leave-config/plan-versions/" + ID, null, CONFIGURE),
                 Arguments.of("POST", "/api/leave-config/plans/" + ID + "/clone", "{\"name\":\"Copy\"}", CONFIGURE),
                 Arguments.of("PATCH", "/api/leave-config/plans/" + ID + "/active", "{\"active\":false}", CONFIGURE),
                 Arguments.of("PATCH", "/api/leave-config/plans/" + ID + "/default", null, CONFIGURE),

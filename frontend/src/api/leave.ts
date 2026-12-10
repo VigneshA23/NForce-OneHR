@@ -701,6 +701,56 @@ export interface PlanRuleLimits {
   negativeBalanceLimitDays?: number | null;
 }
 
+/**
+ * Saving a plan's rules: UPDATE the version viewed (`baseVersionId`) in place, or CREATE a new version from
+ * `effectiveFrom`. Either way, what changed since `baseVersionId` is carried into later versions that still had its values.
+ */
+export interface SavePlanVersionPayload {
+  mode: 'UPDATE' | 'CREATE';
+  baseVersionId: string;
+  effectiveFrom: string | null;
+  rules: PlanTypeRulePayload[];
+  recreditCredited: boolean;
+}
+
+/** One changed setting of one leave type. */
+export interface PlanRuleChange {
+  leaveTypeName: string;
+  setting: string;
+  before: string;
+  after: string;
+}
+
+/** What a save does to a later version: settings that get the change, and ones that keep the version's own value. */
+export interface PlanLaterVersionChange {
+  version: number;
+  effectiveFrom: string;
+  effectiveTo: string | null;
+  applied: string[];
+  kept: string[];
+  /** Why nothing could be carried into it, else null. */
+  problem: string | null;
+}
+
+/** What saving would do, before it is saved (POST /plans/{id}/versions/preview). */
+export interface PlanVersionImpact {
+  action: 'UPDATE' | 'CREATE';
+  /** The version updated; null for a new version. */
+  version: number | null;
+  effectiveFrom: string;
+  effectiveTo: string | null;
+  nothingChanged: boolean;
+  changes: PlanRuleChange[];
+  laterVersions: PlanLaterVersionChange[];
+  /** Employees on the plan in those dates. */
+  employees: number;
+  /** Their requests of a changed type starting in those dates — never recalculated. */
+  pendingLeave: number;
+  approvedLeave: number;
+  /** The dates start today or earlier: months already credited may differ (re-credit). */
+  affectsPast: boolean;
+}
+
 export interface LeavePlanVersionDetail {
   planId: string;
   planName: string;
@@ -1067,8 +1117,13 @@ export const leaveConfigApi = {
     send<ExitSettlement[]>('GET', `${CONFIG}/exit-settlements${from || to ? `?${new URLSearchParams({ ...(from ? { from } : {}), ...(to ? { to } : {}) })}` : ''}`, token),
   recomputeExitSettlement: (userId: string, token: string) =>
     send<ExitSettlement[]>('POST', `${CONFIG}/exit-settlements/${userId}/recompute`, token),
-  savePlanVersion: (id: string, payload: { effectiveFrom: string; rules: PlanTypeRulePayload[]; recreditCredited: boolean }, token: string) =>
+  savePlanVersion: (id: string, payload: SavePlanVersionPayload, token: string) =>
     send<LeavePlanDetail>('POST', `${CONFIG}/plans/${id}/versions`, token, payload),
+  previewPlanVersion: (id: string, payload: SavePlanVersionPayload, token: string) =>
+    send<PlanVersionImpact>('POST', `${CONFIG}/plans/${id}/versions/preview`, token, payload),
+  /** Only a scheduled version; the version before it runs on in its place. */
+  deletePlanVersion: (versionId: string, token: string) =>
+    send<LeavePlanDetail>('DELETE', `${CONFIG}/plan-versions/${versionId}`, token),
   clonePlan: (id: string, name: string, token: string) => send<LeavePlanDetail>('POST', `${CONFIG}/plans/${id}/clone`, token, { name }),
   setPlanActive: (id: string, active: boolean, token: string) => send<LeavePlanDetail>('PATCH', `${CONFIG}/plans/${id}/active`, token, { active }),
   setDefaultPlan: (id: string, token: string) => send<LeavePlanDetail>('PATCH', `${CONFIG}/plans/${id}/default`, token),
