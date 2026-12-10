@@ -37,4 +37,7 @@ public class PolicyDecision {
     // Comma-separated LeaveType.code values in priority order — carried through so
     // PenaltyDeductionService doesn't need to re-fetch the policy version.
     private String leavePriorityOrder;
+
+    // Set only when type is BUFFER_PENDING: the first date the penalty may apply (attendance date + buffer days).
+    private java.time.LocalDate penaltyDueOn;
 }

@@ -160,12 +160,50 @@ public class EmailService {
 
     /** ccEmail (the employee's current manager) is optional — omitted if there is none on file.
      * deductionDays/lopDays/leaveDeductionDays are whichever of the penalty's already-computed
-     * amounts are non-null/non-zero — see AttendancePenaltyEvaluationService, the sole caller. */
-    public void sendPenaltyEmail(String toEmail, String ccEmail, String fullName, LocalDate date, String reason,
+     * amounts are non-null/non-zero — see PenaltyEmailService, the sole caller. Completes {@code true}
+     * once Resend accepted it. */
+    public CompletableFuture<Boolean> sendPenaltyEmail(String toEmail, String ccEmail, String fullName, LocalDate date, String reason,
                                   BigDecimal deductionDays, BigDecimal lopDays, BigDecimal leaveDeductionDays) {
         String subject = "Attendance Penalty Applied: " + DATE_FMT.format(date);
         String html = buildPenaltyHtml(fullName, date, reason, deductionDays, lopDays, leaveDeductionDays);
-        sendAsync(toEmail, ccEmail, subject, html);
+        return sendAsync(toEmail, ccEmail, subject, html);
+    }
+
+    /** One penalty in a summary email. Amounts as on the penalty row (null or zero = not applicable). */
+    public record PenaltyLine(LocalDate date, String reason, BigDecimal deductionDays, BigDecimal lopDays,
+                              BigDecimal leaveDeductionDays) {}
+
+    /** Several penalties for one employee in one email (a catch-up, or two on the same night) instead
+     * of one email each. Completes {@code true} once Resend accepted it. */
+    public CompletableFuture<Boolean> sendPenaltySummaryEmail(String toEmail, String ccEmail, String fullName,
+                                                              java.util.List<PenaltyLine> penalties) {
+        String subject = "Attendance Penalties Applied: " + penalties.size() + " date(s)";
+        java.util.List<String> rows = new java.util.ArrayList<>();
+        for (PenaltyLine p : penalties) {
+            rows.add(DATE_FMT.format(p.date()));
+            rows.add(esc(p.reason()) + " &middot; " + penaltyAmount(p.deductionDays(), p.lopDays(), p.leaveDeductionDays()));
+        }
+        String html = layout("Attendance penalties applied",
+                "Hi " + esc(fullName) + ", attendance penalties have been applied to your record for the following "
+                        + penalties.size() + " dates.",
+                details(rows.toArray(String[]::new)),
+                null, null,
+                "If you believe any of these is incorrect, you can submit an Attendance Regularization request for that date, or contact your manager or HR administrator.");
+        return sendAsync(toEmail, ccEmail, subject, html);
+    }
+
+    private static String penaltyAmount(BigDecimal deductionDays, BigDecimal lopDays, BigDecimal leaveDeductionDays) {
+        java.util.List<String> parts = new java.util.ArrayList<>();
+        if (lopDays != null && lopDays.signum() > 0) {
+            parts.add(lopDays.stripTrailingZeros().toPlainString() + " day(s) Loss of Pay");
+        }
+        if (leaveDeductionDays != null && leaveDeductionDays.signum() > 0) {
+            parts.add(leaveDeductionDays.stripTrailingZeros().toPlainString() + " day(s) from leave balance");
+        }
+        if (parts.isEmpty()) {
+            parts.add((deductionDays != null ? deductionDays.stripTrailingZeros().toPlainString() : "0") + " day(s)");
+        }
+        return String.join(", ", parts);
     }
 
     /**

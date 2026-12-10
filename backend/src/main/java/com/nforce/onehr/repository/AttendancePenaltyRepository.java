@@ -52,6 +52,17 @@ public interface AttendancePenaltyRepository extends JpaRepository<AttendancePen
     // before allowing the policy's version history to be hard-deleted.
     boolean existsByPolicyId(UUID policyId);
 
+    // PenaltyEmailService's queue: still-active penalties nobody has been emailed about yet, created
+    // since notBefore (bounds the retry of a permanently undeliverable address).
+    List<AttendancePenalty> findByNotifiedAtIsNullAndStatusAndCreatedAtGreaterThanEqualOrderByIncidentDateAsc(
+            String status, java.time.LocalDateTime notBefore);
+
+    // Touches only notified_at, so it never overwrites a cancel/reversal made while the email was sending.
+    @Modifying
+    @org.springframework.transaction.annotation.Transactional
+    @Query("UPDATE AttendancePenalty p SET p.notifiedAt = :now WHERE p.id IN :ids")
+    int markNotified(@Param("ids") Collection<UUID> ids, @Param("now") LocalDateTime now);
+
     /**
      * Atomic, race-safe status transition for {@link com.nforce.onehr.service.AttendancePenaltyService#finalizeReversal} —
      * the WHERE clause re-checks the allowed-status precondition in the same statement as the write,

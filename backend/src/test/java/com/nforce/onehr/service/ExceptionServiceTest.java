@@ -73,6 +73,11 @@ class ExceptionServiceTest {
     @BeforeEach
     void setUp() {
         lenient().when(attendanceProperties.getZone()).thenReturn("Asia/Kolkata");
+        lenient().when(attendancePenaltyEvaluationService.evaluateWithDecision(any())).thenReturn(
+                new AttendancePenaltyEvaluationService.Outcome(
+                        com.nforce.onehr.dto.attendance.PolicyDecision.builder()
+                                .type(com.nforce.onehr.dto.attendance.PolicyDecisionType.NO_MATCH).build(),
+                        Optional.empty()));
         exceptionService = new ExceptionService(userRepository, employeeRepository, historyRepository,
                 attendanceExceptionRepository, attendanceRepository, leaveRequestRepository,
                 regularizationRequestRepository, attendanceProperties, emailService, attendancePenaltyEvaluationService,

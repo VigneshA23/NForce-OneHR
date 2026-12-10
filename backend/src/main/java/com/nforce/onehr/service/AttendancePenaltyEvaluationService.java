@@ -53,20 +53,32 @@ public class AttendancePenaltyEvaluationService {
     private final NotificationService notificationService;
     private final EmployeeService employeeService;
     private final EmployeeRepository employeeRepository;
-    private final EmailService emailService;
     private final AuditService auditService;
     private final AuditSnapshotSerializer auditSnapshot;
     private final com.nforce.onehr.service.revert.RevertJournal revertJournal;
 
     @Transactional
     public Optional<AttendancePenalty> evaluate(PolicyEvaluationContext context) {
+        return evaluateWithDecision(context).penalty();
+    }
+
+    /** The engine's decision and the penalty it produced (if any). */
+    public record Outcome(PolicyDecision decision, Optional<AttendancePenalty> penalty) {}
+
+    /**
+     * {@link #evaluate}, also returning the engine's decision: ExceptionService needs to know when a
+     * penalty was only held back for the policy's buffer period, so the nightly job can apply it once
+     * the buffer ends.
+     */
+    @Transactional
+    public Outcome evaluateWithDecision(PolicyEvaluationContext context) {
         PolicyDecision decision = policyEngine.evaluate(context);
         if (decision.getType() != PolicyDecisionType.APPLY_PENALTY) {
-            return Optional.empty();
+            return new Outcome(decision, Optional.empty());
         }
         if (attendancePenaltyRepository.existsByEmployeeUserIdAndIncidentDateAndDiscrepancyType(
                 context.getEmployeeUserId(), context.getAttendanceDate(), context.getDiscrepancyType())) {
-            return Optional.empty();
+            return new Outcome(decision, Optional.empty());
         }
 
         LocalDateTime now = LocalDateTime.now();
@@ -99,7 +111,7 @@ public class AttendancePenaltyEvaluationService {
             log.info("AttendancePenaltyEvaluationService: lost a concurrent evaluation race for employee {} / {} / {} "
                             + "— a penalty was already created by another request",
                     context.getEmployeeUserId(), context.getAttendanceDate(), context.getDiscrepancyType());
-            return Optional.empty();
+            return new Outcome(decision, Optional.empty());
         }
         // Guarded by the duplicate-evaluation check above — fires exactly once per genuinely new
         // penalty row, never once per re-evaluation of an already-recorded discrepancy.
@@ -113,7 +125,7 @@ public class AttendancePenaltyEvaluationService {
                 .before(com.nforce.onehr.service.revert.RevertStates.state("status", null))
                 .after(com.nforce.onehr.service.revert.PenaltyRevertHandler.state(saved))
                 .redoable(true));
-        return Optional.of(saved);
+        return new Outcome(decision, Optional.of(saved));
     }
 
     /**
@@ -142,24 +154,13 @@ public class AttendancePenaltyEvaluationService {
     }
 
     /**
-     * Section 19: tells the employee (and their current manager, if resolvable) what was applied
-     * and why — an in-app notification (always) plus an email (whenever the employee's account
-     * has a resolvable address). Both fire exactly once per persisted penalty, guarded by the same
-     * "only called from evaluate() on a genuinely new row" contract as this class's own Javadoc.
+     * Section 19: tells the employee (and their current manager, if resolvable) in-app what was
+     * applied and why, exactly once per persisted penalty. The email follows from the nightly job
+     * (PenaltyEmailService), driven by {@link AttendancePenalty#getNotifiedAt()}.
      *
-     * <p>Deferred to run only {@link TransactionSynchronization#afterCommit() afterCommit} —
-     * mirrors {@code UserManagementService#forceLogoutAfterCommit}'s identical guard. The email is
-     * an irreversible external side effect (a fire-and-forget async HTTP call — see
-     * EmailService#sendAsync), but it used to fire from inside evaluate()'s still-open
-     * transaction: if anything later in that same transaction (e.g. {@link
-     * #auditPenaltyCreated}) had thrown and rolled back the just-flushed {@link AttendancePenalty}
-     * row, the email would already be gone while the row it described never actually persisted —
-     * the next re-evaluation (a later dashboard load, or the nightly {@code
-     * PenaltyEvaluationScheduler} run) would then see no existing row, treat the discrepancy as
-     * genuinely new again, and send a second "Attendance Penalty Applied" email for what the
-     * employee experiences as the same penalty. Waiting for the transaction to actually commit
-     * before notifying closes that window entirely: the email only ever fires for a penalty row
-     * that is guaranteed to still be on disk.
+     * <p>Deferred to run only {@link TransactionSynchronization#afterCommit() afterCommit}, so a
+     * notification never describes a penalty row that was rolled back (mirrors
+     * {@code UserManagementService#forceLogoutAfterCommit}).
      */
     private void notifyPenaltyApplied(AttendancePenalty penalty) {
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
@@ -193,15 +194,8 @@ public class AttendancePenaltyEvaluationService {
         EmployeeResponse.ManagerRef manager = employeeService.findCurrentManagersBulk(List.of(penalty.getEmployeeUserId()))
                 .get(penalty.getEmployeeUserId());
 
-        // ccEmail (the employee's current manager) is optional — same convention as
-        // ExceptionService.notifyEmployee's late-arrival/missing-punch/leave-conflict emails.
-        employeeRepository.findById(penalty.getEmployeeUserId()).ifPresent(employee -> {
-            if (employee.getUser() != null && employee.getUser().getEmail() != null) {
-                emailService.sendPenaltyEmail(employee.getUser().getEmail(), manager != null ? manager.getEmail() : null,
-                        employee.getFullName(), penalty.getIncidentDate(), reason, penalty.getDeductionDays(),
-                        penalty.getLopDays(), penalty.getLeaveDeductionDays());
-            }
-        });
+        // The email is not sent here: PenaltyEmailService sends it from the nightly job, paced under
+        // Resend's rate limit, one summary per employee when several are waiting, retried if refused.
 
         if (manager != null) {
             notificationService.send(UUID.fromString(manager.getUserId()), "ATTENDANCE_PENALTY_APPLIED",

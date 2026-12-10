@@ -424,7 +424,8 @@ public class ConfiguredAttendancePolicyEngine implements AttendancePolicyEngine 
         if (v.getBufferPeriodDays() != null && v.getBufferPeriodDays() > 0
                 && ctx.getEvaluationDate() != null
                 && ctx.getEvaluationDate().isBefore(ctx.getAttendanceDate().plusDays(v.getBufferPeriodDays()))) {
-            return bufferPending(v, "Buffer period of " + v.getBufferPeriodDays() + " day(s) has not elapsed yet.");
+            return bufferPending(v, ctx.getAttendanceDate().plusDays(v.getBufferPeriodDays()),
+                    "Buffer period of " + v.getBufferPeriodDays() + " day(s) has not elapsed yet.");
         }
         String deductionMethod = ctx.isUnderNoticePeriod() && v.isNoticePeriodForcesLopEnabled()
                 ? "LOSS_OF_PAY" : v.getDeductionMethod();
@@ -434,9 +435,9 @@ public class ConfiguredAttendancePolicyEngine implements AttendancePolicyEngine 
                 .reason(reason).build();
     }
 
-    private PolicyDecision bufferPending(PenalizationPolicyVersion v, String reason) {
+    private PolicyDecision bufferPending(PenalizationPolicyVersion v, java.time.LocalDate dueOn, String reason) {
         return PolicyDecision.builder().type(PolicyDecisionType.BUFFER_PENDING)
-                .policyId(v.getPolicyId()).policyVersion(v.getVersion()).reason(reason).build();
+                .policyId(v.getPolicyId()).policyVersion(v.getVersion()).penaltyDueOn(dueOn).reason(reason).build();
     }
 
     private PolicyDecision configurationRequired(PenalizationPolicyVersion v, String reason) {
