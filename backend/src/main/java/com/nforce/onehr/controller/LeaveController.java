@@ -85,6 +85,26 @@ public class LeaveController {
     }
 
     /**
+     * Not enough balance of the type applied for: raise the request as two separate requests, the first for the days
+     * the balance covers and the second as {@code splitLeaveTypeCode} (usually Unpaid Leave) for the rest. Both or
+     * neither are saved. The preview's {@code split} shows how it would be cut.
+     */
+    @PostMapping(value = "/requests/split", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @ResponseStatus(HttpStatus.CREATED)
+    public List<LeaveRequestResponse> submitSplit(@Valid @RequestBody CreateLeaveRequestRequest req, Principal principal) {
+        return leaveService.submitSplit(req, null, principal.getName());
+    }
+
+    /** The same as multipart, with an optional attachment (stored on both requests). */
+    @PostMapping(value = "/requests/split", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @ResponseStatus(HttpStatus.CREATED)
+    public List<LeaveRequestResponse> submitSplitWithAttachment(@Valid @RequestPart("request") CreateLeaveRequestRequest req,
+                                                                @RequestPart(value = "attachment", required = false) MultipartFile attachment,
+                                                                Principal principal) {
+        return leaveService.submitSplit(req, attachment, principal.getName());
+    }
+
+    /**
      * LV-07: the day count of an unsaved request ("4 days: 2 working + 2 sandwiched") and the first reason it
      * would be refused, for the apply form. Nothing is saved. {@code editing}: the caller's own pending request
      * being edited. No bean validation: the form asks before a reason is typed.

@@ -43,4 +43,10 @@ public class CreateLeaveRequestRequest {
 
     @NotBlank
     private String reason;
+
+    /**
+     * Only for POST /requests/split (not enough balance of {@code leaveTypeCode}): the leave type of the second request,
+     * which takes the days the balance doesn't cover (usually Unpaid Leave). Ignored elsewhere.
+     */
+    private String splitLeaveTypeCode;
 }

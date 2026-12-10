@@ -22,6 +22,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
@@ -639,7 +640,9 @@ public class ExceptionService {
         List<LeaveRequest> approvedLeave = leaveRequestRepository
                 .findByEmployeeUserIdInAndStatusAndStartDateLessThanEqualAndEndDateGreaterThanEqual(
                         employeeIds, "APPROVED", to.plusDays(7), from.minusDays(7));
-        Map<String, Boolean> result = new java.util.HashMap<>();
+        // Every approved leave on each employee-date: a date can hold two half-day requests (e.g. Paid Leave in the
+        // morning and Unpaid Leave from the afternoon, raised when the balance ran short), which make a full day.
+        Map<String, List<LeaveRequest>> byEmployeeDate = new java.util.HashMap<>();
         for (LeaveRequest leave : approvedLeave) {
             LocalDate start = leave.getStartDate().isBefore(from.minusDays(7)) ? from.minusDays(7) : leave.getStartDate();
             LocalDate end = leave.getEndDate().isAfter(to.plusDays(7)) ? to.plusDays(7) : leave.getEndDate();
@@ -647,8 +650,11 @@ public class ExceptionService {
                 continue;
             }
             start.datesUntil(end.plusDays(1)).forEach(date ->
-                    result.put(leave.getEmployeeUserId() + "|" + date, leave.isHalfOn(date)));
+                    byEmployeeDate.computeIfAbsent(leave.getEmployeeUserId() + "|" + date, k -> new ArrayList<>()).add(leave));
         }
+        Map<String, Boolean> result = new java.util.HashMap<>();
+        byEmployeeDate.forEach((key, leaves) ->
+                result.put(key, LeaveOverlap.onlyHalfOn(leaves, LocalDate.parse(key.substring(key.indexOf('|') + 1)))));
         return result;
     }
 

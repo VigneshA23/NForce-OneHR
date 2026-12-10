@@ -185,6 +185,44 @@ export interface LeavePreview {
   days: { date: string; kind: 'WORKING' | 'SANDWICHED' | 'WEEKLY_OFF' | 'HOLIDAY'; days: number; note: string | null }[];
   /** The first reason it would be refused (dates, a plan rule, the balance), else null. */
   problem: string | null;
+  /**
+   * Set when only the balance is short (a new request of a regular paid type, at least half a day left): how it would
+   * be raised as two separate requests instead (POST /requests/split).
+   */
+  split?: LeaveSplitProposal | null;
+}
+
+/** One of the two requests a split raises: its dates and halves (as on the form), and its day count. */
+export interface LeaveSplitPart {
+  startDate: string;
+  endDate: string;
+  halfDay: boolean;
+  halfDaySession: 'FIRST_HALF' | 'SECOND_HALF' | null;
+  startSession: 'FIRST_HALF' | 'SECOND_HALF' | null;
+  endSession: 'FIRST_HALF' | 'SECOND_HALF' | null;
+  /** The first part's count; null on the second (it depends on the type chosen, see the options). */
+  days: number | null;
+  /** Why the first part would be refused on its own (a plan rule), else null. */
+  problem: string | null;
+}
+
+/** A leave type the second request can be: its day count there, and why it can't take the days, else null. */
+export interface LeaveSplitOption {
+  leaveTypeCode: string;
+  leaveTypeName: string;
+  classification: LeaveTypeClassification;
+  days: number | null;
+  problem: string | null;
+}
+
+/** Not enough balance: the first request (the type applied for) takes what the balance covers, the second the rest. */
+export interface LeaveSplitProposal {
+  leaveTypeCode: string;
+  leaveTypeName: string;
+  first: LeaveSplitPart;
+  second: LeaveSplitPart;
+  /** Unpaid Leave first, then the other types the employee may apply for. */
+  options: LeaveSplitOption[];
 }
 
 export interface CreateLeaveTypePayload {
@@ -388,7 +426,7 @@ export interface SubmitLeaveRequestPayload {
 }
 
 /** JSON alone, or multipart ("request" JSON part + "attachment" file) when there is a file. */
-function requestInit(method: string, payload: SubmitLeaveRequestPayload, token: string, file?: File | null): RequestInit {
+function requestInit(method: string, payload: SubmitLeaveRequestPayload & { splitLeaveTypeCode?: string }, token: string, file?: File | null): RequestInit {
   if (!file) return { method, headers: authHeaders(token), body: JSON.stringify(payload) };
   const form = new FormData();
   form.append('request', new Blob([JSON.stringify(payload)], { type: 'application/json' }));
@@ -444,6 +482,14 @@ export const leaveApi = {
 
   submit: (payload: SubmitLeaveRequestPayload, token: string, file?: File | null) =>
     fetch(`${BASE}/requests`, requestInit('POST', payload, token, file)).then(handle<LeaveRequestRecord>),
+
+  /**
+   * Not enough balance: raise the request as two separate requests, the second as `splitLeaveTypeCode` (the server
+   * works out the cut again). Both or neither are saved; a file goes on both.
+   */
+  submitSplit: (payload: SubmitLeaveRequestPayload, splitLeaveTypeCode: string, token: string, file?: File | null) =>
+    fetch(`${BASE}/requests/split`, requestInit('POST', { ...payload, splitLeaveTypeCode }, token, file))
+      .then(handle<LeaveRequestRecord[]>),
 
   /** Edit a still-pending request — own requests only, PENDING status only (server-enforced). A file replaces the attachment. */
   update: (id: string, payload: SubmitLeaveRequestPayload, token: string, file?: File | null) =>

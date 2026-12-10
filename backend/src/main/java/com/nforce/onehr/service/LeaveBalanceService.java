@@ -291,14 +291,26 @@ public class LeaveBalanceService {
     @Transactional
     public void requireAvailable(UUID employeeUserId, LeaveType type, LocalDate start, LocalDate end,
                                  BigDecimal totalDays, UUID excludeRequestId, LeaveDayCounts counts) {
-        if (!type.isPaid() || type.isOptionalHoliday() || unlimitedInPlan(employeeUserId, type, start)) return;
+        shortfall(employeeUserId, type, start, end, totalDays, excludeRequestId, counts)
+                .ifPresent(message -> { throw new IllegalArgumentException(message); });
+    }
+
+    /**
+     * {@link #requireAvailable}'s check without throwing: why the balance can't cover [start, end], or empty when it
+     * can. For callers that try several date ranges inside one transaction (not enough balance → two requests), where a
+     * thrown exception would mark the whole transaction rollback-only.
+     */
+    @Transactional
+    public Optional<String> shortfall(UUID employeeUserId, LeaveType type, LocalDate start, LocalDate end,
+                                      BigDecimal totalDays, UUID excludeRequestId, LeaveDayCounts counts) {
+        if (!type.isPaid() || type.isOptionalHoliday() || unlimitedInPlan(employeeUserId, type, start)) return Optional.empty();
         if (type.isPerOccurrence()) {
             OccurrencePosition p = occurrencePosition(employeeUserId, type, start, excludeRequestId);
             if (p.remaining().compareTo(totalDays) < 0) {
-                throw new IllegalArgumentException("Leave request exceeds your available " + type.getName()
+                return Optional.of("Leave request exceeds your available " + type.getName()
                         + " entitlement of " + formatDays(p.remaining().max(ZERO)) + " days for this occurrence.");
             }
-            return;
+            return Optional.empty();
         }
         Map<Integer, BigDecimal> segments = daysByYear(start, end, totalDays, counts);
         for (Map.Entry<Integer, BigDecimal> seg : segments.entrySet()) {
@@ -315,11 +327,12 @@ public class LeaveBalanceService {
             if (supply.compareTo(demand) < 0) {
                 // YE-03: name the leave year that is short — a cross-year request is checked per year.
                 BigDecimal left = supply.subtract(p.pendingDays()).max(ZERO);
-                throw new IllegalArgumentException("Not enough " + yearLabel(year) + " " + type.getName() + ": " + formatDays(left)
+                return Optional.of("Not enough " + yearLabel(year) + " " + type.getName() + ": " + formatDays(left)
                         + (left.compareTo(BigDecimal.ONE) == 0 ? " day" : " days") + " available, "
                         + formatDays(seg.getValue()) + " requested.");
             }
         }
+        return Optional.empty();
     }
 
     /**
@@ -481,11 +494,17 @@ public class LeaveBalanceService {
     /** Paid days still available across every active regular paid type for {@code year} (the "use paid leave first" rule). */
     @Transactional
     public BigDecimal availablePaidDays(UUID employeeUserId, int year, UUID excludeRequestId) {
-        BigDecimal total = ZERO;
+        return availablePaidDaysByType(employeeUserId, year, excludeRequestId).values().stream().reduce(ZERO, BigDecimal::add);
+    }
+
+    /** {@link #availablePaidDays} per type (types with nothing left included, as 0), in the order types are listed. */
+    @Transactional
+    public Map<LeaveType, BigDecimal> availablePaidDaysByType(UUID employeeUserId, int year, UUID excludeRequestId) {
+        Map<LeaveType, BigDecimal> out = new java.util.LinkedHashMap<>();
         for (LeaveType type : eligibleAnnualTypes(employeeUserId)) {
-            total = total.add(position(ensureBalance(employeeUserId, type, year), excludeRequestId).remaining().max(ZERO));
+            out.put(type, position(ensureBalance(employeeUserId, type, year), excludeRequestId).remaining().max(ZERO));
         }
-        return total;
+        return out;
     }
 
     // ── Attendance penalties ────────────────────────────────────────────────────────────────────
