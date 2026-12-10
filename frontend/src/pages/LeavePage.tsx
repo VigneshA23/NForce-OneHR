@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { CancelLeaveDialog } from '../components/leave/CancelLeaveDialog';
 import { WithdrawLeaveDialog } from '../components/leave/WithdrawLeaveDialog';
+import { SplitLeaveDialog } from '../components/leave/SplitLeaveDialog';
 import { LedgerDialog } from '../components/leave/LedgerDialog';
 import { cancellationLine, ownActions, pendingCancellation, shownStatus } from '../utils/leaveCancel';
 import { approvalProgressLine, stepStatusText, stepWho } from '../utils/leaveApprovalChain';
@@ -394,6 +395,9 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
     return () => clearTimeout(timer);
   }, [form.leaveTypeCode, form.startDate, effectiveEndDate, form.halfDay, form.halfDaySession, form.hours, quarterDay, startHalf, endHalf, token, editingId]);
   const counted = preview?.totalDays != null ? preview : null;
+  // Not enough balance (server-decided): the request can be raised as two separate requests instead.
+  const split = !isEdit ? preview?.split ?? null : null;
+  const [splitOpen, setSplitOpen] = useState(false);
 
   // Comp-Off draws from earned credits (not a yearly leave balance), so show the credits available
   // to the employee. Early-UX only: the backend re-validates on submit and spends credit on approval.
@@ -490,6 +494,20 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
     && startYearBalances.some(b => isRegularPaid(b) && Number(b.remainingDays) > 0);
   const blockedUnpaidWithPaidBalance = selectedType?.classification === 'UNPAID' && hasAnyPaidBalance;
 
+  function submitPayload(): SubmitLeaveRequestPayload {
+    return { ...form, ...sessionFields, endDate: singleDay ? form.startDate : form.endDate, hours: hourly ? Number(form.hours) : null, quarterDay };
+  }
+
+  /** The split dialog's "Yes": both requests or neither (the server works out the cut again). Errors stay in the dialog. */
+  async function submitSplit(secondTypeCode: string) {
+    const [first, second] = await leaveApi.submitSplit(submitPayload(), secondTypeCode, token, file);
+    onSaved(second, false);
+    onSaved(first, false);
+    showToast('success', `2 leave requests raised: ${first.leaveTypeName} and ${second.leaveTypeName}`);
+    setSplitOpen(false);
+    onClose();
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!form.reason.trim()) { setError('A reason is required.'); return; }
@@ -519,6 +537,12 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
       setError(`${selectedType?.name ?? 'This leave'} needs an attachment for this request.`);
       return;
     }
+    if (split) {
+      // Only the balance is short: confirm raising it as two separate requests.
+      setError(null);
+      setSplitOpen(true);
+      return;
+    }
     if (shortYear && shortYear.balance) {
       setError(notEnoughMessage(shortYear));
       return;
@@ -529,7 +553,7 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
     }
     setSubmitting(true); setError(null);
     try {
-      const payload = { ...form, ...sessionFields, endDate: singleDay ? form.startDate : form.endDate, hours: hourly ? Number(form.hours) : null, quarterDay };
+      const payload = submitPayload();
       const saved = editingRequest
         ? await leaveApi.update(editingRequest.id, payload, token, file)
         : await leaveApi.submit(payload, token, file);
@@ -545,6 +569,7 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
   }
 
   const dayCount = Number.isFinite(requestedDays) && requestedDays > 0 ? requestedDays : null;
+  const submitBlocked = submitting || (exceedsBalance && !split) || blockedUnpaidWithPaidBalance;
   const ruleList = rules ? ruleLines(rules) : [];
   const attachmentNeeded = rules?.attachmentRequiredOverDays != null && dayCount != null && dayCount > rules.attachmentRequiredOverDays;
   const hourlyAllowed = rules?.allowHourly ?? false;
@@ -602,7 +627,7 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
                     <> · up to {roundDays(c.applyLimit)} including credits still to come this year{c.negativeLimit > 0 ? ` and ${roundDays(c.negativeLimit)} below zero` : ''}</>
                   )}
                   {multiYear && <> · this request uses {roundDays(c.days)}</>}
-                  {c.exceeds && ' - not enough for this request'}
+                  {c.exceeds && (split ? ' - not enough for all of it: the rest can be raised as a separate request' : ' - not enough for this request')}
                 </div>
               ))}
               {isCompOffType && compOffAvailable != null && (() => {
@@ -781,12 +806,16 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
 
           <div className="nf-lv-foot">
             <button type="button" onClick={onClose} style={{ background: 'var(--raised2)', color: 'var(--txt-mut)', border: '1px solid var(--line2)', borderRadius: 7, padding: '9px 18px', fontSize: 13, cursor: 'pointer' }}>Cancel</button>
-            <button type="submit" disabled={submitting || exceedsBalance || blockedUnpaidWithPaidBalance} style={{ background: 'var(--brand)', color: '#fff', border: 'none', borderRadius: 7, padding: '9px 20px', fontSize: 13, fontWeight: 600, cursor: (submitting || exceedsBalance || blockedUnpaidWithPaidBalance) ? 'not-allowed' : 'pointer', opacity: (submitting || exceedsBalance || blockedUnpaidWithPaidBalance) ? 0.6 : 1 }}>
+            <button type="submit" disabled={submitBlocked} style={{ background: 'var(--brand)', color: '#fff', border: 'none', borderRadius: 7, padding: '9px 20px', fontSize: 13, fontWeight: 600, cursor: submitBlocked ? 'not-allowed' : 'pointer', opacity: submitBlocked ? 0.6 : 1 }}>
               {submitting ? (isEdit ? 'Saving…' : 'Submitting…') : (isEdit ? 'Save Changes' : 'Submit Request')}
             </button>
           </div>
         </form>
       </div>
+      {splitOpen && split && (
+        <SplitLeaveDialog split={split} onBack={() => setSplitOpen(false)}
+          onCancelRequest={() => { setSplitOpen(false); onClose(); }} onConfirm={submitSplit} />
+      )}
     </div>,
     document.body,
   );

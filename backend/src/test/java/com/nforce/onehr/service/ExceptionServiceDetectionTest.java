@@ -876,6 +876,49 @@ class ExceptionServiceDetectionTest {
     }
 
     @Test
+    void twoOppositeHalfDayLeavesBeforeHoliday_makeAFullDayOfLeave_holidayNotPenalised() {
+        // Paid Leave in the morning + Unpaid Leave from the afternoon (raised when the balance ran short): a full
+        // day of leave, even where half-day leave counts as no attendance. It used to read as whichever came last.
+        LocalDate holidayDate = priorMidWeekday();
+        LocalDate before = holidayDate.minusDays(1);
+        LocalDate after = holidayDate.plusDays(1);
+        Location location = Location.builder().id(UUID.randomUUID()).name("HQ").build();
+        Employee employeeAtLocation = Employee.builder().userId(employeeId)
+                .user(User.builder().id(employeeId).email("employee@test.com").build())
+                .employeeCode("NF-1").fullName("Test Employee")
+                .joiningDate(holidayDate.minusYears(1)).location(location).build();
+
+        when(attendanceRepository.findByEmployeeUserIdInAndWorkDateBetween(List.of(employeeId), before, after))
+                .thenReturn(List.of());
+        when(leaveRequestRepository.findByEmployeeUserIdInAndStatusAndStartDateLessThanEqualAndEndDateGreaterThanEqual(
+                any(), anyString(), any(), any())).thenReturn(List.of(
+                LeaveRequest.builder().id(UUID.randomUUID()).employeeUserId(employeeId).startDate(before).endDate(before)
+                        .status("APPROVED").halfDay(true).halfDaySession("FIRST_HALF").build(),
+                LeaveRequest.builder().id(UUID.randomUUID()).employeeUserId(employeeId).startDate(before).endDate(before)
+                        .status("APPROVED").halfDay(true).halfDaySession("SECOND_HALF").build()));
+        when(employeeRepository.findAllByIdWithScheduleDetails(any())).thenReturn(List.of(employeeAtLocation));
+        when(holidayRepository.findByLocation_IdInAndActiveTrue(any())).thenReturn(List.of(
+                Holiday.builder().id(UUID.randomUUID()).holidayName("Test Holiday")
+                        .holidayDate(holidayDate).location(location).active(true).build()));
+
+        PenalizationPolicyVersion version = PenalizationPolicyVersion.builder()
+                .id(UUID.randomUUID()).policyId(UUID.randomUUID()).version(1)
+                .effectiveFrom(holidayDate.minusMonths(1).atStartOfDay())
+                .noAttendanceEnabled(true).naDeductionDays(new java.math.BigDecimal("1"))
+                .naAdjoiningHolidayEnabled(true).naAdjoiningHolidayCondition("SANDWICHED")
+                .naAdjoiningHolidayIgnoreHalfDayLeave(false)
+                .build();
+        when(versionRepository.findVersionsEffectiveAt(any())).thenReturn(List.of(version));
+
+        exceptionService.getExceptionsForCaller(hrEmail, before, after);
+
+        ArgumentCaptor<AttendancePenalty> captor = ArgumentCaptor.forClass(AttendancePenalty.class);
+        verify(attendancePenaltyRepository, org.mockito.Mockito.atLeastOnce()).saveAndFlush(captor.capture());
+        assertFalse(captor.getAllValues().stream().anyMatch(p -> p.getIncidentDate().equals(holidayDate)),
+                "two halves on leave make a full day of leave: the holiday must NOT be penalised");
+    }
+
+    @Test
     void halfDayLeaveBeforeHoliday_ignoreHalfDay_false_countsAsNoAttendance_holidayPenalised() {
         LocalDate holidayDate = priorMidWeekday();
         LocalDate before = holidayDate.minusDays(1);

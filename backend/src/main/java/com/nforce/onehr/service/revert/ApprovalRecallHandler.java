@@ -4,6 +4,7 @@ import com.nforce.onehr.entity.*;
 import com.nforce.onehr.repository.*;
 import com.nforce.onehr.service.AuditService;
 import com.nforce.onehr.service.LeaveCancellationService;
+import com.nforce.onehr.service.LeaveOverlap;
 import com.nforce.onehr.service.LeavePayrollLocks;
 import com.nforce.onehr.service.LeaveService;
 import lombok.RequiredArgsConstructor;
@@ -86,7 +87,9 @@ public class ApprovalRecallHandler implements RevertHandler {
                 } else {
                     for (LeaveRequest other : leaveRequestRepository.findActiveInRange(r.getEmployeeUserId(),
                             Set.of("PENDING", "APPROVED"), r.getStartDate(), r.getEndDate())) {
-                        if (!other.getId().equals(r.getId())) {
+                        // Opposite halves of a shared date don't clash (e.g. two requests raised when the balance ran short).
+                        if (!other.getId().equals(r.getId())
+                                && LeaveOverlap.conflicts(LeaveOverlap.Span.of(other), LeaveOverlap.Span.of(r))) {
                             blockers.add("Another leave request (" + LeaveService.describe(other) + ") now covers these dates.");
                             break;
                         }

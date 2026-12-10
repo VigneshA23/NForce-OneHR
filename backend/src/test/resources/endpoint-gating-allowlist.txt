@@ -145,6 +145,8 @@ LeaveController#peers | OPEN - readable by any signed-in user (or public auth fl
 LeaveController#submitRequest | SELF - own data only (ownership checked in the service)
 LeaveController#updateRequest | SELF - own data only (ownership checked in the service)
 LeaveController#submitRequestWithAttachment | SELF - own data only (ownership checked in the service)
+LeaveController#submitSplit | SELF - own data only (the caller's own two requests; ownership checked in the service)
+LeaveController#submitSplitWithAttachment | SELF - own data only (the caller's own two requests; ownership checked in the service)
 LeaveController#updateRequestWithAttachment | SELF - own data only (ownership checked in the service)
 LeaveController#previewRequest | SELF - own data only (ownership checked in the service)
 LeaveLedgerController#myLedger | SELF - own data only (ownership checked in the service)

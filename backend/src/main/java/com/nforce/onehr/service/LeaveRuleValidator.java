@@ -47,6 +47,15 @@ public class LeaveRuleValidator {
     /** Throws IllegalArgumentException with the first broken rule; nothing when the type has no rule (not in the plan). */
     @Transactional(readOnly = true)
     public void validate(Candidate c, LocalDate today, boolean atApproval) {
+        validate(c, today, atApproval, List.of());
+    }
+
+    /**
+     * As above, as if {@code unsaved} were already requested too: the apply form's preview of the second of two
+     * requests raised together (not enough balance), checked against the first before either is saved.
+     */
+    @Transactional(readOnly = true)
+    public void validate(Candidate c, LocalDate today, boolean atApproval, List<LeaveRequest> unsaved) {
         LeavePlanCatalog catalog = planRuleService.catalog(List.of(c.employeeUserId()));
         Optional<LeavePlanCatalog.TypeRule> rule = catalog.ruleFor(c.employeeUserId(), c.type().getId(), c.start());
         if (rule.isEmpty()) return;
@@ -54,7 +63,8 @@ public class LeaveRuleValidator {
         int leaveYear = LeaveBalanceService.leaveYearOf(c.start());
         LocalDate from = min(LeaveBalanceService.yearStart(leaveYear), c.start().minusDays(62));
         LocalDate to = max(LeaveBalanceService.yearEnd(leaveYear), c.end().plusDays(62));
-        List<LeaveRequest> others = requestRepository.findActiveInRange(c.employeeUserId(), ACTIVE, from, to).stream()
+        List<LeaveRequest> others = java.util.stream.Stream.concat(
+                        requestRepository.findActiveInRange(c.employeeUserId(), ACTIVE, from, to).stream(), unsaved.stream())
                 .filter(r -> !r.getId().equals(c.excludeRequestId())).toList();
         LeaveCalendar.Days days = calendar.forEmployee(c.employeeUserId());
         check(c, rule.get(), today, atApproval, others, days,

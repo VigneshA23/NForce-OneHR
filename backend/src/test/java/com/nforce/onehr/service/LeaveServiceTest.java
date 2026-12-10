@@ -3343,4 +3343,135 @@ class LeaveServiceTest {
         assertEquals("PENDING", rejected.getStatus());
         assertNull(rejected.getDecisionReason());
     }
+
+    // ── Not enough balance: two separate requests ───────────────────────────────────────────
+
+    /** 0.5 day of Annual Leave left; Friday..Tuesday (weekend in between) asked for; Loss of Pay applicable. */
+    private LocalDate stubHalfDayLeftForFridayToTuesday() {
+        stubWeeklyOffPolicy("SATURDAY,SUNDAY");
+        when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
+        lenient().when(leaveTypeRepository.findByCode("LOP")).thenReturn(Optional.of(lossOfPay));
+        lenient().when(leaveTypeRepository.findByCode("CASUAL")).thenReturn(Optional.of(casual));
+        lenient().when(leaveTypeRepository.findByActiveTrueOrderByNameAsc()).thenReturn(List.of(annual, casual, lossOfPay, sick));
+        stubBalance(balanceOf(annual, new BigDecimal("0.5"), BigDecimal.ZERO));
+        return LocalDate.now().plusDays(7).with(TemporalAdjusters.next(DayOfWeek.FRIDAY));
+    }
+
+    @Test
+    void preview_notEnoughBalance_offersTwoRequests_theBalancePartThenTheRestAsUnpaid() {
+        LocalDate friday = stubHalfDayLeftForFridayToTuesday();
+
+        com.nforce.onehr.dto.LeavePreviewResponse p = leaveService.preview(request(friday, friday.plusDays(4), false, "Trip"), null, employeeEmail);
+
+        assertTrue(p.problem().startsWith("Not enough"), p.problem());
+        com.nforce.onehr.dto.LeavePreviewResponse.Split split = p.split();
+        assertNotNull(split);
+        assertEquals("ANNUAL", split.leaveTypeCode());
+        assertEquals(friday, split.first().startDate());
+        assertTrue(split.first().halfDay());
+        assertEquals(LeaveHalfDaySession.FIRST_HALF, split.first().halfDaySession());
+        assertEquals(0, new BigDecimal("0.5").compareTo(split.first().days()));
+        assertNull(split.first().problem());
+        assertEquals(friday, split.second().startDate());
+        assertEquals(LeaveHalfDaySession.SECOND_HALF, split.second().startSession());
+        assertEquals(friday.plusDays(4), split.second().endDate());
+        // Unpaid first; the other paid types have nothing left for 2.5 days.
+        assertEquals(List.of("LOP", "CASUAL", "SICK"), split.options().stream().map(com.nforce.onehr.dto.LeavePreviewResponse.Option::leaveTypeCode).toList());
+        com.nforce.onehr.dto.LeavePreviewResponse.Option unpaid = split.options().get(0);
+        assertNull(unpaid.problem(), unpaid.problem());
+        assertEquals(0, new BigDecimal("2.5").compareTo(unpaid.days()));
+        assertTrue(split.options().get(1).problem().startsWith("Not enough"), split.options().get(1).problem());
+        verify(leaveRequestRepository, never()).save(any());
+    }
+
+    @Test
+    void preview_noSplit_whenTheBalanceCoversIt_orNothingIsLeft_orWhenEditing() {
+        LocalDate friday = stubHalfDayLeftForFridayToTuesday();
+        assertNull(leaveService.preview(request(friday, friday, true, "x"), null, employeeEmail).split(), "a half day is covered");
+        stubBalance(balanceOf(annual, new BigDecimal("0.25"), BigDecimal.ZERO));
+        com.nforce.onehr.dto.LeavePreviewResponse none = leaveService.preview(request(friday, friday.plusDays(4), false, "x"), null, employeeEmail);
+        assertNotNull(none.problem());
+        assertNull(none.split(), "not even half a day left");
+    }
+
+    @Test
+    void preview_unpaidOptionRefused_whileAnotherPaidTypeHasBalance() {
+        LocalDate friday = stubHalfDayLeftForFridayToTuesday();
+        stubBalance(balanceOf(casual, new BigDecimal("3"), BigDecimal.ZERO));
+
+        com.nforce.onehr.dto.LeavePreviewResponse.Split split =
+                leaveService.preview(request(friday, friday.plusDays(4), false, "x"), null, employeeEmail).split();
+
+        Map<String, String> problems = new java.util.HashMap<>();
+        split.options().forEach(o -> problems.put(o.leaveTypeCode(), String.valueOf(o.problem())));
+        assertEquals("Use your remaining paid leave first: 3 days of Casual Leave.", problems.get("LOP"));
+        assertEquals("null", problems.get("CASUAL"), "Casual Leave can take the remaining 2.5 days");
+    }
+
+    @Test
+    void submitSplit_raisesTwoPendingRequests_onOppositeHalvesOfTheFirstDate() {
+        LocalDate friday = stubHalfDayLeftForFridayToTuesday();
+        List<LeaveRequest> saved = new java.util.ArrayList<>();
+        when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> {
+            LeaveRequest r = inv.getArgument(0);
+            if (r.getId() == null) r.setId(UUID.randomUUID());
+            saved.add(r);
+            return r;
+        });
+        CreateLeaveRequestRequest req = request(friday, friday.plusDays(4), false, "Trip");
+        req.setSplitLeaveTypeCode("LOP");
+
+        List<LeaveRequestResponse> out = leaveService.submitSplit(req, null, employeeEmail);
+
+        assertEquals(2, out.size());
+        assertEquals("ANNUAL", out.get(0).getLeaveTypeCode());
+        assertEquals(0, new BigDecimal("0.5").compareTo(out.get(0).getTotalDays()));
+        assertEquals("LOP", out.get(1).getLeaveTypeCode());
+        assertEquals(0, new BigDecimal("2.5").compareTo(out.get(1).getTotalDays()));
+        assertTrue(out.stream().allMatch(r -> "PENDING".equals(r.getStatus())));
+        LeaveRequest unpaid = saved.stream().filter(r -> r.getLeaveType() == lossOfPay).findFirst().orElseThrow();
+        assertEquals(friday, unpaid.getStartDate());
+        assertEquals(LeaveHalfDaySession.SECOND_HALF, unpaid.getStartSession());
+        assertEquals("Trip", unpaid.getEmployeeReason());
+    }
+
+    @Test
+    void submitSplit_refused_whenTheSecondTypeCantTakeTheRest_orTheBalanceCoversIt_orTheSameType() {
+        LocalDate friday = stubHalfDayLeftForFridayToTuesday();
+        lenient().when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
+        CreateLeaveRequestRequest req = request(friday, friday.plusDays(4), false, "Trip");
+        req.setSplitLeaveTypeCode("CASUAL");
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> leaveService.submitSplit(req, null, employeeEmail));
+        assertTrue(ex.getMessage().startsWith("Not enough"), ex.getMessage());
+
+        req.setSplitLeaveTypeCode("ANNUAL");
+        assertThrows(IllegalArgumentException.class, () -> leaveService.submitSplit(req, null, employeeEmail));
+
+        CreateLeaveRequestRequest covered = request(friday, friday, true, "x");
+        covered.setSplitLeaveTypeCode("LOP");
+        assertThrows(IllegalArgumentException.class, () -> leaveService.submitSplit(covered, null, employeeEmail));
+    }
+
+    @Test
+    void submitRequest_theOtherHalfOfADateAlreadyOnLeave_isAllowed_theSameHalfIsNot() {
+        LocalDate monday = weekdayFrom(LocalDate.now().plusDays(7));
+        stubWorkingDays(monday);
+        when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
+        stubBalance(balanceOf(new BigDecimal("10"), BigDecimal.ZERO));
+        LeaveRequest morning = LeaveRequest.builder().id(UUID.randomUUID()).employeeUserId(employeeId).leaveType(annual)
+                .startDate(monday).endDate(monday).halfDay(true).halfDaySession(LeaveHalfDaySession.FIRST_HALF)
+                .durationType(LeaveDurationType.HALF_DAY).totalDays(new BigDecimal("0.5")).status("PENDING").build();
+        when(leaveRequestRepository.existsByEmployeeUserIdAndStatusInAndStartDateLessThanEqualAndEndDateGreaterThanEqual(
+                eq(employeeId), eq(OVERLAP_BLOCKING_STATUSES_FOR_TEST), any(), any())).thenReturn(true);
+        when(leaveRequestRepository.findActiveInRange(eq(employeeId), any(), any(), any())).thenReturn(List.of(morning));
+        when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        CreateLeaveRequestRequest afternoon = request(monday, monday, true, "x");
+        afternoon.setHalfDaySession(LeaveHalfDaySession.SECOND_HALF);
+        assertEquals("PENDING", leaveService.submitRequest(afternoon, employeeEmail).getStatus());
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> leaveService.submitRequest(request(monday, monday, true, "x"), employeeEmail));
+        assertEquals("You already have a pending or approved leave request that overlaps these dates.", ex.getMessage());
+    }
 }
