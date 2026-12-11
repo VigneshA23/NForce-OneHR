@@ -873,9 +873,11 @@ public class LeaveService {
     /**
      * Entitlement check shared by {@link #submitRequest} and {@link #update}. Unpaid types are
      * unlimited and never touch a paid balance, but an employee with paid leave still available
-     * (any regular paid type, current request's leave year) must use that first — a business rule,
-     * applied to every Unpaid type. Paid types are checked against their OWN balance (or occurrence),
-     * split across leave years — see {@link LeaveBalanceService#requireAvailable}.
+     * (any regular paid type, request's leave year) must use that first — a business rule, applied to
+     * every Unpaid type. Once any paid type has dropped below zero (taken in advance), unpaid leave is
+     * open even if another type still shows days — see {@link LeaveBalanceService#availablePaidDays}.
+     * Paid types are checked against their OWN balance (or occurrence), split across leave years — see
+     * {@link LeaveBalanceService#requireAvailable}.
      */
     private void validateEntitlement(UUID employeeUserId, LeaveType type, LocalDate start, LocalDate end,
                                      BigDecimal totalDays, UUID excludeRequestId, LeaveDayCounts counts) {
@@ -915,11 +917,19 @@ public class LeaveService {
         leaveBalanceService.requireAvailable(employeeUserId, type, start, end, totalDays, excludeRequestId, counts);
     }
 
-    /** "Use your remaining paid leave first: 3 days of Study Leave." for the paid types other than {@code except}, or null. */
+    /**
+     * "Use your remaining paid leave first: 3 days of Study Leave." for the paid types other than {@code except}, or
+     * null when none has days left or one of them has dropped below zero (same rule as
+     * {@link LeaveBalanceService#availablePaidDays}; {@code except} is left out, as the first request is taking it).
+     */
     private String paidLeftFirst(UUID employeeUserId, int year, UUID excludeRequestId, LeaveType except) {
+        Map<LeaveType, BigDecimal> others = new java.util.LinkedHashMap<>(
+                leaveBalanceService.paidRemainingByType(employeeUserId, year, excludeRequestId));
+        others.keySet().removeIf(t -> t.getId().equals(except.getId()));
+        if (others.values().stream().anyMatch(d -> d.signum() < 0)) return null;
         List<String> left = new ArrayList<>();
-        leaveBalanceService.availablePaidDaysByType(employeeUserId, year, excludeRequestId).forEach((t, days) -> {
-            if (!t.getId().equals(except.getId()) && days.signum() > 0) {
+        others.forEach((t, days) -> {
+            if (days.signum() > 0) {
                 left.add(formatDays(days) + (days.compareTo(BigDecimal.ONE) == 0 ? " day" : " days") + " of " + t.getName());
             }
         });

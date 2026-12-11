@@ -946,6 +946,53 @@ class LeaveServiceTest {
     }
 
     @Test
+    void submitRequest_unpaidLeaveType_isAllowed_whenThePaidTotalIsBelowZero() {
+        // The QA case: Available Leave -1.75 - Annual taken 3 days in advance, Casual still shows 1.25.
+        when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
+        when(leaveTypeRepository.findByCode("LOP")).thenReturn(Optional.of(lossOfPay));
+        stubBalance(balanceOf(annual, new BigDecimal("12"), new BigDecimal("15")));
+        stubBalance(balanceOf(casual, new BigDecimal("1.25"), BigDecimal.ZERO));
+        when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        LocalDate start = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        LeaveRequestResponse resp = leaveService.submitRequest(
+                request("LOP", start, start.plusDays(2), false, "Unpaid trip"), employeeEmail);
+
+        assertEquals("PENDING", resp.getStatus());
+    }
+
+    @Test
+    void submitRequest_unpaidLeaveType_isAllowed_whenOnePaidTypeIsBelowZero_evenIfAnotherHasMoreLeft() {
+        // Annual 1 day below zero, Casual 3 left (2 days net): the balance has dropped below zero.
+        when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
+        when(leaveTypeRepository.findByCode("LOP")).thenReturn(Optional.of(lossOfPay));
+        stubBalance(balanceOf(annual, new BigDecimal("12"), new BigDecimal("13")));
+        stubBalance(balanceOf(casual, new BigDecimal("3"), BigDecimal.ZERO));
+        when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        LocalDate start = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        LeaveRequestResponse resp = leaveService.submitRequest(
+                request("LOP", start, start.plusDays(2), false, "Unpaid trip"), employeeEmail);
+
+        assertEquals("PENDING", resp.getStatus());
+    }
+
+    @Test
+    void submitRequest_unpaidLeaveType_stillRejected_whenNoPaidTypeIsBelowZero() {
+        // Annual used up exactly (0), Casual 3 left: use Casual first.
+        when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
+        when(leaveTypeRepository.findByCode("LOP")).thenReturn(Optional.of(lossOfPay));
+        stubBalance(balanceOf(annual, new BigDecimal("12"), new BigDecimal("12")));
+        stubBalance(balanceOf(casual, new BigDecimal("3"), BigDecimal.ZERO));
+
+        LocalDate start = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> leaveService.submitRequest(request("LOP", start, start.plusDays(2), false, "Unpaid trip"), employeeEmail));
+        assertEquals("You cannot apply for unpaid leave while you have an available paid leave balance.", ex.getMessage());
+        verify(leaveRequestRepository, never()).save(any());
+    }
+
+    @Test
     void approve_unpaidLeaveType_doesNotDeductAnyBalance() {
         LeaveRequest pending = LeaveRequest.builder().id(UUID.randomUUID()).employeeUserId(employeeId)
                 .leaveType(lossOfPay).startDate(LocalDate.now()).endDate(LocalDate.now().plusDays(2))
@@ -3406,6 +3453,20 @@ class LeaveServiceTest {
         split.options().forEach(o -> problems.put(o.leaveTypeCode(), String.valueOf(o.problem())));
         assertEquals("Use your remaining paid leave first: 3 days of Casual Leave.", problems.get("LOP"));
         assertEquals("null", problems.get("CASUAL"), "Casual Leave can take the remaining 2.5 days");
+    }
+
+    @Test
+    void preview_unpaidOptionOpen_whenAnotherPaidTypeIsBelowZero() {
+        LocalDate friday = stubHalfDayLeftForFridayToTuesday();
+        stubBalance(balanceOf(casual, new BigDecimal("3"), BigDecimal.ZERO));
+        stubBalance(balanceOf(sick, new BigDecimal("2"), new BigDecimal("3"))); // 1 below zero, Casual still 3
+
+        com.nforce.onehr.dto.LeavePreviewResponse.Split split =
+                leaveService.preview(request(friday, friday.plusDays(4), false, "x"), null, employeeEmail).split();
+
+        Map<String, String> problems = new java.util.HashMap<>();
+        split.options().forEach(o -> problems.put(o.leaveTypeCode(), String.valueOf(o.problem())));
+        assertEquals("null", problems.get("LOP"));
     }
 
     @Test

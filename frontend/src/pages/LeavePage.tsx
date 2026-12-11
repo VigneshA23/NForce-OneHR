@@ -487,11 +487,13 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
   const requestedDays = [...segments.values()].reduce((s, d) => s + d, 0);
 
   // Mirrors the backend's "use paid leave before unpaid" rule (LeaveService#validateEntitlement), which
-  // looks at the paid balances of the leave year the request STARTS in.
+  // looks at the paid balances of the leave year the request STARTS in: blocked while one has days left,
+  // unless one has dropped below zero (taken in advance) - unpaid is open then.
   const startYear = form.startDate ? leaveYearOf(form.startDate) : currentYear;
   const startYearBalances = balancesByYear[startYear];
-  const hasAnyPaidBalance = Array.isArray(startYearBalances)
-    && startYearBalances.some(b => isRegularPaid(b) && Number(b.remainingDays) > 0);
+  const startYearPaid = Array.isArray(startYearBalances) ? startYearBalances.filter(isRegularPaid) : [];
+  const hasAnyPaidBalance = !startYearPaid.some(b => Number(b.remainingDays) < 0)
+    && startYearPaid.some(b => Number(b.remainingDays) > 0);
   const blockedUnpaidWithPaidBalance = selectedType?.classification === 'UNPAID' && hasAnyPaidBalance;
 
   function submitPayload(): SubmitLeaveRequestPayload {

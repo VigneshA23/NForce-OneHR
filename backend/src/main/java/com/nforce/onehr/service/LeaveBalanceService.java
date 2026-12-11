@@ -491,18 +491,28 @@ public class LeaveBalanceService {
                 .build());
     }
 
-    /** Paid days still available across every active regular paid type for {@code year} (the "use paid leave first" rule). */
+    /**
+     * Paid days the employee must use before unpaid leave (the "use paid leave first" rule) for {@code year}: what
+     * every active regular paid type has left, or 0 once any of them has dropped below zero (taken in advance) —
+     * unpaid leave is then open whatever the other types still show.
+     */
     @Transactional
     public BigDecimal availablePaidDays(UUID employeeUserId, int year, UUID excludeRequestId) {
-        return availablePaidDaysByType(employeeUserId, year, excludeRequestId).values().stream().reduce(ZERO, BigDecimal::add);
+        return paidLeftBeforeUnpaid(paidRemainingByType(employeeUserId, year, excludeRequestId).values());
     }
 
-    /** {@link #availablePaidDays} per type (types with nothing left included, as 0), in the order types are listed. */
+    /** {@link #availablePaidDays} from each type's remaining balance. */
+    static BigDecimal paidLeftBeforeUnpaid(Collection<BigDecimal> remaining) {
+        if (remaining.stream().anyMatch(d -> d.signum() < 0)) return ZERO;
+        return remaining.stream().reduce(ZERO, BigDecimal::add);
+    }
+
+    /** What each paid type has left (negative when taken in advance), in the order types are listed. */
     @Transactional
-    public Map<LeaveType, BigDecimal> availablePaidDaysByType(UUID employeeUserId, int year, UUID excludeRequestId) {
+    public Map<LeaveType, BigDecimal> paidRemainingByType(UUID employeeUserId, int year, UUID excludeRequestId) {
         Map<LeaveType, BigDecimal> out = new java.util.LinkedHashMap<>();
         for (LeaveType type : eligibleAnnualTypes(employeeUserId)) {
-            out.put(type, position(ensureBalance(employeeUserId, type, year), excludeRequestId).remaining().max(ZERO));
+            out.put(type, position(ensureBalance(employeeUserId, type, year), excludeRequestId).remaining());
         }
         return out;
     }
