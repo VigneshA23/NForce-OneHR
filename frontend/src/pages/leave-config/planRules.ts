@@ -99,6 +99,7 @@ export interface LimitsForm {
   noticeAppliesOverDays: string;
   allowHalfDay: boolean;
   allowHourly: boolean;
+  minHours: string;
   attachmentRequiredOverDays: string;
   /** Allowed file types; none ticked = any file. */
   attachmentFileTypes: AttachmentFileType[];
@@ -114,7 +115,7 @@ export interface LimitsForm {
 
 export const EMPTY_LIMITS: LimitsForm = {
   entitlementMode: 'QUOTA', minDaysPerRequest: '', maxDaysPerRequest: '', maxRequestsPerMonth: '',
-  maxConsecutiveDays: '', noticeDays: '', noticeAppliesOverDays: '', allowHalfDay: true, allowHourly: false,
+  maxConsecutiveDays: '', noticeDays: '', noticeAppliesOverDays: '', allowHalfDay: true, allowHourly: false, minHours: '',
   attachmentRequiredOverDays: '', attachmentFileTypes: [], notNextToTypeIds: [],
   sandwichEnabled: false, sandwichAppliesTo: 'BOTH', sandwichMinDays: '', sandwichAcrossRequests: false,
   backdateWindowDays: '', negativeBalanceLimitDays: '',
@@ -127,7 +128,7 @@ function limitsForm(l: PlanRuleLimits | null | undefined): LimitsForm {
     minDaysPerRequest: str(l.minDaysPerRequest), maxDaysPerRequest: str(l.maxDaysPerRequest),
     maxRequestsPerMonth: str(l.maxRequestsPerMonth),
     maxConsecutiveDays: str(l.maxConsecutiveDays), noticeDays: str(l.noticeDays), noticeAppliesOverDays: str(l.noticeAppliesOverDays),
-    allowHalfDay: l.allowHalfDay, allowHourly: l.allowHourly,
+    allowHalfDay: l.allowHalfDay, allowHourly: l.allowHourly, minHours: str(l.minHours),
     attachmentRequiredOverDays: str(l.attachmentRequiredOverDays), attachmentFileTypes: fileTypesOf(l.attachmentAllowedTypes),
     notNextToTypeIds: l.notNextToTypeIds ?? [],
     sandwichEnabled: l.sandwichEnabled ?? false, sandwichAppliesTo: l.sandwichAppliesTo ?? 'BOTH',
@@ -230,16 +231,13 @@ function num(v: string, label: string, min: number, max: number, int = false): n
   return n;
 }
 
-/** Leave by the hour is at least half an hour, in 0.5-hour steps (fixed, not set per plan). */
-export const HOURLY_MIN_HOURS = 0.5;
-
 /** 0.5, 1, 1.5, … (positive and a whole number of half hours). */
 export function isHalfHourStep(hours: number): boolean {
   return hours > 0 && Number.isInteger(hours * 2);
 }
 
-type NumericLimit = 'minDaysPerRequest' | 'maxDaysPerRequest' | 'maxRequestsPerMonth' | 'maxConsecutiveDays'
-  | 'noticeDays' | 'noticeAppliesOverDays' | 'attachmentRequiredOverDays' | 'sandwichMinDays'
+type NumericLimit ='minDaysPerRequest' | 'maxDaysPerRequest' | 'maxRequestsPerMonth' | 'maxConsecutiveDays'
+  | 'noticeDays' | 'noticeAppliesOverDays' | 'minHours' | 'attachmentRequiredOverDays' | 'sandwichMinDays'
   | 'backdateWindowDays' | 'negativeBalanceLimitDays';
 
 /** The limits payload for one type, or the first problem. Mirrors the server's checks. */
@@ -251,6 +249,7 @@ export function limitsPayload(t: LeaveType, f: LimitsForm, mode: EntitlementMode
     ['maxConsecutiveDays', 'days in a row', 0.5, 366, false],
     ['noticeDays', 'notice days', 1, 365, true],
     ['noticeAppliesOverDays', 'notice applies over', 0, 366, false],
+    ['minHours', 'minimum hours', 0.5, 23.5, false],
     ['attachmentRequiredOverDays', 'attachment required over', 0, 366, false],
     ['sandwichMinDays', 'sandwich minimum days', 0.5, 366, false],
     ['backdateWindowDays', 'back-dated days', 0, 365, true],
@@ -261,6 +260,13 @@ export function limitsPayload(t: LeaveType, f: LimitsForm, mode: EntitlementMode
     const n = num(f[key], label, min, max, int);
     if (typeof n === 'string') return `${t.name}: ${n}`;
     out[key] = n;
+  }
+  // Leave by the hour always has a minimum, in 0.5-hour steps (requests are in 0.5-hour steps too).
+  if (f.allowHourly && out.minHours == null) {
+    return `${t.name}: set the minimum hours when leave by the hour is allowed`;
+  }
+  if (f.allowHourly && out.minHours != null && !isHalfHourStep(out.minHours)) {
+    return `${t.name}: minimum hours must be in steps of 0.5 (e.g. 1, 1.5, 2)`;
   }
   if (out.minDaysPerRequest != null && out.maxDaysPerRequest != null && out.minDaysPerRequest > out.maxDaysPerRequest) {
     return `${t.name}: the minimum days per request can't be more than the maximum`;
@@ -281,7 +287,7 @@ export function limitsPayload(t: LeaveType, f: LimitsForm, mode: EntitlementMode
     maxRequestsPerMonth: out.maxRequestsPerMonth, maxRequestsPerYear: null,
     maxConsecutiveDays: out.maxConsecutiveDays, noticeDays: out.noticeDays,
     noticeAppliesOverDays: out.noticeDays == null ? null : out.noticeAppliesOverDays,
-    allowHalfDay: f.allowHalfDay, allowHourly: f.allowHourly, minHours: f.allowHourly ? HOURLY_MIN_HOURS : null,
+    allowHalfDay: f.allowHalfDay, allowHourly: f.allowHourly, minHours: f.allowHourly ? out.minHours : null,
     attachmentRequiredOverDays: out.attachmentRequiredOverDays,
     attachmentAllowedTypes: extensionsOf(f.attachmentFileTypes),
     attachmentMaxMb: null, // always ATTACHMENT_MAX_MB
