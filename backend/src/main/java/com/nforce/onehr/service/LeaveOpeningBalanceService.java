@@ -155,9 +155,10 @@ public class LeaveOpeningBalanceService {
             List<String> warnings = new ArrayList<>();
             int current = LeaveBalanceService.leaveYearOf(leaveBalanceService.today());
             if (type != null && y > current && type.isCarryForwardEnabled() && newCf.compareTo(curCf) != 0) {
-                warnings.add("Carry-forward is automatic for " + type.getName() + ": on "
-                        + LeaveBalanceService.yearStart(current + 1).format(java.time.format.DateTimeFormatter.ofPattern("d MMMM", java.util.Locale.ENGLISH))
-                        + " the unused " + LeaveBalanceService.yearLabel(current) + " days are added on top of this figure");
+                // LV-05: carry-forward is applied when HR confirms the year-end in the wizard, not on a fixed date.
+                warnings.add("Carry-forward is on for " + type.getName() + ": when HR closes " + LeaveBalanceService.yearLabel(current)
+                        + " in the year-end wizard, the unused " + LeaveBalanceService.yearLabel(current)
+                        + " days carried forward are added on top of this figure");
             }
 
             if (!errors.isEmpty()) errorRows++;

@@ -38,6 +38,50 @@ exists is that user granted the role (audited as `ROLE_SUPER_ADMIN_RECOVERED`). 
 Without the application, the equivalent SQL is: insert `(user_id, role_id)` into `user_roles` for the `SUPER_ADMIN` role
 and bump `users.token_version`.
 
+## Account Owners and fences
+
+One or two Account Owners govern what Super Admins may do (V346). Being an owner is not a role and grants no business
+permission; it opens Account Governance (`/governance`) only.
+
+* **First owner.** Start the backend once with `ONEHR_BOOTSTRAP_ACCOUNT_OWNER_EMAIL=<email of an active Super Admin>`.
+  It only acts when there is no active owner (audited as `ACCOUNT_OWNER_BOOTSTRAPPED`). Remove the variable afterwards.
+  Owners nominate or remove the second owner in the app; the last owner can't be removed.
+* **Fences** (`PAYROLL`, `POLICY_CONFIG`, `HR_REVERSALS`) limit what any account holding SUPER_ADMIN may exercise, whatever
+  role supplied the permission. An owner can give one Super Admin an exemption. `PAYROLL` and `POLICY_CONFIG` start open
+  (nothing changes at deploy); `HR_REVERSALS` starts closed.
+* **Delegation.** A fenced permission can only be added to or removed from a role by someone with an owner's delegation
+  grant for it. Holding the permission is not enough.
+* Changes touching high-impact or fenced permissions need `confirmHighRisk: true` and a reason (10–500 characters);
+  without them the API answers **428** with the items to confirm.
+
+## HR Revert / Undo
+
+`<module>:REVERT:ALL` (leave, approvals, attendance, penalization, expenses, employees, documents, policies) lets HR
+revert a recorded operation, and redo it once where that is safe. No role has it by default and Super Admins are fenced
+out of it, so nobody can revert until:
+
+1. an Account Owner grants a Super Admin (or another administrator) a **delegation** for the REVERT permissions needed;
+2. that person adds them to an HR custom role and assigns the role.
+
+Only operations made after this release are revertible: each is journaled with its exact prior state
+(`revertable_operations`) in the same transaction. Every revert and redo is kept in `revert_transactions` (append-only)
+and audited as `RECORD_REVERTED` / `RECORD_REDONE`; the original audit row is never changed. Nobody can revert an
+operation on their own record. Policy delete now archives the policy (kept with its acknowledgments).
+
+**Approval Center → Recall a decision** lists every decision taken in the Approval Center in the last 30 days. Each
+type is listed only to holders of the permission that reverts it:
+
+| Decision | Permission | What the revert does |
+| --- | --- | --- |
+| Leave, leave cancellation, WFH / partial day, overtime, rejected regularization, asset request, bank / ID change, FAQ / guide | `approvals:REVERT:ALL` | Back to Pending; the approval chain runs again. An approved leave's days, an approved cancellation's days (charged again), an approved bank / ID change (previous details restored) and a partial day's waived penalties are undone first. A bank / ID change also needs `employee_sensitive:APPROVE:ALL`. |
+| Approved regularization | `attendance:REVERT:ALL` | The day's attendance goes back to what it was; the request is marked Reverted. |
+| Expense claim (either stage) | `expenses:REVERT:ALL` | Back to the stage that decided it; never once the claim is paid. |
+
+Only decisions made after this release are listed (they are journaled when taken). A recall is refused if the record
+changed since (e.g. the asset was handed over, the FAQ was published, the details were edited again), when payroll
+already covers the dates, or for a Comp-Off leave's cancellation. The pages where these were revertible before keep
+working as they did.
+
 ## Rolling out the 401 change
 
 Unauthenticated requests now return **401** (previously an empty 403). The frontend treats an empty 403 and a 401 the

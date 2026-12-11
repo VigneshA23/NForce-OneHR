@@ -85,7 +85,8 @@ class MultiPolicyAssignmentIsolationTest {
         PenaltyDeductionService penaltyDeductionService = new PenaltyDeductionService(leaveTypeRepository, TestLeaveBalances.over(leaveTypeRepository, leaveBalanceRepository), snapshotSerializer);
         AttendancePenaltyEvaluationService penaltyEvaluationService =
                 new AttendancePenaltyEvaluationService(policyEngine, attendancePenaltyRepository, penaltyDeductionService,
-                        notificationService, employeeService, employeeRepository, emailService, auditService, snapshotSerializer);
+                        notificationService, employeeService, employeeRepository, auditService, snapshotSerializer,
+                        org.mockito.Mockito.mock(com.nforce.onehr.service.revert.RevertJournal.class));
         WorkingDayService workingDayService = new WorkingDayService(holidayRepository, leaveRequestRepository,
                 mock(EmployeeWeeklyOffPolicyAssignmentResolver.class), mock(WeeklyOffPolicyVersionResolver.class));
         PenalizationPolicyService penalizationPolicyService = new PenalizationPolicyService(versionRepository, tierRepository,

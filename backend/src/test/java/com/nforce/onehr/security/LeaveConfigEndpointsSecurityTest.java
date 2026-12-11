@@ -60,7 +60,8 @@ class LeaveConfigEndpointsSecurityTest {
             when(users.findByEmail(any())).thenReturn(Optional.of(User.builder().id(UUID.randomUUID()).email("user@test.com").build()));
             return new LeaveConfigController(mock(LeaveTypeService.class), mock(LeaveYearEndService.class), mock(com.nforce.onehr.service.LeaveAccrualService.class), users,
                     mock(com.nforce.onehr.service.LeaveJobMonitor.class), mock(com.nforce.onehr.service.LeaveOpeningBalanceService.class),
-                    mock(com.nforce.onehr.service.LeaveService.class), mock(com.nforce.onehr.service.LeaveYearSettingsService.class));
+                    mock(com.nforce.onehr.service.LeaveService.class), mock(com.nforce.onehr.service.LeaveYearSettingsService.class),
+                    mock(com.nforce.onehr.service.LeaveBalanceService.class));
         }
 
         @Bean com.nforce.onehr.controller.LeavePlanController leavePlanController() {
@@ -105,6 +106,8 @@ class LeaveConfigEndpointsSecurityTest {
                 Arguments.of("POST", "/api/leave-config/plans", "{\"name\":\"Interns\",\"rules\":[]}", CONFIGURE),
                 Arguments.of("PATCH", "/api/leave-config/plans/" + ID, "{\"name\":\"Interns 2\"}", CONFIGURE),
                 Arguments.of("POST", "/api/leave-config/plans/" + ID + "/versions", "{\"effectiveFrom\":\"2027-01-01\",\"rules\":[]}", CONFIGURE),
+                Arguments.of("POST", "/api/leave-config/plans/" + ID + "/versions/preview", "{\"effectiveFrom\":\"2027-01-01\",\"rules\":[]}", CONFIGURE),
+                Arguments.of("DELETE", "/api/leave-config/plan-versions/" + ID, null, CONFIGURE),
                 Arguments.of("POST", "/api/leave-config/plans/" + ID + "/clone", "{\"name\":\"Copy\"}", CONFIGURE),
                 Arguments.of("PATCH", "/api/leave-config/plans/" + ID + "/active", "{\"active\":false}", CONFIGURE),
                 Arguments.of("PATCH", "/api/leave-config/plans/" + ID + "/default", null, CONFIGURE),

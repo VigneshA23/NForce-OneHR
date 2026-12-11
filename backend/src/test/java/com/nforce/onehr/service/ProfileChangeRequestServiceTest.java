@@ -47,6 +47,7 @@ class ProfileChangeRequestServiceTest {
     @Spy private AuditSnapshotSerializer auditSnapshot = new AuditSnapshotSerializer(new ObjectMapper());
     @Mock private NotificationService notificationService;
     @Mock private EffectivePermissionService effectivePermissionService;
+    @Mock private com.nforce.onehr.service.revert.RevertJournal revertJournal;
     @InjectMocks private ProfileChangeRequestService service;
 
     private final UUID employeeId = UUID.randomUUID();

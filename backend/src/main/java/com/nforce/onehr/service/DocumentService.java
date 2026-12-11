@@ -41,6 +41,10 @@ public class DocumentService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private AuditService auditService;
 
+    // HR Revert (documents:REVERT): journals decisions, withdrawals and replacements with their exact prior state.
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.nforce.onehr.service.revert.RevertJournal revertJournal;
+
     // ── Employee: list my documents with required doc computation ──
 
     @Transactional(readOnly = true)
@@ -126,8 +130,10 @@ public class DocumentService {
         }
         int nextVersion = 1;
         UUID previousVersionId = null;
+        EmployeeDocument replaced = null;
         if (currentOpt.isPresent()) {
             EmployeeDocument current = currentOpt.get();
+            replaced = current;
             current.setSuperseded(true);
             docRepo.saveAndFlush(current);
             nextVersion = current.getVersionNumber() + 1;
@@ -150,6 +156,12 @@ public class DocumentService {
         doc = docRepo.save(doc);
         doc.setFileUrl("/api/documents/" + doc.getId() + "/file");
         doc = docRepo.save(doc);
+        if (replaced != null) {
+            Map<String, Object> after = com.nforce.onehr.service.revert.DocumentRevertHandler.replaceState(doc, replaced);
+            journal(com.nforce.onehr.service.revert.DocumentRevertHandler.VERSION_REPLACED, doc, actorId,
+                    dt.getName() + " replaced with version " + doc.getVersionNumber(),
+                    com.nforce.onehr.service.revert.DocumentRevertHandler.replacedBefore(after), after);
+        }
         return EmployeeDocumentResponse.from(doc);
     }
 
@@ -173,9 +185,14 @@ public class DocumentService {
         if (doc.isSuperseded() || !"PENDING_VERIFICATION".equals(doc.getStatus())) {
             throw new IllegalStateException("Only a document pending review can be withdrawn.");
         }
+        Map<String, Object> before = com.nforce.onehr.service.revert.DocumentRevertHandler.withdrawState(doc);
         doc.setStatus("WITHDRAWN");
         doc.setSuperseded(true);
-        return EmployeeDocumentResponse.from(docRepo.save(doc));
+        EmployeeDocument saved = docRepo.save(doc);
+        journal(com.nforce.onehr.service.revert.DocumentRevertHandler.WITHDRAWN, saved, actorId,
+                saved.getDocumentType().getName() + " withdrawn", before,
+                com.nforce.onehr.service.revert.DocumentRevertHandler.withdrawState(saved));
+        return EmployeeDocumentResponse.from(saved);
     }
 
     // ── HR/SA & owning employee: full version history for a document ──
@@ -253,6 +270,7 @@ public class DocumentService {
         if (!"PENDING_VERIFICATION".equals(doc.getStatus())) {
             throw new IllegalStateException("This document has already been reviewed. Please refresh.");
         }
+        Map<String, Object> revertBefore = com.nforce.onehr.service.revert.DocumentRevertHandler.decisionState(doc);
         if ("VERIFY".equalsIgnoreCase(req.getAction())) {
             doc.setStatus("VERIFIED");
             doc.setVerifiedBy(actor.getId());
@@ -283,7 +301,17 @@ public class DocumentService {
                     doc.getEmployeeUserId(), null,
                     "{\"document\":\"" + doc.getDocumentType().getName().replace("\"", "'") + "\",\"status\":\"" + doc.getStatus() + "\"}");
         }
-        return EmployeeDocumentResponse.from(docRepo.save(doc));
+        EmployeeDocument decided = docRepo.save(doc);
+        journal(com.nforce.onehr.service.revert.DocumentRevertHandler.DECISION, decided, actor.getId(),
+                decided.getDocumentType().getName() + " " + decided.getStatus().toLowerCase(Locale.ROOT), revertBefore,
+                com.nforce.onehr.service.revert.DocumentRevertHandler.decisionState(decided));
+        return EmployeeDocumentResponse.from(decided);
+    }
+
+    private void journal(String type, EmployeeDocument doc, UUID actorId, String summary, Map<String, ?> before, Map<String, ?> after) {
+        if (revertJournal == null) return;
+        revertJournal.record(com.nforce.onehr.service.revert.RevertJournal.entry("documents", type, "DOCUMENT", doc.getId())
+                .subject(doc.getEmployeeUserId()).actor(actorId).summary(summary).before(before).after(after).redoable(true));
     }
 
     // ── Serve file (HR/SA only; employee may get own) ──

@@ -185,6 +185,44 @@ export interface LeavePreview {
   days: { date: string; kind: 'WORKING' | 'SANDWICHED' | 'WEEKLY_OFF' | 'HOLIDAY'; days: number; note: string | null }[];
   /** The first reason it would be refused (dates, a plan rule, the balance), else null. */
   problem: string | null;
+  /**
+   * Set when only the balance is short (a new request of a regular paid type, at least half a day left): how it would
+   * be raised as two separate requests instead (POST /requests/split).
+   */
+  split?: LeaveSplitProposal | null;
+}
+
+/** One of the two requests a split raises: its dates and halves (as on the form), and its day count. */
+export interface LeaveSplitPart {
+  startDate: string;
+  endDate: string;
+  halfDay: boolean;
+  halfDaySession: 'FIRST_HALF' | 'SECOND_HALF' | null;
+  startSession: 'FIRST_HALF' | 'SECOND_HALF' | null;
+  endSession: 'FIRST_HALF' | 'SECOND_HALF' | null;
+  /** The first part's count; null on the second (it depends on the type chosen, see the options). */
+  days: number | null;
+  /** Why the first part would be refused on its own (a plan rule), else null. */
+  problem: string | null;
+}
+
+/** A leave type the second request can be: its day count there, and why it can't take the days, else null. */
+export interface LeaveSplitOption {
+  leaveTypeCode: string;
+  leaveTypeName: string;
+  classification: LeaveTypeClassification;
+  days: number | null;
+  problem: string | null;
+}
+
+/** Not enough balance: the first request (the type applied for) takes what the balance covers, the second the rest. */
+export interface LeaveSplitProposal {
+  leaveTypeCode: string;
+  leaveTypeName: string;
+  first: LeaveSplitPart;
+  second: LeaveSplitPart;
+  /** Unpaid Leave first, then the other types the employee may apply for. */
+  options: LeaveSplitOption[];
 }
 
 export interface CreateLeaveTypePayload {
@@ -267,6 +305,8 @@ export interface LeaveRequestRecord {
   /** A multi-day request that ends at midday: FIRST_HALF (its last date is half a day); null = full. */
   endSession?: 'FIRST_HALF' | null;
   totalDays: number;
+  /** V354: days taken in advance (not covered by credited days when applied / approved); 0 or null = none. */
+  advanceDays?: number | null;
   /** LV-07: weekly offs / holidays included in totalDays by the sandwich rule. */
   sandwichedDays?: number | null;
   durationType?: 'FULL_DAY' | 'HALF_DAY' | 'HOURLY' | 'QUARTER_DAY';
@@ -386,7 +426,7 @@ export interface SubmitLeaveRequestPayload {
 }
 
 /** JSON alone, or multipart ("request" JSON part + "attachment" file) when there is a file. */
-function requestInit(method: string, payload: SubmitLeaveRequestPayload, token: string, file?: File | null): RequestInit {
+function requestInit(method: string, payload: SubmitLeaveRequestPayload & { splitLeaveTypeCode?: string }, token: string, file?: File | null): RequestInit {
   if (!file) return { method, headers: authHeaders(token), body: JSON.stringify(payload) };
   const form = new FormData();
   form.append('request', new Blob([JSON.stringify(payload)], { type: 'application/json' }));
@@ -442,6 +482,14 @@ export const leaveApi = {
 
   submit: (payload: SubmitLeaveRequestPayload, token: string, file?: File | null) =>
     fetch(`${BASE}/requests`, requestInit('POST', payload, token, file)).then(handle<LeaveRequestRecord>),
+
+  /**
+   * Not enough balance: raise the request as two separate requests, the second as `splitLeaveTypeCode` (the server
+   * works out the cut again). Both or neither are saved; a file goes on both.
+   */
+  submitSplit: (payload: SubmitLeaveRequestPayload, splitLeaveTypeCode: string, token: string, file?: File | null) =>
+    fetch(`${BASE}/requests/split`, requestInit('POST', { ...payload, splitLeaveTypeCode }, token, file))
+      .then(handle<LeaveRequestRecord[]>),
 
   /** Edit a still-pending request — own requests only, PENDING status only (server-enforced). A file replaces the attachment. */
   update: (id: string, payload: SubmitLeaveRequestPayload, token: string, file?: File | null) =>
@@ -653,6 +701,56 @@ export interface PlanRuleLimits {
   negativeBalanceLimitDays?: number | null;
 }
 
+/**
+ * Saving a plan's rules: UPDATE the version viewed (`baseVersionId`) in place, or CREATE a new version from
+ * `effectiveFrom`. Either way, what changed since `baseVersionId` is carried into later versions that still had its values.
+ */
+export interface SavePlanVersionPayload {
+  mode: 'UPDATE' | 'CREATE';
+  baseVersionId: string;
+  effectiveFrom: string | null;
+  rules: PlanTypeRulePayload[];
+  recreditCredited: boolean;
+}
+
+/** One changed setting of one leave type. */
+export interface PlanRuleChange {
+  leaveTypeName: string;
+  setting: string;
+  before: string;
+  after: string;
+}
+
+/** What a save does to a later version: settings that get the change, and ones that keep the version's own value. */
+export interface PlanLaterVersionChange {
+  version: number;
+  effectiveFrom: string;
+  effectiveTo: string | null;
+  applied: string[];
+  kept: string[];
+  /** Why nothing could be carried into it, else null. */
+  problem: string | null;
+}
+
+/** What saving would do, before it is saved (POST /plans/{id}/versions/preview). */
+export interface PlanVersionImpact {
+  action: 'UPDATE' | 'CREATE';
+  /** The version updated; null for a new version. */
+  version: number | null;
+  effectiveFrom: string;
+  effectiveTo: string | null;
+  nothingChanged: boolean;
+  changes: PlanRuleChange[];
+  laterVersions: PlanLaterVersionChange[];
+  /** Employees on the plan in those dates. */
+  employees: number;
+  /** Their requests of a changed type starting in those dates — never recalculated. */
+  pendingLeave: number;
+  approvedLeave: number;
+  /** The dates start today or earlier: months already credited may differ (re-credit). */
+  affectsPast: boolean;
+}
+
 export interface LeavePlanVersionDetail {
   planId: string;
   planName: string;
@@ -821,10 +919,16 @@ export interface AccrualPreviewLine {
   days: number;
   creditDate: string;
   frequency: CreditFrequency;
-  status: 'CREDIT' | 'PAUSED';
+  /** PAUSED: every credit in the period withheld; PARTLY_PAUSED: some of them (the reason names which). */
+  status: 'CREDIT' | 'PAUSED' | 'PARTLY_PAUSED';
   reason: string | null;
-  /** "Apr 2026" or "Jan 2027 – Mar 2027": the calendar months credited (YE-06). */
+  /** The months covered as a range: "Jan – Mar 2027" or "Dec 2026 – Feb 2027". */
   period?: string;
+  /** First and last credit date of the period (creditDate is the last). */
+  firstCreditDate?: string | null;
+  /** The employee's balance of this type and leave year today, and once the period is credited. */
+  balanceNow?: number | null;
+  balanceAfter?: number | null;
 }
 
 export interface AccrualPreview {
@@ -834,6 +938,8 @@ export interface AccrualPreview {
   creditDays: number;
   paused: number;
   lines: AccrualPreviewLine[];
+  /** From the first month still due to the month of asOf, e.g. "Dec 2026 – Feb 2027"; null when nothing is due. */
+  period?: string | null;
 }
 
 /** YE-02: one employee x leave type row of the opening-balance template. */
@@ -899,6 +1005,22 @@ export interface AccrualCredit {
   label?: string;
 }
 
+/** LV-06: one employee an "applies to" rule covers today, with the facts the rule looks at. */
+export interface EligibleEmployee {
+  userId: string;
+  name: string;
+  employeeCode: string | null;
+  gender: string | null;
+  maritalStatus: string | null;
+  grade: string | null;
+  employmentType: string | null;
+  departmentId: string | null;
+  locationId: string | null;
+  joiningDate: string | null;
+  /** Hand-picked under "Always include". */
+  alwaysIncluded: boolean;
+}
+
 export interface DirectoryEmployee {
   userId: string;
   name: string;
@@ -918,6 +1040,10 @@ export const leaveConfigApi = {
 
   previewEligibility: (config: EligibilityConfig, token: string) =>
     send<{ eligibleCount: number; totalCount: number }>('POST', `${CONFIG}/types/eligibility-preview`, token, config),
+
+  /** LV-06: who those rules cover today, by name. */
+  eligibleEmployees: (config: EligibilityConfig, token: string) =>
+    send<EligibleEmployee[]>('POST', `${CONFIG}/types/eligibility-preview/employees`, token, config),
 
   runAccrual: (token: string) => send<AccrualRunResult>('POST', `${CONFIG}/accrual/run`, token),
   /** LV-03 dry run: what crediting on asOf (default today) would post; writes nothing. */
@@ -991,8 +1117,13 @@ export const leaveConfigApi = {
     send<ExitSettlement[]>('GET', `${CONFIG}/exit-settlements${from || to ? `?${new URLSearchParams({ ...(from ? { from } : {}), ...(to ? { to } : {}) })}` : ''}`, token),
   recomputeExitSettlement: (userId: string, token: string) =>
     send<ExitSettlement[]>('POST', `${CONFIG}/exit-settlements/${userId}/recompute`, token),
-  savePlanVersion: (id: string, payload: { effectiveFrom: string; rules: PlanTypeRulePayload[]; recreditCredited: boolean }, token: string) =>
+  savePlanVersion: (id: string, payload: SavePlanVersionPayload, token: string) =>
     send<LeavePlanDetail>('POST', `${CONFIG}/plans/${id}/versions`, token, payload),
+  previewPlanVersion: (id: string, payload: SavePlanVersionPayload, token: string) =>
+    send<PlanVersionImpact>('POST', `${CONFIG}/plans/${id}/versions/preview`, token, payload),
+  /** Only a scheduled version; the version before it runs on in its place. */
+  deletePlanVersion: (versionId: string, token: string) =>
+    send<LeavePlanDetail>('DELETE', `${CONFIG}/plan-versions/${versionId}`, token),
   clonePlan: (id: string, name: string, token: string) => send<LeavePlanDetail>('POST', `${CONFIG}/plans/${id}/clone`, token, { name }),
   setPlanActive: (id: string, active: boolean, token: string) => send<LeavePlanDetail>('PATCH', `${CONFIG}/plans/${id}/active`, token, { active }),
   setDefaultPlan: (id: string, token: string) => send<LeavePlanDetail>('PATCH', `${CONFIG}/plans/${id}/default`, token),

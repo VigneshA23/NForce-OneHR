@@ -29,10 +29,12 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class CompOffController {
 
+    // Comp-Off Management is view-only for Managers and HR; every change is Super Admin only (roles:VIEW:ALL is held by Super Admin alone).
+    private static final String SUPER_ADMIN = "hasAuthority('roles:VIEW:ALL')";
     private static final String VIEW = "hasAuthority('leave:VIEW:TEAM')";
-    private static final String APPROVE = "hasAuthority('leave:APPROVE:TEAM')";
-    private static final String CONFIGURE = "hasAuthority('leave_configuration:CONFIGURE:ALL')";
-    private static final String POLICY = "hasAuthority('compensation_policy:CONFIGURE:ALL')";
+    private static final String APPROVE = SUPER_ADMIN;
+    private static final String CONFIGURE = SUPER_ADMIN;
+    private static final String POLICY = SUPER_ADMIN;
     private static final String XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
     private final CompOffService compOffService;
@@ -50,11 +52,11 @@ public class CompOffController {
         return compOffService.mine(principal.getName());
     }
 
-    public record RequestForDate(@jakarta.validation.constraints.NotNull LocalDate workDate) {}
+    public record RequestForDate(@jakarta.validation.constraints.NotNull LocalDate workDate, java.math.BigDecimal hours) {}
 
     @PostMapping("/request")
     public DetectResult requestCompOff(@Valid @RequestBody RequestForDate req, Principal principal) {
-        return compOffService.requestForDate(req.workDate(), principal.getName());
+        return compOffService.requestForDate(req.workDate(), req.hours(), principal.getName());
     }
 
     @PostMapping("/claims/{id}/choose")

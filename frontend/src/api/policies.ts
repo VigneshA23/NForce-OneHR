@@ -181,6 +181,11 @@ export async function reactivatePolicy(token: string, id: number): Promise<Polic
   return handle(await fetch(`${BASE_POLICIES}/${id}/reactivate`, { method: 'POST', headers: authHeaders(token) }));
 }
 
+/** Deleted policies: delete archives a policy (kept with its acknowledgments; HR Revert can restore it). */
+export async function listArchivedPolicies(token: string): Promise<Policy[]> {
+  return handle(await fetch(`${BASE_POLICIES}/archived`, { headers: authHeaders(token) }));
+}
+
 export async function deletePolicy(token: string, id: number): Promise<void> {
   const res = await fetch(`${BASE_POLICIES}/${id}`, { method: 'DELETE', headers: authHeaders(token) });
   if (!res.ok) throw new Error(`Delete failed (${res.status})`);

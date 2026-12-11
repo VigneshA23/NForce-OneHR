@@ -115,4 +115,9 @@ public interface UserRepository extends JpaRepository<User, UUID> {
     // which (unlike the Exceptions dashboard and penalties) go to Managers/HR/Super Admins too.
     @Query("SELECT u.id FROM User u WHERE u.deletedAt IS NULL")
     Set<UUID> findAllNonDeletedUserIds();
+
+    /** HR Revert: the account row locked for the rest of the transaction. */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT u FROM User u WHERE u.id = :id")
+    Optional<User> findLockedById(@Param("id") UUID id);
 }

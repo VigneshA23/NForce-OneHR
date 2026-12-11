@@ -75,6 +75,7 @@ public class LeaveCancellationService {
     private final NotificationService notificationService;
     private final AttendanceProperties attendanceProperties;
     private final EffectivePermissionService effectivePermissionService;
+    private final com.nforce.onehr.service.revert.RevertJournal revertJournal;
 
     /** A pending cancellation in an approver's queue, with the request it would cancel. */
     public record PendingCancellation(LeaveCancellationDto cancellation, LeaveRequestResponse request) {}
@@ -147,18 +148,17 @@ public class LeaveCancellationService {
             throw new IllegalStateException("This leave has already started. Ask HR to cancel it.");
         }
 
-        LeaveCancellation c = cancellationRepository.save(LeaveCancellation.builder()
-                .leaveRequestId(r.getId()).cancelFrom(from).cancelTo(to)
-                .days(chargedWithin(r, from, to)).reason(req.reason().trim())
-                .byHr(!own).requestedBy(actor.getId()).requestedAt(now())
-                .build());
-
         if (!own) {
-            apply(c, r, actor, null);
+            LeaveCancellation c = applyHrCancellation(r, from, to, req.reason().trim(), actor);
             notifyEmployee(c, r, actor, "LEAVE_CANCELLED", "Leave Cancelled", "cancelled by " + leaveService.employeeName(actor.getId())
                     + ". Reason: " + c.getReason());
             return leaveService.toRequestResponse(r);
         }
+        LeaveCancellation c = cancellationRepository.save(LeaveCancellation.builder()
+                .leaveRequestId(r.getId()).cancelFrom(from).cancelTo(to)
+                .days(chargedWithin(r, from, to)).reason(req.reason().trim())
+                .byHr(false).requestedBy(actor.getId()).requestedAt(now())
+                .build());
         auditService.log(actor.getId(), "LEAVE_CANCELLATION_REQUESTED", r.getId(), null, auditSnapshot.toJson(snapshot(c)));
         String who = leaveService.employeeName(actor.getId());
         if (autoApproves(r)) {
@@ -205,7 +205,9 @@ public class LeaveCancellationService {
         if (!"APPROVED".equals(r.getStatus())) {
             throw new IllegalStateException("This leave is no longer approved.");
         }
+        Map<String, Object> revertBefore = revertState(c, r);
         apply(c, r, actor, blankToNull(reason));
+        journalDecision(c, r, actor, revertBefore, "approved");
         auditService.log(actor.getId(), "LEAVE_CANCELLATION_APPROVED", r.getId(), null, auditSnapshot.toJson(snapshot(c)));
         notifyEmployee(c, r, actor, "LEAVE_CANCELLED", "Leave Cancellation Approved",
                 "cancellation approved by " + leaveService.employeeName(actor.getId()) + "."
@@ -221,16 +223,115 @@ public class LeaveCancellationService {
         LeaveCancellation c = requirePending(cancellationId);
         LeaveRequest r = requireRequest(c.getLeaveRequestId());
         leaveService.requireAuthorizedApprover(actor, r.getEmployeeUserId());
+        Map<String, Object> revertBefore = revertState(c, r);
         c.setStatus(LeaveCancellation.REJECTED);
         c.setDecidedBy(actor.getId());
         c.setDecidedAt(now());
         c.setDecisionReason(reason.trim());
         cancellationRepository.save(c);
+        journalDecision(c, r, actor, revertBefore, "rejected");
         auditService.log(actor.getId(), "LEAVE_CANCELLATION_REJECTED", r.getId(), null, auditSnapshot.toJson(snapshot(c)));
         notifyEmployee(c, r, actor, "LEAVE_CANCELLATION_REJECTED", "Leave Cancellation Rejected",
                 "cancellation rejected by " + leaveService.employeeName(actor.getId()) + "; the leave stands. Reason: "
                         + c.getDecisionReason());
         return leaveService.toRequestResponse(r);
+    }
+
+    // ── HR Revert / Undo ─────────────────────────────────────────────────────────────────────────
+
+    /**
+     * The fields an approver's decision on a cancellation changes — the cancellation's own and the leave's — as the
+     * revert journal records them (and LeaveCancellationRecallHandler reads them back).
+     */
+    public static Map<String, Object> revertState(LeaveCancellation c, LeaveRequest r) {
+        return com.nforce.onehr.service.revert.RevertStates.state("status", c.getStatus(), "decidedBy", c.getDecidedBy(),
+                "decidedAt", com.nforce.onehr.service.revert.RevertStates.time(c.getDecidedAt()),
+                "decisionReason", c.getDecisionReason(), "days", c.getDays(), "payrollFlag", c.getPayrollFlag(),
+                "leaveStatus", r.getStatus(), "startDate", r.getStartDate(), "endDate", r.getEndDate(),
+                "totalDays", r.getTotalDays(), "startSession", r.getStartSession(), "endSession", r.getEndSession(),
+                "dayCounts", dayCountsState(r.getDayCounts()));
+    }
+
+    /**
+     * The charged days as structured data, not the stored text: day_counts is jsonb, which Postgres re-spaces, so the
+     * text read back never equals the text written; compared as a structure (numbers by value) it does.
+     */
+    private static Object dayCountsState(String json) {
+        LeaveDayCounts counts = LeaveDayCounts.parse(json);
+        return counts == null ? null : com.nforce.onehr.service.revert.RevertStates.read(counts.toJson());
+    }
+
+    /** Reads back a recorded {@link #dayCountsState} (or, defensively, a recorded JSON string). */
+    private static LeaveDayCounts dayCountsOf(Object state) {
+        if (state == null) return null;
+        return LeaveDayCounts.parse(state instanceof String s ? s : com.nforce.onehr.service.revert.RevertStates.write(state));
+    }
+
+    /** Journals an approver's decision on a cancellation request (approvals:REVERT recalls it to Pending). Not redoable. */
+    private void journalDecision(LeaveCancellation c, LeaveRequest r, User actor, Map<String, Object> before, String what) {
+        String range = LeaveService.date(c.getCancelFrom()) + (c.getCancelTo().equals(c.getCancelFrom()) ? "" : " to " + LeaveService.date(c.getCancelTo()));
+        revertJournal.record(com.nforce.onehr.service.revert.RevertJournal.entry("approvals",
+                        com.nforce.onehr.service.revert.LeaveCancellationRecallHandler.LEAVE_CANCELLATION_DECISION, "LEAVE_CANCELLATION", c.getId())
+                .subject(r.getEmployeeUserId()).actor(actor.getId())
+                .summary("Cancellation of " + r.getLeaveType().getName() + " on " + range + " " + what + " for " + leaveService.employeeName(r.getEmployeeUserId()))
+                .before(before)
+                .after(revertState(c, r)));
+    }
+
+    /**
+     * HR Revert (approvals:REVERT): an approver's decision on a cancellation goes back to Pending. For an approved
+     * cancellation the leave first gets back exactly the dates and day counts it had, and the cancelled days are
+     * charged to the balance again (throws, rolling the revert back, when the balance no longer covers them); the
+     * days' penalties are re-checked against the leave now on record. Runs inside the revert transaction; the caller
+     * has checked payroll, Comp-Off, overlapping leave and conflicting changes. The caller audits.
+     */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void recallDecision(LeaveCancellation c, LeaveRequest r, Map<String, Object> before, User actor) {
+        if (LeaveCancellation.APPROVED.equals(c.getStatus())) {
+            LeaveDayCounts original = dayCountsOf(before.get("dayCounts"));
+            if (original == null) {
+                throw new IllegalStateException("This leave has no recorded day counts, so its cancelled days can't be charged again.");
+            }
+            LeaveDayCounts cancelled = cancelledPart(original, LeaveService.CANCELLED.equals(r.getStatus()) ? null : LeaveDayCounts.parse(r.getDayCounts()));
+            r.setStatus(com.nforce.onehr.service.revert.RevertStates.string(before.get("leaveStatus")));
+            r.setStartDate(LocalDate.parse(before.get("startDate").toString()));
+            r.setEndDate(LocalDate.parse(before.get("endDate").toString()));
+            r.setTotalDays(new BigDecimal(before.get("totalDays").toString()));
+            r.setStartSession(com.nforce.onehr.service.revert.RevertStates.string(before.get("startSession")));
+            r.setEndSession(com.nforce.onehr.service.revert.RevertStates.string(before.get("endSession")));
+            r.setDayCounts(original.toJson());
+            leaveRequestRepository.save(r);
+            if (cancelled.total().signum() > 0) {
+                leaveBalanceService.consume(r.getEmployeeUserId(), r.getLeaveType(), cancelled.all().firstKey(), cancelled.all().lastKey(),
+                        cancelled.total(), cancelled, r.getId(), actor.getId());
+            }
+            leaveYearEndService.refreshTransfers(r.getEmployeeUserId(), r.getLeaveType(), c.getCancelFrom(), c.getCancelTo());
+            LocalDate lastPast = c.getCancelTo().isBefore(today()) ? c.getCancelTo() : today().minusDays(1);
+            if (!c.getCancelFrom().isAfter(lastPast)) {
+                leaveService.reevaluatePenalties(r.getEmployeeUserId(), c.getCancelFrom(), lastPast, "Leave cancellation recalled for ", actor);
+            }
+        }
+        c.setStatus(LeaveCancellation.PENDING);
+        c.setDecidedBy(null);
+        c.setDecidedAt(null);
+        c.setDecisionReason(null);
+        Object days = before.get("days");
+        if (days != null) c.setDays(new BigDecimal(days.toString()));
+        c.setPayrollFlag(null);
+        c.setPayrollNote(null);
+        c.setArrearsId(null);
+        cancellationRepository.save(c);
+    }
+
+    /** The days {@code original} charged that {@code kept} no longer does (kept == null: the whole leave was cancelled). */
+    static LeaveDayCounts cancelledPart(LeaveDayCounts original, LeaveDayCounts kept) {
+        NavigableMap<LocalDate, BigDecimal> working = new TreeMap<>(original.working());
+        NavigableMap<LocalDate, BigDecimal> sandwiched = new TreeMap<>(original.sandwiched());
+        if (kept != null) {
+            kept.working().keySet().forEach(working::remove);
+            kept.sandwiched().keySet().forEach(sandwiched::remove);
+        }
+        return new LeaveDayCounts(working, sandwiched);
     }
 
     /**
@@ -261,6 +362,60 @@ public class LeaveCancellationService {
     }
 
     // ── Applying a cancellation ──────────────────────────────────────────────────────────────────
+
+    /**
+     * An HR cancellation of [from, to], applied at once: the same path {@link #cancel} takes for HR, also used by
+     * HR Revert (leave:REVERT) to cancel a wrongly approved leave as a whole. The caller notifies.
+     */
+    public LeaveCancellation applyHrCancellation(LeaveRequest r, LocalDate from, LocalDate to, String reason, User actor) {
+        LeaveCancellation c = cancellationRepository.save(LeaveCancellation.builder()
+                .leaveRequestId(r.getId()).cancelFrom(from).cancelTo(to)
+                .days(chargedWithin(r, from, to)).reason(reason)
+                .byHr(true).requestedBy(actor.getId()).requestedAt(now())
+                .build());
+        apply(c, r, actor, null);
+        return c;
+    }
+
+    /** Payroll consequences of cancelling the whole of {@code r} now, for a revert preview. */
+    public record PayrollImpact(List<String> blockers, List<String> notes) {}
+
+    /**
+     * What {@link #flagPayroll} would do for the whole request, without doing it: unpaid days in a submitted run block
+     * (the run must be rolled back or approved first), unpaid days in an approved / disbursed run become arrears in the
+     * next payroll (a compensating entry; the processed payroll is never edited), paid days never change pay.
+     */
+    public PayrollImpact payrollImpactOfCancelling(LeaveRequest r) {
+        NavigableMap<LocalDate, BigDecimal> days = countsOf(r).all();
+        if (days.isEmpty()) return new PayrollImpact(List.of(), List.of());
+        List<String> blockers = new ArrayList<>();
+        List<String> notes = new ArrayList<>();
+        Set<String> cycles = new HashSet<>();
+        for (Payslip slip : payslipRepository.findVisibleForEmployeeBetween(r.getEmployeeUserId(), days.firstKey(),
+                days.lastKey().plusDays(62), LOCKED_RUNS)) {
+            LocalDate start = slip.getPayrollRun().getCycleStart();
+            LocalDate end = slip.getPayrollRun().getCycleEnd();
+            if (!cycles.add(start + "|" + end)) continue;
+            BigDecimal n = days.subMap(start, true, end, true).values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
+            if (n.signum() == 0) continue;
+            String cycle = LeaveService.date(start) + " to " + LeaveService.date(end);
+            if (r.getLeaveType().isPaid()) {
+                notes.add(LeaveBalanceService.formatDays(n) + " paid day(s) fall in the processed " + cycle + " payroll: pay is not affected.");
+            } else if (PayrollRunStatus.SUBMITTED.equals(slip.getPayrollRun().getStatus())) {
+                blockers.add(LeaveBalanceService.formatDays(n) + " unpaid day(s) fall in the submitted " + cycle
+                        + " payroll. Roll the run back or approve it first.");
+            } else {
+                notes.add(LeaveBalanceService.formatDays(n) + " unpaid day(s) fall in the processed " + cycle
+                        + " payroll: the loss of pay will be returned as arrears in the next payroll.");
+            }
+        }
+        return new PayrollImpact(blockers, notes);
+    }
+
+    /** Whether a cancellation of this leave is waiting for approval. */
+    public boolean hasPendingCancellation(UUID leaveRequestId) {
+        return cancellationRepository.findByLeaveRequestIdAndStatus(leaveRequestId, LeaveCancellation.PENDING).isPresent();
+    }
 
     /**
      * Gives the cancelled days back and shortens the request (or marks it CANCELLED when no day is left). The days

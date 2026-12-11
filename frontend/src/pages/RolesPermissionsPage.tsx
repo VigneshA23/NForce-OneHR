@@ -19,7 +19,7 @@ import {
 import { BulkAddPanel, CompareRolesModal, ConvertedManagersModal, PermissionHoldersModal, RoleHistory } from './roles/RoleTools';
 import { suggestCloneName, summarizeBulk } from '../lib/roleTools';
 import {
-  ACTION_LABEL, SCOPE_LABEL, fromGrantMap, grantKey, grantableScopes, sameGrants,
+  ACTION_LABEL, SCOPE_LABEL, fromGrantMap, grantKey, grantableScopes, isFenced, sameGrants,
   setGrant, summarizeGrants, toGrantMap, toGrants, type GrantMap,
 } from '../lib/rolePermissions';
 import {
@@ -97,13 +97,16 @@ function PermissionMatrix({ tree, map, onChange, readOnly, lockedReason }: {
           const grantable = grantableScopes(mine, node.code, a.action);
           const choices = scopeChoices(a, grantable, scope);
           const canToggle = editable && scopeChoices(a, grantable).length > 0;
+          const fenced = isFenced(mine, node.code, a.action);
           const unsupportedNote = a.minScope === a.maxScope
             ? `Only ${SCOPE_LABEL[a.maxScope] ?? a.maxScope} scope is supported here.`
             : `Supported scopes: ${SCOPE_LABEL[a.minScope] ?? a.minScope} to ${SCOPE_LABEL[a.maxScope] ?? a.maxScope}.`;
           return (
             <div key={a.action} className={scope ? 'nf-rl-act is-on' : 'nf-rl-act'}>
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600, color: scope ? 'var(--txt)' : 'var(--txt-mut)', cursor: canToggle ? 'pointer' : 'default', flex: 1, minWidth: 0 }}
-                title={editable && !canToggle ? "You can't grant a permission you don't hold yourself." : unsupportedNote}>
+                title={editable && !canToggle
+                  ? (fenced ? 'Fenced by the Account Owner: assigning it needs a delegation grant from an Account Owner.' : "You can't grant a permission you don't hold yourself.")
+                  : unsupportedNote}>
                 <input type="checkbox" checked={!!scope} disabled={!canToggle}
                   onChange={e => {
                     const r = applyAction(map, node, a, e.target.checked ? scopeChoices(a, grantable)[0] : null, mine);
@@ -112,6 +115,8 @@ function PermissionMatrix({ tree, map, onChange, readOnly, lockedReason }: {
                   }}
                   style={{ width: 15, height: 15, accentColor: 'var(--brand)', cursor: canToggle ? 'pointer' : 'not-allowed' }} />
                 {ACTION_LABEL[a.action] ?? a.action}
+                {fenced && <span title="Fenced by the Account Owner. Only holders of a delegation grant can add or remove it, and changes need a confirmed reason."
+                  style={{ fontSize: 10, fontWeight: 700, color: 'var(--risk)', display: 'inline-flex', alignItems: 'center', gap: 3 }}><Lock size={10} /> FENCED</span>}
               </label>
               {scope && (canToggle && choices.length > 1 ? (
                 <select aria-label={`${node.name} ${ACTION_LABEL[a.action] ?? a.action} scope`} value={scope}

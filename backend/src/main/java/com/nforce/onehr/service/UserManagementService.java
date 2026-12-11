@@ -6,6 +6,8 @@ import com.nforce.onehr.dto.penalization.CreateAllocationRequest;
 import com.nforce.onehr.entity.*;
 import com.nforce.onehr.repository.*;
 import com.nforce.onehr.dto.roles.RoleDtos;
+import com.nforce.onehr.exception.GovernanceBoundaryException;
+import com.nforce.onehr.exception.HighRiskConfirmationRequiredException;
 import com.nforce.onehr.security.EffectivePermissionService;
 import com.nforce.onehr.security.ForceLogoutBroadcaster;
 import com.nforce.onehr.util.RoleUtils;
@@ -46,6 +48,7 @@ public class UserManagementService {
     private final ShiftRepository shiftRepository;
     private final PasswordEncoder passwordEncoder;
     private final AuditService auditService;
+    private final ProbationService probationService;
     private final AuditSnapshotSerializer auditSnapshot;
     private final EmailService emailService;
     private final NotificationService notificationService;
@@ -80,7 +83,10 @@ public class UserManagementService {
     // Privilege-ceiling checks (see validateRoleChange / assertCanManage) and the effective-
     // permissions view of Manage Roles.
     private final EffectivePermissionService effectivePermissionService;
+    // Account Owner rules (V346): protected accounts, boundary refusals on record, high-risk confirmation.
+    private final GovernanceGuard governanceGuard;
     private final org.springframework.context.ApplicationEventPublisher applicationEventPublisher; // PN-04
+    private final com.nforce.onehr.service.revert.RevertJournal revertJournal;
 
     /** DOB, marital status, phone, personal email and emergency contact are sensitive profile data: entering them for another person needs employee_sensitive:EDIT, not just user_management:CREATE. */
     private void requireSensitiveEditIfProvided(User actor, CreateUserRequest req) {
@@ -112,7 +118,8 @@ public class UserManagementService {
         Set<Role> initialRoles = rolesFor(role);
         // Creating an account with a role IS assigning that role - same guard as Manage Roles, so
         // user_management:CREATE alone can never mint a Super Admin.
-        validateRoleChange(actor, null, Set.of(), initialRoles);
+        List<HighRiskConfirmationRequiredException.Item> highRisk =
+                validateRoleChange(actor, null, Set.of(), initialRoles, req.getReason(), req.getConfirmHighRisk());
         // Up front, before the employee code sequence is consumed or anything is saved.
         if (req.getManagerId() != null) requireEligibleReportingManager(req.getManagerId());
 
@@ -223,7 +230,9 @@ public class UserManagementService {
             selectedShift = shift;
         }
 
+        probationService.applyOnCreate(emp, req.getProbationEndDate(), req.getNoProbation());
         emp = employeeRepository.save(emp);
+        probationService.recordCreated(emp, actor.getId());
         applicationEventPublisher.publishEvent(new com.nforce.onehr.service.assignment.EmployeeAttributesChangedEvent(emp.getUserId())); // PN-04
         leaveService.initializeDefaultBalances(newUser.getId());
 
@@ -273,6 +282,8 @@ public class UserManagementService {
         }
 
         auditService.log(actor.getId(), "USER_CREATED", newUser.getId());
+        governanceGuard.highRiskApplied(actor, newUser.getId(), null,
+                "Created the account " + newUser.getEmail() + " with the " + roleCode + " role", highRisk, req.getReason());
         emailService.sendInviteEmail(newUser.getEmail(), req.getFullName().trim(), tempPassword);
         notificationService.send(newUser.getId(), "ACCOUNT",
                 "Welcome to OneHR",
@@ -332,12 +343,14 @@ public class UserManagementService {
         Employee emp = employeeRepository.findById(userId)
                 .orElseThrow(() -> new IllegalArgumentException("User not found"));
         User target = emp.getUser();
-        assertCanManage(actor, target);
+        assertCanManage(actor, target, "edit");
         String before = auditSnapshot.toJson(userSnapshot(emp, target));
         String currentRole = RoleUtils.primaryRoleCode(target.getRoles(), "EMPLOYEE");
         UUID currentManagerId = historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(userId)
                 .map(EmployeeManagerHistory::getManagerUserId)
                 .orElse(null);
+        // HR Revert (employees:REVERT): the revertible fields as they were, journaled below if any changed.
+        Map<String, Object> revertBefore = com.nforce.onehr.service.revert.EmployeeRevertHandler.fields(emp, target, currentManagerId);
         boolean forceLogoutRequired = false;
         boolean roleChanged = false;
         boolean managerChanged = false;
@@ -516,7 +529,8 @@ public class UserManagementService {
                 Set<Role> next = target.getRoles().stream().filter(r -> !r.isSystem())
                         .collect(Collectors.toCollection(HashSet::new));
                 next.addAll(rolesFor(newRole));
-                validateRoleChange(actor, target, target.getRoles(), next);
+                List<HighRiskConfirmationRequiredException.Item> highRisk =
+                        validateRoleChange(actor, target, target.getRoles(), next, req.getReason(), req.getConfirmHighRisk());
                 target.getRoles().clear();
                 target.getRoles().addAll(next);
                 forceLogoutRequired = true;
@@ -526,6 +540,8 @@ public class UserManagementService {
                 auditService.log(actor.getId(), "ROLE_CHANGED", userId,
                         auditSnapshot.toJson(Map.of("role", currentRole == null ? "" : currentRole)),
                         auditSnapshot.toJson(Map.of("role", roleCode)));
+                governanceGuard.highRiskApplied(actor, userId, null,
+                        "Changed " + target.getEmail() + "'s role from " + currentRole + " to " + roleCode, highRisk, req.getReason());
             }
         }
 
@@ -585,6 +601,7 @@ public class UserManagementService {
 
         String after = auditSnapshot.toJson(userSnapshot(emp, target));
         auditService.log(actor.getId(), "USER_UPDATED", userId, before, after);
+        journalFieldChanges(emp, target, revertBefore, managerChanged ? req.getManagerId() : currentManagerId, actor);
 
         if (forceLogoutRequired) {
             forceLogoutAfterCommit(target.getId());
@@ -605,10 +622,13 @@ public class UserManagementService {
         Employee emp = employeeRepository.findById(userId)
                 .orElseThrow(() -> new IllegalArgumentException("User not found"));
         User target = emp.getUser();
-        assertCanManage(actor, target);
+        assertCanManage(actor, target, "edit");
 
         String before = auditSnapshot.toJson(Map.of("joiningDate", emp.getJoiningDate().toString()));
+        LocalDate oldJoiningDate = emp.getJoiningDate();
         emp.setJoiningDate(req.getNewJoiningDate());
+        // A probation end date still on the policy default moves with the joining date.
+        probationService.onJoiningDateChanged(emp, oldJoiningDate, actor.getId());
         emp = employeeRepository.save(emp);
         applicationEventPublisher.publishEvent(new com.nforce.onehr.service.assignment.EmployeeAttributesChangedEvent(emp.getUserId())); // PN-04
 
@@ -710,7 +730,7 @@ public class UserManagementService {
                 .orElseThrow(() -> new IllegalArgumentException("User not found"));
         // A reset hands the actor a working temp password — the most direct takeover path if a
         // lesser admin could do it to a Super Admin.
-        assertCanManage(actor, target);
+        assertCanManage(actor, target, "reset the password of");
 
         // Snapshot deliberately excludes the password hash — never log credential material,
         // only the safe, hash-free "must change password" flag flip.
@@ -754,15 +774,25 @@ public class UserManagementService {
         Employee emp = employeeRepository.findById(userId)
                 .orElseThrow(() -> new IllegalArgumentException("User not found"));
         User target = emp.getUser();
-        assertCanManage(actor, target);
+        assertCanManage(actor, target, active ? "activate" : "deactivate");
 
-        if (!active) assertNotSelfOrLastActiveSuperAdmin(actor, target, "deactivate");
+        if (!active) {
+            assertNotSelfOrLastActiveSuperAdmin(actor, target, "deactivate");
+            governanceGuard.assertNotLastOwner(target, "deactivate");
+        }
 
+        boolean wasActive = target.isActive();
         String before = auditSnapshot.toJson(Map.of("active", target.isActive()));
         target.setActive(active);
         userRepository.save(target);
         String after = auditSnapshot.toJson(Map.of("active", active));
         auditService.log(actor.getId(), active ? "USER_ACTIVATED" : "USER_DEACTIVATED", userId, before, after);
+        if (wasActive && !active) {
+            revertJournal.record(com.nforce.onehr.service.revert.RevertJournal.entry("employees",
+                            com.nforce.onehr.service.revert.EmployeeRevertHandler.DEACTIVATED, "EMPLOYEE", userId)
+                    .subject(userId).actor(actor.getId()).summary(emp.getFullName() + " deactivated")
+                    .before(Map.of("active", true)).after(Map.of("active", false)).redoable(true));
+        }
         return toResponse(emp, findCurrentManager(userId), target, null);
     }
 
@@ -779,8 +809,24 @@ public class UserManagementService {
                 .orElseThrow(() -> new IllegalArgumentException("User not found"));
         if (target.getDeletedAt() != null)
             throw new IllegalArgumentException("User is already deleted");
-        assertCanManage(actor, target);
+        assertCanManage(actor, target, "delete");
+        boolean wasActive = target.isActive();
+        UUID manager = historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(userId)
+                .map(EmployeeManagerHistory::getManagerUserId).orElse(null);
+        softDelete(actor, target);
+        revertJournal.record(com.nforce.onehr.service.revert.RevertJournal.entry("employees",
+                        com.nforce.onehr.service.revert.EmployeeRevertHandler.DELETED, "EMPLOYEE", userId)
+                .subject(userId).actor(actor.getId())
+                .summary(employeeRepository.findById(userId).map(Employee::getFullName).orElse(target.getEmail()) + " deleted")
+                .before(com.nforce.onehr.service.revert.RevertStates.state("deleted", false, "active", wasActive, "managerUserId", manager))
+                .after(com.nforce.onehr.service.revert.RevertStates.state("deleted", true, "active", false, "managerUserId", null))
+                .redoable(true));
+    }
+
+    private void softDelete(User actor, User target) {
+        UUID userId = target.getId();
         assertNotSelfOrLastActiveSuperAdmin(actor, target, "delete");
+        governanceGuard.assertNotLastOwner(target, "delete");
         String before = auditSnapshot.toJson(Map.of("deletedAt", "null", "active", target.isActive()));
         target.setDeletedAt(Instant.now());
         target.setActive(false);
@@ -792,6 +838,201 @@ public class UserManagementService {
         historyRepository.closeCurrentEntry(userId, LocalDateTime.now());
         String after = auditSnapshot.toJson(Map.of("deletedAt", target.getDeletedAt().toString(), "active", false));
         auditService.log(actor.getId(), "USER_SOFT_DELETED", userId, before, after);
+    }
+
+    // ── HR Revert support (EmployeeRevertHandler) ─────────────────────────────────────────────────
+    // Each runs inside the revert's transaction; the handler has already checked REVERT, the self guard and
+    // assertCanManageForRevert. Nothing here is journaled again (a redo must not create a new operation).
+
+    private void journalFieldChanges(Employee emp, User user, Map<String, Object> before, UUID managerNow, User actor) {
+        List<Map<String, Object>> diff = com.nforce.onehr.service.revert.EmployeeRevertHandler.changed(before,
+                com.nforce.onehr.service.revert.EmployeeRevertHandler.fields(emp, user, managerNow));
+        if (diff.get(0).isEmpty()) return;
+        revertJournal.record(com.nforce.onehr.service.revert.RevertJournal.entry("employees",
+                        com.nforce.onehr.service.revert.EmployeeRevertHandler.FIELDS_UPDATED, "EMPLOYEE", emp.getUserId())
+                .subject(emp.getUserId()).actor(actor.getId())
+                .summary(emp.getFullName() + ": " + String.join(", ", diff.get(1).keySet()) + " changed")
+                .before(diff.get(0)).after(diff.get(1)).redoable(true));
+    }
+
+    /** The same account-management check every edit gets (privilege ceiling, Account Owner protection). */
+    @Transactional(readOnly = true)
+    public void assertCanManageForRevert(User actor, UUID userId) {
+        User target = userRepository.findById(userId).orElseThrow(() -> new java.util.NoSuchElementException("User not found"));
+        assertCanManage(actor, target, "revert changes to");
+    }
+
+    /** Why these field values can't be put back now (same validation as an edit). */
+    @Transactional(readOnly = true)
+    public List<String> restoreFieldBlockers(UUID userId, Map<String, Object> target) {
+        List<String> out = new ArrayList<>();
+        User user = userRepository.findById(userId).orElseThrow(() -> new java.util.NoSuchElementException("User not found"));
+        Employee emp = employeeRepository.findById(userId).orElseThrow(() -> new java.util.NoSuchElementException("Employee not found"));
+        if (user.getDeletedAt() != null) out.add("The account has been deleted since.");
+        if (target.containsKey("email")) {
+            String email = com.nforce.onehr.service.revert.RevertStates.string(target.get("email"));
+            if (email != null && !email.equalsIgnoreCase(user.getEmail()) && userRepository.existsByEmailAndDeletedAtIsNull(email.toLowerCase()))
+                out.add("Another account now uses " + email + ".");
+        }
+        if (target.containsKey("businessUnitId")) {
+            UUID id = com.nforce.onehr.service.revert.RevertStates.uuid(target.get("businessUnitId"));
+            if (id != null && businessUnitRepository.findById(id).isEmpty()) out.add("The previous business unit no longer exists.");
+        }
+        Department dept = emp.getDepartment();
+        if (target.containsKey("departmentId")) {
+            UUID id = com.nforce.onehr.service.revert.RevertStates.uuid(target.get("departmentId"));
+            dept = id == null ? null : departmentRepository.findById(id).orElse(null);
+            if (id != null && dept == null) out.add("The previous department no longer exists.");
+            else if (dept != null && !dept.isActive()) out.add("The previous department (" + dept.getName() + ") is inactive.");
+        }
+        Designation desig = emp.getDesignation();
+        if (target.containsKey("designationId")) {
+            UUID id = com.nforce.onehr.service.revert.RevertStates.uuid(target.get("designationId"));
+            desig = id == null ? null : designationRepository.findById(id).orElse(null);
+            if (id != null && desig == null) out.add("The previous designation no longer exists.");
+            else if (desig != null && !desig.isActive()) out.add("The previous designation (" + desig.getTitle() + ") is inactive.");
+        }
+        if (dept != null && desig != null && desig.getDepartmentId() != null && !desig.getDepartmentId().equals(dept.getId()))
+            out.add("'" + desig.getTitle() + "' is not a designation under the '" + dept.getName() + "' department.");
+        if (target.containsKey("managerUserId")) {
+            UUID manager = com.nforce.onehr.service.revert.RevertStates.uuid(target.get("managerUserId"));
+            if (manager != null) {
+                String problem = managerProblem(userId, manager);
+                if (problem != null) out.add("The previous reporting manager can't be assigned again: " + problem);
+            }
+        }
+        return out;
+    }
+
+    /** Null when {@code managerId} can be this employee's reporting manager now; otherwise why not. */
+    @Transactional(readOnly = true)
+    public String managerProblem(UUID employeeId, UUID managerId) {
+        User manager = userRepository.findById(managerId).orElse(null);
+        if (manager == null || manager.getDeletedAt() != null) return "that account no longer exists.";
+        if (!manager.isActive()) return "that account is inactive.";
+        try {
+            requireEligibleReportingManager(managerId);
+            validateNoCycle(employeeId, managerId);
+        } catch (IllegalArgumentException e) {
+            return e.getMessage();
+        }
+        return null;
+    }
+
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void restoreFieldsForRevert(UUID userId, Map<String, Object> target, User actor, String reason) {
+        List<String> blockers = restoreFieldBlockers(userId, target);
+        if (!blockers.isEmpty()) throw new IllegalStateException(String.join(" ", blockers));
+        Employee emp = employeeRepository.findById(userId).orElseThrow();
+        User user = emp.getUser();
+        String before = auditSnapshot.toJson(userSnapshot(emp, user));
+        for (Map.Entry<String, Object> f : target.entrySet()) {
+            Object v = f.getValue();
+            switch (f.getKey()) {
+                case "fullName" -> emp.setFullName(com.nforce.onehr.service.revert.RevertStates.string(v));
+                case "email" -> user.setEmail(v == null ? user.getEmail() : v.toString().toLowerCase().trim());
+                case "employmentType" -> emp.setEmploymentType(com.nforce.onehr.service.revert.RevertStates.string(v));
+                case "workMode" -> emp.setWorkMode(com.nforce.onehr.service.revert.RevertStates.string(v));
+                case "businessUnitId" -> emp.setBusinessUnit(v == null ? null
+                        : businessUnitRepository.findById(com.nforce.onehr.service.revert.RevertStates.uuid(v)).orElse(null));
+                case "departmentId" -> emp.setDepartment(v == null ? null
+                        : departmentRepository.findById(com.nforce.onehr.service.revert.RevertStates.uuid(v)).orElse(null));
+                case "designationId" -> emp.setDesignation(v == null ? null
+                        : designationRepository.findById(com.nforce.onehr.service.revert.RevertStates.uuid(v)).orElse(null));
+                case "managerUserId" -> {
+                    historyRepository.closeCurrentEntry(userId, LocalDateTime.now());
+                    UUID manager = com.nforce.onehr.service.revert.RevertStates.uuid(v);
+                    if (manager != null) historyRepository.save(EmployeeManagerHistory.builder()
+                            .employeeUserId(userId).managerUserId(manager).changedBy(actor.getId()).build());
+                }
+                default -> { }
+            }
+        }
+        user.setTokenVersion(user.getTokenVersion() + 1);
+        user.setTokenVersionReason("PROFILE_UPDATED");
+        userRepository.save(user);
+        employeeRepository.save(emp);
+        applicationEventPublisher.publishEvent(new com.nforce.onehr.service.assignment.EmployeeAttributesChangedEvent(userId));
+        String after = auditSnapshot.toJson(userSnapshot(emp, user));
+        AuditService.afterCommit(() -> auditService.log(actor.getId(), "USER_UPDATED", userId, before, after));
+        forceLogoutAfterCommit(userId);
+    }
+
+    @Transactional(readOnly = true)
+    public List<String> reactivateBlockers(UUID userId) {
+        List<String> out = new ArrayList<>();
+        User user = userRepository.findById(userId).orElseThrow(() -> new java.util.NoSuchElementException("User not found"));
+        if (user.getDeletedAt() != null) out.add("The account has been deleted since.");
+        if (employeeRepository.findExitedAt(userId) != null) out.add("The employee has been exit-processed; an exited employee can't be reactivated here.");
+        return out;
+    }
+
+    /** What stops disabling the account again (redo of a deactivation or delete). */
+    @Transactional(readOnly = true)
+    public List<String> deactivateBlockers(UUID userId) {
+        User target = userRepository.findById(userId).orElseThrow(() -> new java.util.NoSuchElementException("User not found"));
+        boolean superAdmin = target.getRoles().stream().anyMatch(r -> "SUPER_ADMIN".equals(r.getCode()));
+        if (superAdmin && target.isActive() && userRepository.findActiveSuperAdmins().stream().noneMatch(u -> !u.getId().equals(userId)))
+            return List.of("This is the last active Super Admin.");
+        try {
+            governanceGuard.assertNotLastOwner(target, "deactivate");
+        } catch (RuntimeException e) {
+            return List.of(e.getMessage());
+        }
+        return List.of();
+    }
+
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void setActiveForRevert(UUID userId, boolean active, User actor, String reason) {
+        User target = userRepository.findById(userId).orElseThrow();
+        if (active) {
+            List<String> blockers = reactivateBlockers(userId);
+            if (!blockers.isEmpty()) throw new IllegalStateException(String.join(" ", blockers));
+        } else {
+            assertNotSelfOrLastActiveSuperAdmin(actor, target, "deactivate");
+            governanceGuard.assertNotLastOwner(target, "deactivate");
+        }
+        boolean was = target.isActive();
+        target.setActive(active);
+        userRepository.save(target);
+        if (!active) forceLogoutAfterCommit(userId);
+        AuditService.afterCommit(() -> auditService.log(actor.getId(), active ? "USER_ACTIVATED" : "USER_DEACTIVATED", userId,
+                auditSnapshot.toJson(Map.of("active", was)), auditSnapshot.toJson(Map.of("active", active, "reason", reason))));
+    }
+
+    @Transactional(readOnly = true)
+    public List<String> undeleteBlockers(UUID userId) {
+        List<String> out = new ArrayList<>();
+        User user = userRepository.findById(userId).orElseThrow(() -> new java.util.NoSuchElementException("User not found"));
+        if (user.getDeletedAt() == null) out.add("The account is not deleted.");
+        else if (userRepository.existsByEmailAndDeletedAtIsNull(user.getEmail()))
+            out.add("Another account now uses " + user.getEmail() + ", so this one can't be restored.");
+        return out;
+    }
+
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void undeleteForRevert(UUID userId, boolean active, UUID managerUserId, User actor, String reason) {
+        List<String> blockers = undeleteBlockers(userId);
+        if (!blockers.isEmpty()) throw new IllegalStateException(String.join(" ", blockers));
+        User target = userRepository.findById(userId).orElseThrow();
+        target.setDeletedAt(null);
+        target.setActive(active);
+        userRepository.save(target);
+        boolean relinked = managerUserId != null && managerProblem(userId, managerUserId) == null;
+        if (relinked) {
+            historyRepository.save(EmployeeManagerHistory.builder()
+                    .employeeUserId(userId).managerUserId(managerUserId).changedBy(actor.getId()).build());
+        }
+        AuditService.afterCommit(() -> auditService.log(actor.getId(), "USER_RESTORED", userId,
+                auditSnapshot.toJson(Map.of("deleted", true)),
+                auditSnapshot.toJson(Map.of("deleted", false, "active", active, "managerRelinked", relinked, "reason", reason))));
+    }
+
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void softDeleteForRevert(UUID userId, User actor, String reason) {
+        User target = userRepository.findById(userId).orElseThrow();
+        if (target.getDeletedAt() != null) throw new IllegalStateException("The account is already deleted.");
+        softDelete(actor, target);
     }
 
     /**
@@ -825,11 +1066,13 @@ public class UserManagementService {
      *    removing can't strip a more-privileged account;
      *  - the last active Super Admin can't lose that role (same rule as deactivate/delete).
      */
-    private void validateRoleChange(User actor, User target, Set<Role> current, Set<Role> next) {
-        if (!effectivePermissionService.coverage(actor.getRoles()).contains(ASSIGN_ROLES_AUTHORITY))
+    private List<HighRiskConfirmationRequiredException.Item> validateRoleChange(User actor, User target, Set<Role> current,
+                                                                               Set<Role> next, String reason, Boolean confirmHighRisk) {
+        if (!effectivePermissionService.coverageOf(actor).contains(ASSIGN_ROLES_AUTHORITY))
             throw new AccessDeniedException("Missing " + ASSIGN_ROLES_AUTHORITY);
         if (target != null && target.getId().equals(actor.getId()))
             throw new IllegalArgumentException("You cannot change your own roles. Ask another administrator to do this.");
+        governanceGuard.assertMayManageAccount(actor, target, "change the roles of");
         for (Role added : next) {
             if (current.contains(added)) continue;
             if (!added.isActive())
@@ -839,14 +1082,25 @@ public class UserManagementService {
         }
         Set<Role> touched = new HashSet<>(current);
         touched.addAll(next);
-        effectivePermissionService.assertWithinCeiling(actor.getRoles(), effectivePermissionService.coverage(touched),
-                "You can only assign or remove roles whose permissions you hold yourself.");
+        // Fenced permissions need an Account Owner delegation to assign or remove; a Super Admin role's own
+        // fenced grants are never required (its reach into a fence is governed by the fence itself).
+        try {
+            effectivePermissionService.assertCanAdminister(actor, effectivePermissionService.administrationScope(touched),
+                    "You can only assign or remove roles whose permissions you hold yourself.");
+        } catch (GovernanceBoundaryException e) {
+            governanceGuard.recordRejection(actor, target == null ? null : target.getId(), null, e);
+            throw e;
+        }
         if (target != null && target.isActive() && holdsSuperAdmin(current) && !holdsSuperAdmin(next)) {
             boolean anotherActiveSuperAdminExists = userRepository.findActiveSuperAdmins().stream()
                     .anyMatch(u -> !u.getId().equals(target.getId()));
             if (!anotherActiveSuperAdminExists)
                 throw new IllegalArgumentException("Cannot remove Super Admin from the last active Super Admin. Assign Super Admin to another user first.");
         }
+        // Last, so a change that is refused anyway never asks for confirmation first.
+        return governanceGuard.requireConfirmation(
+                GovernanceGuard.changed(effectivePermissionService.administrationScope(current), effectivePermissionService.administrationScope(next)),
+                holdsSuperAdmin(current) != holdsSuperAdmin(next), confirmHighRisk, reason);
     }
 
     /**
@@ -854,9 +1108,15 @@ public class UserManagementService {
      * administrator resetting a Super Admin's password or editing their email). A Super Admin
      * always passes — their coverage is the superset (see EffectivePermissionService).
      */
-    private void assertCanManage(User actor, User target) {
-        effectivePermissionService.assertWithinCeiling(actor.getRoles(), effectivePermissionService.coverage(target.getRoles()),
-                "You can't manage this account: it has access beyond your own.");
+    private void assertCanManage(User actor, User target, String verb) {
+        governanceGuard.assertMayManageAccount(actor, target, verb);
+        try {
+            effectivePermissionService.assertCanAdminister(actor, effectivePermissionService.administrationScope(target.getRoles()),
+                    "You can't manage this account: it has access beyond your own.");
+        } catch (GovernanceBoundaryException e) {
+            governanceGuard.recordRejection(actor, target.getId(), null, e);
+            throw e;
+        }
     }
 
     private static boolean holdsSuperAdmin(Collection<Role> roles) {
@@ -887,8 +1147,14 @@ public class UserManagementService {
      * default Employee category is derived (see RoleCategorization), not stored. Like any other role change, it ends the user's sessions so their client
      * reloads the new nav/permissions (backend authorization is re-resolved per request anyway).
      */
-    @Transactional
     public RoleDtos.UserRolesResponse setUserRoles(UUID userId, Collection<Integer> roleIds, String actorEmail) {
+        return setUserRoles(userId, roleIds, null, null, actorEmail);
+    }
+
+    /** {@code reason}/{@code confirmHighRisk}: required (else 428) when the change is high-risk — see validateRoleChange. */
+    @Transactional
+    public RoleDtos.UserRolesResponse setUserRoles(UUID userId, Collection<Integer> roleIds, String reason,
+                                                   Boolean confirmHighRisk, String actorEmail) {
         User actor = requireActor(actorEmail);
         User target = userRepository.findById(userId).filter(u -> u.getDeletedAt() == null)
                 .orElseThrow(() -> new NoSuchElementException("User not found"));
@@ -904,7 +1170,8 @@ public class UserManagementService {
 
         Set<Role> current = new HashSet<>(target.getRoles());
         if (withoutBaseline(next).equals(withoutBaseline(current))) return getUserRoles(userId);
-        validateRoleChange(actor, target, current, next);
+        List<HighRiskConfirmationRequiredException.Item> highRisk =
+                validateRoleChange(actor, target, current, next, reason, confirmHighRisk);
 
         target.getRoles().clear();
         target.getRoles().addAll(next);
@@ -912,9 +1179,12 @@ public class UserManagementService {
         target.setTokenVersionReason("PROFILE_UPDATED");
         userRepository.save(target);
 
+        Map<String, Object> afterRoles = new LinkedHashMap<>(Map.of("roles", roleCodes(next)));
+        if (reason != null && !reason.isBlank()) afterRoles.put("reason", reason.trim());
+        if (!highRisk.isEmpty()) afterRoles.put("highRisk", true);
         auditService.log(actor.getId(), "ROLE_CHANGED", userId,
                 auditSnapshot.toJson(Map.of("roles", roleCodes(current))),
-                auditSnapshot.toJson(Map.of("roles", roleCodes(next))));
+                auditSnapshot.toJson(afterRoles));
         // Gaining or losing Super Admin is the single most sensitive access change: its own audit action so
         // it can be filtered and alerted on, alongside the generic ROLE_CHANGED above.
         if (holdsSuperAdmin(current) != holdsSuperAdmin(next)) {
@@ -924,6 +1194,8 @@ public class UserManagementService {
         }
         notificationService.send(target.getId(), "ACCOUNT", "Roles Updated",
                 "Your roles have been updated by an administrator.", "/profile");
+        governanceGuard.highRiskApplied(actor, userId, null,
+                "Changed the roles of " + target.getEmail() + " to " + roleCodes(next), highRisk, reason);
         forceLogoutAfterCommit(target.getId());
         return getUserRoles(userId);
     }

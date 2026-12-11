@@ -13,6 +13,13 @@ public final class AllocationRanges {
     public static final String FUTURE = "FUTURE";
     public static final String HISTORICAL = "HISTORICAL";
 
+    /**
+     * Stands in for "no end date" in overlap queries. A query must never test a date parameter for null
+     * ({@code :to IS NULL}): the Postgres driver sends a date without a type, so Postgres rejects the
+     * statement ("could not determine data type of parameter") whenever a real date is passed.
+     */
+    public static final LocalDate OPEN_END = LocalDate.of(9999, 12, 31);
+
     private AllocationRanges() {}
 
     public static String status(LocalDate from, LocalDate to, LocalDate today) {

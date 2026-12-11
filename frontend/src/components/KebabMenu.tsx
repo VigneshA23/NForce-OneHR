@@ -16,6 +16,7 @@ export interface KebabItem {
 
 // Label keyword -> icon, so every module's row actions look the same without touching each call site.
 const ICON_BY_KEYWORD: Array<[RegExp, LucideIcon]> = [
+  [/^(revert|undo|recall|redo)/i, Undo2],
   [/^(delete|remove|discard)/i, Trash2],
   [/^(edit|rename|update|change)/i, Pencil],
   [/^(deactivate|disable|suspend)/i, PowerOff],

@@ -30,6 +30,7 @@ export interface MyRequestItem {
   decidedAt?: string;
 
   // Leave
+  leaveTypeCode?: string;
   leaveTypeName?: string;
   leaveStartDate?: string;
   leaveEndDate?: string;

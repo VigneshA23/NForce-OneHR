@@ -122,6 +122,8 @@ public class LeaveService {
     private final LeaveShiftHours shiftHours;
     // LV-14: optional holidays are taken with the built-in Optional Holiday type, outside leave plans.
     private final OptionalHolidayService optionalHolidays;
+    // HR Revert/Undo: approvals and rejections are journaled with their exact prior state.
+    private final com.nforce.onehr.service.revert.RevertJournal revertJournal;
     private static final ObjectMapper PENALTY_JSON = new ObjectMapper();
     // @Lazy breaks a genuine construction-time cycle: LeaveService -> ExceptionService ->
     // AttendancePenaltyEvaluationService -> EmployeeService -> LeaveService (EmployeeService has
@@ -167,7 +169,7 @@ public class LeaveService {
                             .classification(t.getClassification()).entitlementBasis(t.getEntitlementBasis())
                             .systemKey(t.getSystemKey()).active(true)
                             .rules(catalog.ruleFor(actor.getId(), t.getId(), today)
-                                    .map(r -> ruleSummary(r.limits(), typeNames, myHoursPerDay)).orElse(null))
+                                    .map(r -> ruleSummary(r.limits(), typeNames, myHoursPerDay, CompOffService.isCompOffType(t))).orElse(null))
                             .availableFrom(a.available() ? null : a.availableFrom())
                             .availabilityNote(a.available() ? null : a.reason())
                             .build();
@@ -183,10 +185,10 @@ public class LeaveService {
     }
 
     /** LV-02: the apply form's view of a type's rules. */
-    private LeaveRuleSummary ruleSummary(LeavePlanCatalog.Limits l, Map<UUID, String> typeNames, BigDecimal hoursPerDay) {
+    private LeaveRuleSummary ruleSummary(LeavePlanCatalog.Limits l, Map<UUID, String> typeNames, BigDecimal hoursPerDay, boolean compOff) {
         return new LeaveRuleSummary(l.entitlementMode(), l.minDaysPerRequest(), l.maxDaysPerRequest(),
                 l.maxRequestsPerMonth(), l.maxRequestsPerYear(), l.maxConsecutiveDays(), l.noticeDays(),
-                l.noticeAppliesOverDays(), l.allowHalfDay(), l.allowHourly(), l.minHours(), l.attachmentRequiredOverDays(),
+                l.noticeAppliesOverDays(), l.allowHalfDay(), l.allowHourly() || compOff, l.minHours(), l.attachmentRequiredOverDays(),
                 LeaveRuleValidator.allowedExtensions(l), l.attachmentMaxMb(),
                 l.clubbingBlocked().stream().map(id -> typeNames.getOrDefault(id, "another leave type")).sorted().toList(),
                 hoursPerDay, l.sandwich().enabled(), l.sandwich().appliesTo(), l.sandwich().minDays(), l.sandwich().acrossRequests(),
@@ -211,21 +213,34 @@ public class LeaveService {
     @Transactional
     public List<LeaveBalanceResponse> listMyBalances(String actorEmail, Integer year) {
         User actor = requireActor(actorEmail);
-        int current = LeaveBalanceService.leaveYearOf(leaveBalanceService.today());
-        int y = requireViewableYear(year, current);
+        LocalDate today = leaveBalanceService.today();
+        int current = LeaveBalanceService.leaveYearOf(today);
+        int y = requireViewableYear(year, today);
         return y == current
                 ? leaveBalanceService.balancesFor(actor.getId(), y)
                 : leaveBalanceService.expectedBalancesFor(actor.getId(), y);
     }
 
-    /** Balances can be viewed for the current leave year or the next one only. */
-    private static int requireViewableYear(Integer year, int current) {
-        if (year == null) return current;
-        if (year != current && year != current + 1) {
-            throw new IllegalArgumentException("Leave balances can be viewed for " + LeaveBalanceService.yearLabel(current) + " or "
-                    + LeaveBalanceService.yearLabel(current + 1) + " only.");
+    /**
+     * Balances can be viewed for the current leave year, and the next one only from the start of the current year's
+     * last two months (1 November for a January leave year), the same rule as the year switcher ({@link LeaveYear#viewable}).
+     * Enforced here so the next year's expected balance can't be read earlier by calling the API directly.
+     */
+    static int requireViewableYear(Integer year, LocalDate today) {
+        int current = LeaveYear.of(today);
+        if (year == null || year == current) return current;
+        LocalDate nextFrom = LeaveYear.nextYearViewableFrom(current);
+        if (year == current + 1) {
+            if (today.isBefore(nextFrom)) {
+                throw new IllegalArgumentException("Leave balances for " + LeaveBalanceService.yearLabel(year) + " can be viewed from "
+                        + nextFrom.format(DateTimeFormatter.ofPattern("d MMMM yyyy", java.util.Locale.ENGLISH)) + ".");
+            }
+            return year;
         }
-        return year;
+        throw new IllegalArgumentException(today.isBefore(nextFrom)
+                ? "Leave balances can be viewed for " + LeaveBalanceService.yearLabel(current) + " only."
+                : "Leave balances can be viewed for " + LeaveBalanceService.yearLabel(current) + " or "
+                        + LeaveBalanceService.yearLabel(current + 1) + " only.");
     }
 
     /**
@@ -242,8 +257,9 @@ public class LeaveService {
     @Transactional(readOnly = true)
     public List<LeaveBalanceResponse> listTeamBalances(String actorEmail, Integer year) {
         User actor = requireActor(actorEmail);
-        int current = LeaveBalanceService.leaveYearOf(leaveBalanceService.today());
-        int y = requireViewableYear(year, current);
+        LocalDate today = leaveBalanceService.today();
+        int current = LeaveBalanceService.leaveYearOf(today);
+        int y = requireViewableYear(year, today);
         List<UUID> reportIds = historyRepository.findCurrentDirectReportIds(actor.getId());
         if (reportIds.isEmpty()) {
             return List.of();
@@ -281,7 +297,15 @@ public class LeaveService {
     /** Submit with an optional attachment (LV-02: some types need one over a number of days). */
     @Transactional
     public LeaveRequestResponse submitRequest(CreateLeaveRequestRequest req, MultipartFile attachment, String actorEmail) {
-        User actor = requireActor(actorEmail);
+        return submitOne(req, attachment, requireActor(actorEmail), null);
+    }
+
+    /**
+     * One new request. {@code splitFrom}: this is the second of two requests raised because {@code splitFrom}'s balance
+     * ran short ({@link #submitSplit}); the "use paid leave first" rule then leaves that type out, since the first
+     * request already took what it can cover.
+     */
+    private LeaveRequestResponse submitOne(CreateLeaveRequestRequest req, MultipartFile attachment, User actor, LeaveType splitFrom) {
         LeaveType type = leaveTypeRepository.findByCode(req.getLeaveTypeCode())
                 .orElseThrow(() -> new IllegalArgumentException("Unknown leave type: " + req.getLeaveTypeCode()));
         if (!type.isActive()) {
@@ -315,10 +339,8 @@ public class LeaveService {
                 fractionOf(req, actor.getId()), edges, null, null);
         // Any existing PENDING/APPROVED request whose date range overlaps this new one blocks the
         // submission, regardless of whether the new request starts today, in the future, or spans
-        // multiple days; REJECTED never blocks. Overlap test: existing.start <= new.end AND
-        // existing.end >= new.start.
-        if (leaveRequestRepository.existsByEmployeeUserIdAndStatusInAndStartDateLessThanEqualAndEndDateGreaterThanEqual(
-                actor.getId(), OVERLAP_BLOCKING_STATUSES, req.getEndDate(), req.getStartDate())) {
+        // multiple days; REJECTED never blocks — unless the two only take opposite halves of their shared date.
+        if (overlapsExisting(actor.getId(), req, null)) {
             throw new IllegalArgumentException("You already have a pending or approved leave request that overlaps these dates.");
         }
 
@@ -328,7 +350,9 @@ public class LeaveService {
         ruleValidator.validate(new LeaveRuleValidator.Candidate(actor.getId(), type, req.getStartDate(), req.getEndDate(),
                 totalDays, req.isHalfDay() || edges.any(), partialHours(req, actor.getId()), hasFile, null), today, false);
 
-        validateEntitlement(actor.getId(), type, req.getStartDate(), req.getEndDate(), totalDays, null, count.counts());
+        validateEntitlement(actor.getId(), type, req.getStartDate(), req.getEndDate(), totalDays, null, count.counts(), splitFrom);
+        BigDecimal advanceDays = leaveBalanceService.advanceDays(actor.getId(), type, req.getStartDate(), req.getEndDate(),
+                totalDays, null, count.counts());
         // LV-14: which optional holiday this is, and whether the location lets it through without approval.
         UUID holidayId = type.isOptionalHoliday()
                 ? optionalHolidays.requireTakeable(actor.getId(), req.getStartDate(), null, null).getId() : null;
@@ -344,6 +368,7 @@ public class LeaveService {
                 .startSession(edges.startHalf() ? LeaveHalfDaySession.SECOND_HALF : null)
                 .endSession(edges.endHalf() ? LeaveHalfDaySession.FIRST_HALF : null)
                 .totalDays(totalDays)
+                .advanceDays(advanceDays)
                 .status("PENDING")
                 .employeeReason(req.getReason().trim())
                 // is_half_day stays authoritative for half days; HOURLY (LV-02) keeps its hours in leave_hours.
@@ -438,8 +463,7 @@ public class LeaveService {
         LeaveDayCalculator.Result count = dayCalculator.calculate(actor.getId(), type, req.getStartDate(), req.getEndDate(),
                 fractionOf(req, actor.getId()), edges, existingId, existing.getCreatedAt());
 
-        if (leaveRequestRepository.existsByEmployeeUserIdAndStatusInAndStartDateLessThanEqualAndEndDateGreaterThanEqualAndIdNot(
-                actor.getId(), OVERLAP_BLOCKING_STATUSES, req.getEndDate(), req.getStartDate(), existingId)) {
+        if (overlapsExisting(actor.getId(), req, existingId)) {
             throw new IllegalArgumentException("You already have a pending or approved leave request that overlaps these dates.");
         }
 
@@ -451,6 +475,8 @@ public class LeaveService {
                 totalDays, req.isHalfDay() || edges.any(), partialHours(req, actor.getId()), hasFile, existingId), today, false);
 
         validateEntitlement(actor.getId(), type, req.getStartDate(), req.getEndDate(), totalDays, existingId, count.counts());
+        BigDecimal advanceDays = leaveBalanceService.advanceDays(actor.getId(), type, req.getStartDate(), req.getEndDate(),
+                totalDays, existingId, count.counts());
 
         String before = auditSnapshot.toJson(Map.of(
                 "leaveTypeCode", existing.getLeaveType().getCode(),
@@ -472,6 +498,7 @@ public class LeaveService {
         existing.setStartSession(edges.startHalf() ? LeaveHalfDaySession.SECOND_HALF : null);
         existing.setEndSession(edges.endHalf() ? LeaveHalfDaySession.FIRST_HALF : null);
         existing.setTotalDays(totalDays);
+        existing.setAdvanceDays(advanceDays);
         existing.setEmployeeReason(req.getReason().trim());
         existing.setDurationType(durationTypeOf(req));
         existing.setLeaveHours(partialHours(req, actor.getId()));
@@ -578,6 +605,10 @@ public class LeaveService {
                     + " must use the same start and end date");
         }
         if (req.getHours() == null) return;
+        // A quarter day is a quarter of the shift (e.g. 2.25 h); hours asked for directly go in 0.5-hour steps.
+        if (req.getHours().signum() > 0 && !LeavePlanService.isHalfHourStep(req.getHours())) {
+            throw new IllegalArgumentException("Leave by the hour is in steps of 0.5 hour (e.g. 1, 1.5, 2).");
+        }
         BigDecimal day = shiftHours.hoursPerDay(employeeUserId, req.getStartDate());
         if (req.getHours().signum() <= 0 || req.getHours().compareTo(day) >= 0) {
             throw new IllegalArgumentException("Leave by the hour must be more than 0 and less than "
@@ -683,6 +714,7 @@ public class LeaveService {
             return LeavePreviewResponse.refused(e.getMessage());
         }
         String problem = null;
+        boolean shortBalance = false;
         try {
             LocalDate appliedOn = editing == null || editing.getCreatedAt() == null ? today : editing.getCreatedAt().toLocalDate();
             requireWithinBackdateWindow(actor.getId(), type, req.getStartDate(), appliedOn.isBefore(today) ? appliedOn : today);
@@ -691,22 +723,25 @@ public class LeaveService {
             } else {
                 requireAvailable(actor.getId(), type, req.getStartDate(), editing == null || !editing.getLeaveType().getId().equals(type.getId()));
             }
-            boolean overlaps = excludeId == null
-                    ? leaveRequestRepository.existsByEmployeeUserIdAndStatusInAndStartDateLessThanEqualAndEndDateGreaterThanEqual(
-                            actor.getId(), OVERLAP_BLOCKING_STATUSES, req.getEndDate(), req.getStartDate())
-                    : leaveRequestRepository.existsByEmployeeUserIdAndStatusInAndStartDateLessThanEqualAndEndDateGreaterThanEqualAndIdNot(
-                            actor.getId(), OVERLAP_BLOCKING_STATUSES, req.getEndDate(), req.getStartDate(), excludeId);
-            if (overlaps) throw new IllegalArgumentException("You already have a pending or approved leave request that overlaps these dates.");
+            if (overlapsExisting(actor.getId(), req, excludeId)) {
+                throw new IllegalArgumentException("You already have a pending or approved leave request that overlaps these dates.");
+            }
             ruleValidator.validate(new LeaveRuleValidator.Candidate(actor.getId(), type, req.getStartDate(), req.getEndDate(),
                     count.total(), req.isHalfDay() || edges.any(), partialHours(req, actor.getId()), true, excludeId), today, false);
+            // Every other check passed: only the balance is left. A new request it can't cover may be raised as two.
+            shortBalance = editing == null && splittable(type, req);
             validateEntitlement(actor.getId(), type, req.getStartDate(), req.getEndDate(), count.total(), excludeId, count.counts());
+            shortBalance = false;
         } catch (IllegalArgumentException | IllegalStateException e) {
             problem = e.getMessage();
         }
+        LeavePreviewResponse.Split split = shortBalance
+                ? planSplit(actor.getId(), type, req, count).map(p -> splitView(actor, type, p, today)).orElse(null)
+                : null;
         return new LeavePreviewResponse(count.total(), count.workingDays(), count.sandwichedDays(), count.summary(),
                 count.counts().byYear(),
                 count.days().stream().map(d -> new LeavePreviewResponse.Day(d.date(), d.kind(), d.days(), d.note())).toList(),
-                problem);
+                problem, split);
     }
 
     private static String durationTypeOf(CreateLeaveRequestRequest req) {
@@ -844,6 +879,21 @@ public class LeaveService {
      */
     private void validateEntitlement(UUID employeeUserId, LeaveType type, LocalDate start, LocalDate end,
                                      BigDecimal totalDays, UUID excludeRequestId, LeaveDayCounts counts) {
+        validateEntitlement(employeeUserId, type, start, end, totalDays, excludeRequestId, counts, null);
+    }
+
+    /**
+     * {@code splitFrom}: the request is the second of two raised because {@code splitFrom}'s balance ran short; the
+     * "use paid leave first" rule then counts only the other paid types (the first request took what
+     * {@code splitFrom} can cover; a leftover such as a quarter day can't be booked for these dates).
+     */
+    private void validateEntitlement(UUID employeeUserId, LeaveType type, LocalDate start, LocalDate end,
+                                     BigDecimal totalDays, UUID excludeRequestId, LeaveDayCounts counts, LeaveType splitFrom) {
+        if (splitFrom != null && !type.isPaid() && !type.isOptionalHoliday() && !CompOffService.isCompOffType(type)) {
+            String blocker = paidLeftFirst(employeeUserId, LeaveBalanceService.leaveYearOf(start), excludeRequestId, splitFrom);
+            if (blocker != null) throw new IllegalArgumentException(blocker);
+            return;
+        }
         if (type.isOptionalHoliday()) {
             // LV-14: one of the location's optional holidays, within the year's allowance; no leave balance.
             optionalHolidays.requireTakeable(employeeUserId, start, null, excludeRequestId);
@@ -863,6 +913,190 @@ public class LeaveService {
             return;
         }
         leaveBalanceService.requireAvailable(employeeUserId, type, start, end, totalDays, excludeRequestId, counts);
+    }
+
+    /** "Use your remaining paid leave first: 3 days of Study Leave." for the paid types other than {@code except}, or null. */
+    private String paidLeftFirst(UUID employeeUserId, int year, UUID excludeRequestId, LeaveType except) {
+        List<String> left = new ArrayList<>();
+        leaveBalanceService.availablePaidDaysByType(employeeUserId, year, excludeRequestId).forEach((t, days) -> {
+            if (!t.getId().equals(except.getId()) && days.signum() > 0) {
+                left.add(formatDays(days) + (days.compareTo(BigDecimal.ONE) == 0 ? " day" : " days") + " of " + t.getName());
+            }
+        });
+        return left.isEmpty() ? null : "Use your remaining paid leave first: " + String.join(", ", left) + ".";
+    }
+
+    /**
+     * Whether the employee already has a PENDING/APPROVED request taking the same part of any of these dates. The
+     * date-range query decides first; only when it finds something are those requests loaded, so that two requests
+     * taking opposite halves of a shared date (e.g. the two raised when the balance runs short) don't clash.
+     */
+    private boolean overlapsExisting(UUID employeeUserId, CreateLeaveRequestRequest req, UUID excludeRequestId) {
+        boolean any = excludeRequestId == null
+                ? leaveRequestRepository.existsByEmployeeUserIdAndStatusInAndStartDateLessThanEqualAndEndDateGreaterThanEqual(
+                        employeeUserId, OVERLAP_BLOCKING_STATUSES, req.getEndDate(), req.getStartDate())
+                : leaveRequestRepository.existsByEmployeeUserIdAndStatusInAndStartDateLessThanEqualAndEndDateGreaterThanEqualAndIdNot(
+                        employeeUserId, OVERLAP_BLOCKING_STATUSES, req.getEndDate(), req.getStartDate(), excludeRequestId);
+        if (!any) return false;
+        List<LeaveRequest> found = leaveRequestRepository.findActiveInRange(employeeUserId, OVERLAP_BLOCKING_STATUSES,
+                        req.getStartDate(), req.getEndDate()).stream()
+                .filter(r -> !r.getId().equals(excludeRequestId)).toList();
+        // Found by the check above but not loaded now (withdrawn in between): stay on the safe side.
+        return found.isEmpty() || LeaveOverlap.conflictsWithAny(LeaveOverlap.Span.of(req), found);
+    }
+
+    // ── Not enough balance: two separate requests ───────────────────────────────────────────────
+
+    /** Working dates a split scans at most (a request this long is far beyond any balance shortfall). */
+    private static final int MAX_SPLIT_WORKING_DAYS = 62;
+
+    /**
+     * Whether a new request of {@code type} its balance can't cover may be raised as two requests instead: a regular
+     * paid type with a yearly balance, taken in whole or half days over a range (not one half day, hours or a quarter day).
+     */
+    static boolean splittable(LeaveType type, CreateLeaveRequestRequest req) {
+        return type.isPaid() && type.isAnnualBalance() && !type.isOptionalHoliday() && !type.isPerOccurrence()
+                && !CompOffService.isCompOffType(type) && !req.isHalfDay() && !req.isQuarterDay() && req.getHours() == null;
+    }
+
+    /** The cut chosen for a split and its first request's count (the second's depends on the type picked for it). */
+    private record SplitPlan(LeaveSplit.Cut cut, LeaveDayCalculator.Result firstCount) {}
+
+    /**
+     * The latest cut whose first request (of {@code type}) the balance still covers; empty when not even half a day is
+     * covered. A first request's count only grows as it gets longer (sandwiched days, leave years filling in order),
+     * so the scan stops at the first cut the balance can't cover. Never throws on a short balance (see
+     * {@link LeaveBalanceService#shortfall}), so it is safe inside {@link #submitSplit}'s transaction.
+     */
+    private Optional<SplitPlan> planSplit(UUID employeeUserId, LeaveType type, CreateLeaveRequestRequest req,
+                                          LeaveDayCalculator.Result whole) {
+        if (!splittable(type, req)) return Optional.empty();
+        List<LocalDate> working = whole.days().stream()
+                .filter(d -> LeaveDayCalculator.WORKING.equals(d.kind()) && d.days().signum() > 0)
+                .map(LeaveDayCalculator.Day::date).limit(MAX_SPLIT_WORKING_DAYS).toList();
+        boolean halfDays = planRuleService.ruleFor(employeeUserId, type.getId(), req.getStartDate())
+                .map(r -> r.limits().allowHalfDay()).orElse(true);
+        SplitPlan best = null;
+        for (LeaveSplit.Cut cut : LeaveSplit.cuts(req, working, halfDays)) {
+            CreateLeaveRequestRequest first = cut.first();
+            LeaveDayCalculator.Result c;
+            try {
+                c = dayCalculator.calculate(employeeUserId, type, first.getStartDate(), first.getEndDate(),
+                        fractionOf(first, employeeUserId), edgesOf(first), null, null);
+            } catch (IllegalArgumentException e) {
+                continue;
+            }
+            if (leaveBalanceService.shortfall(employeeUserId, type, first.getStartDate(), first.getEndDate(), c.total(),
+                    null, c.counts()).isPresent()) break;
+            best = new SplitPlan(cut, c);
+        }
+        return Optional.ofNullable(best);
+    }
+
+    /**
+     * Not enough balance of the type applied for: raise it as two separate, independent requests instead, chosen on
+     * the apply form's confirmation screen. The first (of {@code req}'s type) takes the earliest days the balance
+     * covers; the second ({@code req.splitLeaveTypeCode}, usually Unpaid Leave) the rest. The split is worked out here
+     * again (never taken from the form). Each request goes through every check of {@link #submitRequest} and is
+     * approved, withdrawn or cancelled on its own; if either is refused, neither is saved.
+     */
+    @Transactional
+    public List<LeaveRequestResponse> submitSplit(CreateLeaveRequestRequest req, MultipartFile attachment, String actorEmail) {
+        User actor = requireActor(actorEmail);
+        LeaveType type = leaveTypeRepository.findByCode(req.getLeaveTypeCode())
+                .orElseThrow(() -> new IllegalArgumentException("Unknown leave type: " + req.getLeaveTypeCode()));
+        if (req.getSplitLeaveTypeCode() == null || req.getSplitLeaveTypeCode().isBlank()) {
+            throw new IllegalArgumentException("Choose the leave type for the remaining days.");
+        }
+        LeaveType secondType = leaveTypeRepository.findByCode(req.getSplitLeaveTypeCode())
+                .orElseThrow(() -> new IllegalArgumentException("Unknown leave type: " + req.getSplitLeaveTypeCode()));
+        if (secondType.getId().equals(type.getId())) {
+            throw new IllegalArgumentException("Choose a leave type other than " + type.getName() + " for the remaining days.");
+        }
+        if (!splittable(type, req)) {
+            throw new IllegalArgumentException(type.getName() + " requests of a half day, quarter day or hours can't be split.");
+        }
+        if (req.getEndDate().isBefore(req.getStartDate())) throw new IllegalArgumentException("End date cannot be before start date");
+        LeaveDayCalculator.Result whole = dayCalculator.calculate(actor.getId(), type, req.getStartDate(), req.getEndDate(),
+                null, edgesOf(req), null, null);
+        if (leaveBalanceService.shortfall(actor.getId(), type, req.getStartDate(), req.getEndDate(), whole.total(), null,
+                whole.counts()).isEmpty()) {
+            throw new IllegalArgumentException("Your " + type.getName() + " balance covers this request: submit it as one request.");
+        }
+        SplitPlan plan = planSplit(actor.getId(), type, req, whole)
+                .orElseThrow(() -> new IllegalArgumentException("Not even half a day of " + type.getName() + " is left for these dates."));
+        LeaveRequestResponse first = submitOne(plan.cut().first(), attachment, actor, null);
+        CreateLeaveRequestRequest rest = LeaveSplit.copy(plan.cut().second());
+        rest.setLeaveTypeCode(secondType.getCode());
+        LeaveRequestResponse second = submitOne(rest, attachment, actor, type);
+        return List.of(first, second);
+    }
+
+    /** The preview's split: both requests' dates, the first's count, and each type the second can be (Unpaid first). */
+    private LeavePreviewResponse.Split splitView(User actor, LeaveType type, SplitPlan plan, LocalDate today) {
+        CreateLeaveRequestRequest first = plan.cut().first();
+        CreateLeaveRequestRequest second = plan.cut().second();
+        BigDecimal firstDays = plan.firstCount().total();
+        String firstProblem = null;
+        try {
+            // The balance covers it; its own plan rules (minimum days, notice, ...) might not.
+            ruleValidator.validate(new LeaveRuleValidator.Candidate(actor.getId(), type, first.getStartDate(), first.getEndDate(),
+                    firstDays, first.isHalfDay() || edgesOf(first).any(), null, true, null), today, false);
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            firstProblem = e.getMessage();
+        }
+        LeaveRequest firstUnsaved = LeaveRequest.builder().id(UUID.randomUUID()).employeeUserId(actor.getId()).leaveType(type)
+                .startDate(first.getStartDate()).endDate(first.getEndDate())
+                .halfDay(first.isHalfDay()).halfDaySession(first.getHalfDaySession())
+                .startSession(first.getStartSession()).endSession(first.getEndSession())
+                .totalDays(firstDays).status("PENDING").durationType(durationTypeOf(first)).employeeReason("").build();
+        List<LeavePreviewResponse.Option> options = secondTypes(actor.getId(), type).stream()
+                .map(t -> secondOption(actor.getId(), type, t, second, firstUnsaved, today)).toList();
+        return new LeavePreviewResponse.Split(type.getCode(), type.getName(), splitPart(first, firstDays, firstProblem),
+                splitPart(second, null, null), options);
+    }
+
+    private static LeavePreviewResponse.Part splitPart(CreateLeaveRequestRequest p, BigDecimal days, String problem) {
+        return new LeavePreviewResponse.Part(p.getStartDate(), p.getEndDate(), p.isHalfDay(), p.getHalfDaySession(),
+                p.getStartSession(), p.getEndSession(), days, problem);
+    }
+
+    /** The types the employee may apply for that the second request can be: Unpaid Leave first, then the others by name. */
+    private List<LeaveType> secondTypes(UUID employeeUserId, LeaveType original) {
+        boolean compOffOn = compOffService.policyEnabled();
+        return leaveEligibilityService.typesForEmployee(employeeUserId, leaveTypeRepository.findByActiveTrueOrderByNameAsc())
+                .keySet().stream()
+                .filter(t -> !t.getId().equals(original.getId()))
+                .filter(t -> !t.isOptionalHoliday() && !t.isPerOccurrence())
+                .filter(t -> compOffOn || !CompOffService.isCompOffType(t))
+                .sorted(Comparator.comparing((LeaveType t) -> t.isPaid() ? 1 : 0)
+                        .thenComparing(t -> LeaveType.SYSTEM_UNPAID.equals(t.getSystemKey()) ? 0 : 1)
+                        .thenComparing(LeaveType::getName))
+                .toList();
+    }
+
+    /**
+     * Whether {@code t} can take the second request, as if the first were already requested: the same checks as a
+     * submission (availability, back-dating, the day count, plan rules incl. clubbing next to the first request,
+     * balance / the "use paid leave first" rule). Its day count, and the reason it can't, else null.
+     */
+    private LeavePreviewResponse.Option secondOption(UUID employeeUserId, LeaveType original, LeaveType t,
+                                                     CreateLeaveRequestRequest second, LeaveRequest firstUnsaved, LocalDate today) {
+        BigDecimal days = null;
+        try {
+            requireAvailable(employeeUserId, t, second.getStartDate(), true);
+            requireWithinBackdateWindow(employeeUserId, t, second.getStartDate(), today);
+            LeaveDayCalculator.Edges edges = edgesOf(second);
+            LeaveDayCalculator.Result c = dayCalculator.calculate(employeeUserId, t, second.getStartDate(), second.getEndDate(),
+                    fractionOf(second, employeeUserId), edges, null, null);
+            days = c.total();
+            ruleValidator.validate(new LeaveRuleValidator.Candidate(employeeUserId, t, second.getStartDate(), second.getEndDate(),
+                    days, second.isHalfDay() || edges.any(), null, true, null), today, false, List.of(firstUnsaved));
+            validateEntitlement(employeeUserId, t, second.getStartDate(), second.getEndDate(), days, null, c.counts(), original);
+            return new LeavePreviewResponse.Option(t.getCode(), t.getName(), t.getClassification(), days, null);
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return new LeavePreviewResponse.Option(t.getCode(), t.getName(), t.getClassification(), days, e.getMessage());
+        }
     }
 
     @Transactional(readOnly = true)
@@ -1106,6 +1340,7 @@ public class LeaveService {
         if (!"PENDING".equals(request.getStatus())) {
             throw new IllegalStateException("Leave request has already been decided");
         }
+        Map<String, Object> revertBefore = revertState(request);
         // LV-12: in a multi-level chain this approves the current level; the leave itself is approved below only
         // when no level is left.
         if (decider != null && !approvalChain.approve(request, actor, decider)) {
@@ -1141,9 +1376,11 @@ public class LeaveService {
             // Comp-Off credits are spent only now, on approval, soonest expiry first.
             compOffService.consumeForApprovedLeave(request, actor.getId());
         } else {
-            leaveBalanceService.consume(request.getEmployeeUserId(), request.getLeaveType(),
+            // V354: what this approval actually took in advance (other requests may have been decided since it was made).
+            BigDecimal advance = leaveBalanceService.consume(request.getEmployeeUserId(), request.getLeaveType(),
                     request.getStartDate(), request.getEndDate(), request.getTotalDays(),
                     LeaveDayCounts.parse(request.getDayCounts()), request.getId(), actor.getId());
+            request.setAdvanceDays(advance == null ? BigDecimal.ZERO : advance);
         }
 
         String before = auditSnapshot.toJson(Map.of("status", "PENDING"));
@@ -1157,10 +1394,74 @@ public class LeaveService {
         if (!lockedCycles.isEmpty()) afterMap.put("lockedPayrollCycles", lockedCycles);
         String after = auditSnapshot.toJson(afterMap);
         auditService.log(actor.getId(), "LEAVE_REQUEST_APPROVED", request.getId(), before, after);
+        journalDecision(request, actor, revertBefore, true);
 
         notifyDecision(request, "LEAVE_APPROVED", "Leave Request Approved", "approved", null, actor);
         reevaluatePenaltiesForApprovedLeave(request, actor);
         return toRequestResponse(request);
+    }
+
+    // ── HR Revert / Undo ─────────────────────────────────────────────────────────────────────────
+
+    /** The fields a decision changes, as the revert journal records them (and the revert handlers read them back). */
+    public static Map<String, Object> revertState(LeaveRequest r) {
+        return com.nforce.onehr.service.revert.RevertStates.state("status", r.getStatus(), "startDate", r.getStartDate(),
+                "endDate", r.getEndDate(), "totalDays", r.getTotalDays(), "decidedBy", r.getDecidedBy(),
+                "decisionReason", r.getDecisionReason());
+    }
+
+    /**
+     * Journals a final decision: an approval can be reverted by HR (leave:REVERT — the leave is cancelled) or recalled
+     * (approvals:REVERT — back to Pending); a rejection can be recalled. Neither is redoable (the decision is made again).
+     */
+    private void journalDecision(LeaveRequest request, User actor, Map<String, Object> before, boolean approved) {
+        Map<String, Object> after = revertState(request);
+        String summary = describe(request) + (approved ? " approved" : " rejected") + " for " + employeeName(request.getEmployeeUserId());
+        if (approved) {
+            revertJournal.record(com.nforce.onehr.service.revert.RevertJournal.entry("leave", "LEAVE_APPROVED", "LEAVE_REQUEST", request.getId())
+                    .subject(request.getEmployeeUserId()).actor(actor.getId()).summary(summary).before(before).after(after));
+        }
+        revertJournal.record(com.nforce.onehr.service.revert.RevertJournal.entry("approvals", "LEAVE_DECISION", "LEAVE_REQUEST", request.getId())
+                .subject(request.getEmployeeUserId()).actor(actor.getId()).summary(summary).before(before).after(after));
+    }
+
+    /**
+     * HR Revert (approvals:REVERT): a decided request goes back to Pending and its approval workflow runs again —
+     * an approved request's days go back to the balance (or comp-off credits) first, the levels are routed again
+     * (multi-level rules notify the first level), and a closed year's carry-forward is refreshed. Runs inside the
+     * revert transaction; the caller has checked payroll locks and conflicts.
+     */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void recallDecision(LeaveRequest r, User actor, String reason) {
+        String before = auditSnapshot.toJson(Map.of("status", r.getStatus()));
+        if ("APPROVED".equals(r.getStatus())) {
+            if (CompOffService.isCompOffType(r.getLeaveType())) {
+                compOffService.releaseForCancelledLeave(r, r.getTotalDays(), actor.getId());
+            } else {
+                LeaveDayCounts counts = LeaveDayCounts.parse(r.getDayCounts());
+                if (counts == null) throw new IllegalStateException("This leave has no recorded day counts, so its balance can't be restored.");
+                leaveBalanceService.release(r.getEmployeeUserId(), r.getLeaveType(), r.getStartDate(), counts.byYear(), r.getId(), actor.getId());
+            }
+        }
+        r.setStatus("PENDING");
+        r.setDecidedBy(null);
+        r.setDecidedAt(null);
+        r.setDecisionReason(null);
+        leaveRequestRepository.save(r);
+        leaveYearEndService.refreshTransfers(r.getEmployeeUserId(), r.getLeaveType(), r.getStartDate(), r.getEndDate());
+        if (superAdminRouting(r.getEmployeeUserId()).isEmpty()) approvalChain.route(r, actor, true);
+        auditService.log(actor.getId(), "LEAVE_REQUEST_RECALLED", r.getId(), before,
+                auditSnapshot.toJson(Map.of("status", "PENDING", "reason", reason)));
+    }
+
+    /** Whether a pending request is routed through multi-level approval (whose first level route() already notified). */
+    public boolean isChained(UUID requestId) {
+        return approvalChain.isChained(requestId);
+    }
+
+    /** LV-09: locked payroll cycles overlapping the request's dates, whatever its status. */
+    public List<String> lockedPayrollCycles(LeaveRequest r) {
+        return payrollLocks.lockedCycles(r.getEmployeeUserId(), r.getStartDate(), r.getEndDate());
     }
 
     /**
@@ -1200,6 +1501,7 @@ public class LeaveService {
         if (!"PENDING".equals(request.getStatus())) {
             throw new IllegalStateException("Leave request has already been decided");
         }
+        Map<String, Object> revertBefore = revertState(request);
         // LV-12: a rejection at any level rejects the request; the levels still to come are closed.
         if (decider != null) approvalChain.reject(request, actor, decider, reason.trim());
 
@@ -1216,6 +1518,7 @@ public class LeaveService {
 
         String after = auditSnapshot.toJson(Map.of("status", "REJECTED", "decisionReason", request.getDecisionReason()));
         auditService.log(actor.getId(), "LEAVE_REQUEST_REJECTED", request.getId(), before, after);
+        journalDecision(request, actor, revertBefore, false);
         recountSandwichedNeighbours(request, actor);
 
         notifyDecision(request, "LEAVE_REJECTED", "Leave Request Rejected", "rejected", request.getDecisionReason(), actor);
@@ -1302,7 +1605,7 @@ public class LeaveService {
      * Who an employee's leave requests route to: a Super Admin's eligible manager or every other active Super
      * Admin (see {@link #superAdminRouting}); otherwise the current reporting manager (none = nobody).
      */
-    List<UUID> approverRecipients(UUID employeeUserId) {
+    public List<UUID> approverRecipients(UUID employeeUserId) {
         Optional<SuperAdminRouting> routing = superAdminRouting(employeeUserId);
         if (routing.isPresent()) {
             UUID routed = routing.get().approverId();
@@ -1325,7 +1628,7 @@ public class LeaveService {
     }
 
     /** LV-12: who a pending request waits for now — its current level (multi-level), else {@link #approverRecipients}. */
-    List<UUID> currentApproverRecipients(LeaveRequest r) {
+    public List<UUID> currentApproverRecipients(LeaveRequest r) {
         return approvalChain.isChained(r.getId()) ? approvalChain.currentRecipients(r) : approverRecipients(r.getEmployeeUserId());
     }
 
@@ -1335,7 +1638,7 @@ public class LeaveService {
     }
 
     /** "Paid Leave from 3 Dec 2026 to 5 Dec 2026 (3 days)" — the request as notifications describe it. */
-    static String describe(LeaveRequest r) {
+    public static String describe(LeaveRequest r) {
         return r.getLeaveType().getName() + " from " + r.getStartDate().format(NOTIFICATION_DATE_FMT) + " to "
                 + r.getEndDate().format(NOTIFICATION_DATE_FMT) + " (" + dayLabel(r.getTotalDays()) + ")";
     }
@@ -1483,7 +1786,7 @@ public class LeaveService {
                 .orElseThrow(() -> new IllegalStateException("Actor not found"));
     }
 
-    String employeeName(UUID userId) {
+    public String employeeName(UUID userId) {
         return employeeRepository.findById(userId)
                 .map(Employee::getFullName)
                 .orElseGet(() -> userRepository.findById(userId).map(User::getEmail).orElse("Unknown"));
@@ -1599,6 +1902,7 @@ public class LeaveService {
                 .startSession(r.getStartSession())
                 .endSession(r.getEndSession())
                 .totalDays(r.getTotalDays())
+                .advanceDays(r.getAdvanceDays())
                 .sandwichedDays(sandwichedOf(r))
                 .durationType(r.getDurationType())
                 .hours(hoursOf(r))
@@ -1644,6 +1948,7 @@ public class LeaveService {
                 .startSession(r.getStartSession())
                 .endSession(r.getEndSession())
                 .totalDays(r.getTotalDays())
+                .advanceDays(r.getAdvanceDays())
                 .sandwichedDays(sandwichedOf(r))
                 .durationType(r.getDurationType())
                 .hours(hoursOf(r))

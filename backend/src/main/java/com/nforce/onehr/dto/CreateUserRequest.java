@@ -57,6 +57,12 @@ public class CreateUserRequest {
 
     private UUID managerId;
 
+    // Probation (V355): an explicit last day of probation (on or after joiningDate), or
+    // noProbation=true for none. Both omitted = the probation policy's default for the
+    // employment type — see ProbationService#applyOnCreate.
+    private LocalDate probationEndDate;
+    private Boolean noProbation;
+
     // Deliberately NO timezone field — see CreateEmployeeRequest's identical comment. locationId
     // above (mandatory here) is the only timezone-relevant input.
 
@@ -87,4 +93,10 @@ public class CreateUserRequest {
     private LocalDate weeklyOffEffectiveFrom;
     private UUID penalisationPolicyId;
     private LocalDate penalisationEffectiveFrom;
+
+    // High-risk confirmation (V346): when the role picked here gains or removes Super Admin, or HIGH-sensitivity /
+    // Account-Owner-fenced permissions, the request must carry confirmHighRisk=true and a reason (else 428).
+    @jakarta.validation.constraints.Size(max = 500)
+    private String reason;
+    private Boolean confirmHighRisk;
 }

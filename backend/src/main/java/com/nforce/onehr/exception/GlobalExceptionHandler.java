@@ -92,6 +92,35 @@ public class GlobalExceptionHandler {
                 .body(new ApiError("Method not allowed"));
     }
 
+    /** Account Owner boundary refusals carry a message the user needs ("ask an Account Owner for ..."). */
+    @ExceptionHandler(GovernanceBoundaryException.class)
+    public ResponseEntity<ApiError> handleGovernanceBoundary(GovernanceBoundaryException e) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .body(new ApiError(e.getMessage()));
+    }
+
+    /** 428: the change is high-risk and must be resubmitted with confirmHighRisk=true and a reason. */
+    @ExceptionHandler(HighRiskConfirmationRequiredException.class)
+    public ResponseEntity<java.util.Map<String, Object>> handleHighRiskConfirmation(HighRiskConfirmationRequiredException e) {
+        return ResponseEntity.status(HttpStatus.PRECONDITION_REQUIRED)
+                .body(java.util.Map.of("message", e.getMessage(), "code", "HIGH_RISK_CONFIRMATION_REQUIRED",
+                        "items", e.getItems()));
+    }
+
+    /** 403 for a revert the person may not make (own record, protected account), with the reason. */
+    @ExceptionHandler(RevertRefusedException.class)
+    public ResponseEntity<ApiError> handleRevertRefused(RevertRefusedException e) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .body(new ApiError(e.getMessage()));
+    }
+
+    /** 409 for a revert/redo that is blocked; the body lists every blocker so the dialog can show them. */
+    @ExceptionHandler(RevertBlockedException.class)
+    public ResponseEntity<java.util.Map<String, Object>> handleRevertBlocked(RevertBlockedException e) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(java.util.Map.of("message", e.getMessage(), "code", "REVERT_BLOCKED", "blockers", e.getBlockers()));
+    }
+
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<ApiError> handleAccessDenied(AccessDeniedException e) {
         return ResponseEntity.status(HttpStatus.FORBIDDEN)

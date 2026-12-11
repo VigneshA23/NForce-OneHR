@@ -85,6 +85,8 @@ public class NotificationService {
         m.put("KUDOS",                            "MEDIUM");
         m.put("BIRTHDAY_WISH",                    "MEDIUM");
         m.put("ACCOUNT",                          "MEDIUM");
+        m.put("GOVERNANCE",                       "HIGH");    // V346: Account Owner / Super Admin boundary changes
+        m.put("REVERT",                           "MEDIUM");  // HR revert/undo of a record that concerns you
         // LOW — purely informational
         m.put("BIRTHDAY",                         "LOW");  // to the birthday person themselves: celebratory, not actionable
         m.put("BIRTHDAY_TODAY_HR",                "LOW");  // to HR/Super Admin: awareness, not actionable
@@ -93,6 +95,7 @@ public class NotificationService {
         m.put("LEAVE_LEVEL_APPROVED",             "LOW");  // LV-12: to the employee: one level approved, the next one is deciding
         m.put("LEAVE_APPROVAL_DELEGATED",         "MEDIUM");  // LV-12: to the delegate: approvals handed over (or taken back)
         m.put("LEAVE_APPROVAL_ESCALATED",         "HIGH");  // LV-12: an approval level's SLA passed: the next level must act
+        m.put("PROFILE_UPDATED_BY_HR",            "LOW");  // to the employee: HR corrected their personal details
         m.put("LEAVE_OPTIONAL_HOLIDAY_TAKEN",     "LOW");  // LV-14: to the manager: an optional holiday taken (no approval needed)
         m.put("WEB_CLOCK_IN_NOTICE",               "LOW");  // goes to manager: informational only, no action
         return java.util.Collections.unmodifiableMap(m);

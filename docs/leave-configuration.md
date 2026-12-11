@@ -14,10 +14,19 @@ A **leave plan** bundles leave types with their own rules, so different groups (
   else — days, crediting frequency, carry-forward (cap, expiry, which bucket is used first) and "applies to"
   — is set per type **in a plan**. A type no plan includes can't be used by anyone.
 - **Versions**: a plan's rules are effective-dated versions (`leave_plan_versions` →
-  `leave_plan_type_rules`, `leave_plan_type_eligibility`, `leave_plan_type_overrides`). Saving rules creates a
-  version from the chosen date and ends the version it starts inside the day before; a version starting that
-  same day is replaced; later scheduled versions are kept. Rules can't take effect before 1 January of the
-  current leave year (earlier years are closed). Saving unchanged rules creates nothing.
+  `leave_plan_type_rules`, `leave_plan_type_eligibility`, `leave_plan_type_overrides`), numbered 1, 2, 3 … in
+  date order. Saving rules does one of two things, chosen explicitly in the editor:
+  - **Update the version viewed**: its rules change for all of its dates; its dates stay. Scheduled versions and
+    the version in effect can be updated; past versions are history (read-only).
+  - **New version from a date**: the version in effect on that date ends the day before; the new one runs until
+    the next version. Not on a date another version already starts on (update that one instead), and not before
+    1 January of the current leave year (earlier years are closed).
+
+  A change is **carried into later versions**, setting by setting (days, carry-forward, each limit, "applies to",
+  …), unless the later version had changed that setting itself. A **scheduled** version can be deleted; the
+  version before it then runs on. Before saving, the editor shows the change: dates, settings, later versions,
+  the employees on the plan and their leave of the changed types in those dates (never recalculated), and offers
+  to re-credit months already credited — for this plan's employees only. Saving unchanged rules creates nothing.
 - **Which plan an employee is on** for a date (`LeavePlanCatalog.planOf`): an explicit **allocation**
   (`leave_plan_allocations`, effective-dated, never overlapping — a DB exclusion constraint), else the first
   matching **assignment rule** (the shared V318 rule engine, domain `LEAVE_PLAN`: department, location, shift,

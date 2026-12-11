@@ -55,6 +55,9 @@ class UserManagementServiceRolesTest {
     @Mock private RolePermissionRepository rolePermissionRepository;
 
     @Mock private org.springframework.context.ApplicationEventPublisher applicationEventPublisher;
+    @Mock private com.nforce.onehr.service.GovernanceGuard governanceGuard;
+    @Mock com.nforce.onehr.service.revert.RevertJournal revertJournal;
+    @Mock ProbationService probationService;
     @InjectMocks private UserManagementService service;
 
     private final PermissionFixture f = new PermissionFixture();

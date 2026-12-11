@@ -11,14 +11,19 @@ import { KebabMenu, type KebabItem } from '../../components/KebabMenu';
 import { useToast } from '../../context/ToastContext';
 import {
   leaveConfigApi, type LeavePlanDetail, type LeavePlanSummary, type LeavePlanVersionDetail, type LeaveType, type PlanProration,
+  type PlanVersionImpact, type SavePlanVersionPayload,
 } from '../../api/leave';
+import {
+  canDelete, defaultAction, impactHeadline, impactPeopleLine, rangeLabel, updateBlockedReason, updateLabel, type VersionSaveAction,
+} from './planVersionEdit';
 import { AppliesToEditor, appliesToSummary } from './AppliesTo';
 import {
-  Badge, ConfirmDialog, Dialog, DialogActions, FormError, Table, days, errMsg, fmtDate, hintS, inputS, labelS,
+  Badge, ConfirmDialog, currentLeaveYear, Dialog, DialogActions, FormError, Table, days, errMsg, fmtDate, hintS, inputS, labelS,
   primaryBtn, secondaryBtn, tdS, type Confirm,
 } from './leaveConfigUi';
+import { leaveYearStartIso } from '../../utils/leaveDays';
 import {
-  accrualSummary, firstOfNextMonth, formsFor, isoDate, limitsPayload, modeFor, negativeBalanceAllowed, prorationExample, ruleLines, summaryOf, toPayload,
+  accrualSummary, ATTACHMENT_FILE_TYPES, ATTACHMENT_MAX_MB, firstOfNextMonth, formsFor, limitsPayload, modeFor, negativeBalanceAllowed, prorationExample, ruleLines, summaryOf, toPayload,
   yearEndSummary, type AccrualForm, type LimitsForm, type RuleForm, type YearEndForm,
 } from './planRules';
 import type { Lookups } from './LeaveConfigSection';
@@ -49,7 +54,6 @@ function RequestRules({ type, limits, onChange, allTypes, readOnly }: {
         {field('maxDaysPerRequest', 'Max days / request', 'None')}
         {field('maxConsecutiveDays', 'Max days in a row', 'None')}
         {field('maxRequestsPerMonth', 'Requests / month', 'Any', 1)}
-        {field('maxRequestsPerYear', 'Requests / year', 'Any', 1)}
       </div>
       <div style={row}>
         {field('noticeDays', 'Notice (days)', 'None', 1)}
@@ -63,20 +67,35 @@ function RequestRules({ type, limits, onChange, allTypes, readOnly }: {
         </label>
         <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 13 }}>
           <input type="checkbox" checked={limits.allowHourly} disabled={readOnly}
-            onChange={e => set({ allowHourly: e.target.checked, minHours: e.target.checked ? limits.minHours : '' })} />
-          By the hour
+            onChange={e => set({ allowHourly: e.target.checked })} />
+          By the hour <span style={{ color: 'var(--txt-dim)', fontSize: 11.5 }}>(in 0.5-hour steps)</span>
         </label>
-        {field('minHours', 'Min hours', 'Any', 0.5, !limits.allowHourly)}
       </div>
       <div style={row}>
         {field('attachmentRequiredOverDays', 'Attachment needed over (days)', 'Never')}
-        <div>
+        <div role="group" aria-label={`${type.name} attachment file types`}>
           <label style={labelS}>File types</label>
-          <input style={{ ...inputS, width: 150 }} value={limits.attachmentAllowedTypes} placeholder="Any, e.g. pdf, jpg"
-            disabled={readOnly} aria-label={`${type.name} attachment file types`}
-            onChange={e => set({ attachmentAllowedTypes: e.target.value })} />
+          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', minHeight: 34, alignItems: 'center' }}>
+            {ATTACHMENT_FILE_TYPES.map(c => (
+              <label key={c.key} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 }}
+                title={c.exts.map(e => e.toUpperCase()).join(', ')}>
+                <input type="checkbox" checked={limits.attachmentFileTypes.includes(c.key)} disabled={readOnly}
+                  onChange={e => set({
+                    attachmentFileTypes: e.target.checked
+                      ? [...limits.attachmentFileTypes, c.key]
+                      : limits.attachmentFileTypes.filter(k => k !== c.key),
+                  })} />
+                {c.label}
+                {c.exts.join() !== c.label.toLowerCase() && (
+                  <span style={{ color: 'var(--txt-dim)', fontSize: 11 }}>({c.exts.map(e => e.toUpperCase()).join(', ')})</span>
+                )}
+              </label>
+            ))}
+          </div>
+          <div style={{ ...hintS, marginTop: 4 }}>
+            {limits.attachmentFileTypes.length ? '' : 'None ticked = any file type. '}Maximum file size: {ATTACHMENT_MAX_MB} MB.
+          </div>
         </div>
-        {field('attachmentMaxMb', 'Max size (MB)', '10', 1)}
       </div>
       {type.entitlementBasis !== 'PER_OCCURRENCE' && (
         <div style={row}>
@@ -323,7 +342,7 @@ function RuleRow({ type, form, onChange, lookups, token, readOnly, allTypes }: {
             </fieldset>
           )}
           <AppliesToEditor value={form.eligibility} onChange={eligibility => set({ eligibility })} departments={lookups.departments}
-            locations={lookups.locations} employees={lookups.employees} token={token} disabled={readOnly} grades={lookups.grades} />
+            locations={lookups.locations} employees={lookups.employees} token={token} disabled={readOnly} grades={lookups.grades} typeName={type.name} />
         </div>
       )}
     </div>
@@ -393,15 +412,21 @@ function PlanEditor({ planId, types, token, canConfigure, lookups, onClose, onSa
   const [proration, setProration] = useState<PlanProration>(DEFAULT_PRORATION);
   // LV-08: employees' cancellations of future approved leave are approved straight away.
   const [autoCancel, setAutoCancel] = useState(false);
-  const [effectiveFrom, setEffectiveFrom] = useState(firstOfNextMonth(new Date()));
+  // Save either updates the version viewed (its own dates) or starts a new version from `newFrom`.
+  const [action, setAction] = useState<VersionSaveAction>('CREATE');
+  const [newFrom, setNewFrom] = useState(firstOfNextMonth(new Date()));
   const [recredit, setRecredit] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // What the save would do (shown to confirm), and a scheduled version about to be deleted.
+  const [impact, setImpact] = useState<{ impact: PlanVersionImpact; payload: SavePlanVersionPayload } | null>(null);
+  const [deleteConfirm, setDeleteConfirm] = useState<Confirm | null>(null);
 
   const showVersion = useCallback((v: LeavePlanVersionDetail) => {
     setVersion(v);
     setForms(formsFor(types, v.rules));
-    if (v.version.status === 'SCHEDULED') setEffectiveFrom(v.version.effectiveFrom);
+    setAction(defaultAction(v.version.status));
+    setRecredit(false);
   }, [types]);
 
   useEffect(() => {
@@ -415,34 +440,81 @@ function PlanEditor({ planId, types, token, canConfigure, lookups, onClose, onSa
   }, [creating, planId, token, showVersion]);
 
   const readOnly = !canConfigure;
-  const thisYear = new Date().getFullYear();
+  // YE-06: the current leave year's first day (1 January unless another start month is configured).
+  const yearStartIso = leaveYearStartIso(currentLeaveYear());
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!name.trim()) { setError('Name is required'); return; }
     const { rules, error: invalid } = toPayload(forms, types);
     if (invalid) { setError(invalid); return; }
-    if (!creating && effectiveFrom < `${thisYear}-01-01`) { setError(`Changes can't take effect before 1 Jan ${thisYear}: earlier leave years are closed.`); return; }
+    if (!creating && action === 'CREATE' && newFrom < yearStartIso) { setError(`Changes can't take effect before ${fmtDate(yearStartIso)}: earlier leave years are closed.`); return; }
     setBusy(true);
     setError('');
     try {
-      let saved: LeavePlanDetail;
       if (creating) {
-        saved = await leaveConfigApi.createPlan({ name: name.trim(), description: description.trim() || undefined, rules, proration, cancellationAutoApprove: autoCancel }, token);
-      } else {
-        const prorationChanged = detail != null && JSON.stringify(proration) !== JSON.stringify(detail.plan.proration ?? DEFAULT_PRORATION);
-        const autoChanged = detail != null && autoCancel !== !!detail.plan.cancellationAutoApprove;
-        if (detail && (prorationChanged || autoChanged || name.trim() !== detail.plan.name || (description.trim() || null) !== (detail.plan.description ?? null))) {
-          await leaveConfigApi.updatePlan(planId!, { name: name.trim(), description: description.trim() || undefined, proration, cancellationAutoApprove: autoCancel }, token);
-        }
-        saved = await leaveConfigApi.savePlanVersion(planId!, { effectiveFrom, rules, recreditCredited: recredit }, token);
+        const saved = await leaveConfigApi.createPlan({ name: name.trim(), description: description.trim() || undefined, rules, proration, cancellationAutoApprove: autoCancel }, token);
+        onSaved(saved);
+        onClose();
+        return;
       }
-      onSaved(saved);
-      onClose();
+      if (!version) { setBusy(false); return; }
+      const payload: SavePlanVersionPayload = {
+        mode: action, baseVersionId: version.version.id, effectiveFrom: action === 'CREATE' ? newFrom : null, rules, recreditCredited: false,
+      };
+      const preview = await leaveConfigApi.previewPlanVersion(planId!, payload, token);
+      if (preview.nothingChanged) {
+        // Only plan-level settings (name, proration, …) changed, or nothing at all.
+        if (planFieldsChanged()) { onSaved(await savePlanFields()); onClose(); return; }
+        setError(`Nothing to save: the rules are the same as ${action === 'UPDATE' ? `v${version.version.version}'s` : 'those already in effect from that date'}.`);
+        setBusy(false);
+        return;
+      }
+      setRecredit(false);
+      setImpact({ impact: preview, payload });
+      setBusy(false);
     } catch (err) {
       setError(errMsg(err));
       setBusy(false);
     }
+  }
+
+  function planFieldsChanged(): boolean {
+    if (!detail) return false;
+    const prorationChanged = JSON.stringify(proration) !== JSON.stringify(detail.plan.proration ?? DEFAULT_PRORATION);
+    const autoChanged = autoCancel !== !!detail.plan.cancellationAutoApprove;
+    return prorationChanged || autoChanged || name.trim() !== detail.plan.name || (description.trim() || null) !== (detail.plan.description ?? null);
+  }
+
+  /** Name, description, proration and auto-cancel belong to the plan, not to a version. */
+  function savePlanFields(): Promise<LeavePlanDetail> {
+    return leaveConfigApi.updatePlan(planId!, { name: name.trim(), description: description.trim() || undefined, proration, cancellationAutoApprove: autoCancel }, token);
+  }
+
+  /** The confirm screen's "Save": the plan-level settings first (if changed), then the rules. */
+  async function confirmSave() {
+    if (!impact) return;
+    if (planFieldsChanged()) await savePlanFields();
+    const saved = await leaveConfigApi.savePlanVersion(planId!, { ...impact.payload, recreditCredited: impact.impact.affectsPast && recredit }, token);
+    onSaved(saved);
+    onClose();
+  }
+
+  function askDelete(v: LeavePlanVersionDetail) {
+    const previous = detail?.versions.filter(x => x.effectiveFrom < v.version.effectiveFrom).at(-1);
+    setDeleteConfirm({
+      title: `Delete v${v.version.version}?`,
+      body: `v${v.version.version} (${rangeLabel(v.version.effectiveFrom, v.version.effectiveTo, fmtDate)}) hasn't taken effect yet. `
+        + (previous ? `v${previous.version}'s rules will keep applying in its place.` : ''),
+      confirmLabel: 'Delete version',
+      danger: true,
+      onConfirm: async () => {
+        const d = await leaveConfigApi.deletePlanVersion(v.version.id, token);
+        setDetail(d);
+        onSaved(d);
+        showVersion(await leaveConfigApi.currentPlanVersion(planId!, token));
+      },
+    });
   }
 
   const typeById = new Map(types.map(t => [t.id, t]));
@@ -490,10 +562,20 @@ function PlanEditor({ planId, types, token, canConfigure, lookups, onClose, onSa
                 </button>
               ))}
             </div>
-            <p style={{ ...hintS, margin: '6px 0 0', fontSize: 11.5 }}>
-              Showing the rules of v{version?.version.version}. Saving creates a new version from the date below (or replaces the
-              version that starts on that date); versions before and after it are kept.
-            </p>
+            {version && (
+              <div data-testid="lp-viewing" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', margin: '8px 0 0', fontSize: 12.5 }}>
+                <span>
+                  Showing <b>v{version.version.version}</b> · {rangeLabel(version.version.effectiveFrom, version.version.effectiveTo, fmtDate)}
+                </span>
+                {version.version.status !== 'PAST' && <Badge tone={version.version.status === 'CURRENT' ? 'ok' : 'info'}>{version.version.status === 'CURRENT' ? 'In effect' : 'Scheduled'}</Badge>}
+                {version.version.status === 'PAST' && <Badge tone="dim">Past</Badge>}
+                {canConfigure && canDelete(version.version.status) && (
+                  <button type="button" onClick={() => askDelete(version)} style={{ ...secondaryBtn, padding: '3px 10px', fontSize: 12, color: 'var(--risk)' }}>
+                    Delete v{version.version.version}
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -511,28 +593,110 @@ function PlanEditor({ planId, types, token, canConfigure, lookups, onClose, onSa
           })}
         </div>
 
-        {!creating && canConfigure && (
-          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 14 }}>
-            <div style={{ width: 170 }}>
-              <label style={labelS} htmlFor="lp-from">Changes take effect from *</label>
-              <input id="lp-from" type="date" style={inputS} value={effectiveFrom} min={`${thisYear}-01-01`} onChange={e => setEffectiveFrom(e.target.value)} />
-            </div>
-            <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 12.5, maxWidth: 520, color: 'var(--txt-mut)' }}>
-              <input type="checkbox" checked={recredit} onChange={e => setRecredit(e.target.checked)} style={{ marginTop: 3 }} />
-              <span>Re-credit months already credited from this date (otherwise only months not credited yet follow the new days).</span>
+        {!creating && canConfigure && version && (
+          <fieldset role="radiogroup" aria-label="How to save these rules" style={{ border: '1px solid var(--line)', borderRadius: 8, padding: '10px 12px', margin: '0 0 14px', display: 'grid', gap: 8 }}>
+            <legend style={{ ...labelS, padding: '0 4px', margin: 0 }}>Save these rules as</legend>
+            <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 13, opacity: updateBlockedReason(version.version) ? 0.6 : 1 }}
+              title={updateBlockedReason(version.version) ?? undefined}>
+              <input type="radio" name="lp-action" value="UPDATE" checked={action === 'UPDATE'} disabled={!!updateBlockedReason(version.version)}
+                onChange={() => setAction('UPDATE')} style={{ marginTop: 3 }} />
+              <span>
+                {updateLabel(version.version, fmtDate)}
+                <span style={{ display: 'block', fontSize: 11.5, color: 'var(--txt-dim)' }}>
+                  {updateBlockedReason(version.version) ?? `The same version, with these rules for all of its dates.`}
+                </span>
+              </span>
             </label>
-          </div>
+            <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 13 }}>
+              <input type="radio" name="lp-action" value="CREATE" checked={action === 'CREATE'} onChange={() => setAction('CREATE')} style={{ marginTop: 3 }} />
+              <span style={{ display: 'grid', gap: 4 }}>
+                <span style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <span>New version from</span>
+                  <input id="lp-from" type="date" aria-label="New version from date" style={{ ...inputS, width: 160 }} value={newFrom} min={yearStartIso}
+                    onChange={e => { setNewFrom(e.target.value); setAction('CREATE'); }} />
+                </span>
+                <span style={{ fontSize: 11.5, color: 'var(--txt-dim)' }}>
+                  The version in effect on that date ends the day before; earlier dates keep their rules.
+                </span>
+              </span>
+            </label>
+            <span style={{ fontSize: 11.5, color: 'var(--txt-dim)' }}>
+              A change also goes into later versions, except settings a later version has changed itself. You&apos;ll see
+              exactly what changes before anything is saved.
+            </span>
+          </fieldset>
         )}
         {creating && (
           <p style={{ ...hintS, fontSize: 11.5 }}>
-            The plan applies from {fmtDate(isoDate(new Date(new Date().getFullYear(), 0, 1)))} for anyone assigned to it. Assign
+            The plan applies from {fmtDate(yearStartIso)} for anyone assigned to it. Assign
             employees on the Assignment tab.
           </p>
         )}
         <FormError error={error} />
         {canConfigure
-          ? <DialogActions busy={busy} label={creating ? 'Create Plan' : 'Save'} onCancel={onClose} />
+          ? <DialogActions busy={busy} label={creating ? 'Create Plan' : 'Review & save'} onCancel={onClose} />
           : <div style={{ display: 'flex', justifyContent: 'flex-end' }}><button type="button" style={secondaryBtn} onClick={onClose}>Close</button></div>}
+      </form>
+      {impact && (
+        <VersionImpactDialog impact={impact.impact} recredit={recredit} onRecredit={setRecredit}
+          onBack={() => setImpact(null)} onConfirm={confirmSave} />
+      )}
+      {deleteConfirm && <ConfirmDialog {...deleteConfirm} onClose={() => setDeleteConfirm(null)} />}
+    </Dialog>
+  );
+}
+
+/** What a save will do, to confirm before anything is written. */
+function VersionImpactDialog({ impact, recredit, onRecredit, onBack, onConfirm }: {
+  impact: PlanVersionImpact; recredit: boolean; onRecredit(v: boolean): void; onBack(): void; onConfirm(): Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try { await onConfirm(); } catch (err) { setError(errMsg(err)); setBusy(false); }
+  }
+  const later = impact.laterVersions.filter(l => l.applied.length || l.kept.length || l.problem);
+  return (
+    <Dialog title="Review the change" kind="edit" width={620} onClose={onBack}>
+      <form onSubmit={submit} data-testid="lp-impact">
+        <p style={{ margin: '0 0 12px', fontSize: 13.5, fontWeight: 600 }}>{impactHeadline(impact, fmtDate)}</p>
+        <Table head={['Leave type', 'Setting', 'Before', 'After']}>
+          {impact.changes.map((c, i) => (
+            <tr key={i}>
+              <td style={tdS}>{c.leaveTypeName}</td><td style={tdS}>{c.setting}</td>
+              <td style={{ ...tdS, color: 'var(--txt-mut)' }}>{c.before}</td><td style={{ ...tdS, fontWeight: 600 }}>{c.after}</td>
+            </tr>
+          ))}
+        </Table>
+        {later.length > 0 && (
+          <div style={{ margin: '14px 0 0', display: 'grid', gap: 8 }}>
+            <span style={labelS}>Later versions</span>
+            {later.map(l => (
+              <div key={l.version} style={{ border: '1px solid var(--line)', borderRadius: 8, padding: '8px 10px', fontSize: 12.5, display: 'grid', gap: 3 }}>
+                <b>v{l.version} · {rangeLabel(l.effectiveFrom, l.effectiveTo, fmtDate)}</b>
+                {l.applied.length > 0 && <span>Gets the change too: {l.applied.join(', ')}</span>}
+                {l.kept.length > 0 && <span style={{ color: 'var(--txt-mut)' }}>Keeps its own: {l.kept.join(', ')}</span>}
+                {l.problem && <span style={{ color: 'var(--risk)' }}>{l.problem}</span>}
+              </div>
+            ))}
+          </div>
+        )}
+        <p style={{ margin: '14px 0 0', fontSize: 12.5, color: 'var(--txt-mut)', lineHeight: 1.5 }}>{impactPeopleLine(impact)}</p>
+        {impact.affectsPast && (
+          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 12.5, margin: '12px 0 0', color: 'var(--txt-mut)' }}>
+            <input type="checkbox" checked={recredit} onChange={e => onRecredit(e.target.checked)} style={{ marginTop: 3 }} />
+            <span>Re-credit the months already credited from {fmtDate(impact.effectiveFrom)} for this plan&apos;s employees
+              (otherwise only months not credited yet follow the new days).</span>
+          </label>
+        )}
+        <div style={{ height: 16 }} />
+        <FormError error={error} />
+        <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+          <button type="button" onClick={onBack} disabled={busy} style={secondaryBtn}>Back</button>
+          <button type="submit" disabled={busy} style={primaryBtn(busy)}>{busy ? 'Saving…' : 'Save'}</button>
+        </div>
       </form>
     </Dialog>
   );

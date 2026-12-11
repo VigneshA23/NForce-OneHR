@@ -107,7 +107,7 @@ export default function YearEndWizard({ token, canConfigure, lastRun }: {
       <h2 style={{ margin: '0 0 4px', fontSize: 15, fontWeight: 700 }}>Year-end</h2>
       <p style={hintS}>
         A leave year is closed only when you confirm it here. Each employee's unused days are split per their leave plan
-        on 31 December: carried forward up to the plan's cap, then encashed up to its cap, the rest lapses. Leave still
+        on the last day of the leave year: carried forward up to the plan's cap, then encashed up to its cap, the rest lapses. Leave still
         pending at year-end stays reserved in the old year. Leavers are settled by their exit instead (Exits tab).
         Carried-forward days expire on their date automatically every night.
       </p>

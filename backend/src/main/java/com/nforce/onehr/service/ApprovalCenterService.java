@@ -42,6 +42,7 @@ public class ApprovalCenterService {
     private final AssetService assetService;
     private final AttendanceRequestService attendanceRequestService;
     private final OvertimeRequestService overtimeRequestService;
+    private final CompOffPolicyService compOffPolicyService;
     private final HelpContentService helpContentService;
     private final ProfileChangeRequestService profileChangeRequestService;
     private final UserRepository userRepo;
@@ -61,17 +62,22 @@ public class ApprovalCenterService {
     public List<ApprovalItemDto> pendingApprovals(String email) {
         User actor = userRepo.findByEmail(email)
                 .orElseThrow(() -> new IllegalStateException("Actor not found"));
-        Set<String> granted = effectivePermissionService.coverage(actor.getRoles());
+        Set<String> granted = effectivePermissionService.coverageOf(actor);
 
         List<ApprovalItemDto> items = new ArrayList<>();
+        // Show only what the company has configured: Comp-Off leave when Comp-Off is on, Overtime when OT is on.
+        boolean compOffOn = compOffPolicyService.compOffEnabled();
+        boolean overtimeOn = compOffPolicyService.overtimeEnabled();
 
         // Leave — TEAM: own reports; ALL (HR/SA): all pending, regardless of direct-report relationship
         if (granted.contains("leave:APPROVE:TEAM")) {
             leaveService.listPendingApprovals(email).stream()
+                    .filter(r -> compOffOn || !"COMP_OFF".equals(r.getLeaveTypeCode()))
                     .map(this::leaveToApprovalItem).forEach(items::add);
             // LV-08: cancellations of approved leave waiting for the same approver — LEAVE rows whose id is the
             // cancellation's (approve / reject them at /api/leave/cancellations/{id}).
             leaveCancellationService.listPendingApprovals(email).stream()
+                    .filter(p -> compOffOn || !"COMP_OFF".equals(p.request().getLeaveTypeCode()))
                     .map(this::cancellationToApprovalItem).forEach(items::add);
         }
         // Regularization — TEAM: requests assigned to them; ALL (HR/SA): all pending
@@ -124,7 +130,7 @@ public class ApprovalCenterService {
             items.addAll(attendanceRequestItems(attendanceRequestService.listPendingForApprover(email)));
         }
         // Overtime — TEAM: requests assigned to them; ALL (HR/SA): all pending
-        if (granted.contains("overtime:APPROVE:TEAM")) {
+        if (overtimeOn && granted.contains("overtime:APPROVE:TEAM")) {
             overtimeRequestService.listPendingForApprover(email).stream()
                     .map(this::overtimeToApprovalItem).forEach(items::add);
         }
@@ -157,12 +163,14 @@ public class ApprovalCenterService {
                 .employeeName(r.getEmployeeName())
                 .createdAt(r.getCreatedAt() != null
                         ? r.getCreatedAt().atZone(ZoneId.of("UTC")).toInstant() : null)
+                .leaveTypeCode(r.getLeaveTypeCode())
                 .leaveTypeName(r.getLeaveTypeName())
                 .leaveStartDate(r.getStartDate())
                 .leaveEndDate(r.getEndDate())
                 .leaveTotalDays(r.getTotalDays())
                 .leaveDaysByYear(r.getDaysByYear())
                 .leaveHalfDay(r.isHalfDay())
+                .leaveHalfDaySession(r.getHalfDaySession())
                 .leaveStartSession(r.getStartSession())
                 .leaveEndSession(r.getEndSession())
                 .leaveReason(r.getEmployeeReason())

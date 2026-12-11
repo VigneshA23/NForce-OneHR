@@ -70,6 +70,9 @@ class UserManagementServiceTest {
     @Mock private EffectivePermissionService effectivePermissionService;
 
     @Mock private org.springframework.context.ApplicationEventPublisher applicationEventPublisher;
+    @Mock private com.nforce.onehr.service.GovernanceGuard governanceGuard;
+    @Mock com.nforce.onehr.service.revert.RevertJournal revertJournal;
+    @Mock ProbationService probationService;
     @InjectMocks private UserManagementService userManagementService;
 
     private final UUID actorId = UUID.randomUUID();
@@ -135,6 +138,7 @@ class UserManagementServiceTest {
         // from (see AttendanceProperties.zone's own Javadoc) — never the JVM default.
         lenient().when(attendanceProperties.getZone()).thenReturn("Asia/Kolkata");
         lenient().when(effectivePermissionService.coverage(any())).thenReturn(Set.of("user_roles:EDIT:ALL"));
+        lenient().when(effectivePermissionService.coverageOf(any())).thenReturn(Set.of("user_roles:EDIT:ALL"));
     }
 
     private UpdateUserRequest requestWithRole(String roleCode) {
@@ -1087,5 +1091,85 @@ class UserManagementServiceTest {
             assertEquals(activeShiftId.toString(), response.getShiftId());
             assertEquals("Day Shift", response.getShiftName());
         }
+    }
+
+    // ── HR Revert (employees:REVERT) ─────────────────────────────────────────────────────────────
+
+    @Test
+    void updateUser_journalsOnlyTheChangedRevertibleFields_withTheirPriorValues() {
+        UpdateUserRequest req = new UpdateUserRequest();
+        req.setFullName("New Name");
+        req.setDepartmentId(newDepartmentId);
+        userManagementService.updateUser(targetUserId, req, actorEmail);
+
+        org.mockito.ArgumentCaptor<com.nforce.onehr.service.revert.RevertJournal.Entry> entry =
+                org.mockito.ArgumentCaptor.forClass(com.nforce.onehr.service.revert.RevertJournal.Entry.class);
+        verify(revertJournal).record(entry.capture());
+        assertEquals("EMPLOYEE_FIELDS_UPDATED", entry.getValue().operationType());
+        assertEquals(targetUserId, entry.getValue().subjectUserId());
+        assertEquals(Set.of("fullName", "departmentId"), entry.getValue().before().keySet());
+        assertEquals("Target User", entry.getValue().before().get("fullName"));
+        assertEquals(currentDepartmentId, entry.getValue().before().get("departmentId"));
+        assertEquals("New Name", entry.getValue().after().get("fullName"));
+    }
+
+    @Test
+    void updateUser_withNothingRevertibleChanged_journalsNothing() {
+        UpdateUserRequest req = new UpdateUserRequest();
+        req.setFullName("Target User");
+        userManagementService.updateUser(targetUserId, req, actorEmail);
+        verify(revertJournal, never()).record(any());
+    }
+
+    @Test
+    void restoreFieldBlockers_reportAnInactiveDepartment_aTakenEmail_andAnIneligibleManager() {
+        when(userRepository.findById(targetUserId)).thenReturn(Optional.of(targetUser));
+        newDepartment.setActive(false);
+        when(userRepository.existsByEmailAndDeletedAtIsNull("old@test.com")).thenReturn(true);
+        User manager = User.builder().id(newManagerId).email("m@test.com").active(true).build();
+        when(userRepository.findById(newManagerId)).thenReturn(Optional.of(manager));
+        when(effectivePermissionService.isEligibleReportingManager(manager)).thenReturn(false);
+
+        List<String> blockers = userManagementService.restoreFieldBlockers(targetUserId,
+                new java.util.LinkedHashMap<>(Map.of("departmentId", newDepartmentId.toString(), "email", "old@test.com",
+                        "managerUserId", newManagerId.toString())));
+
+        assertEquals(3, blockers.size(), blockers.toString());
+        assertTrue(blockers.stream().anyMatch(b -> b.contains("inactive")));
+        assertTrue(blockers.stream().anyMatch(b -> b.contains("old@test.com")));
+        assertTrue(blockers.stream().anyMatch(b -> b.contains("reporting manager")));
+    }
+
+    @Test
+    void undeleteAndReactivateBlockers_coverATakenEmailAndAnExitedEmployee() {
+        targetUser.setDeletedAt(java.time.Instant.now());
+        when(userRepository.findById(targetUserId)).thenReturn(Optional.of(targetUser));
+        when(userRepository.existsByEmailAndDeletedAtIsNull("target@test.com")).thenReturn(true);
+        assertTrue(userManagementService.undeleteBlockers(targetUserId).get(0).contains("Another account"));
+
+        targetUser.setDeletedAt(null);
+        when(employeeRepository.findExitedAt(targetUserId)).thenReturn(java.time.LocalDateTime.now());
+        assertTrue(userManagementService.reactivateBlockers(targetUserId).get(0).contains("exit-processed"));
+    }
+
+    @Test
+    void restoreFieldsForRevert_putsTheValuesBack_movesTheManagerThroughHistory_andSignsTheUserOut() {
+        when(userRepository.findById(targetUserId)).thenReturn(Optional.of(targetUser));
+        User manager = User.builder().id(currentManagerId).email("m@test.com").active(true).build();
+        when(userRepository.findById(currentManagerId)).thenReturn(Optional.of(manager));
+        when(effectivePermissionService.isEligibleReportingManager(manager)).thenReturn(true);
+        User actor = User.builder().id(actorId).email(actorEmail).build();
+
+        userManagementService.restoreFieldsForRevert(targetUserId,
+                new java.util.LinkedHashMap<>(Map.of("fullName", "Old Name", "departmentId", newDepartmentId.toString(),
+                        "managerUserId", currentManagerId.toString())), actor, "Edited the wrong employee");
+
+        assertEquals("Old Name", targetEmployee.getFullName());
+        assertEquals(newDepartment, targetEmployee.getDepartment());
+        verify(historyRepository).closeCurrentEntry(eq(targetUserId), any());
+        verify(historyRepository).save(argThat(h -> currentManagerId.equals(h.getManagerUserId()) && actorId.equals(h.getChangedBy())));
+        assertEquals(4, targetUser.getTokenVersion());
+        verify(forceLogoutBroadcaster).forceLogout(targetUserId);
+        verify(revertJournal, never()).record(any());
     }
 }

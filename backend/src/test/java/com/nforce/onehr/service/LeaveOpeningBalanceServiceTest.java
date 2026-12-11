@@ -150,6 +150,6 @@ class LeaveOpeningBalanceServiceTest {
 
         assertEquals(0, v.errorRows());
         assertEquals(1, v.results().get(0).warnings().size());
-        assertTrue(v.results().get(0).warnings().get(0).startsWith("Carry-forward is automatic for Paid Leave"));
+        assertTrue(v.results().get(0).warnings().get(0).startsWith("Carry-forward is on for Paid Leave: when HR closes"));
     }
 }

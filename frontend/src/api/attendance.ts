@@ -172,10 +172,11 @@ export interface AttendanceExceptionRecord {
 }
 
 // PARTIALLY_APPROVED: the Manager stage has approved, awaiting HR/Super Admin final approval.
-export type RegularizationStatus = 'PENDING' | 'PARTIALLY_APPROVED' | 'APPROVED' | 'REJECTED';
+// REVERTED: an approval undone by HR Revert (attendance:REVERT); the attendance record is back as it was.
+export type RegularizationStatus = 'PENDING' | 'PARTIALLY_APPROVED' | 'APPROVED' | 'REJECTED' | 'REVERTED';
 
 export interface ApprovalHistoryEntry {
-  actionType: 'APPROVED' | 'REJECTED';
+  actionType: 'APPROVED' | 'REJECTED' | 'REVERTED' | 'REDONE';
   actorName: string;
   /** Authority actually exercised for this action — not necessarily every role the actor holds. */
   actorRole: 'MANAGER' | 'HR_ADMIN' | 'SUPER_ADMIN' | null;

@@ -45,7 +45,12 @@ class MigrationNoExpansionTest {
                     // V319: compensation_policy:CONFIGURE (OT vs Comp-Off company policy) is new; Super Admin only.
                     "compensation_policy:CONFIGURE:ALL",
                     "exit_management:VIEW:ALL", "exit_management:APPROVE:ALL", "exit_management:CONFIGURE:ALL",
-                    "leave:ADJUST:ALL"),
+                    "leave:ADJUST:ALL",
+                    // V347: the eight REVERT permissions reach Super Admin only through V233's trigger (every permission
+                    // at ALL). They sit in the HR_REVERSALS governance fence, denied to Super Admins by default, so
+                    // nothing new is exercisable until an Account Owner opens the fence.
+                    "leave:REVERT:ALL", "attendance:REVERT:ALL", "penalization:REVERT:ALL", "expenses:REVERT:ALL",
+                    "employees:REVERT:ALL", "documents:REVERT:ALL", "policies:REVERT:ALL", "approvals:REVERT:ALL"),
             "MANAGER", Set.of(),
             "EMPLOYEE", Set.of());
 

@@ -99,6 +99,8 @@ public class AttendancePenaltyService {
     private final UserRepository userRepository;
     private final ObjectMapper objectMapper;
     private final EffectivePermissionService effectivePermissionService;
+    private final PenaltyDeductionService penaltyDeductionService;
+    private final com.nforce.onehr.service.revert.RevertJournal revertJournal;
 
     @Transactional(readOnly = true)
     public List<AttendancePenaltyResponse> list(String actorEmail, LocalDate from, LocalDate to, String status,
@@ -277,7 +279,18 @@ public class AttendancePenaltyService {
             throw new IllegalStateException("A pending or approved regularization exists for this date");
         }
 
+        Map<String, Object> revertBefore = com.nforce.onehr.service.revert.PenaltyRevertHandler.state(penalty);
         finalizeReversal(penalty, AttendancePenaltyStatus.CANCELLED, actorId, reason, "ATTENDANCE_PENALTY_CANCELLED");
+        if (AttendancePenaltyStatus.CANCELLED.equals(penalty.getStatus())) {
+            // HR Revert (penalization:REVERT): a wrongly cancelled penalty can be put back in force.
+            revertJournal.record(com.nforce.onehr.service.revert.RevertJournal.entry("penalization",
+                            com.nforce.onehr.service.revert.PenaltyRevertHandler.PENALTY_CANCELLED, "PENALTY", penalty.getId().toString())
+                    .subject(penalty.getEmployeeUserId()).actor(actorId)
+                    .summary("Penalty for " + penalty.getIncidentDate().format(NOTIFICATION_DATE_FMT) + " cancelled")
+                    .before(revertBefore)
+                    .after(com.nforce.onehr.service.revert.PenaltyRevertHandler.state(penalty))
+                    .redoable(true));
+        }
     }
 
     /**
@@ -298,6 +311,94 @@ public class AttendancePenaltyService {
                 finalizeReversal(penalty, AttendancePenaltyStatus.REVERSED, actorId, reason, auditAction);
             }
         });
+    }
+
+    /**
+     * HR Revert (penalization:REVERT): waives a penalty that is in force — the same reversal as the automatic path
+     * (status REVERSED, the leave it took is credited back, employee and manager notified). Runs inside the revert's
+     * transaction; refuses a penalty that is no longer in force rather than silently doing nothing.
+     */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public AttendancePenalty waiveForRevert(UUID penaltyId, UUID actorId, String reason) {
+        return waiveForRevert(penaltyId, AttendancePenaltyStatus.REVERSED, actorId, reason);
+    }
+
+    /** As above, ending in {@code newStatus} (CANCELLED when a manager's cancellation is redone). */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public AttendancePenalty waiveForRevert(UUID penaltyId, String newStatus, UUID actorId, String reason) {
+        AttendancePenalty penalty = attendancePenaltyRepository.findLockedById(penaltyId)
+                .orElseThrow(() -> new java.util.NoSuchElementException("The penalty no longer exists."));
+        if (!CANCELLABLE_STATUSES.contains(penalty.getStatus())) {
+            throw new IllegalStateException("The penalty is no longer in force.");
+        }
+        finalizeReversal(penalty, newStatus, actorId, reason, "ATTENDANCE_PENALTY_" + newStatus);
+        return penalty;
+    }
+
+    /**
+     * HR Revert: puts a CANCELLED or REVERSED penalty back in force (PENDING_REVIEW) on the same row — the V156
+     * unique index means it is never re-created. The deduction is applied again exactly as the evaluator does it
+     * ({@link PenaltyDeductionService#apply}): for a paid-leave penalty, the leave types it drew on before are drawn on
+     * again in the same order, up to what is available now; anything not covered becomes Loss of Pay. Audited as
+     * ATTENDANCE_PENALTY_REINSTATED; the employee is notified.
+     */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public AttendancePenalty reinstateForRevert(UUID penaltyId, Set<String> fromStatuses, UUID actorId, String reason) {
+        AttendancePenalty penalty = attendancePenaltyRepository.findLockedById(penaltyId)
+                .orElseThrow(() -> new java.util.NoSuchElementException("The penalty no longer exists."));
+        if (!fromStatuses.contains(penalty.getStatus())) {
+            throw new IllegalStateException("The penalty is " + penalty.getStatus().toLowerCase().replace('_', ' ')
+                    + ", so it can't be put back in force.");
+        }
+        Map<String, Object> before = new LinkedHashMap<>();
+        before.put("status", penalty.getStatus());
+        before.put("leaveDeductionDays", penalty.getLeaveDeductionDays());
+        before.put("lopDays", penalty.getLopDays());
+        String priorityOrder = String.join(",", leaveBreakdownOf(penalty).keySet());
+
+        penalty.setStatus(AttendancePenaltyStatus.PENDING_REVIEW);
+        penalty.setCancelledBy(null);
+        penalty.setCancelledAt(null);
+        penalty.setCancellationReason(null);
+        penalty.setLeaveBreakdown(null);
+        penaltyDeductionService.apply(penalty, penalty.getDeductionMethod(), priorityOrder);
+        attendancePenaltyRepository.save(penalty);
+
+        Map<String, Object> after = new LinkedHashMap<>();
+        after.put("status", penalty.getStatus());
+        after.put("reason", reason);
+        after.put("leaveDeductionDays", penalty.getLeaveDeductionDays());
+        after.put("lopDays", penalty.getLopDays());
+        if (penalty.getLeaveBreakdown() != null) after.put("leaveBreakdown", penalty.getLeaveBreakdown());
+        // After commit: a revert that rolls back must not leave a "reinstated" row behind.
+        String auditBefore = auditSnapshot.toJson(before);
+        String auditAfter = auditSnapshot.toJson(after);
+        AuditService.afterCommit(() -> auditService.log(actorId, "ATTENDANCE_PENALTY_REINSTATED", penalty.getId(), auditBefore, auditAfter));
+
+        StringBuilder message = new StringBuilder("Your attendance penalty of ")
+                .append(penalty.getDeductionDays() != null ? penalty.getDeductionDays() : BigDecimal.ZERO)
+                .append(" day(s) for ").append(penalty.getIncidentDate().format(NOTIFICATION_DATE_FMT))
+                .append(" has been put back in force by HR.");
+        if (reason != null && !reason.isBlank()) message.append(" Reason: ").append(reason.trim());
+        if (penalty.getLeaveDeductionDays() != null && penalty.getLeaveDeductionDays().signum() > 0) {
+            message.append(" ").append(penalty.getLeaveDeductionDays()).append(" day(s) of leave balance deducted.");
+        }
+        if (penalty.getLopDays() != null && penalty.getLopDays().signum() > 0) {
+            message.append(" ").append(penalty.getLopDays()).append(" day(s) Loss of Pay.");
+        }
+        notificationService.send(penalty.getEmployeeUserId(), "ATTENDANCE_PENALTY_REINSTATED",
+                "Attendance Penalty Reinstated", message.toString(), "/attendance");
+        return penalty;
+    }
+
+    /** The leave types (in order) and days a paid-leave penalty took; empty when none or unreadable. */
+    public Map<String, BigDecimal> leaveBreakdownOf(AttendancePenalty penalty) {
+        if (penalty.getLeaveBreakdown() == null || penalty.getLeaveBreakdown().isBlank()) return Map.of();
+        try {
+            return objectMapper.readValue(penalty.getLeaveBreakdown(), new TypeReference<LinkedHashMap<String, BigDecimal>>() {});
+        } catch (JsonProcessingException e) {
+            return Map.of();
+        }
     }
 
     /**

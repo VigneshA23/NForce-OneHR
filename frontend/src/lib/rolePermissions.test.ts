@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  categoryState, filterCatalogue, grantableScopes, sameGrants, setCategory, setGrant, summarizeGrants, toGrantMap, toGrants,
+  categoryState, filterCatalogue, grantableScopes, isFenced, sameGrants, setCategory, setGrant, summarizeGrants, toGrantMap, toGrants,
 } from './rolePermissions';
 import type { CatalogueModule } from '../api/roles';
 import type { MyPermissionsResponse } from '../api/me';
@@ -71,5 +71,26 @@ describe('role editor selection', () => {
     expect(summarizeGrants([])).toBe('No permissions');
     expect(summarizeGrants([{ module: 'a', action: 'VIEW', scope: 'ALL' }, { module: 'a', action: 'EDIT', scope: 'ALL' }]))
       .toBe('2 permissions · 1 module');
+  });
+});
+
+describe('Account Owner fences (V346)', () => {
+  const base = { primaryRole: 'SUPER_ADMIN', roles: ['SUPER_ADMIN'], permissions: { payroll: { VIEW: ['ALL'] }, employees: { VIEW: ['ALL'] } } };
+
+  it('a fenced permission is grantable only through a delegation, even when held', () => {
+    const fencedOnly = { ...base, fencedPermissions: ['payroll:VIEW'] };
+    expect(grantableScopes(fencedOnly, 'payroll', 'VIEW')).toEqual([]);
+    expect(isFenced(fencedOnly, 'payroll', 'VIEW')).toBe(true);
+    expect(grantableScopes({ ...fencedOnly, delegablePermissions: { 'payroll:VIEW': 'TEAM' } }, 'payroll', 'VIEW')).toEqual(['OWN', 'TEAM']);
+  });
+
+  it('a delegation is enough without holding the permission', () => {
+    const delegatedNotHeld = { ...base, permissions: {}, fencedPermissions: ['payroll:VIEW'], delegablePermissions: { 'payroll:VIEW': 'ALL' } };
+    expect(grantableScopes(delegatedNotHeld, 'payroll', 'VIEW')).toEqual(['OWN', 'TEAM', 'ALL']);
+  });
+
+  it('unfenced permissions keep the hold-it-yourself rule', () => {
+    expect(grantableScopes({ ...base, fencedPermissions: ['payroll:VIEW'] }, 'employees', 'VIEW')).toEqual(['OWN', 'TEAM', 'ALL']);
+    expect(isFenced(base, 'payroll', 'VIEW')).toBe(false);
   });
 });

@@ -8,9 +8,8 @@ import ResetPasswordPage from './pages/auth/ResetPasswordPage';
 import ChangePasswordPage from './pages/ChangePasswordPage';
 import DashboardPage from './pages/DashboardPage';
 import OvertimeManagementPage from './pages/OvertimeManagementPage';
-import CompOffPage from './pages/CompOffPage';
-import CompOffManagementPage from './pages/CompOffManagementPage';
 import ExitPage from './pages/ExitPage';
+import CompOffManagementPage from './pages/CompOffManagementPage';
 import AttendancePage from './pages/AttendancePage';
 import SuperAdminRegularizationPage from './pages/SuperAdminRegularizationPage';
 import OrgSetupPage from './pages/OrgSetupPage';
@@ -19,6 +18,8 @@ import EmployeeMasterPage from './pages/EmployeeMasterPage';
 import ExceptionDashboardPage from './pages/ExceptionDashboardPage';
 import UserManagementPage from './pages/UserManagementPage';
 import RolesPermissionsPage from './pages/RolesPermissionsPage';
+import GovernancePage from './pages/GovernancePage';
+import HighRiskConfirmHost from './components/HighRiskConfirmHost';
 import ProfilePage from './pages/ProfilePage';
 import EmployeeProfileViewPage from './pages/EmployeeProfileViewPage';
 import UserPreferencesPage from './pages/UserPreferencesPage';
@@ -147,6 +148,7 @@ function RequirePasswordChanged({ children }: { children: React.ReactNode }) {
 export default function App() {
   return (
     <ToastProvider>
+    <HighRiskConfirmHost />
     <BrowserRouter>
       <Routes>
         {/* Public — landing + role guides */}
@@ -255,7 +257,6 @@ export default function App() {
           <Route path="/employees"    element={<EmployeeMasterPage />} />
           {/* Route path must stay in sync with the 'exceptions' nav.config.ts entry — Shell gates rendering by matching nav item, not this route list */}
           <Route path="/overtime-management" element={<OvertimeManagementPage />} />
-          <Route path="/comp-off" element={<CompOffPage />} />
           <Route path="/comp-off-management" element={<CompOffManagementPage />} />
           <Route path="/exit/*" element={<ExitPage />} />
           <Route path="/exceptions"   element={<ExceptionDashboardPage />} />
@@ -267,6 +268,7 @@ export default function App() {
           <Route path="/talent-performance" element={<TalentPerformancePage />} />
           <Route path="/access"         element={<UserManagementPage />} />
           <Route path="/roles"          element={<RolesPermissionsPage />} />
+          <Route path="/governance"     element={<GovernancePage />} />
           <Route path="/masters"        element={<OrgSetupPage />} />
           <Route path="/profile"        element={<ProfilePage />} />
           <Route path="/profile/:userId" element={<EmployeeProfileViewPage />} />

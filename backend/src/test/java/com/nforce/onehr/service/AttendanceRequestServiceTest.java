@@ -102,7 +102,8 @@ class AttendanceRequestServiceTest {
                 .thenAnswer(inv -> new WfhPolicyResolver.Resolution(wfhPolicy, WfhPolicyResolver.SOURCE_DEFAULT, null));
         service = new AttendanceRequestService(requestRepository, historyRepository, userRepository, employeeRepository,
                 attendanceProps, auditService, auditSnapshot, notificationService, effectivePermissionService, exceptionService,
-                wfhPolicyService, new WfhRequestRules(requestRepository, holidayRepository, workingDayService), wfhAnchorService, wfhBlackoutService);
+                wfhPolicyService, new WfhRequestRules(requestRepository, holidayRepository, workingDayService),
+                mock(com.nforce.onehr.service.revert.RevertJournal.class), mock(com.nforce.onehr.service.revert.PenaltyReversalTracker.class), wfhAnchorService, wfhBlackoutService);
     }
 
     private CreateAttendanceRequest partialDayRequest(LocalDate date, double hours) {
@@ -482,10 +483,10 @@ class AttendanceRequestServiceTest {
     }
 
     /** A Monday to Friday, far enough ahead that notice is never the issue. */
-    /** A Monday far enough ahead, with the week before it and its own Monday to Friday week all in one calendar month (the limit is counted per month). */
+    /** A Monday whose week, and the week before it, stay inside one calendar month (the monthly limit is counted per month). */
     private LocalDate monday() {
         LocalDate mon = next(java.time.DayOfWeek.MONDAY).plusDays(7);
-        while (mon.minusDays(7).getMonth() != mon.plusDays(4).getMonth()) mon = mon.plusDays(7);
+        while (mon.minusDays(7).getMonth() != mon.plusDays(6).getMonth()) mon = mon.plusDays(7);
         return mon;
     }
 

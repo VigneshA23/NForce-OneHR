@@ -92,7 +92,9 @@ public final class LeavePlanDtos {
     /**
      * LV-02: how a type may be requested under the plan. Null numbers = no limit. {@code entitlementMode}: QUOTA
      * (the days above), UNLIMITED (paid, nothing deducted) or EARNED_ONLY (nothing credited automatically).
-     * {@code attachmentAllowedTypes}: file extensions, e.g. "pdf,jpg"; blank = any. {@code notNextToTypeIds}: leave
+     * {@code attachmentAllowedTypes}: file extensions out of pdf, doc, docx, jpg, jpeg, png, xls, xlsx, e.g. "pdf,jpg";
+     * blank = any. {@code maxRequestsPerYear} and {@code attachmentMaxMb} are ignored (no yearly request cap; attachments
+     * are always limited to 10 MB) and returned as null; they stay in the shape for older clients. {@code notNextToTypeIds}: leave
      * types that may not be taken directly before or after this one (only weekly offs/holidays in between).
      * LV-07 sandwich: {@code sandwichEnabled} counts weekly offs / holidays between leave days;
      * {@code sandwichAppliesTo} HOLIDAYS, WEEK_OFFS or BOTH; {@code sandwichMinDays} only when the leave covers at
@@ -260,10 +262,45 @@ public final class LeavePlanDtos {
      * {@code recreditCredited}: months already credited are re-credited at the new rules (otherwise only
      * months not credited yet follow them).
      */
+    /**
+     * Saving a plan's rules. {@code mode} UPDATE: the rules of {@code baseVersionId} are changed in place (its dates stay;
+     * not for a past version). CREATE (or null): a new version from {@code effectiveFrom}, splitting the version it
+     * starts in. {@code baseVersionId}: the version the rules on screen came from; what changed since it is carried into
+     * later versions that still have its values. Null (older callers) = the version {@code effectiveFrom} falls in.
+     */
     public record SaveVersionRequest(
-            @NotNull LocalDate effectiveFrom,
+            LocalDate effectiveFrom,
             @NotNull @Size(max = 100) @Valid List<TypeRuleRequest> rules,
-            boolean recreditCredited) {}
+            boolean recreditCredited,
+            @Pattern(regexp = "UPDATE|CREATE") String mode,
+            UUID baseVersionId) {
+
+        /** A new version from {@code effectiveFrom} (no explicit base). */
+        public SaveVersionRequest(LocalDate effectiveFrom, List<TypeRuleRequest> rules, boolean recreditCredited) {
+            this(effectiveFrom, rules, recreditCredited, null, null);
+        }
+    }
+
+    /**
+     * What saving a version would do, shown before it is saved. {@code action} UPDATE / CREATE; {@code version}: the
+     * version updated (null for a new one); [{@code effectiveFrom}, {@code effectiveTo}] the dates its rules govern.
+     * {@code laterVersions}: what the change does to each later version. {@code employees}: on this plan in those dates;
+     * {@code pendingLeave} / {@code approvedLeave}: their requests of a changed type starting then (never recounted).
+     * {@code affectsPast}: the dates start today or earlier, so months already credited may differ (re-credit).
+     */
+    public record VersionImpact(String action, Integer version, LocalDate effectiveFrom, LocalDate effectiveTo,
+                                boolean nothingChanged, List<RuleChange> changes, List<LaterVersionChange> laterVersions,
+                                long employees, long pendingLeave, long approvedLeave, boolean affectsPast) {}
+
+    /** One changed setting of one leave type ("Paid Leave", "Days per year", "15", "18"). */
+    public record RuleChange(String leaveTypeName, String setting, String before, String after) {}
+
+    /**
+     * A later version and the change: {@code applied} settings get it too; {@code kept} ones keep the version's own
+     * value; {@code problem}: why nothing could be applied (its rules would no longer be valid).
+     */
+    public record LaterVersionChange(int version, LocalDate effectiveFrom, LocalDate effectiveTo, List<String> applied,
+                                     List<String> kept, String problem) {}
 
     public record ClonePlanRequest(@NotBlank @Size(max = 100) String name) {}
 

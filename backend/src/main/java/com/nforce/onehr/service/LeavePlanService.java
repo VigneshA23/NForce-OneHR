@@ -7,7 +7,10 @@ import com.nforce.onehr.dto.LeavePlanDtos.ClonePlanRequest;
 import com.nforce.onehr.dto.LeavePlanDtos.CreatePlanRequest;
 import com.nforce.onehr.dto.LeavePlanDtos.PlanDetail;
 import com.nforce.onehr.dto.LeavePlanDtos.PlanSummary;
+import com.nforce.onehr.dto.LeavePlanDtos.LaterVersionChange;
+import com.nforce.onehr.dto.LeavePlanDtos.RuleChange;
 import com.nforce.onehr.dto.LeavePlanDtos.SaveVersionRequest;
+import com.nforce.onehr.dto.LeavePlanDtos.VersionImpact;
 import com.nforce.onehr.dto.LeavePlanDtos.AccrualSettings;
 import com.nforce.onehr.dto.LeavePlanDtos.RuleLimits;
 import com.nforce.onehr.dto.LeavePlanDtos.TypeRuleDto;
@@ -35,9 +38,14 @@ import com.nforce.onehr.repository.LeavePlanTypeOverrideRepository;
 import com.nforce.onehr.repository.LeavePlanTypeClubbingRepository;
 import com.nforce.onehr.repository.LeavePlanTypeRuleRepository;
 import com.nforce.onehr.repository.LeavePlanVersionRepository;
+import com.nforce.onehr.repository.LeaveRequestRepository;
 import com.nforce.onehr.repository.LeaveTypeRepository;
 import com.nforce.onehr.repository.UserRepository;
 import com.nforce.onehr.service.assignment.AssignmentDomain;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.NullNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -66,9 +74,10 @@ import java.util.stream.Collectors;
  *
  * <p>A plan is a header (name, description, leave-year start month, active, org default) plus
  * effective-dated <b>versions</b>, each holding the plan's leave types and their rules — the
- * policy → version pattern of penalization policies. Saving rules creates a version from a chosen date
- * (or replaces the one starting that day); versions never overlap, earlier and later versions are left
- * as they are, and closed leave years can't be changed. A save that changes nothing creates nothing.
+ * policy → version pattern of penalization policies. Saving rules either updates the version viewed (not a past
+ * one) or starts a new version from a chosen date; versions never overlap and are numbered in date order, a change
+ * is carried into later versions that hadn't changed that setting, a scheduled version can be deleted, and closed
+ * leave years can't be changed. A save that changes nothing creates nothing.
  *
  * <p>Every change is audited. Changes that move employees between plans (deactivate, set default) and
  * rule changes saved with "re-credit" re-credit the months already credited ({@link LeaveAccrualService#reconcile}).
@@ -98,6 +107,7 @@ public class LeavePlanService {
     private final AuditService auditService;
     private final AuditSnapshotSerializer auditSnapshot;
     private final AttendanceProperties attendanceProperties;
+    private final LeaveRequestRepository leaveRequestRepository;
 
     // ── Reading ─────────────────────────────────────────────────────────────────────────────────
 
@@ -301,77 +311,503 @@ public class LeavePlanService {
 
     // ── Versions ────────────────────────────────────────────────────────────────────────────────
 
+    /** Saving a version: change the rules of the version viewed in place, or start a new version from a date. */
+    public static final String MODE_UPDATE = "UPDATE";
+    public static final String MODE_CREATE = "CREATE";
+
+    /** What one save changes in a later version: its merged rules (null = nothing to write), and what was applied / kept. */
+    private record LaterPlan(LeavePlanVersion version, List<TypeRuleRequest> rules, List<String> applied, List<String> kept,
+                             String problem) {}
+
     /**
-     * The plan's leave types and rules from {@code effectiveFrom}. A version already starting that day is
-     * replaced; otherwise a new version starts then and runs until the next version (or open-ended), and
-     * the version it starts inside now ends the day before. Unchanged rules create nothing.
+     * Everything a save will do, worked out before anything is written (the impact preview shows it, the save applies it).
+     * {@code target}: the version updated (UPDATE) or null (CREATE: {@code covering} is split at {@code from}).
+     */
+    private record SavePlan(LeavePlan plan, String mode, LeavePlanVersion target, LeavePlanVersion covering, LocalDate from,
+                            LocalDate to, List<TypeRuleRequest> rules, Map<UUID, LeaveType> types, String beforeRules,
+                            String newRules, boolean nothingChanged, List<RuleChange> changes, Set<UUID> changedTypeIds,
+                            List<LaterPlan> later) {
+        boolean anyLaterChange() {
+            return later.stream().anyMatch(l -> l.rules() != null);
+        }
+    }
+
+    /**
+     * Saves the plan's rules.
+     * <ul>
+     *   <li>UPDATE: the version viewed ({@code baseVersionId}) gets the rules; its dates stay. Not a past version: past
+     *   versions are history (change the past with a new version from a past date).</li>
+     *   <li>CREATE: a new version from {@code effectiveFrom} (not before the current leave year, not on a date a version
+     *   already starts on); the version it starts in ends the day before, and it runs until the next version.</li>
+     * </ul>
+     * What changed since the base version is carried into every later version, setting by setting, unless that version
+     * changed the same setting itself. Versions are then numbered in date order. Unchanged rules write nothing.
+     * "Re-credit" recalculates the months already credited of this plan's employees only.
      */
     @Transactional
     public PlanDetail saveVersion(UUID planId, SaveVersionRequest req, String actorEmail) {
         User actor = requireActor(actorEmail);
-        LeavePlan plan = requirePlan(planId);
-        LocalDate from = req.effectiveFrom();
-        int currentYear = LeaveBalanceService.leaveYearOf(today());
-        if (from.isBefore(LeaveBalanceService.yearStart(currentYear))) {
-            throw new IllegalArgumentException("Rules can't take effect before 1 Jan " + currentYear
-                    + ": earlier leave years are closed.");
-        }
-        Map<UUID, LeaveType> types = validateRules(req.rules());
-        List<LeavePlanVersion> versions = versionRepository.findByPlanIdOrderByEffectiveFromAsc(planId);
-        Optional<LeavePlanVersion> sameDay = versions.stream().filter(v -> v.getEffectiveFrom().equals(from)).findFirst();
-        Optional<LeavePlanVersion> covering = versions.stream().filter(v -> v.covers(from)).findFirst();
-
-        String newRules = rulesSnapshotOf(req.rules());
-        String beforeRules = covering.map(v -> rulesSnapshotOf(requestsOf(v.getId()))).orElse(null);
-        if (newRules.equals(beforeRules)) {
-            return detail(planId); // nothing changed
-        }
+        SavePlan p = planSave(planId, req);
+        if (p.nothingChanged()) return detail(planId);
 
         LeavePlanVersion target;
-        if (sameDay.isPresent()) {
-            target = sameDay.get();
-            ruleRepository.deleteAll(ruleRepository.findByVersionId(target.getId()));
-            ruleRepository.flush();
+        if (MODE_UPDATE.equals(p.mode())) {
+            target = p.target();
+            replaceRules(target, p.rules(), p.types());
         } else {
-            LocalDate nextStart = versions.stream().map(LeavePlanVersion::getEffectiveFrom).filter(d -> d.isAfter(from))
-                    .min(Comparator.naturalOrder()).orElse(null);
-            covering.ifPresent(c -> {
-                c.setEffectiveTo(from.minusDays(1));
-                versionRepository.saveAndFlush(c);
-            });
-            int number = versions.stream().mapToInt(LeavePlanVersion::getVersion).max().orElse(0) + 1;
+            if (p.covering() != null) {
+                p.covering().setEffectiveTo(p.from().minusDays(1));
+                versionRepository.saveAndFlush(p.covering());
+            }
+            int number = versionRepository.findByPlanIdOrderByEffectiveFromAsc(planId).stream()
+                    .mapToInt(LeavePlanVersion::getVersion).max().orElse(0) + 1;
             target = versionRepository.save(LeavePlanVersion.builder()
-                    .planId(planId).version(number).effectiveFrom(from)
-                    .effectiveTo(nextStart == null ? null : nextStart.minusDays(1))
+                    .planId(planId).version(number).effectiveFrom(p.from()).effectiveTo(p.to())
                     .createdBy(actor.getId()).build());
+            writeRules(target.getId(), p.rules(), p.types());
         }
         target.setCreatedBy(actor.getId());
         versionRepository.save(target);
-        writeRules(target.getId(), req.rules(), types);
+        List<Map<String, Object>> carried = new ArrayList<>();
+        for (LaterPlan l : p.later()) {
+            if (l.rules() == null) continue;
+            replaceRules(l.version(), l.rules(), validateRules(l.rules()));
+            carried.add(Map.of("from", l.version().getEffectiveFrom().toString(), "applied", l.applied(), "kept", l.kept()));
+        }
+        renumber(planId);
         planRuleService.invalidate();
 
         Map<String, Object> before = new LinkedHashMap<>();
-        before.put("plan", plan.getName());
-        before.put("rules", beforeRules);
+        before.put("plan", p.plan().getName());
+        before.put("rules", p.beforeRules());
         Map<String, Object> after = new LinkedHashMap<>();
-        after.put("plan", plan.getName());
+        after.put("plan", p.plan().getName());
+        after.put("mode", p.mode());
         after.put("version", target.getVersion());
-        after.put("effectiveFrom", from.toString());
-        after.put("rules", newRules);
+        after.put("effectiveFrom", p.from().toString());
+        after.put("effectiveTo", p.to() == null ? null : p.to().toString());
+        after.put("rules", p.newRules());
+        after.put("carriedIntoLaterVersions", carried);
         after.put("recreditCredited", req.recreditCredited());
         int changedBalances = 0;
         if (req.recreditCredited()) {
-            changedBalances = accrualService.reconcile(null, from, from.equals(LeaveBalanceService.yearStart(LeaveBalanceService.leaveYearOf(from))));
+            Set<UUID> employees = employeesOnPlan(planId, p.from(), today());
+            if (!employees.isEmpty()) {
+                changedBalances = accrualService.reconcile(employees, p.from(),
+                        p.from().equals(LeaveBalanceService.yearStart(LeaveBalanceService.leaveYearOf(p.from()))));
+            }
         }
         after.put("balancesUpdated", changedBalances);
-        auditService.log(actor.getId(), "LEAVE_PLAN_VERSION_SAVED", plan.getId(), auditSnapshot.toJson(before), auditSnapshot.toJson(after));
+        auditService.log(actor.getId(), "LEAVE_PLAN_VERSION_SAVED", p.plan().getId(), auditSnapshot.toJson(before), auditSnapshot.toJson(after));
         return detail(planId);
+    }
+
+    /** What {@link #saveVersion} would do with {@code req}, without saving anything. */
+    @Transactional(readOnly = true)
+    public VersionImpact previewVersion(UUID planId, SaveVersionRequest req) {
+        SavePlan p = planSave(planId, req);
+        List<LaterVersionChange> later = p.later().stream().map(l -> new LaterVersionChange(l.version().getVersion(),
+                l.version().getEffectiveFrom(), l.version().getEffectiveTo(), l.applied(), l.kept(), l.problem())).toList();
+        long employees = 0, pending = 0, approved = 0;
+        if (!p.nothingChanged()) {
+            // The dates the change governs: its own version's, and on into later versions it is carried into.
+            LocalDate to = p.anyLaterChange() ? null : p.to();
+            LocalDate checkUntil = to != null ? to : (p.from().isAfter(today()) ? p.from() : today()).plusMonths(12);
+            Set<UUID> ids = employeesOnPlan(planId, p.from(), checkUntil);
+            employees = ids.size();
+            if (!ids.isEmpty() && !p.changedTypeIds().isEmpty()) {
+                LocalDate until = to != null ? to : LocalDate.of(9999, 12, 31);
+                pending = leaveRequestRepository.countForPlanChange(ids, p.changedTypeIds(), "PENDING", p.from(), until);
+                approved = leaveRequestRepository.countForPlanChange(ids, p.changedTypeIds(), "APPROVED", p.from(), until);
+            }
+        }
+        return new VersionImpact(p.mode(), p.target() == null ? null : p.target().getVersion(), p.from(), p.to(),
+                p.nothingChanged(), p.changes(), later, employees, pending, approved, !p.from().isAfter(today()));
+    }
+
+    /**
+     * Deletes a scheduled (future) version: the version before it runs on in its place. A version in effect or past
+     * stays — it governed (or governs) leave already.
+     */
+    @Transactional
+    public PlanDetail deleteVersion(UUID versionId, String actorEmail) {
+        User actor = requireActor(actorEmail);
+        LeavePlanVersion v = versionRepository.findById(versionId)
+                .orElseThrow(() -> new NoSuchElementException("Leave plan version not found"));
+        LeavePlan plan = requirePlan(v.getPlanId());
+        if (!v.getEffectiveFrom().isAfter(today())) {
+            throw new IllegalArgumentException("Only a scheduled version (one that starts after today) can be deleted. "
+                    + "v" + v.getVersion() + " has already taken effect.");
+        }
+        List<LeavePlanVersion> versions = versionRepository.findByPlanIdOrderByEffectiveFromAsc(plan.getId());
+        LeavePlanVersion previous = versions.stream().filter(x -> x.getEffectiveFrom().isBefore(v.getEffectiveFrom()))
+                .max(Comparator.comparing(LeavePlanVersion::getEffectiveFrom)).orElse(null);
+        if (previous == null) {
+            throw new IllegalArgumentException("v" + v.getVersion() + " is the plan's first version, so it can't be deleted.");
+        }
+        String before = auditSnapshot.toJson(Map.of("plan", plan.getName(), "version", v.getVersion(),
+                "effectiveFrom", v.getEffectiveFrom().toString(), "rules", rulesSnapshot(v.getId())));
+        LocalDate end = v.getEffectiveTo();
+        versionRepository.delete(v); // its rules go with it (ON DELETE CASCADE)
+        versionRepository.flush();
+        previous.setEffectiveTo(end);
+        versionRepository.saveAndFlush(previous);
+        renumber(plan.getId());
+        planRuleService.invalidate();
+        Map<String, Object> after = new LinkedHashMap<>();
+        after.put("plan", plan.getName());
+        after.put("extendedVersion", previous.getVersion());
+        after.put("extendedTo", end == null ? null : end.toString());
+        auditService.log(actor.getId(), "LEAVE_PLAN_VERSION_DELETED", plan.getId(), before, auditSnapshot.toJson(after));
+        return detail(plan.getId());
+    }
+
+    /** Works out a save (see {@link #saveVersion}); refuses what it can't do. Writes nothing. */
+    private SavePlan planSave(UUID planId, SaveVersionRequest req) {
+        LeavePlan plan = requirePlan(planId);
+        String mode = req.mode() == null ? MODE_CREATE : req.mode();
+        LocalDate today = today();
+        Map<UUID, LeaveType> types = validateRules(req.rules());
+        List<LeavePlanVersion> versions = versionRepository.findByPlanIdOrderByEffectiveFromAsc(planId);
+        LeavePlanVersion base = req.baseVersionId() == null ? null : versions.stream()
+                .filter(v -> v.getId().equals(req.baseVersionId())).findFirst()
+                .orElseThrow(() -> new NoSuchElementException("That version isn't part of this plan (it may have been deleted)."));
+
+        LeavePlanVersion target = null;
+        LeavePlanVersion covering = null;
+        LocalDate from;
+        LocalDate to;
+        if (MODE_UPDATE.equals(mode)) {
+            if (base == null) throw new IllegalArgumentException("Choose the version to update.");
+            target = base;
+            if (target.getEffectiveTo() != null && target.getEffectiveTo().isBefore(today)) {
+                throw new IllegalArgumentException("v" + target.getVersion() + " is in the past and is kept as history. To change "
+                        + "the rules for those dates, create a new version from the date the change should start.");
+            }
+            from = target.getEffectiveFrom();
+            to = target.getEffectiveTo();
+        } else {
+            from = req.effectiveFrom();
+            if (from == null) throw new IllegalArgumentException("Choose the date the new version takes effect from.");
+            int currentYear = LeaveBalanceService.leaveYearOf(today);
+            if (from.isBefore(LeaveBalanceService.yearStart(currentYear))) {
+                throw new IllegalArgumentException("Rules can't take effect before 1 Jan " + currentYear
+                        + ": earlier leave years are closed.");
+            }
+            LocalDate start = from;
+            Optional<LeavePlanVersion> sameDay = versions.stream().filter(v -> v.getEffectiveFrom().equals(start)).findFirst();
+            if (sameDay.isPresent()) {
+                throw new IllegalArgumentException("v" + sameDay.get().getVersion() + " already starts on " + fmt(from)
+                        + ". Open v" + sameDay.get().getVersion() + " and update it instead.");
+            }
+            covering = versions.stream().filter(v -> v.covers(start)).findFirst().orElse(null);
+            to = versions.stream().map(LeavePlanVersion::getEffectiveFrom).filter(d -> d.isAfter(start))
+                    .min(Comparator.naturalOrder()).map(d -> d.minusDays(1)).orElse(null);
+            if (base == null) base = covering;
+        }
+
+        // "Nothing changed" is against what the dates have now: the version updated, or the one the new version splits.
+        LeavePlanVersion now = target != null ? target : covering;
+        String newRules = rulesSnapshotOf(req.rules());
+        String beforeRules = now == null ? null : rulesSnapshotOf(requestsOf(now.getId()));
+        boolean nothingChanged = newRules.equals(beforeRules);
+
+        // What changed since the rules on screen were loaded, setting by setting.
+        Map<UUID, List<TypeRuleRequest>> ruleCache = new HashMap<>();
+        List<TypeRuleRequest> baseRules = base == null ? List.of() : ruleCache.computeIfAbsent(base.getId(), this::requestsOf);
+        Map<UUID, Map<String, Object>> baseCanon = canonicalByType(baseRules);
+        Map<UUID, Map<String, Object>> newCanon = canonicalByType(req.rules());
+        Map<UUID, TypeRuleRequest> newById = byType(req.rules());
+        List<RuleChange> changes = new ArrayList<>();
+        Set<UUID> changedTypeIds = new HashSet<>();
+        Map<UUID, List<RuleUnit>> changedUnits = new LinkedHashMap<>();
+        Set<UUID> allTypes = new java.util.LinkedHashSet<>(baseCanon.keySet());
+        allTypes.addAll(newCanon.keySet());
+        for (UUID typeId : allTypes) {
+            String typeName = typeName(typeId);
+            Map<String, Object> b = baseCanon.get(typeId);
+            Map<String, Object> n = newCanon.get(typeId);
+            if (b == null || n == null) {
+                changes.add(new RuleChange(typeName, "In this plan", b == null ? "No" : "Yes", n == null ? "No" : "Yes"));
+                changedTypeIds.add(typeId);
+                continue;
+            }
+            for (RuleUnit u : RULE_UNITS) {
+                if (!u.sameIn(b, n)) {
+                    changes.add(new RuleChange(typeName, u.label(), u.show(b), u.show(n)));
+                    changedTypeIds.add(typeId);
+                    changedUnits.computeIfAbsent(typeId, k -> new ArrayList<>()).add(u);
+                }
+            }
+        }
+
+        // Carried into every later version, where that version still has the base's value.
+        List<LaterPlan> later = new ArrayList<>();
+        LocalDate laterThan = from;
+        UUID targetId = target == null ? null : target.getId();
+        for (LeavePlanVersion l : versions) {
+            if (!l.getEffectiveFrom().isAfter(laterThan) || l.getId().equals(targetId)) continue;
+            if (changes.isEmpty()) {
+                later.add(new LaterPlan(l, null, List.of(), List.of(), null));
+                continue;
+            }
+            List<TypeRuleRequest> lRules = ruleCache.computeIfAbsent(l.getId(), this::requestsOf);
+            later.add(carryInto(l, lRules, baseCanon, newCanon, newById, changedUnits));
+        }
+        return new SavePlan(plan, mode, target, covering, from, to, req.rules(), types, beforeRules, newRules, nothingChanged,
+                changes, changedTypeIds, later);
+    }
+
+    /** One later version with the change carried in (see {@link #planSave}). */
+    private LaterPlan carryInto(LeavePlanVersion l, List<TypeRuleRequest> lRules, Map<UUID, Map<String, Object>> baseCanon,
+                                Map<UUID, Map<String, Object>> newCanon, Map<UUID, TypeRuleRequest> newById,
+                                Map<UUID, List<RuleUnit>> changedUnits) {
+        Map<UUID, Map<String, Object>> lCanon = canonicalByType(lRules);
+        Map<UUID, TypeRuleRequest> merged = new LinkedHashMap<>(byType(lRules));
+        String own = " (v" + l.getVersion() + " has its own)";
+        List<String> applied = new ArrayList<>();
+        List<String> kept = new ArrayList<>();
+        Set<UUID> allTypes = new java.util.LinkedHashSet<>(baseCanon.keySet());
+        allTypes.addAll(newCanon.keySet());
+        for (UUID typeId : allTypes) {
+            String typeName = typeName(typeId);
+            boolean inBase = baseCanon.containsKey(typeId), inNew = newCanon.containsKey(typeId), inLater = lCanon.containsKey(typeId);
+            if (inBase && !inNew) { // removed from the plan
+                if (inLater) {
+                    merged.remove(typeId);
+                    applied.add(typeName + ": removed from the plan");
+                }
+            } else if (!inBase && inNew) { // added to the plan
+                if (!inLater) {
+                    merged.put(typeId, newById.get(typeId));
+                    applied.add(typeName + ": added to the plan");
+                } else {
+                    kept.add(typeName + ": its rules" + own);
+                }
+            } else if (inBase && inLater) {
+                ObjectNode tree = null;
+                for (RuleUnit u : changedUnits.getOrDefault(typeId, List.of())) {
+                    if (u.sameIn(lCanon.get(typeId), baseCanon.get(typeId))) {
+                        if (tree == null) tree = RULE_JSON.valueToTree(normalized(merged.get(typeId)));
+                        ObjectNode source = RULE_JSON.valueToTree(normalized(newById.get(typeId)));
+                        for (String path : u.paths()) copyPath(source, tree, path);
+                        applied.add(typeName + ": " + u.label());
+                    } else {
+                        kept.add(typeName + ": " + u.label() + own);
+                    }
+                }
+                if (tree != null) merged.put(typeId, RULE_JSON.convertValue(tree, TypeRuleRequest.class));
+            } else if (inBase && !inLater && inNew && changedUnits.containsKey(typeId)) {
+                kept.add(typeName + ": not in v" + l.getVersion());
+            }
+        }
+        if (applied.isEmpty()) return new LaterPlan(l, null, List.of(), kept, null);
+        List<TypeRuleRequest> rules = new ArrayList<>(merged.values());
+        try {
+            validateRules(rules);
+        } catch (IllegalArgumentException | NoSuchElementException e) {
+            return new LaterPlan(l, null, List.of(), kept, "Not carried into v" + l.getVersion() + ": " + e.getMessage());
+        }
+        return new LaterPlan(l, rules, applied, kept, null);
+    }
+
+    /** A version's rules replaced by {@code rules} (dates and number unchanged). */
+    private void replaceRules(LeavePlanVersion v, List<TypeRuleRequest> rules, Map<UUID, LeaveType> types) {
+        ruleRepository.deleteAll(ruleRepository.findByVersionId(v.getId()));
+        ruleRepository.flush();
+        writeRules(v.getId(), rules, types);
+    }
+
+    /**
+     * Numbers the plan's versions 1, 2, 3 … in date order. Two passes, as (plan, version) is unique: first out of the
+     * way, then the final numbers.
+     */
+    private void renumber(UUID planId) {
+        List<LeavePlanVersion> versions = versionRepository.findByPlanIdOrderByEffectiveFromAsc(planId);
+        boolean inOrder = true;
+        for (int i = 0; i < versions.size(); i++) inOrder &= versions.get(i).getVersion() == i + 1;
+        if (inOrder) return;
+        for (LeavePlanVersion v : versions) {
+            v.setVersion(v.getVersion() + RENUMBER_OFFSET);
+            versionRepository.saveAndFlush(v);
+        }
+        for (int i = 0; i < versions.size(); i++) {
+            versions.get(i).setVersion(i + 1);
+            versionRepository.saveAndFlush(versions.get(i));
+        }
+    }
+
+    private static final int RENUMBER_OFFSET = 100_000;
+
+    /**
+     * The employees whose plan is {@code planId} on {@code from} or on the 1st of any month after it up to {@code until}
+     * (the days accrual looks at), whether by allocation, assignment rule or as the org default.
+     */
+    Set<UUID> employeesOnPlan(UUID planId, LocalDate from, LocalDate until) {
+        List<LocalDate> dates = new ArrayList<>();
+        dates.add(from);
+        for (LocalDate d = from.withDayOfMonth(1).plusMonths(1); !d.isAfter(until) && dates.size() < 37; d = d.plusMonths(1)) {
+            dates.add(d);
+        }
+        LeavePlanCatalog catalog = planRuleService.catalogForAll();
+        Set<UUID> out = new HashSet<>();
+        for (LeaveEmployeeProfile e : employeeRepository.findLeaveProfiles()) {
+            for (LocalDate d : dates) {
+                LeavePlanCatalog.PlanResolution r = catalog.planOf(e.userId(), d);
+                if (r != null && planId.equals(r.planId())) {
+                    out.add(e.userId());
+                    break;
+                }
+            }
+        }
+        return out;
+    }
+
+    // ── Settings, for carrying a change into later versions ─────────────────────────────────────
+
+    private static final ObjectMapper RULE_JSON = new ObjectMapper();
+
+    /**
+     * One setting of a leave type's rule as HR sees it: its keys in the canonical snapshot ({@link #rulesSnapshotOf})
+     * and the fields of {@link TypeRuleRequest} that hold it. Changed (and carried) as a whole.
+     */
+    record RuleUnit(String label, List<String> keys, List<String> paths) {
+        boolean sameIn(Map<String, Object> a, Map<String, Object> b) {
+            for (String k : keys) if (!Objects.equals(a.get(k), b.get(k))) return false;
+            return true;
+        }
+
+        String show(Map<String, Object> m) {
+            if (keys.contains("days")) {
+                Object mode = m.get("entitlementMode");
+                if (mode != null && !LeavePlanTypeRule.MODE_QUOTA.equals(mode)) return mode.equals(LeavePlanTypeRule.MODE_UNLIMITED) ? "Unlimited" : "Earned only";
+                return showValue(m.get("days"));
+            }
+            if (paths.equals(List.of("eligibility"))) return "Changed";
+            if (keys.size() == 1) return showValue(m.get(keys.get(0)));
+            // "On: max 5 days, expires after 3 months" — a setting switched off is just "Off".
+            Object first = m.get(keys.get(0));
+            if (Boolean.FALSE.equals(first)) return "Off";
+            List<String> parts = new ArrayList<>();
+            for (String k : keys.subList(first instanceof Boolean ? 1 : 0, keys.size())) {
+                Object v = m.get(k);
+                if (v == null || Boolean.FALSE.equals(v)) continue;
+                String f = KEY_FORMATS.getOrDefault(k, "{v}");
+                parts.add(f.replace("{v}", v instanceof Boolean ? "" : v.toString().toLowerCase(Locale.ROOT).replace('_', ' ')).trim());
+            }
+            if (first instanceof Boolean) return parts.isEmpty() ? "On" : "On: " + String.join(", ", parts);
+            return parts.isEmpty() ? "—" : String.join(", ", parts);
+        }
+
+        private static final Map<String, String> KEY_FORMATS = Map.ofEntries(
+                Map.entry("carryForwardMaxDays", "max {v} days"),
+                Map.entry("carryForwardExpiryMonths", "expires after {v} months"),
+                Map.entry("noticeDays", "{v} days' notice"),
+                Map.entry("noticeAppliesOverDays", "for requests over {v} days"),
+                Map.entry("sandwichAppliesTo", "{v}"),
+                Map.entry("sandwichMinDays", "from {v} days"),
+                Map.entry("sandwichAcrossRequests", "across requests"),
+                Map.entry("accrualPauseLopOverDays", "pause over {v} days of loss of pay"),
+                Map.entry("accrualPauseUnpaidOverDays", "pause over {v} days of unpaid leave"),
+                Map.entry("carryForwardExpiryMonth", "month {v}"),
+                Map.entry("carryForwardExpiryDay", "day {v}"),
+                Map.entry("encashMaxDays", "max {v} days"),
+                Map.entry("encashBasis", "on {v}"),
+                Map.entry("encashDivisor", "÷ {v}"));
+
+        private static String showValue(Object v) {
+            if (v == null) return "—";
+            if (v instanceof Boolean b) return b ? "On" : "Off";
+            if (v instanceof List<?> l) return l.isEmpty() ? "None" : l.size() + " selected";
+            return v.toString();
+        }
+    }
+
+    /** Every setting of a rule (the canonical keys not listed are derived: leaveTypeCode, minHours). */
+    static final List<RuleUnit> RULE_UNITS = List.of(
+            unit("Days per year", List.of("days", "entitlementMode"), List.of("days", "limits.entitlementMode")),
+            unit("Credit frequency", "creditFrequency", "creditFrequency"),
+            unit("Carry forward", List.of("carryForwardEnabled", "carryForwardMaxDays", "carryForwardExpiryMonths"),
+                    List.of("carryForwardEnabled", "carryForwardMaxDays", "carryForwardExpiryMonths")),
+            unit("Carry-forward order", "carryForwardPriority", "carryForwardPriority"),
+            unit("Who can take it", List.of("genders", "departmentIds", "locationIds", "employmentTypes", "includeEmployeeIds",
+                    "excludeEmployeeIds", "maritalStatuses", "grades", "minTenureMonths", "allowedDuringProbation"), List.of("eligibility")),
+            unit("Min days per request", "minDaysPerRequest", "limits.minDaysPerRequest"),
+            unit("Max days per request", "maxDaysPerRequest", "limits.maxDaysPerRequest"),
+            unit("Max requests per month", "maxRequestsPerMonth", "limits.maxRequestsPerMonth"),
+            unit("Max days in a row", "maxConsecutiveDays", "limits.maxConsecutiveDays"),
+            unit("Notice", List.of("noticeDays", "noticeAppliesOverDays"), List.of("limits.noticeDays", "limits.noticeAppliesOverDays")),
+            unit("Half days", "allowHalfDay", "limits.allowHalfDay"),
+            unit("Leave by the hour", "allowHourly", "limits.allowHourly"),
+            unit("Attachment needed over", "attachmentRequiredOverDays", "limits.attachmentRequiredOverDays"),
+            unit("Attachment file types", "attachmentAllowedTypes", "limits.attachmentAllowedTypes"),
+            unit("Can't be taken next to", "notNextTo", "limits.notNextToTypeIds"),
+            unit("Sandwich rule", List.of("sandwichEnabled", "sandwichAppliesTo", "sandwichMinDays", "sandwichAcrossRequests"),
+                    List.of("limits.sandwichEnabled", "limits.sandwichAppliesTo", "limits.sandwichMinDays", "limits.sandwichAcrossRequests")),
+            unit("Back-dating window", "backdateWindowDays", "limits.backdateWindowDays"),
+            unit("Negative balance", "negativeBalanceLimitDays", "limits.negativeBalanceLimitDays"),
+            unit("Credit timing", "creditTiming", "accrual.timing"),
+            unit("Accrual pause", List.of("accrualPauseLopOverDays", "accrualPauseUnpaidOverDays"),
+                    List.of("accrual.pauseLopOverDays", "accrual.pauseUnpaidOverDays")),
+            unit("Carry-forward limit (%)", "carryForwardMaxPercent", "yearEnd.carryForwardMaxPercent"),
+            unit("Carry-forward expiry date", List.of("carryForwardExpiryMonth", "carryForwardExpiryDay"),
+                    List.of("yearEnd.carryForwardExpiryMonth", "yearEnd.carryForwardExpiryDay")),
+            unit("Encashment", List.of("encashEnabled", "encashMaxDays", "encashBasis", "encashDivisor"),
+                    List.of("yearEnd.encashEnabled", "yearEnd.encashMaxDays", "yearEnd.encashBasis", "yearEnd.encashDivisor")));
+
+    private static RuleUnit unit(String label, String key, String path) {
+        return new RuleUnit(label, List.of(key), List.of(path));
+    }
+
+    private static RuleUnit unit(String label, List<String> keys, List<String> paths) {
+        return new RuleUnit(label, keys, paths);
+    }
+
+    /** The rule with its limits / accrual / year-end settings filled in, so every path exists when copied. */
+    private static TypeRuleRequest normalized(TypeRuleRequest r) {
+        return new TypeRuleRequest(r.leaveTypeId(), r.days(), r.creditFrequency(), r.carryForwardEnabled(),
+                r.carryForwardMaxDays(), r.carryForwardExpiryMonths(), r.carryForwardPriority(), r.eligibility(), limitsOf(r),
+                r.accrual() == null ? AccrualSettings.DEFAULTS : r.accrual(),
+                r.yearEnd() == null ? YearEndSettings.DEFAULTS : r.yearEnd());
+    }
+
+    /** Copies "a" or "a.b" from {@code source} into {@code target}. */
+    private static void copyPath(ObjectNode source, ObjectNode target, String path) {
+        int dot = path.indexOf('.');
+        if (dot < 0) {
+            target.set(path, source.get(path) == null ? NullNode.getInstance() : source.get(path).deepCopy());
+            return;
+        }
+        String parent = path.substring(0, dot);
+        JsonNode s = source.get(parent);
+        if (!(s instanceof ObjectNode sObj)) return;
+        JsonNode t = target.get(parent);
+        ObjectNode tObj = t instanceof ObjectNode o ? o : target.putObject(parent);
+        copyPath(sObj, tObj, path.substring(dot + 1));
+    }
+
+    private Map<UUID, TypeRuleRequest> byType(List<TypeRuleRequest> rules) {
+        Map<UUID, TypeRuleRequest> out = new LinkedHashMap<>();
+        for (TypeRuleRequest r : rules) out.put(r.leaveTypeId(), r);
+        return out;
+    }
+
+    private String typeName(UUID typeId) {
+        return leaveTypeRepository.findById(typeId).map(LeaveType::getName).orElse("A leave type");
+    }
+
+    private static String fmt(LocalDate d) {
+        return d.format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH));
     }
 
     // ── Rules ───────────────────────────────────────────────────────────────────────────────────
 
-    /** Checks the rules and returns their leave types by id. */
+    /** Checks the rules and returns their leave types by id. A plan needs at least one leave type. */
     Map<UUID, LeaveType> validateRules(List<TypeRuleRequest> rules) {
+        if (rules == null || rules.isEmpty()) {
+            // Employees on a plan can only apply for its types, so an empty plan would leave them nothing.
+            throw new IllegalArgumentException("Select at least one leave type for this plan.");
+        }
         Map<UUID, LeaveType> types = new HashMap<>();
         Set<UUID> seen = new HashSet<>();
         for (TypeRuleRequest r : rules) {
@@ -426,16 +862,16 @@ public class LeavePlanService {
                     .minDaysPerRequest(l.minDaysPerRequest())
                     .maxDaysPerRequest(l.maxDaysPerRequest())
                     .maxRequestsPerMonth(l.maxRequestsPerMonth())
-                    .maxRequestsPerYear(l.maxRequestsPerYear())
+                    .maxRequestsPerYear(null) // no yearly cap: the leave year and its balance limit a year
                     .maxConsecutiveDays(l.maxConsecutiveDays())
                     .noticeDays(l.noticeDays())
                     .noticeAppliesOverDays(l.noticeDays() == null ? null : l.noticeAppliesOverDays())
                     .allowHalfDay(l.allowHalfDay() == null || l.allowHalfDay())
                     .allowHourly(l.allowHourly())
-                    .minHours(l.allowHourly() ? l.minHours() : null)
+                    .minHours(hourlyMinimum(l.allowHourly()))
                     .attachmentRequiredOverDays(l.attachmentRequiredOverDays())
                     .attachmentAllowedTypes(normalizedExtensions(l.attachmentAllowedTypes()))
-                    .attachmentMaxMb(l.attachmentMaxMb())
+                    .attachmentMaxMb(null) // always LeaveRuleValidator.ATTACHMENT_MAX_MB
                     .sandwichEnabled(sandwichOn(type, l))
                     .sandwichAppliesTo(sandwichAppliesTo(l))
                     .sandwichMinDays(sandwichOn(type, l) ? l.sandwichMinDays() : null)
@@ -490,6 +926,22 @@ public class LeavePlanService {
         return r.limits() == null ? RuleLimits.DEFAULTS : r.limits();
     }
 
+    /**
+     * Leave by the hour is at least half an hour, in 0.5-hour steps. Fixed, not set per plan: whatever minimum a
+     * request or an older version carries, the rule's minimum is this whenever hourly leave is allowed.
+     */
+    public static final BigDecimal HOURLY_MIN_HOURS = new BigDecimal("0.5");
+
+    /** The minimum hours of a rule that does (or doesn't) allow leave by the hour. */
+    static BigDecimal hourlyMinimum(boolean allowHourly) {
+        return allowHourly ? HOURLY_MIN_HOURS : null;
+    }
+
+    /** 0.5, 1, 1.5, … (positive and a whole number of half hours). */
+    static boolean isHalfHourStep(BigDecimal hours) {
+        return hours.signum() > 0 && hours.multiply(BigDecimal.valueOf(2)).stripTrailingZeros().scale() <= 0;
+    }
+
     /** LV-02: the limits must make sense together. */
     private void validateLimits(LeaveType type, RuleLimits l) {
         String n = type.getName() + ": ";
@@ -498,12 +950,6 @@ public class LeavePlanService {
         }
         if (l.maxDaysPerRequest() != null && l.maxConsecutiveDays() != null && l.maxConsecutiveDays().compareTo(l.maxDaysPerRequest()) < 0) {
             throw new IllegalArgumentException(n + "the maximum days in a row can't be less than the maximum days per request.");
-        }
-        if (l.maxRequestsPerMonth() != null && l.maxRequestsPerYear() != null && l.maxRequestsPerMonth() > l.maxRequestsPerYear()) {
-            throw new IllegalArgumentException(n + "the requests allowed a month can't be more than a year.");
-        }
-        if (l.minHours() != null && !l.allowHourly()) {
-            throw new IllegalArgumentException(n + "minimum hours only applies when leave by the hour is allowed.");
         }
         if (l.negativeBalanceLimitDays() != null && l.negativeBalanceLimitDays().signum() > 0
                 && (!type.isAnnualBalance() || !LeavePlanTypeRule.MODE_QUOTA.equals(modeOf(type, l)))) {
@@ -516,8 +962,9 @@ public class LeavePlanService {
         if (ext != null && !ext.isBlank()) {
             for (String e : ext.split(",")) {
                 String x = e.trim().toLowerCase(Locale.ROOT).replaceFirst("^\\.", "");
-                if (!x.isEmpty() && !x.matches("[a-z0-9]{1,10}")) {
-                    throw new IllegalArgumentException(n + "\"" + e.trim() + "\" isn't a file extension (e.g. pdf, jpg).");
+                if (!x.isEmpty() && !ATTACHMENT_EXTENSIONS.contains(x)) {
+                    throw new IllegalArgumentException(n + "\"" + e.trim() + "\" isn't a supported file type. Choose from "
+                            + "PDF, Word documents (DOC, DOCX), images (JPG, JPEG, PNG) or Excel sheets (XLS, XLSX).");
                 }
             }
         }
@@ -540,6 +987,20 @@ public class LeavePlanService {
         return l.sandwichAppliesTo() == null ? LeavePlanTypeRule.SANDWICH_BOTH : l.sandwichAppliesTo();
     }
 
+    /**
+     * The attachment file types a plan can allow (the editor's PDF / Word / Images / Excel checkboxes). None = any file.
+     */
+    static final List<String> ATTACHMENT_EXTENSIONS = List.of("pdf", "doc", "docx", "jpg", "jpeg", "png", "xls", "xlsx");
+
+    /** A stored extension list without anything outside {@link #ATTACHMENT_EXTENSIONS} (older free-text values); null when none is left. */
+    static String supportedExtensions(String csv) {
+        String n = normalizedExtensions(csv);
+        if (n == null) return null;
+        String out = java.util.Arrays.stream(n.split(",")).filter(ATTACHMENT_EXTENSIONS::contains)
+                .collect(java.util.stream.Collectors.joining(","));
+        return out.isEmpty() ? null : out;
+    }
+
     /** "PDF, .jpg " -> "pdf,jpg"; null when blank. */
     static String normalizedExtensions(String csv) {
         if (csv == null) return null;
@@ -551,9 +1012,9 @@ public class LeavePlanService {
     /** The stored rule's limits in request/response form. */
     private RuleLimits limitsDto(LeavePlanTypeRule r) {
         return new RuleLimits(r.getEntitlementMode(), r.getMinDaysPerRequest(), r.getMaxDaysPerRequest(),
-                r.getMaxRequestsPerMonth(), r.getMaxRequestsPerYear(), r.getMaxConsecutiveDays(), r.getNoticeDays(),
-                r.getNoticeAppliesOverDays(), r.isAllowHalfDay(), r.isAllowHourly(), r.getMinHours(),
-                r.getAttachmentRequiredOverDays(), r.getAttachmentAllowedTypes(), r.getAttachmentMaxMb(),
+                r.getMaxRequestsPerMonth(), null, r.getMaxConsecutiveDays(), r.getNoticeDays(),
+                r.getNoticeAppliesOverDays(), r.isAllowHalfDay(), r.isAllowHourly(), hourlyMinimum(r.isAllowHourly()),
+                r.getAttachmentRequiredOverDays(), supportedExtensions(r.getAttachmentAllowedTypes()), null,
                 planRuleService.clubbingOf(r.getId()), r.isSandwichEnabled(),
                 r.getSandwichAppliesTo() == null ? LeavePlanTypeRule.SANDWICH_BOTH : r.getSandwichAppliesTo(),
                 r.getSandwichMinDays(), r.isSandwichAcrossRequests(), r.getBackdateWindowDays(),
@@ -584,9 +1045,19 @@ public class LeavePlanService {
 
     /** Canonical JSON of a rule set (sorted, normalised), used both for "unchanged?" and for the audit trail. */
     private String rulesSnapshotOf(List<TypeRuleRequest> rules) {
+        List<Map<String, Object>> out = new ArrayList<>(canonicalByType(rules).values());
+        out.sort(Comparator.comparing(m -> (String) m.get("leaveTypeCode")));
+        return auditSnapshot.toJson(Map.of("types", out));
+    }
+
+    /**
+     * Each leave type's rule in canonical form (what is stored, defaults applied, lists sorted), so two rule sets
+     * compare equal exactly when saving them would store the same.
+     */
+    Map<UUID, Map<String, Object>> canonicalByType(List<TypeRuleRequest> rules) {
         Map<UUID, LeaveType> types = new HashMap<>();
         for (TypeRuleRequest r : rules) leaveTypeRepository.findById(r.leaveTypeId()).ifPresent(t -> types.put(t.getId(), t));
-        List<Map<String, Object>> out = new ArrayList<>();
+        Map<UUID, Map<String, Object>> out = new LinkedHashMap<>();
         for (TypeRuleRequest r : rules) {
             LeaveType t = types.get(r.leaveTypeId());
             if (t == null) continue;
@@ -618,16 +1089,14 @@ public class LeavePlanService {
             m.put("minDaysPerRequest", plain(l.minDaysPerRequest()));
             m.put("maxDaysPerRequest", plain(l.maxDaysPerRequest()));
             m.put("maxRequestsPerMonth", l.maxRequestsPerMonth());
-            m.put("maxRequestsPerYear", l.maxRequestsPerYear());
             m.put("maxConsecutiveDays", plain(l.maxConsecutiveDays()));
             m.put("noticeDays", l.noticeDays());
             m.put("noticeAppliesOverDays", l.noticeDays() == null ? null : plain(l.noticeAppliesOverDays()));
             m.put("allowHalfDay", l.allowHalfDay() == null || l.allowHalfDay());
             m.put("allowHourly", l.allowHourly());
-            m.put("minHours", l.allowHourly() ? plain(l.minHours()) : null);
+            m.put("minHours", plain(hourlyMinimum(l.allowHourly())));
             m.put("attachmentRequiredOverDays", plain(l.attachmentRequiredOverDays()));
             m.put("attachmentAllowedTypes", normalizedExtensions(l.attachmentAllowedTypes()));
-            m.put("attachmentMaxMb", l.attachmentMaxMb());
             m.put("notNextTo", nullSafe(l.notNextToTypeIds()).stream().map(UUID::toString).distinct().sorted().toList());
             boolean sandwich = sandwichOn(t, l);
             m.put("sandwichEnabled", sandwich);
@@ -648,10 +1117,9 @@ public class LeavePlanService {
             m.put("encashMaxDays", plain(y.encashMaxDays()));
             m.put("encashBasis", y.encashBasis());
             m.put("encashDivisor", y.encashDivisor());
-            out.add(m);
+            out.put(t.getId(), m);
         }
-        out.sort(Comparator.comparing(m -> (String) m.get("leaveTypeCode")));
-        return auditSnapshot.toJson(Map.of("types", out));
+        return out;
     }
 
     private static String plain(BigDecimal d) {

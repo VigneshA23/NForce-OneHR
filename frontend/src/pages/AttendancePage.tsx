@@ -47,6 +47,7 @@ import { leaveApi, type LeaveRequestRecord } from '../api/leave';
 import { profileApi } from '../api/profile';
 import { useAuthStore } from '../store/authStore';
 import { useToast } from '../context/ToastContext';
+import { useRecordRevert } from '../components/revert/RevertActions';
 import { toShellRole, type Role } from '../lib/nav.config';
 import { hasPermission } from '../lib/permissions';
 import { useCan } from '../lib/access';
@@ -6033,7 +6034,12 @@ const RegularizationSection = forwardRef<RegularizationSectionHandle, { token: s
   const approvalsTotalPages = Math.ceil(datedFilteredPending.length / APPROVALS_PAGE_SIZE);
   const approvalsPaged = datedFilteredPending.slice(approvalsPage * APPROVALS_PAGE_SIZE, (approvalsPage + 1) * APPROVALS_PAGE_SIZE);
   // Same rule as Leave history: the Actions column only exists when a row on this page can be acted on.
-  const approvalsHaveActions = approvalsPaged.some(r => isActionableRequest(r, isManager));
+  // HR Revert: a regularization approval (attendance:REVERT) or a rejection recalled to Pending (approvals:REVERT).
+  const revertIds = isPreview ? [] : approvalsPaged.map(r => r.id);
+  const regApprovalRevert = useRecordRevert('attendance', 'REGULARIZATION', revertIds, () => { void loadAll(); });
+  const regRejectionRecall = useRecordRevert('approvals', 'REGULARIZATION_REQUEST', revertIds, () => { void loadAll(); });
+  const revertableRow = (id: string) => regApprovalRevert.has(id) || regRejectionRecall.has(id);
+  const approvalsHaveActions = approvalsPaged.some(r => isActionableRequest(r, isManager) || revertableRow(r.id));
 
   // Exposed to the page header's "Request Regularization" button - opens the exact same
   // create-mode modal the section's own flow uses.
@@ -6219,7 +6225,12 @@ const RegularizationSection = forwardRef<RegularizationSectionHandle, { token: s
                         <td data-label="Status" style={reqTdStyle}><RegularizationStatusPill status={r.status} /></td>
                         <td data-label="Reviewer" style={reqTdStyle}><ReviewerCell r={r} /></td>
                         {approvalsHaveActions && <td data-label="Actions" style={reqTdStyle}>
-                          {isActionableRequest(r, isManager) ? (
+                          {revertableRow(r.id) ? (
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }} onClick={e => e.stopPropagation()}>
+                              {regApprovalRevert.has(r.id) && <button onClick={() => regApprovalRevert.open(r.id, `${r.employeeName} · ${r.attendanceDate}`)} style={{ background: 'transparent', border: '1px solid var(--line2)', borderRadius: 5, padding: '4px 0', width: 76, textAlign: 'center', fontSize: 10.5, color: 'var(--txt)', cursor: 'pointer' }}>Revert…</button>}
+                              {regRejectionRecall.has(r.id) && <button onClick={() => regRejectionRecall.open(r.id, `${r.employeeName} · ${r.attendanceDate}`)} style={{ background: 'transparent', border: '1px solid var(--line2)', borderRadius: 5, padding: '4px 0', width: 76, textAlign: 'center', fontSize: 10.5, color: 'var(--txt)', cursor: 'pointer' }}>Recall…</button>}
+                            </div>
+                          ) : isActionableRequest(r, isManager) ? (
                             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }} onClick={e => e.stopPropagation()}>
                               <button onClick={() => setApproving(r)} style={{ background: 'rgba(47,182,124,.1)', border: '1px solid rgba(47,182,124,.25)', borderRadius: 5, padding: '4px 0', width: 76, textAlign: 'center', fontSize: 10.5, color: '#2FB67C', cursor: 'pointer' }}>Approve</button>
                               <button onClick={() => setRejecting(r)} style={{ background: 'rgba(228,55,61,.1)', border: '1px solid rgba(228,55,61,.25)', borderRadius: 5, padding: '4px 0', width: 76, textAlign: 'center', fontSize: 10.5, color: '#E4373D', cursor: 'pointer' }}>Reject</button>
@@ -6295,6 +6306,8 @@ const RegularizationSection = forwardRef<RegularizationSectionHandle, { token: s
           onSaved={updated => setMyRequests(prev => prev.map(r => (r.id === updated.id ? updated : r)))}
         />
       )}
+      {regApprovalRevert.modal}
+      {regRejectionRecall.modal}
       {approving && (
         <ConfirmApproveModal
           request={approving}
@@ -6576,7 +6589,7 @@ function AttendanceRequestsSection({ token, canApprove, isPreview = false }: { t
           onClick={() => setShowRequest(true)}
           style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'var(--brand)', color: '#fff', border: 'none', borderRadius: 7, padding: '7px 13px', fontSize: 11.5, fontWeight: 600, cursor: 'pointer' }}
         >
-          <CalendarPlus size={12} /> New Request
+          <CalendarPlus size={12} /> Request OT
         </button>
       </div>
 
@@ -6904,7 +6917,6 @@ function OvertimeRequestsSection({ token, canApprove, isPreview = false }: { tok
   const [pending, setPending] = useState<OvertimeRequestRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [showRequest, setShowRequest] = useState(false);
-  const [showCompOff, setShowCompOff] = useState(false);
   // Company OT / Comp-Off policy; until it loads (or in preview) behave as before: OT only.
   const [policy, setPolicy] = useState<{ overtimeEnabled: boolean; compOffEnabled: boolean } | null>(null);
   useEffect(() => {
@@ -6912,7 +6924,6 @@ function OvertimeRequestsSection({ token, canApprove, isPreview = false }: { tok
     compOffApi.policy(token).then(setPolicy).catch(() => { /* keep default */ });
   }, [token, isPreview]);
   const otEnabled = policy ? policy.overtimeEnabled : true;
-  const compOffOn = !!policy?.compOffEnabled;
   const [month, setMonth] = useState(ALL_MONTHS_VALUE);
   const [drawer, setDrawer] = useState<{ request: OvertimeRequestRecord; mode: 'VIEW' | 'APPROVE' | 'REJECT' } | null>(null);
   const [comment, setComment] = useState('');
@@ -7042,22 +7053,13 @@ function OvertimeRequestsSection({ token, canApprove, isPreview = false }: { tok
                 onClick={() => setShowRequest(true)}
                 style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'var(--brand)', color: '#fff', border: 'none', borderRadius: 7, padding: '7px 13px', fontSize: 11.5, fontWeight: 600, cursor: 'pointer' }}
               >
-                <CalendarPlus size={12} /> New Request
-              </button>
-            )}
-            {compOffOn && (
-              <button
-                onClick={() => setShowCompOff(true)}
-                style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'var(--brand)', color: '#fff', border: 'none', borderRadius: 7, padding: '7px 13px', fontSize: 11.5, fontWeight: 600, cursor: 'pointer' }}
-              >
-                <CalendarPlus size={12} /> Request Comp-Off
+                <CalendarPlus size={12} /> Request OT
               </button>
             )}
           </div>
         </div>
         {loading ? <div style={{ ...panelStyle, padding: 28, textAlign: 'center', color: 'var(--txt-dim)', fontSize: 12 }}>Loading…</div> : renderTable(filteredMyRequests, false)}
       </div>
-      {showCompOff && <CompOffRequestModal token={token} onClose={() => setShowCompOff(false)} />}
       {showRequest && (
         <OvertimeRequestModal
           token={token}
@@ -7349,60 +7351,6 @@ function OvertimeRequestModal({ onClose, onSaved, token, existingRequests }: {
               }}
             >
               {submitting ? 'Submitting…' : 'Submit for Approval'}
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>,
-    document.body,
-  );
-}
-
-// ─── Comp-Off request - shown when company policy has Comp-Off enabled. Needs no Overtime config. ──
-function CompOffRequestModal({ onClose, token }: { onClose: () => void; token: string }) {
-  const { showToast } = useToast();
-  const [workDate, setWorkDate] = useState(todayIsoDate());
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function handleSubmit() {
-    setError(null);
-    setSubmitting(true);
-    try {
-      const res = await compOffApi.requestForDate(token, workDate);
-      showToast('success', res.autoCredited > 0
-        ? 'Comp-Off requested - it will be credited once approved (see My Comp-Off)'
-        : 'Comp-Off request created - choose Comp-Off in My Comp-Off to claim it');
-      onClose();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to submit Comp-Off request';
-      setError(msg);
-      showToast('error', msg);
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  return createPortal(
-    <div style={overlayStyle}>
-      <div className="nf-modal" style={{ ...modalStyle, maxWidth: 460 }}>
-        <ModalHeader title="Request Comp-Off" onClose={onClose} />
-        <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {error && <OhNoError message={error} onDismiss={() => setError(null)} />}
-          <Field label="Date worked (additional working day, weekly off or holiday)">
-            <input type="date" onClick={openPicker} value={workDate} max={todayIsoDate()} onChange={(e) => setWorkDate(e.target.value)} style={inputStyle} />
-          </Field>
-          <div style={{ background: 'rgba(224,169,59,.12)', border: '1px solid rgba(224,169,59,.35)', borderRadius: 7, padding: '8px 10px', fontSize: 11.5, color: 'var(--txt-mut)' }}>
-            Eligibility and credit (full or half day) are worked out from your attendance for that date under the company Comp-Off policy.
-          </div>
-          <div className="nf-modal-actions" style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
-            <button onClick={onClose} style={{ background: 'var(--raised2)', color: 'var(--txt-mut)', border: '1px solid var(--line2)', borderRadius: 7, padding: '9px 16px', fontSize: 12.5, cursor: 'pointer' }}>Cancel</button>
-            <button
-              onClick={handleSubmit}
-              disabled={submitting || !workDate}
-              style={{ background: 'var(--brand)', color: '#fff', border: 'none', borderRadius: 7, padding: '9px 18px', fontSize: 12.5, fontWeight: 600, cursor: submitting ? 'not-allowed' : 'pointer', opacity: submitting ? 0.6 : 1 }}
-            >
-              {submitting ? 'Submitting…' : 'Submit Request'}
             </button>
           </div>
         </div>

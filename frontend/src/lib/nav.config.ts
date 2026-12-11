@@ -1,6 +1,6 @@
 import type { LucideIcon } from 'lucide-react';
 import {
-  Home, Clock, Calendar, HelpCircle, FileText, Users, GitBranch, Shield, AlertTriangle, Package, Activity, Briefcase, TrendingUp, UserX, Sparkles, Handshake, KeyRound, Wallet, Settings, ShieldCheck, BarChart3, Timer, CalendarClock, CalendarCheck, LogOut, RotateCcw,
+  Home, Clock, Calendar, HelpCircle, FileText, Users, GitBranch, Shield, AlertTriangle, Package, Activity, Briefcase, TrendingUp, UserX, Sparkles, Handshake, KeyRound, Wallet, Settings, ShieldCheck, BarChart3, Timer, CalendarCheck, LogOut, RotateCcw, Landmark,
 } from 'lucide-react';
 
 export type Role = 'Employee' | 'Manager' | 'HR Admin' | 'Super Admin';
@@ -47,7 +47,6 @@ export const NAV: Record<Role, NavItem[]> = {
     item('hierarchy', 'Org Hierarchy', GitBranch, 1),
     item('attendance', 'My Attendance', Clock, 1),
     item('leave', 'Leave & Holidays', Calendar, 1),
-    item('comp-off', 'My Comp-Off', CalendarClock, 1),
     item('requests', 'My Requests', HelpCircle, 1),
     item('assets', 'Assets & Expenses', Package, 1),
     item('myfinances', 'My Finances', Wallet, 1),
@@ -66,7 +65,6 @@ export const NAV: Record<Role, NavItem[]> = {
     item('hierarchy', 'Org Hierarchy', GitBranch, 1),
     item('attendance', 'Team Attendance', Clock, 1),
     item('leave', 'Team Leave & Holidays', Calendar, 1),
-    item('comp-off', 'My Comp-Off', CalendarClock, 1),
     item('comp-off-management', 'Comp-Off Management', CalendarCheck, 1),
     item('requests', 'My Requests', HelpCircle, 1),
     item('approvals', 'Approval Center', FileText, 1),
@@ -92,7 +90,6 @@ export const NAV: Record<Role, NavItem[]> = {
     item('attendance', 'Attendance Administration', Clock, 1),
     item('overtime-management', 'Overtime Management', Timer, 1),
     item('leave', 'Leave Administration', Calendar, 1),
-    item('comp-off', 'My Comp-Off', CalendarClock, 1),
     item('comp-off-management', 'Comp-Off Management', CalendarCheck, 1),
     item('approvals', 'Approval Center', FileText, 1),
     item('exceptions', 'Exception Dashboard', AlertTriangle, 1),
@@ -125,10 +122,11 @@ export const NAV: Record<Role, NavItem[]> = {
     item('talent-performance', 'Performance', TrendingUp, 1),
     item('access', 'User Management', Shield, 1),
     item('roles', 'Roles & Permissions', KeyRound, 1),
+    // Account Owners only (not a role): lib/access.ts shows it when /api/me/permissions says accountOwner.
+    item('governance', 'Account Governance', Landmark, 1),
     item('attendance', 'Attendance Administration', Clock, 1),
     item('overtime-management', 'Overtime Management', Timer, 1),
     item('leave', 'Leave & Holidays', Calendar, 1),
-    item('comp-off', 'My Comp-Off', CalendarClock, 1),
     item('comp-off-management', 'Comp-Off Management', CalendarCheck, 1),
     item('approvals', 'Approval Center', FileText, 1),
     item('assets', 'Assets & Expenses', Package, 1),
@@ -204,8 +202,8 @@ const NAV_HIERARCHY: HierarchyEntry[] = [
       { key: 'people-organization', label: 'Organization', icon: GitBranch, children: ['hierarchy', 'organization', 'directory', 'talent-performance'] },
     ],
   },
-  { key: 'administration', label: 'Administration', icon: Shield, children: ['access', 'roles', 'masters', 'workflows', 'templates', 'integrations', 'featurelab'] },
-  { key: 'time-leave', label: 'Time & Leave', icon: Clock, children: ['attendance', 'overtime-management', 'leave', 'comp-off', 'comp-off-management', 'exceptions'] },
+  { key: 'administration', label: 'Administration', icon: Shield, children: ['access', 'roles', 'governance', 'masters', 'workflows', 'templates', 'integrations', 'featurelab'] },
+  { key: 'time-leave', label: 'Time & Leave', icon: Clock, children: ['attendance', 'overtime-management', 'leave', 'comp-off-management', 'exceptions'] },
   { key: 'requests-approvals', label: 'Requests & Approvals', icon: FileText, children: ['approvals', 'requests'] },
   { key: 'insights', label: 'Insights', icon: FileText, children: ['audit', 'reports', 'api-usage'] },
   { key: 'employee-services', label: 'Employee Services', icon: Package, children: ['onboarding', 'assets', 'allocations', 'bench', 'bench-opportunities', 'my-skills', 'performance', 'documents', 'policies', 'my-documents', 'exit'] },

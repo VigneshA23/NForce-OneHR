@@ -129,6 +129,12 @@ public class CompOffService {
     /** Creates a claim for every eligible attendance day that has none yet. Idempotent. */
     @Transactional
     public DetectResult detect(LocalDate from, LocalDate to, Collection<UUID> employeeIds, UUID actorId) {
+        return detect(from, to, employeeIds, actorId, null);
+    }
+
+    /** As above; a non-null {@code requestedMinutes} (an employee's own request) limits the credit to those minutes. */
+    @Transactional
+    public DetectResult detect(LocalDate from, LocalDate to, Collection<UUID> employeeIds, UUID actorId, Integer requestedMinutes) {
         CompOffSettings settings = policyService.settings();
         if (!settings.isCompOffEnabled()) return new DetectResult(0, 0, 0, List.of());
 
@@ -190,6 +196,15 @@ public class CompOffService {
                 }
                 eligible = worked - OtCalculationService.scheduledMinutes(version.get());
             }
+            if (requestedMinutes != null) {
+                if (requestedMinutes > eligible) {
+                    skipped.add(new SkippedRecord(emp.getUserId(), emp.getFullName(), date, "Enter hours up to "
+                            + BigDecimal.valueOf(eligible).divide(BigDecimal.valueOf(60), 2, java.math.RoundingMode.DOWN).stripTrailingZeros().toPlainString()
+                            + " h (the eligible hours on that day)"));
+                    continue;
+                }
+                eligible = requestedMinutes;
+            }
             BigDecimal credit = creditFor(settings, eligible);
             if (credit.signum() == 0) continue; // below the minimum working hours for Comp-Off
 
@@ -203,7 +218,7 @@ public class CompOffService {
             } else {
                 notificationService.send(emp.getUserId(), "COMP_OFF_CHOICE", "Choose OT or Comp-Off",
                         "You worked on " + date + ". Choose whether to receive overtime or " + credit.stripTrailingZeros().toPlainString()
-                                + " day Comp-Off for it.", "/comp-off");
+                                + " day Comp-Off for it.", "/leave");
             }
         }
         return new DetectResult(created, auto, unchanged, skipped);
@@ -216,7 +231,18 @@ public class CompOffService {
      */
     @Transactional
     public DetectResult requestForDate(LocalDate workDate, String actorEmail) {
+        return requestForDate(workDate, null, actorEmail);
+    }
+
+    /** As above; {@code hours} (optional) is how many of the eligible hours to raise the Comp-Off for. */
+    @Transactional
+    public DetectResult requestForDate(LocalDate workDate, BigDecimal hours, String actorEmail) {
         User actor = actor(actorEmail);
+        Integer requestedMinutes = null;
+        if (hours != null) {
+            if (hours.signum() <= 0) throw new IllegalArgumentException("Enter hours greater than 0");
+            requestedMinutes = hours.multiply(BigDecimal.valueOf(60)).setScale(0, java.math.RoundingMode.HALF_UP).intValueExact();
+        }
         if (!policyService.compOffEnabled()) throw new IllegalStateException("Comp-Off is not enabled by company policy");
         if (workDate == null) throw new IllegalArgumentException("Select the date you worked");
         if (workDate.isAfter(LocalDate.now())) throw new IllegalArgumentException("Cannot request Comp-Off for a future date");
@@ -226,7 +252,7 @@ public class CompOffService {
         if (attendanceRepository.findByEmployeeUserIdInAndWorkDateBetween(List.of(actor.getId()), workDate, workDate).isEmpty()) {
             throw new IllegalArgumentException("No attendance is recorded for " + workDate);
         }
-        DetectResult result = detect(workDate, workDate, List.of(actor.getId()), actor.getId());
+        DetectResult result = detect(workDate, workDate, List.of(actor.getId()), actor.getId(), requestedMinutes);
         if (result.created() == 0) {
             if (result.unchanged() > 0) throw new IllegalStateException("A Comp-Off request already exists for " + workDate);
             if (!result.skipped().isEmpty()) throw new IllegalArgumentException(result.skipped().get(0).reason());
@@ -237,9 +263,13 @@ public class CompOffService {
     }
 
     public static BigDecimal creditFor(CompOffSettings s, int eligibleMinutes) {
-        if (eligibleMinutes >= s.getMinMinutesFullDay()) return BigDecimal.ONE;
-        if (eligibleMinutes >= s.getMinMinutesHalfDay()) return HALF;
-        return BigDecimal.ZERO;
+        // Whole days for every full-day's worth of hours, plus a half day when the remainder reaches the half-day
+        // minimum: 12 h with an 8 h day / 4 h half day = 1.5, 16 h = 2, 8 h = 1, 4 h = 0.5.
+        int full = Math.max(1, s.getMinMinutesFullDay());
+        int wholeDays = eligibleMinutes / full;
+        BigDecimal credit = BigDecimal.valueOf(wholeDays);
+        if (eligibleMinutes - wholeDays * full >= s.getMinMinutesHalfDay()) credit = credit.add(HALF);
+        return credit;
     }
 
     // ------------------------------------------------------------------ OT or Comp-Off
@@ -356,7 +386,7 @@ public class CompOffService {
                 approve ? "Comp-Off credited" : "Comp-Off not approved",
                 approve ? "Your Comp-Off for " + credit.getWorkDate() + " has been approved and added to your balance."
                         : "Your Comp-Off for " + credit.getWorkDate() + " was not approved. Reason: " + req.comment().trim(),
-                "/comp-off");
+                "/leave");
         return toCreditDtos(List.of(credit)).get(0);
     }
 
@@ -396,7 +426,7 @@ public class CompOffService {
         auditService.log(actor.getId(), "COMP_OFF_ADJUSTED", req.employeeUserId());
         notificationService.send(req.employeeUserId(), "COMP_OFF_ADJUSTED", "Comp-Off balance adjusted",
                 "Your Comp-Off balance was adjusted by " + days.stripTrailingZeros().toPlainString() + " day(s). Reason: " + req.reason().trim(),
-                "/comp-off");
+                "/leave");
         return toCreditDtos(List.of(result)).get(0);
     }
 
@@ -414,7 +444,7 @@ public class CompOffService {
             creditRepository.save(c);
             event(c.getEmployeeUserId(), c.getId(), "CREDIT_EXPIRED", left, "Validity ended on " + c.getExpiresOn(), null);
             notificationService.send(c.getEmployeeUserId(), "COMP_OFF_EXPIRED", "Comp-Off expired",
-                    left.stripTrailingZeros().toPlainString() + " day(s) of Comp-Off expired on " + c.getExpiresOn() + ".", "/comp-off");
+                    left.stripTrailingZeros().toPlainString() + " day(s) of Comp-Off expired on " + c.getExpiresOn() + ".", "/leave");
             expired++;
         }
         int notice = policyService.settings().getExpiryNoticeDays();
@@ -423,7 +453,7 @@ public class CompOffService {
             if (c.remaining().signum() <= 0) continue;
             notificationService.send(c.getEmployeeUserId(), "COMP_OFF_EXPIRING", "Comp-Off expiring soon",
                     c.remaining().stripTrailingZeros().toPlainString() + " day(s) of Comp-Off expire on " + c.getExpiresOn()
-                            + ". Apply for leave before then.", "/comp-off");
+                            + ". Apply for leave before then.", "/leave");
             c.setExpiryNotified(true);
             creditRepository.save(c);
         }

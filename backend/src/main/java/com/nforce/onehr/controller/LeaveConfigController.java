@@ -49,6 +49,7 @@ public class LeaveConfigController {
     private final LeaveOpeningBalanceService openingBalanceService;
     private final com.nforce.onehr.service.LeaveService leaveService;
     private final LeaveYearSettingsService leaveYearSettingsService;
+    private final com.nforce.onehr.service.LeaveBalanceService leaveBalanceService;
 
     // ── Leave types ──
 
@@ -94,6 +95,13 @@ public class LeaveConfigController {
     @PreAuthorize("hasAuthority('leave_configuration:VIEW:ALL')")
     public EligibilityPreview previewEligibility(@Valid @RequestBody EligibilityConfig config) {
         return leaveTypeService.previewEligibility(config);
+    }
+
+    /** Who those rules cover today, by name (the count's "View list"), so HR can check them before saving. */
+    @PostMapping("/types/eligibility-preview/employees")
+    @PreAuthorize("hasAuthority('leave_configuration:VIEW:ALL')")
+    public List<com.nforce.onehr.dto.LeaveConfigDtos.EligibleEmployee> eligibleEmployees(@Valid @RequestBody EligibilityConfig config) {
+        return leaveTypeService.eligibleEmployees(config);
     }
 
     // ── Year-end ──
@@ -144,12 +152,15 @@ public class LeaveConfigController {
         return leaveAccrualService.run(actor.getId());
     }
 
-    /** LV-03 dry run: what crediting on {@code asOf} (default today) would post, credited or paused; writes nothing. */
+    /**
+     * LV-03 dry run: what crediting up to {@code asOf} (default today) would post, credited or paused, with each
+     * employee's balance now and after the credit; writes nothing.
+     */
     @GetMapping("/accrual/preview")
     @PreAuthorize("hasAuthority('leave_configuration:VIEW:ALL')")
     public com.nforce.onehr.dto.LeaveConfigDtos.AccrualPreview previewAccrual(
             @RequestParam(required = false) @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate asOf) {
-        return leaveAccrualService.preview(asOf);
+        return leaveBalanceService.creditingPreview(asOf);
     }
 
     /** YE-07: when the nightly crediting and year-end jobs last ran, who ran them and what they did. */

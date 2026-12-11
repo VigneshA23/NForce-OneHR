@@ -23,7 +23,8 @@ class PenaltyEvaluationSchedulerTest {
 
     @BeforeEach
     void setUp() {
-        scheduler = new PenaltyEvaluationScheduler(exceptionService, mock(EarlyWarningService.class));
+        scheduler = new PenaltyEvaluationScheduler(exceptionService, mock(EarlyWarningService.class),
+                mock(PenaltyEmailService.class));
         ReflectionTestUtils.setField(scheduler, "lookbackDays", 60);
     }
 

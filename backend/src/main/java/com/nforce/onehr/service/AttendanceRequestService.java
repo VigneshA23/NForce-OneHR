@@ -95,6 +95,9 @@ public class AttendanceRequestService {
     // WFH-01
     private final WfhPolicyService wfhPolicyService;
     private final WfhRequestRules wfhRequestRules;
+    // HR Revert/Undo: decisions are journaled so approvals:REVERT can recall them to Pending.
+    private final com.nforce.onehr.service.revert.RevertJournal revertJournal;
+    private final com.nforce.onehr.service.revert.PenaltyReversalTracker penaltyReversals;
     // WFH-05
     private final WfhAnchorService wfhAnchorService;
     // WFH-06
@@ -524,6 +527,7 @@ public class AttendanceRequestService {
         User actor = requireActor(actorEmail);
         AttendanceRequest req = requirePending(requestId);
         assertCanReview(req, actor);
+        java.util.Map<String, Object> revertBefore = com.nforce.onehr.service.revert.RevertSnapshots.decision(req);
 
         req.setStatus(STATUS_APPROVED);
         req.setReviewedBy(actor.getId());
@@ -531,13 +535,17 @@ public class AttendanceRequestService {
         req.setReviewComment(comment);
         requestRepository.save(req);
 
+        List<String> reversedPenaltyIds = List.of();
         if ("PARTIAL_DAY".equals(req.getRequestType()) && "LEAVING_EARLY".equals(req.getPartialDayMode())) {
+            java.util.Set<UUID> activePenalties = penaltyReversals.active(req.getEmployeeUserId(), req.getRequestDate(), req.getRequestDate());
             // PN-05 AC4: this day is now exempt from the Early Going rule. The engine re-decides from
             // current data (it sees the approved request), so only a penalty that no longer holds is reversed.
             exceptionService.reevaluateAndReverseIfInvalid(req.getEmployeeUserId(), req.getRequestDate(),
                     ExceptionService.PARTIAL_DAY_REEVALUATION_TYPES, actor.getId(),
                     "Partial Day (leaving early) request approved", "ATTENDANCE_PENALTY_REVERSED");
+            reversedPenaltyIds = penaltyReversals.reversedSince(activePenalties);
         }
+        journalDecision(req, actor, revertBefore, reversedPenaltyIds);
 
         auditService.log(actor.getId(), "ATTENDANCE_REQUEST_APPROVED", req.getEmployeeUserId());
         notificationService.send(req.getEmployeeUserId(), "ATTENDANCE_REQUEST_APPROVED",
@@ -553,6 +561,7 @@ public class AttendanceRequestService {
         User actor = requireActor(actorEmail);
         AttendanceRequest req = requirePending(requestId);
         assertCanReview(req, actor);
+        java.util.Map<String, Object> revertBefore = com.nforce.onehr.service.revert.RevertSnapshots.decision(req);
 
         req.setStatus(STATUS_REJECTED);
         req.setReviewedBy(actor.getId());
@@ -562,6 +571,7 @@ public class AttendanceRequestService {
 
         String after = auditSnapshot.toJson(Map.of("status", STATUS_REJECTED, "reviewComment", comment != null ? comment : ""));
         auditService.log(actor.getId(), "ATTENDANCE_REQUEST_REJECTED", req.getEmployeeUserId(), null, after);
+        journalDecision(req, actor, revertBefore, List.of());
         notificationService.send(req.getEmployeeUserId(), "ATTENDANCE_REQUEST_REJECTED",
                 "Attendance Request Rejected",
                 "Your " + (TYPE_WFH.equals(req.getRequestType()) ? "Work From Home" : "Partial Day")
@@ -962,7 +972,7 @@ public class AttendanceRequestService {
     }
 
     private void assertCanReview(AttendanceRequest req, User actor) {
-        ApprovalGuards.assertCanDecide(actor, effectivePermissionService.coverage(actor.getRoles()), "attendance_requests",
+        ApprovalGuards.assertCanDecide(actor, effectivePermissionService.coverageOf(actor), "attendance_requests",
                 req.getEmployeeUserId(), req.getAssignedApproverId(),
                 () -> isCurrentManagerOf(actor.getId(), req.getEmployeeUserId()),
                 "attendance request", "You are not authorized to review this request");
@@ -978,6 +988,17 @@ public class AttendanceRequestService {
     private User requireActor(String email) {
         return userRepository.findByEmail(email)
                 .orElseThrow(() -> new IllegalStateException("Actor not found"));
+    }
+
+    /** HR Revert: a WFH / Partial Day decision can be recalled to Pending (approvals:REVERT); not redoable. */
+    private void journalDecision(AttendanceRequest req, User actor, java.util.Map<String, Object> before, List<String> reversedPenaltyIds) {
+        String kind = TYPE_WFH.equals(req.getRequestType()) ? "Work From Home" : "Partial Day";
+        revertJournal.record(com.nforce.onehr.service.revert.RevertJournal.entry("approvals", "ATTENDANCE_REQUEST_DECISION", "ATTENDANCE_REQUEST", req.getId())
+                .subject(req.getEmployeeUserId()).actor(actor.getId())
+                .summary(kind + " request for " + req.getRequestDate() + " " + req.getStatus().toLowerCase(java.util.Locale.ROOT)
+                        + " for " + employeeName(req.getEmployeeUserId()))
+                .before(before).after(com.nforce.onehr.service.revert.RevertSnapshots.decision(req))
+                .sideEffects(reversedPenaltyIds.isEmpty() ? null : java.util.Map.of("reversedPenaltyIds", reversedPenaltyIds)));
     }
 
     private String employeeName(UUID userId) {

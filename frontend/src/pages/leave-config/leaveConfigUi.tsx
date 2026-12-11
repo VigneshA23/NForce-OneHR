@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import type { CreditFrequency } from '../../api/leave';
 import { viewableBalanceYears } from '../../utils/leaveDays';
@@ -66,19 +67,27 @@ export function Badge({ tone, children }: { tone: 'ok' | 'warn' | 'dim' | 'info'
 }
 
 /** Same overlay/card chrome as the other Organization Masters dialogs (orgSetupModals.css). */
+/** Height of the app's top header bar (Shell); a dialog keeps clear of it. */
+const TOPBAR_PX = 56;
+
+/**
+ * Rendered into <body>, so no page container (its stacking context or transform) can put it under the top header,
+ * and laid out below the header: a dialog taller than the screen scrolls inside its card instead of running under it.
+ */
 export function Dialog({ title, kind = 'edit', width = 460, onClose, children }: {
   title: string; kind?: 'add' | 'edit' | 'warn'; width?: number; onClose(): void; children: React.ReactNode;
 }) {
-  return (
+  return createPortal(
     <div className="nf-om-dlg" role="dialog" aria-modal="true" aria-label={title}
-      style={{ position: 'fixed', inset: 0, zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,.55)', backdropFilter: 'blur(4px)' }}
+      style={{ position: 'fixed', inset: 0, zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,.55)', backdropFilter: 'blur(4px)', paddingTop: TOPBAR_PX + 16 }}
       onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="nf-om-card" style={{ background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 12, padding: 28, width, maxWidth: '94vw', maxHeight: '92vh', overflowY: 'auto', position: 'relative' }}>
+      <div className="nf-om-card" style={{ background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 12, padding: 28, width, maxWidth: '94vw', maxHeight: `calc(100dvh - ${TOPBAR_PX + 32}px)`, overflowY: 'auto', position: 'relative' }}>
         <h2 data-kind={kind}>{title}</h2>
         <button onClick={onClose} aria-label="Close" className="nf-om-x"><X size={16} /></button>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

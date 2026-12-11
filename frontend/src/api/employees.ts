@@ -1,4 +1,5 @@
 import { API_ORIGIN } from './config';
+import { highRiskErrorFrom, withHighRiskConfirm } from '../lib/highRisk';
 const BASE = `${API_ORIGIN}/api`;
 
 function authHeaders(token: string) {
@@ -8,6 +9,9 @@ function authHeaders(token: string) {
 async function handle<T>(res: Response): Promise<T> {
   let body: { message?: string } = {};
   try { body = await res.json(); } catch { /* non-json */ }
+  // 428: picking a role that gains/removes Super Admin or high-risk permissions needs a confirmed reason.
+  const highRisk = highRiskErrorFrom(res.status, body);
+  if (highRisk) throw highRisk;
   if (!res.ok) throw new Error((body as any).message ?? `Request failed (${res.status})`);
   return body as T;
 }
@@ -61,6 +65,10 @@ export interface CreateEmployeePayload {
   workMode?: string;
   joiningDate: string;
   managerId?: string;
+  /** Probation (V355): last day of probation; omitted = the probation policy default. */
+  probationEndDate?: string;
+  /** True = the employee is not on probation (overrides the policy default). */
+  noProbation?: boolean;
   /** Admin-only. IANA zone id, e.g. "Asia/Kolkata"; omit/blank to leave unset (falls back to Location, then the org default). */
   timezone?: string;
 
@@ -167,10 +175,12 @@ export const usersApi = {
     fetch(`${BASE}/users`, { headers: authHeaders(token) }).then(handle<EmployeeRecord[]>),
 
   create: (payload: CreateUserPayload, token: string) =>
-    fetch(`${BASE}/users`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify(payload) }).then(handle<EmployeeRecord>),
+    withHighRiskConfirm(c => fetch(`${BASE}/users`, { method: 'POST', headers: authHeaders(token),
+      body: JSON.stringify({ ...payload, ...c }) }).then(handle<EmployeeRecord>)),
 
   update: (userId: string, payload: UpdateUserPayload, token: string) =>
-    fetch(`${BASE}/users/${userId}`, { method: 'PATCH', headers: authHeaders(token), body: JSON.stringify(payload) }).then(handle<EmployeeRecord>),
+    withHighRiskConfirm(c => fetch(`${BASE}/users/${userId}`, { method: 'PATCH', headers: authHeaders(token),
+      body: JSON.stringify({ ...payload, ...c }) }).then(handle<EmployeeRecord>)),
 
   updateJoiningDate: (userId: string, payload: UpdateJoiningDatePayload, token: string) =>
     fetch(`${BASE}/users/${userId}/joining-date`, { method: 'PATCH', headers: authHeaders(token), body: JSON.stringify(payload) }).then(handle<EmployeeRecord>),

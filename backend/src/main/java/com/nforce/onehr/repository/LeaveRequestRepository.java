@@ -24,6 +24,15 @@ public interface LeaveRequestRepository extends JpaRepository<LeaveRequest, UUID
     List<LeaveRequest> findByEmployeeUserIdOrderByCreatedAtDesc(@Param("employeeUserId") UUID employeeUserId);
 
     // Backs audit-log target search — resolves which leave requests belong to a set of employees.
+    /**
+     * Leave plan versions: the requests of these employees and leave types, in this status, starting in [from, to] —
+     * the leave a rule change may concern ("not recalculated"). Every parameter has a value (see the Postgres null gotcha).
+     */
+    @Query("SELECT COUNT(r) FROM LeaveRequest r WHERE r.employeeUserId IN :employeeUserIds AND r.leaveType.id IN :typeIds "
+            + "AND r.status = :status AND r.startDate >= :from AND r.startDate <= :to")
+    long countForPlanChange(@Param("employeeUserIds") Collection<UUID> employeeUserIds, @Param("typeIds") Collection<UUID> typeIds,
+                            @Param("status") String status, @Param("from") LocalDate from, @Param("to") LocalDate to);
+
     @Query("SELECT r.id FROM LeaveRequest r WHERE r.employeeUserId IN :employeeUserIds")
     Set<UUID> findIdsByEmployeeUserIdIn(Collection<UUID> employeeUserIds);
 
@@ -97,6 +106,11 @@ public interface LeaveRequestRepository extends JpaRepository<LeaveRequest, UUID
                                               @Param("from") LocalDate from,
                                               @Param("to") LocalDate to);
 
+    // The same for every employee and leave type at once: the crediting preview works out the balance of every
+    // line from one query instead of one per (employee, type).
+    @Query("SELECT r FROM LeaveRequest r WHERE r.status = 'PENDING' AND r.startDate <= :to AND r.endDate >= :from")
+    List<LeaveRequest> findAllPendingOverlapping(@Param("from") LocalDate from, @Param("to") LocalDate to);
+
     // Backs ExpectedWorkHoursService#loadPartialHourLeaveByEmployeeDate: approved HOURLY/
     // QUARTER_DAY leave overlapping [from, to] for a set of employees.
     List<LeaveRequest> findByEmployeeUserIdInAndStatusAndDurationTypeInAndStartDateLessThanEqualAndEndDateGreaterThanEqual(
@@ -115,4 +129,9 @@ public interface LeaveRequestRepository extends JpaRepository<LeaveRequest, UUID
             @Param("status") String status,
             @Param("startDate") LocalDate startDate,
             @Param("endDate") LocalDate endDate);
+
+    /** HR Revert: the request row locked for the rest of the transaction. */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("SELECT r FROM LeaveRequest r WHERE r.id = :id")
+    java.util.Optional<LeaveRequest> findLockedById(@org.springframework.data.repository.query.Param("id") java.util.UUID id);
 }

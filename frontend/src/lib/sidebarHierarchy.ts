@@ -72,7 +72,6 @@ const SIDEBAR: Spec[] = [
       { label: 'Team Leave', note: 'The same permission as Leave Administration, granted at Team scope' },
       { label: 'Leave Administration', leaves: ['leave'] },
       { label: 'Holiday Calendar', leaves: ['holidays'] },
-      { label: 'My Comp-Off', note: EVERYONE },
       { label: 'Compensation Policy (OT / Comp-Off)', leaves: ['compensation_policy'] },
     ] },
   ] },
@@ -81,7 +80,10 @@ const SIDEBAR: Spec[] = [
       { label: 'My Requests', note: EVERYONE },
       { label: 'HR Service Requests', leaves: ['helpdesk'] },
     ] },
-    { label: 'Approval Center', note: 'Opens for anyone who holds an Approve permission (leave, regularization, WFH, overtime, expenses, assets, FAQs & Guides)' },
+    { label: 'Approval Center', note: 'Opens for anyone who holds an Approve permission (leave, regularization, WFH, overtime, expenses, assets, FAQs & Guides)', children: [
+      // HR Revert: recall a decided request to Pending (Recall a decision, in the Approval Center).
+      { label: 'Approval Recall', leaves: ['approvals'] },
+    ] },
   ] },
   { label: 'Insights', children: [
     { label: 'Reports & Analytics', leaves: ['reports'] },

@@ -47,6 +47,15 @@ public class LeaveRuleValidator {
     /** Throws IllegalArgumentException with the first broken rule; nothing when the type has no rule (not in the plan). */
     @Transactional(readOnly = true)
     public void validate(Candidate c, LocalDate today, boolean atApproval) {
+        validate(c, today, atApproval, List.of());
+    }
+
+    /**
+     * As above, as if {@code unsaved} were already requested too: the apply form's preview of the second of two
+     * requests raised together (not enough balance), checked against the first before either is saved.
+     */
+    @Transactional(readOnly = true)
+    public void validate(Candidate c, LocalDate today, boolean atApproval, List<LeaveRequest> unsaved) {
         LeavePlanCatalog catalog = planRuleService.catalog(List.of(c.employeeUserId()));
         Optional<LeavePlanCatalog.TypeRule> rule = catalog.ruleFor(c.employeeUserId(), c.type().getId(), c.start());
         if (rule.isEmpty()) return;
@@ -54,7 +63,8 @@ public class LeaveRuleValidator {
         int leaveYear = LeaveBalanceService.leaveYearOf(c.start());
         LocalDate from = min(LeaveBalanceService.yearStart(leaveYear), c.start().minusDays(62));
         LocalDate to = max(LeaveBalanceService.yearEnd(leaveYear), c.end().plusDays(62));
-        List<LeaveRequest> others = requestRepository.findActiveInRange(c.employeeUserId(), ACTIVE, from, to).stream()
+        List<LeaveRequest> others = java.util.stream.Stream.concat(
+                        requestRepository.findActiveInRange(c.employeeUserId(), ACTIVE, from, to).stream(), unsaved.stream())
                 .filter(r -> !r.getId().equals(c.excludeRequestId())).toList();
         LeaveCalendar.Days days = calendar.forEmployee(c.employeeUserId());
         check(c, rule.get(), today, atApproval, others, days,
@@ -75,7 +85,8 @@ public class LeaveRuleValidator {
         if (c.halfDay() && !l.allowHalfDay()) return Optional.of("Half-day " + name + " is not allowed.");
         if (c.hours() != null) {
             // LV-13: a quarter day is leave in hours too (a quarter of the shift), under the same switch and minimum.
-            if (!l.allowHourly()) return Optional.of(name + " can't be taken by the hour or as a quarter day.");
+            // Comp-Off can always be taken in custom hours (the Comp-Off policy decides partial days).
+            if (!l.allowHourly() && !CompOffService.isCompOffType(c.type())) return Optional.of(name + " can't be taken by the hour or as a quarter day.");
             if (l.minHours() != null && c.hours().compareTo(l.minHours()) < 0) {
                 return Optional.of(name + " in hours (or a quarter day) must be at least " + fmt(l.minHours()) + " hour(s).");
             }
@@ -104,15 +115,6 @@ public class LeaveRuleValidator {
             if (count + 1 > l.maxRequestsPerMonth()) {
                 return Optional.of("You can make at most " + l.maxRequestsPerMonth() + " " + name + " request(s) a month; "
                         + month.format(MONTH) + " already has " + count + ".");
-            }
-        }
-        if (l.maxRequestsPerYear() != null) {
-            // YE-06: per leave year.
-            int year = LeaveBalanceService.leaveYearOf(c.start());
-            long count = sameType.stream().filter(r -> LeaveBalanceService.leaveYearOf(r.getStartDate()) == year).count();
-            if (count + 1 > l.maxRequestsPerYear()) {
-                return Optional.of("You can make at most " + l.maxRequestsPerYear() + " " + name + " request(s) a year; "
-                        + LeaveBalanceService.yearLabel(year) + " already has " + count + ".");
             }
         }
         if (l.maxConsecutiveDays() != null) {
@@ -172,14 +174,17 @@ public class LeaveRuleValidator {
         return total;
     }
 
-    /** " (PDF, JPG, max 5 MB)" from the rule's allowed types and size, or "". */
+    /** Every attachment is limited to this size; plans can't change it. */
+    static final int ATTACHMENT_MAX_MB = 10;
+
+    /** " (PDF, JPG, max 10 MB)" from the rule's allowed types and the fixed size. */
     static String attachmentHint(LeavePlanCatalog.Limits l) {
         List<String> parts = new ArrayList<>();
         if (l.attachmentAllowedTypes() != null && !l.attachmentAllowedTypes().isBlank()) {
             parts.add(String.join(", ", allowedExtensions(l).stream().map(e -> e.toUpperCase(Locale.ROOT)).toList()));
         }
-        if (l.attachmentMaxMb() != null) parts.add("max " + l.attachmentMaxMb() + " MB");
-        return parts.isEmpty() ? "" : " (" + String.join(", ", parts) + ")";
+        parts.add("max " + ATTACHMENT_MAX_MB + " MB");
+        return " (" + String.join(", ", parts) + ")";
     }
 
     static List<String> allowedExtensions(LeavePlanCatalog.Limits l) {
@@ -195,7 +200,7 @@ public class LeaveRuleValidator {
         if (!allowed.isEmpty() && !allowed.contains(ext)) {
             return typeName + " attachments must be " + String.join(", ", allowed.stream().map(e -> e.toUpperCase(Locale.ROOT)).toList()) + ".";
         }
-        long max = (l.attachmentMaxMb() != null ? l.attachmentMaxMb() : 10) * 1024L * 1024L;
+        long max = ATTACHMENT_MAX_MB * 1024L * 1024L;
         if (sizeBytes > max) {
             return typeName + " attachments can be at most " + (max / (1024 * 1024)) + " MB.";
         }

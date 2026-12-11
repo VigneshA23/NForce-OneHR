@@ -70,7 +70,7 @@ const SA: Grants = {
   audit_security: { VIEW: ['ALL'] },
 };
 
-const BASELINE = ['dashboard', 'my-team', 'directory', 'hierarchy', 'attendance', 'leave', 'comp-off', 'exit', 'requests', 'assets',
+const BASELINE = ['dashboard', 'my-team', 'directory', 'hierarchy', 'attendance', 'leave', 'exit', 'requests', 'assets',
   'myfinances', 'my-skills', 'bench-opportunities', 'my-documents', 'help'];
 const keys = (p: MyPermissionsResponse) => visibleNavItems(p, catalogue).map((i) => i.key).sort();
 

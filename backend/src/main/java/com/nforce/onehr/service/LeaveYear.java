@@ -81,6 +81,11 @@ public final class LeaveYear {
      */
     public static int[] viewable(LocalDate today) {
         int current = of(today);
-        return today.isBefore(end(current).minusMonths(2).plusDays(1)) ? new int[] {current} : new int[] {current, current + 1};
+        return today.isBefore(nextYearViewableFrom(current)) ? new int[] {current} : new int[] {current, current + 1};
+    }
+
+    /** The day from which leave year {@code year + 1}'s balances can be looked at: the start of {@code year}'s last two months. */
+    public static LocalDate nextYearViewableFrom(int year) {
+        return end(year).minusMonths(2).plusDays(1);
     }
 }

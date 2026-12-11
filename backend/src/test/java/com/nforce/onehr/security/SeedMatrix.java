@@ -70,9 +70,14 @@ public final class SeedMatrix {
      * methods other than grant lookup aren't available.
      */
     public static EffectivePermissionService permissionService(Map<String, Map<String, String>> extra) {
+        return permissionService(extra, GovernanceFenceService.none());
+    }
+
+    /** Same as {@link #permissionService(Map)}, with Account Owner fences (V346) applied by {@code fences}. */
+    public static EffectivePermissionService permissionService(Map<String, Map<String, String>> extra, GovernanceFenceService fences) {
         Map<String, Map<String, String>> all = new HashMap<>(MATRIX);
         all.putAll(extra);
-        return new EffectivePermissionService(mock(RolePermissionRepository.class)) {
+        return new EffectivePermissionService(mock(RolePermissionRepository.class), fences) {
             @Override
             protected List<RolePermission> grantsFor(Collection<Role> roles) {
                 List<RolePermission> rows = new ArrayList<>();

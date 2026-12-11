@@ -1,3 +1,4 @@
+import type { ProbationStatus } from './probation';
 import { API_ORIGIN } from './config';
 const BASE = `${API_ORIGIN}/api/profile`;
 
@@ -67,6 +68,9 @@ export interface ProfileData {
   exitInProgress?: boolean;
   exitLastWorkingDay?: string | null;
   confirmationDate: string | null;
+  /** NOT_APPLICABLE | ON_PROBATION | EXTENDED | OVERDUE | CONFIRMED, as of today. */
+  probationStatus?: ProbationStatus;
+  probationExtensionCount?: number;
   businessUnitName: string | null;
   shiftName: string | null;
   weeklyOffPolicyName: string | null;
@@ -168,6 +172,16 @@ export const profileApi = {
 
   update: (token: string, payload: UpdateProfilePayload) =>
     fetch(BASE, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(payload),
+    }).then(handle<ProfileData>),
+
+  /** HR corrects another employee's name, date of birth, gender or marital status (blank / null clears it). */
+  updateForEmployee: (token: string, userId: string, payload: {
+    firstName: string; middleName: string; lastName: string; dateOfBirth: string | null; gender: string | null; maritalStatus: string | null;
+  }) =>
+    fetch(`${BASE}/${userId}/personal-details`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify(payload),

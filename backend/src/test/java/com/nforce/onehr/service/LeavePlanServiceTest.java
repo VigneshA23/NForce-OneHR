@@ -62,6 +62,7 @@ class LeavePlanServiceTest {
     @Mock private LeavePlanRuleService planRuleService;
     @Mock private LeaveAccrualService accrual;
     @Mock private AuditService audit;
+    @Mock private com.nforce.onehr.repository.LeaveRequestRepository leaveRequestRepo;
 
     private LeavePlanService service;
     /** The real "today" decides which years are closed, so dates are relative to it. */
@@ -77,7 +78,7 @@ class LeavePlanServiceTest {
     void setUp() {
         service = new LeavePlanService(planRepo, versionRepo, ruleRepo, clubbingRepo, eligibilityRepo, overrideRepo, allocationRepo, assignmentRuleRepo,
                 ruleAssignmentRepo, typeRepo, employeeRepo, userRepo, planRuleService, accrual, audit,
-                new AuditSnapshotSerializer(new ObjectMapper()), new AttendanceProperties());
+                new AuditSnapshotSerializer(new ObjectMapper()), new AttendanceProperties(), leaveRequestRepo);
         lenient().when(userRepo.findByEmail("hr@test.com")).thenReturn(Optional.of(hr));
         lenient().when(planRepo.findById(plan.getId())).thenReturn(Optional.of(plan));
         lenient().when(planRepo.findAllByOrderByNameAsc()).thenReturn(List.of(plan));
@@ -144,24 +145,159 @@ class LeavePlanServiceTest {
         verify(accrual, never()).reconcile(any(), any(), anyBoolean()); // credited months keep their days unless asked
     }
 
-    @Test
-    void savingOnTheDayAVersionStarts_replacesThatVersionsRules() {
-        LeavePlanVersion v1 = version(1, jan1(), null, "15");
-        service.saveVersion(plan.getId(), new SaveVersionRequest(jan1(), paidDays("20"), true), "hr@test.com");
-        assertEquals(1, versions.size());
-        assertEquals(0, new BigDecimal("20").compareTo(paidDaysIn(v1)));
-        verify(accrual).reconcile(null, jan1(), true); // "re-credit" from 1 Jan also resets migrated balances
+    private SaveVersionRequest update(LeavePlanVersion v, List<TypeRuleRequest> rules, boolean recredit) {
+        return new SaveVersionRequest(null, rules, recredit, LeavePlanService.MODE_UPDATE, v.getId());
+    }
+
+    private SaveVersionRequest create(LocalDate from, LeavePlanVersion base, List<TypeRuleRequest> rules) {
+        return new SaveVersionRequest(from, rules, false, LeavePlanService.MODE_CREATE, base.getId());
+    }
+
+    /** The plan is the org default: every employee listed is on it, unless allocated to another plan. */
+    private void employees(UUID... ids) {
+        when(employeeRepo.findLeaveProfiles()).thenReturn(java.util.Arrays.stream(ids)
+                .map(id -> new com.nforce.onehr.dto.LeaveEmployeeProfile(id, null, null, null, null, null, null, true, null)).toList());
+    }
+
+    private final LeavePlan otherPlan = LeavePlan.builder().id(UUID.randomUUID()).name("Interns").build();
+
+    private LeavePlanCatalog catalogWith(Map<UUID, List<com.nforce.onehr.entity.LeavePlanAllocation>> allocations) {
+        return new LeavePlanCatalog(Map.of(plan.getId(), plan, otherPlan.getId(), otherPlan), Map.of(), Map.of(), allocations, Map.of(), null);
     }
 
     @Test
-    void aVersionInsertedBeforeAScheduledOne_endsWhereTheScheduledOneBegins() {
-        version(1, jan1(), LocalDate.of(year, 12, 31), "15");
+    void updatingAVersion_changesItsRulesInPlace_andReCreditsOnlyThisPlansEmployees() {
+        LeavePlanVersion v1 = version(1, jan1(), null, "15");
+        UUID onPlan = UUID.randomUUID(), elsewhere = UUID.randomUUID();
+        employees(onPlan, elsewhere);
+        when(planRuleService.catalogForAll()).thenReturn(catalogWith(Map.of(elsewhere, List.of(
+                com.nforce.onehr.entity.LeavePlanAllocation.builder().employeeUserId(elsewhere).planId(otherPlan.getId())
+                        .effectiveFrom(jan1()).build()))));
+
+        service.saveVersion(plan.getId(), update(v1, paidDays("20"), true), "hr@test.com");
+
+        assertEquals(1, versions.size());
+        assertEquals(jan1(), v1.getEffectiveFrom());
+        assertNull(v1.getEffectiveTo());
+        assertEquals(0, new BigDecimal("20").compareTo(paidDaysIn(v1)));
+        // "re-credit" from 1 Jan also resets migrated balances — of this plan's employees only.
+        verify(accrual).reconcile(java.util.Set.of(onPlan), jan1(), true);
+    }
+
+    @Test
+    void aPastVersion_cantBeUpdated_andANewVersionCantStartOnAnotherVersionsFirstDay() {
+        LocalDate today = LocalDate.now(ZoneId.of(new AttendanceProperties().getZone()));
+        org.junit.jupiter.api.Assumptions.assumeTrue(today.getDayOfYear() > 2, "needs a past version this leave year");
+        LeavePlanVersion past = version(1, jan1(), today.minusDays(1), "15");
+        version(2, today, null, "15");
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> service.saveVersion(plan.getId(), update(past, paidDays("20"), false), "hr@test.com"));
+        assertTrue(ex.getMessage().contains("in the past"), ex.getMessage());
+
+        ex = assertThrows(IllegalArgumentException.class,
+                () -> service.saveVersion(plan.getId(), create(today, past, paidDays("20")), "hr@test.com"));
+        assertTrue(ex.getMessage().contains("update it instead"), ex.getMessage());
+        assertEquals(0, new BigDecimal("15").compareTo(paidDaysIn(past)));
+    }
+
+    @Test
+    void aVersionInsertedBeforeAScheduledOne_endsWhereTheScheduledOneBegins_andVersionsAreNumberedByDate() {
+        LeavePlanVersion first = version(1, jan1(), LocalDate.of(year, 12, 31), "15");
         LeavePlanVersion next = version(2, LocalDate.of(year + 1, 1, 1), null, "15");
-        service.saveVersion(plan.getId(), new SaveVersionRequest(LocalDate.of(year, 7, 1), paidDays("18"), false), "hr@test.com");
-        LeavePlanVersion inserted = versions.stream().filter(v -> v.getVersion() == 3).findFirst().orElseThrow();
+        service.saveVersion(plan.getId(), create(LocalDate.of(year, 7, 1), first, paidDays("18")), "hr@test.com");
+        LeavePlanVersion inserted = versions.stream().filter(v -> v.getEffectiveFrom().equals(LocalDate.of(year, 7, 1))).findFirst().orElseThrow();
         assertEquals(LocalDate.of(year, 12, 31), inserted.getEffectiveTo());
         assertNull(next.getEffectiveTo());
-        assertEquals(0, new BigDecimal("15").compareTo(paidDaysIn(next)));
+        assertEquals(List.of(1, 2, 3), List.of(first.getVersion(), inserted.getVersion(), next.getVersion()));
+        // The scheduled version still had the old 15 days, so the change is carried into it.
+        assertEquals(0, new BigDecimal("18").compareTo(paidDaysIn(next)));
+    }
+
+    @Test
+    void aChangeIsCarriedIntoLaterVersions_exceptWhereTheyChangedThatSettingThemselves() {
+        LeavePlanVersion current = version(1, jan1(), LocalDate.of(year, 12, 31), "15");
+        LeavePlanVersion ownDays = version(2, LocalDate.of(year + 1, 1, 1), null, "20");
+        List<TypeRuleRequest> carryForward = List.of(new TypeRuleRequest(paid.getId(), new BigDecimal("18"), "YEARLY", true,
+                new BigDecimal("5"), 12, null, null));
+
+        LeavePlanDtos.VersionImpact impact = service.previewVersion(plan.getId(), update(current, carryForward, false));
+        assertEquals(List.of("Days per year", "Carry forward"), impact.changes().stream().map(LeavePlanDtos.RuleChange::setting).toList());
+        assertEquals("Off", impact.changes().get(1).before());
+        assertEquals("On: max 5 days, expires after 12 months", impact.changes().get(1).after());
+        LeavePlanDtos.LaterVersionChange later = impact.laterVersions().get(0);
+        assertEquals(List.of("Paid Leave: Carry forward"), later.applied());
+        assertEquals(List.of("Paid Leave: Days per year (v2 has its own)"), later.kept());
+
+        service.saveVersion(plan.getId(), update(current, carryForward, false), "hr@test.com");
+        LeavePlanTypeRule next = rules.stream().filter(r -> r.getVersionId().equals(ownDays.getId())).findFirst().orElseThrow();
+        assertEquals(0, new BigDecimal("20").compareTo(next.getDays()), "v2 keeps its own days");
+        assertTrue(next.isCarryForwardEnabled(), "and gets the carry-forward");
+        assertEquals(0, new BigDecimal("5").compareTo(next.getCarryForwardMaxDays()));
+        assertEquals(0, new BigDecimal("18").compareTo(paidDaysIn(current)));
+    }
+
+    @Test
+    void aTypeAddedOrRemoved_isAddedToOrRemovedFromLaterVersionsToo() {
+        LeavePlanVersion current = version(1, jan1(), LocalDate.of(year, 12, 31), "15");
+        LeavePlanVersion next = version(2, LocalDate.of(year + 1, 1, 1), null, "20");
+        List<TypeRuleRequest> withUnpaid = List.of(
+                new TypeRuleRequest(paid.getId(), new BigDecimal("15"), "YEARLY", false, null, null, null, null),
+                new TypeRuleRequest(unpaid.getId(), null, null, false, null, null, null, null));
+        service.saveVersion(plan.getId(), update(current, withUnpaid, false), "hr@test.com");
+        assertTrue(rules.stream().anyMatch(r -> r.getVersionId().equals(next.getId()) && r.getLeaveTypeId().equals(unpaid.getId())));
+
+        List<TypeRuleRequest> unpaidOnly = List.of(new TypeRuleRequest(unpaid.getId(), null, null, false, null, null, null, null));
+        service.saveVersion(plan.getId(), update(current, unpaidOnly, false), "hr@test.com");
+        assertTrue(rules.stream().noneMatch(r -> r.getVersionId().equals(next.getId()) && r.getLeaveTypeId().equals(paid.getId())),
+                "Paid Leave left the plan, from v1 on");
+    }
+
+    @Test
+    void deletingAScheduledVersion_letsThePreviousOneRunOn_onlyScheduledOnesCanBeDeleted() {
+        LeavePlanVersion current = version(1, jan1(), LocalDate.of(year, 12, 31), "15");
+        LeavePlanVersion scheduled = version(2, LocalDate.of(year + 1, 1, 1), null, "20");
+        when(versionRepo.findById(any())).thenAnswer(inv -> versions.stream().filter(v -> v.getId().equals(inv.getArgument(0))).findFirst());
+        doAnswer(inv -> versions.remove(inv.<LeavePlanVersion>getArgument(0))).when(versionRepo).delete(any());
+
+        assertThrows(IllegalArgumentException.class, () -> service.deleteVersion(current.getId(), "hr@test.com"));
+        service.deleteVersion(scheduled.getId(), "hr@test.com");
+
+        assertEquals(List.of(current), versions);
+        assertNull(current.getEffectiveTo());
+        verify(audit).log(eq(hr.getId()), eq("LEAVE_PLAN_VERSION_DELETED"), eq(plan.getId()), any(), any());
+    }
+
+    @Test
+    void thePreview_countsThisPlansEmployeesAndTheirLeaveOfTheChangedTypes_andSavesNothing() {
+        LeavePlanVersion v1 = version(1, jan1(), null, "15");
+        UUID e = UUID.randomUUID();
+        employees(e);
+        when(planRuleService.catalogForAll()).thenReturn(catalogWith(Map.of()));
+        when(leaveRequestRepo.countForPlanChange(eq(java.util.Set.of(e)), eq(java.util.Set.of(paid.getId())), eq("PENDING"), eq(jan1()), any())).thenReturn(2L);
+        when(leaveRequestRepo.countForPlanChange(eq(java.util.Set.of(e)), eq(java.util.Set.of(paid.getId())), eq("APPROVED"), eq(jan1()), any())).thenReturn(5L);
+
+        LeavePlanDtos.VersionImpact impact = service.previewVersion(plan.getId(), update(v1, paidDays("20"), false));
+
+        assertEquals("UPDATE", impact.action());
+        assertEquals(1, impact.version());
+        assertEquals(jan1(), impact.effectiveFrom());
+        assertEquals(List.of(new LeavePlanDtos.RuleChange("Paid Leave", "Days per year", "15", "20")), impact.changes());
+        assertEquals(1, impact.employees());
+        assertEquals(2, impact.pendingLeave());
+        assertEquals(5, impact.approvedLeave());
+        assertTrue(impact.affectsPast());
+        assertEquals(0, new BigDecimal("15").compareTo(paidDaysIn(v1)));
+        verify(audit, never()).log(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void everyCanonicalSettingBelongsToOneCarriedUnit() {
+        java.util.Set<String> covered = new java.util.HashSet<>();
+        LeavePlanService.RULE_UNITS.forEach(u -> covered.addAll(u.keys()));
+        java.util.Set<String> keys = new java.util.TreeSet<>(service.canonicalByType(paidDays("15")).get(paid.getId()).keySet());
+        keys.removeAll(List.of("leaveTypeCode", "minHours")); // derived, not set by HR
+        keys.removeAll(covered);
+        assertEquals(java.util.Set.of(), keys, "settings no unit carries into later versions");
     }
 
     @Test
@@ -204,6 +340,32 @@ class LeavePlanServiceTest {
         assertTrue(e.getMessage().contains("isn't part of a leave plan"), e.getMessage());
     }
 
+    @Test
+    void hourlyLeave_alwaysHasAHalfHourMinimum_whateverWasSentOrStored() {
+        version(1, jan1(), null, "15");
+        service.saveVersion(plan.getId(), new SaveVersionRequest(LocalDate.of(year, 7, 1), List.of(new TypeRuleRequest(
+                paid.getId(), new BigDecimal("15"), "YEARLY", false, null, null, null, null,
+                limits(null, null, null, null, new BigDecimal("3"), true, null))), false), "hr@test.com");
+        LeavePlanVersion v2 = versions.stream().filter(v -> v.getVersion() == 2).findFirst().orElseThrow();
+        LeavePlanTypeRule saved = rules.stream().filter(r -> r.getVersionId().equals(v2.getId())).findFirst().orElseThrow();
+        assertEquals(0, new BigDecimal("0.5").compareTo(saved.getMinHours()));
+        // An older version that stored another minimum reads as 0.5 h too.
+        saved.setMinHours(new BigDecimal("2"));
+        assertEquals(0, new BigDecimal("0.5").compareTo(LeavePlanRuleService.limitsOf(saved, java.util.Set.of()).minHours()));
+        saved.setAllowHourly(false);
+        assertNull(LeavePlanRuleService.limitsOf(saved, java.util.Set.of()).minHours());
+    }
+
+    @Test
+    void halfHourSteps() {
+        assertTrue(LeavePlanService.isHalfHourStep(new BigDecimal("0.5")));
+        assertTrue(LeavePlanService.isHalfHourStep(new BigDecimal("2.00")));
+        assertTrue(LeavePlanService.isHalfHourStep(new BigDecimal("7.5")));
+        assertFalse(LeavePlanService.isHalfHourStep(new BigDecimal("0.25")));
+        assertFalse(LeavePlanService.isHalfHourStep(new BigDecimal("2.3")));
+        assertFalse(LeavePlanService.isHalfHourStep(BigDecimal.ZERO));
+    }
+
     private static LeavePlanDtos.RuleLimits limits(BigDecimal minDays, BigDecimal maxDays, String mode, List<UUID> notNextTo,
                                                    BigDecimal minHours, boolean hourly, String types) {
         return new LeavePlanDtos.RuleLimits(mode, minDays, maxDays, null, null, null, null, null, true, hourly, minHours,
@@ -218,8 +380,9 @@ class LeavePlanServiceTest {
                 limits(new BigDecimal("3"), new BigDecimal("2"), null, null, null, false, null)))).getMessage().contains("minimum days"));
         assertThrows(IllegalArgumentException.class, () -> service.validateRules(paidWith.apply(
                 limits(null, null, null, List.of(paid.getId()), null, false, null)))); // blocks itself
-        assertThrows(IllegalArgumentException.class, () -> service.validateRules(paidWith.apply(
-                limits(null, null, null, null, new BigDecimal("2"), false, null)))); // min hours without hourly
+        // Minimum hours aren't set per plan (always 0.5 h with hourly leave): whatever a request sends is accepted.
+        assertEquals(1, service.validateRules(paidWith.apply(limits(null, null, null, null, null, true, null))).size());
+        assertEquals(1, service.validateRules(paidWith.apply(limits(null, null, null, null, new BigDecimal("1.25"), true, null))).size());
         assertThrows(IllegalArgumentException.class, () -> service.validateRules(paidWith.apply(
                 limits(null, null, null, null, null, false, "pdf, ../exe")))); // not an extension
         assertThrows(IllegalArgumentException.class, () -> service.validateRules(List.of(
@@ -253,6 +416,7 @@ class LeavePlanServiceTest {
         LeavePlanTypeRule saved = rules.stream().filter(r -> r.getVersionId().equals(v2.getId())).findFirst().orElseThrow();
         assertEquals(0, new BigDecimal("3").compareTo(saved.getMaxDaysPerRequest()));
         assertEquals("pdf,jpg", saved.getAttachmentAllowedTypes());
+        assertNull(saved.getMinHours()); // no hourly leave, no minimum
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<com.nforce.onehr.entity.LeavePlanTypeClubbing>> clubbing = ArgumentCaptor.forClass(List.class);
         verify(clubbingRepo, atLeastOnce()).saveAll(clubbing.capture());
@@ -379,5 +543,31 @@ class LeavePlanServiceTest {
         assertTrue(e.getMessage().contains("negative balance"), e.getMessage());
         assertEquals(1, service.validateRules(List.of(
                 new TypeRuleRequest(paid.getId(), BigDecimal.TEN, null, false, null, null, null, null, negative))).size());
+    }
+
+    @Test
+    void rules_aPlanNeedsAtLeastOneLeaveType() {
+        // Employees on a plan can only apply for its types; create and save-version both validate through here.
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> service.validateRules(List.of()));
+        assertEquals("Select at least one leave type for this plan.", e.getMessage());
+        assertThrows(IllegalArgumentException.class, () -> service.validateRules(null));
+        when(planRepo.existsByNameIgnoreCase("Test Plan")).thenReturn(false);
+        assertEquals("Select at least one leave type for this plan.", assertThrows(IllegalArgumentException.class,
+                () -> service.create(new CreatePlanRequest("Test Plan", null, 1, List.of()), "hr@test.com")).getMessage());
+        verify(planRepo, never()).save(any());
+    }
+
+    @Test
+    void rules_attachmentFileTypes_onlyTheSupportedOnes() {
+        java.util.function.Function<String, List<TypeRuleRequest>> paidWith = types -> List.of(
+                new TypeRuleRequest(paid.getId(), BigDecimal.TEN, null, false, null, null, null, null,
+                        limits(null, null, null, null, null, false, types)));
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> service.validateRules(paidWith.apply("abc, xyz")));
+        assertTrue(e.getMessage().contains("\"abc\" isn't a supported file type"), e.getMessage());
+        assertThrows(IllegalArgumentException.class, () -> service.validateRules(paidWith.apply("pdf, exe")));
+        assertEquals(1, service.validateRules(paidWith.apply("PDF, .docx,jpeg,png,xlsx")).size());
+        // Older free-text values: unknown extensions are dropped when read back; none left = any file.
+        assertEquals("pdf,jpg", LeavePlanService.supportedExtensions(" PDF, abc, .jpg"));
+        assertNull(LeavePlanService.supportedExtensions("abc, xyz"));
     }
 }
