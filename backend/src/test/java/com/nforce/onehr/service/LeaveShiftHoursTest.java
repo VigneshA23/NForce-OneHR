@@ -51,4 +51,16 @@ class LeaveShiftHoursTest {
         assertEquals(new BigDecimal("0.01"), LeaveShiftHours.toDays(new BigDecimal("0.01"), new BigDecimal("9")));
         assertEquals(new BigDecimal("2.25"), LeaveShiftHours.quarterHours(new BigDecimal("9.00")));
     }
+
+    /** 09:00-18:00 with a 60-minute break is 480 effective minutes: 8 h a day, so 2 h is 0.25 day (not 0.22). */
+    @Test
+    void aShiftWithItsBreakTakenOff_convertsTwoHoursToAQuarterDay() {
+        Employee e = Employee.builder().userId(emp).build();
+        when(employeeRepository.findById(emp)).thenReturn(Optional.of(e));
+        when(expectedWorkHoursService.shiftMinutes(e, day)).thenReturn(480L);
+
+        BigDecimal hoursPerDay = shiftHours.hoursPerDay(emp, day);
+        assertEquals(new BigDecimal("8.00"), hoursPerDay);
+        assertEquals(new BigDecimal("0.25"), LeaveShiftHours.toDays(new BigDecimal("2"), hoursPerDay));
+    }
 }

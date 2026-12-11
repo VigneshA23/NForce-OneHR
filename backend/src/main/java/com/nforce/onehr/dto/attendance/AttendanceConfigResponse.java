@@ -22,6 +22,8 @@ public class AttendanceConfigResponse {
     private LocalTime shiftStart;
     /** Never actually null in practice — getConfig() throws before building this response if the caller has no Shift assigned. */
     private LocalTime shiftEnd;
+    /** Effective shift length in minutes: start to end minus the allowed break (ExpectedWorkHoursService#shiftMinutes). Null with no shift. */
+    private Long shiftWorkMinutes;
     private int lateGraceMinutes;
     // Fractional hours (3.5 = 3h30m). Sourced from the persisted AttendanceRules singleton (see
     // AttendanceRulesService), not AttendanceProperties — see that service's own Javadoc.
