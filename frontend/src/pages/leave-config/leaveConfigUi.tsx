@@ -75,7 +75,7 @@ const TOPBAR_PX = 56;
  * and laid out below the header: a dialog taller than the screen scrolls inside its card instead of running under it.
  */
 export function Dialog({ title, kind = 'edit', width = 460, onClose, children }: {
-  title: string; kind?: 'add' | 'edit' | 'warn'; width?: number; onClose(): void; children: React.ReactNode;
+  title: string; kind?: 'add' | 'edit' | 'warn' | 'info'; width?: number; onClose(): void; children: React.ReactNode;
 }) {
   return createPortal(
     <div className="nf-om-dlg" role="dialog" aria-modal="true" aria-label={title}
