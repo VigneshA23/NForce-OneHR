@@ -71,7 +71,8 @@ class WfhBlackoutServiceTest {
     void setUp() {
         EffectivePermissionService perms = SeedMatrix.permissionService(Map.of());
         service = new WfhBlackoutService(blackoutRepository, employeeRepository, userRepository, historyRepository, departmentRepository,
-                locationRepository, perms, auditService, notificationService, requestRepository, attendanceProps);
+                locationRepository, perms, auditService, notificationService, requestRepository, attendanceProps,
+                new AuditSnapshotSerializer(new com.fasterxml.jackson.databind.ObjectMapper()));
         hr = User.builder().id(UUID.randomUUID()).email("hr@test.com").roles(Set.of(SeedMatrix.role("HR_ADMIN"))).build();
         manager = User.builder().id(managerId).email("mgr@test.com").roles(Set.of(SeedMatrix.role("MANAGER"))).build();
         lenient().when(userRepository.findByEmail("hr@test.com")).thenReturn(Optional.of(hr));
@@ -176,7 +177,16 @@ class WfhBlackoutServiceTest {
         assertNull(out.scopeId(), "a whole-organisation blackout has no scope id");
         assertEquals("Audit week", out.reason());
         assertEquals("Whole organisation", out.scopeName());
-        verify(auditService).log(eq(hr.getId()), eq("WFH_BLACKOUT_CREATED"), any(UUID.class), eq(null), contains("Audit week"));
+        // The audit columns are JSONB: the state must be a valid JSON document (plain text made the insert fail and the save with it).
+        org.mockito.ArgumentCaptor<String> after = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(auditService).log(eq(hr.getId()), eq("WFH_BLACKOUT_CREATED"), any(UUID.class), eq(null), after.capture());
+        try {
+            com.fasterxml.jackson.databind.JsonNode json = new com.fasterxml.jackson.databind.ObjectMapper().readTree(after.getValue());
+            assertEquals("Audit week", json.get("reason").asText());
+            assertEquals("ORGANISATION", json.get("scopeType").asText());
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new AssertionError("the audit state is not valid JSON: " + after.getValue(), e);
+        }
     }
 
     @Test

@@ -3263,7 +3263,7 @@ export default function MyTeamPage() {
   const balanceYears = useMemo(() => leaveYear ? leaveYear.viewable.map(y => y.year) : viewableBalanceYears(), [leaveYear]);
   const [teamBalanceYear, setTeamBalanceYear] = useState(balanceYears[0]);
   useEffect(() => { setTeamBalanceYear(balanceYears[0]); }, [balanceYears]);
-  // Separate from `viewing`/EmployeeDetailModal (the main roster's "View" button, unchanged) —
+  // Separate from `viewing`/EmployeeDetailModal (the main roster's "View" button, unchanged) -
   // avatars inside the "Not in yet today" card open employment details instead.
   const [viewingEmployeeDetails, setViewingEmployeeDetails] = useState<DirectoryEntry | null>(null);
   const [directory, setDirectory] = useState<DirectoryEntry[]>([]);

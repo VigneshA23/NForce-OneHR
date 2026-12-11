@@ -57,6 +57,16 @@ class LeaveDayCalculatorTest {
     }
 
     @Test
+    void aRangeEndingOnTheWeekend_countsOnlyTheWorkingDays_whateverTheSandwichRule() {
+        // Thu 19 to Sun 22 Nov 2026 (QA defect): Saturday and Sunday are weekly offs after the last working day, so 2 days.
+        LocalDate thu = LocalDate.of(2026, 11, 19);
+        LocalDate sun = LocalDate.of(2026, 11, 22);
+        assertDays("2", count(thu, sun, LeavePlanCatalog.Sandwich.OFF).total());
+        assertDays("2", count(thu, sun, on("BOTH", null, true)).total());
+        assertEquals("2 days", count(thu, sun, LeavePlanCatalog.Sandwich.OFF).summary());
+    }
+
+    @Test
     void sandwichOn_countsTheWeekendBetweenLeaveDays() {
         LeaveDayCalculator.Result r = count(FRI, MON, on("BOTH", null, false));
         assertDays("4", r.total());

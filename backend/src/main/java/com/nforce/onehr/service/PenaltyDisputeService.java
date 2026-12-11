@@ -64,6 +64,13 @@ public class PenaltyDisputeService {
     private final NotificationService notificationService;
     private final AuditService auditService;
     private final EffectivePermissionService effectivePermissionService;
+    private final AuditSnapshotSerializer auditSnapshot;
+
+    /** The audit log's before/after columns are JSONB, so a status goes in as a JSON document, not bare text. */
+    private String statusJson(String status) {
+        if (status == null) return null;
+        return auditSnapshot.toJson(Map.of("status", status));
+    }
 
     /** True when the employee's payroll cycle containing {@code incidentDate} is already locked. */
     public boolean isPayrollLocked(UUID employeeUserId, LocalDate incidentDate) {
@@ -105,7 +112,7 @@ public class PenaltyDisputeService {
                 .managerUserId(manager != null ? UUID.fromString(manager.getUserId()) : null)
                 .build();
         dispute = disputeRepository.save(dispute);
-        auditService.log(actor.getUserId(), "ATTENDANCE_PENALTY_DISPUTE_RAISED", dispute.getId(), null, dispute.getStatus());
+        auditService.log(actor.getUserId(), "ATTENDANCE_PENALTY_DISPUTE_RAISED", dispute.getId(), null, statusJson(dispute.getStatus()));
         if (manager != null) {
             notificationService.send(UUID.fromString(manager.getUserId()), "ATTENDANCE_PENALTY_DISPUTE_RAISED",
                     "Penalty dispute to review",
@@ -154,7 +161,8 @@ public class PenaltyDisputeService {
         dispute.setManagerActedAt(LocalDateTime.now());
         disputeRepository.save(dispute);
         auditService.log(actor.getUserId(), "ATTENDANCE_PENALTY_DISPUTE_FORWARDED", dispute.getId(),
-                AttendancePenaltyDispute.PENDING_MANAGER, AttendancePenaltyDispute.PENDING_HR + ":" + req.getRecommendation());
+                statusJson(AttendancePenaltyDispute.PENDING_MANAGER),
+                auditSnapshot.toJson(Map.of("status", AttendancePenaltyDispute.PENDING_HR, "recommendation", String.valueOf(req.getRecommendation()))));
         notificationService.send(dispute.getEmployeeUserId(), "ATTENDANCE_PENALTY_DISPUTE_FORWARDED",
                 "Penalty dispute sent to HR", "Your manager reviewed your penalty dispute and sent it to HR for the final decision.", "/attendance?tab=penalties");
         return toResponse(dispute);
@@ -193,7 +201,7 @@ public class PenaltyDisputeService {
         dispute.setResolutionComment(req.getComment().trim());
         dispute.setResolvedAt(LocalDateTime.now());
         disputeRepository.save(dispute);
-        auditService.log(actor.getUserId(), "ATTENDANCE_PENALTY_DISPUTE_RESOLVED", dispute.getId(), before, dispute.getStatus());
+        auditService.log(actor.getUserId(), "ATTENDANCE_PENALTY_DISPUTE_RESOLVED", dispute.getId(), statusJson(before), statusJson(dispute.getStatus()));
         // The reversal itself already notified the employee; an upheld dispute still needs telling.
         if (!reverse) {
             notificationService.send(dispute.getEmployeeUserId(), "ATTENDANCE_PENALTY_DISPUTE_UPHELD",

@@ -61,6 +61,7 @@ public class WfhBlackoutService {
     private final NotificationService notificationService;
     private final AttendanceRequestRepository requestRepository;
     private final AttendanceProperties attendanceProps;
+    private final AuditSnapshotSerializer auditSnapshot;
 
     // ---------------------------------------------------------------- the check used when a request is made
 
@@ -128,7 +129,7 @@ public class WfhBlackoutService {
         WfhBlackout b = WfhBlackout.builder().createdBy(actor.getId()).build();
         apply(b, req, true);
         b = blackoutRepository.save(b);
-        auditService.log(actor.getId(), "WFH_BLACKOUT_CREATED", b.getId(), null, describe(b));
+        auditService.log(actor.getId(), "WFH_BLACKOUT_CREATED", b.getId(), null, snapshot(b));
         return afterSave(b);
     }
 
@@ -136,11 +137,11 @@ public class WfhBlackoutService {
     public WfhBlackoutDtos.Blackout update(UUID id, WfhBlackoutDtos.Save req, String actorEmail) {
         User actor = requireHr(actorEmail);
         WfhBlackout b = blackoutRepository.findById(id).orElseThrow(() -> new IllegalArgumentException("Blackout not found."));
-        String before = describe(b);
+        String before = snapshot(b);
         apply(b, req, false);
         b.setUpdatedBy(actor.getId());
         b = blackoutRepository.save(b);
-        auditService.log(actor.getId(), "WFH_BLACKOUT_UPDATED", b.getId(), before, describe(b));
+        auditService.log(actor.getId(), "WFH_BLACKOUT_UPDATED", b.getId(), before, snapshot(b));
         return afterSave(b);
     }
 
@@ -149,7 +150,7 @@ public class WfhBlackoutService {
         User actor = requireHr(actorEmail);
         WfhBlackout b = blackoutRepository.findById(id).orElseThrow(() -> new IllegalArgumentException("Blackout not found."));
         blackoutRepository.delete(b);
-        auditService.log(actor.getId(), "WFH_BLACKOUT_REMOVED", b.getId(), describe(b), null);
+        auditService.log(actor.getId(), "WFH_BLACKOUT_REMOVED", b.getId(), snapshot(b), null);
     }
 
     private void apply(WfhBlackout b, WfhBlackoutDtos.Save req, boolean creating) {
@@ -285,8 +286,15 @@ public class WfhBlackoutService {
         };
     }
 
-    private static String describe(WfhBlackout b) {
-        return b.getScopeType() + (b.getScopeId() == null ? "" : ":" + b.getScopeId()) + " " + b.getStartDate() + ".." + b.getEndDate() + " " + b.getReason();
+    /** The audit log's before/after columns are JSONB, so the state has to be a JSON document, not free text. */
+    private String snapshot(WfhBlackout b) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("startDate", String.valueOf(b.getStartDate()));
+        m.put("endDate", String.valueOf(b.getEndDate()));
+        m.put("reason", b.getReason());
+        m.put("scopeType", b.getScopeType());
+        m.put("scopeId", b.getScopeId() == null ? null : b.getScopeId().toString());
+        return auditSnapshot.toJson(m);
     }
 
     private LocalDate today() { return LocalDate.now(ZoneId.of(attendanceProps.getZone())); }

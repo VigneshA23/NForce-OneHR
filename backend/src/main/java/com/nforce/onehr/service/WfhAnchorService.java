@@ -71,6 +71,7 @@ public class WfhAnchorService {
     private final WorkingDayService workingDayService;
     private final AttendanceRequestRepository requestRepository;
     private final LeaveRequestRepository leaveRequestRepository;
+    private final AuditSnapshotSerializer auditSnapshot;
 
     /** The rule that applies to one employee, and where it came from. */
     public record Resolved(Set<DayOfWeek> days, String scopeType, UUID scopeId) {}
@@ -203,8 +204,16 @@ public class WfhAnchorService {
         rule.setAnchorDays(WfhAnchorRule.join(days));
         rule.setUpdatedBy(actor.getId());
         rule = ruleRepository.save(rule);
-        auditService.log(actor.getId(), "WFH_ANCHOR_RULE_SAVED", rule.getId(), before, rule.getAnchorDays());
+        auditService.log(actor.getId(), "WFH_ANCHOR_RULE_SAVED", rule.getId(), anchorSnapshot(before), anchorSnapshot(rule.getAnchorDays()));
         return toDto(rule, employeeRepository.findAllActiveWithDetails(), currentManagers());
+    }
+
+    /** The audit log's before/after columns are JSONB, so the office days go in as a JSON document, not free text. */
+    private String anchorSnapshot(String anchorDays) {
+        if (anchorDays == null) return null;
+        Map<String, Object> m = new java.util.LinkedHashMap<>();
+        m.put("anchorDays", anchorDays);
+        return auditSnapshot.toJson(m);
     }
 
     @Transactional
@@ -213,7 +222,7 @@ public class WfhAnchorService {
         WfhAnchorRule rule = ruleRepository.findById(ruleId).orElseThrow(() -> new IllegalArgumentException("Rule not found."));
         authorizeScope(actor, rule.getScopeType(), rule.getScopeId());
         ruleRepository.delete(rule);
-        auditService.log(actor.getId(), "WFH_ANCHOR_RULE_REMOVED", rule.getId(), rule.getAnchorDays(), null);
+        auditService.log(actor.getId(), "WFH_ANCHOR_RULE_REMOVED", rule.getId(), anchorSnapshot(rule.getAnchorDays()), null);
     }
 
     /** HR may set any scope; a manager only their own team. */

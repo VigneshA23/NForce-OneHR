@@ -88,6 +88,7 @@ import WfhPolicyPreview from './pages/wfh/WfhPolicyPreview';
 import WfhRangePreview from './pages/wfh/WfhRangePreview';
 import WfhRosterPreview from './pages/wfh/WfhRosterPreview';
 import WfhBlackoutPreview from './pages/wfh/WfhBlackoutPreview';
+import SkillsPreview from './pages/profile/tabs/SkillsPreview';
 import WfhCancelPreview from './pages/wfh/WfhCancelPreview';
 // Design-review mock only (PN-04) - auto-assignment rules, resolve explanations and history.
 import AssignmentRulesPreview from './pages/penalization/AssignmentRulesPreview';
@@ -207,6 +208,7 @@ export default function App() {
         <Route path="/wfh-range-preview" element={<WfhRangePreview />} />
         <Route path="/wfh-roster-preview" element={<WfhRosterPreview />} />
         <Route path="/wfh-blackout-preview" element={<WfhBlackoutPreview />} />
+        <Route path="/skills-ui-preview" element={<SkillsPreview />} />
         <Route path="/wfh-cancel-preview" element={<WfhCancelPreview />} />
         <Route path="/assignment-rules-preview" element={<AssignmentRulesPreview />} />
 

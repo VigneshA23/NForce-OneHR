@@ -70,7 +70,8 @@ class WfhAnchorServiceTest {
     void setUp() {
         EffectivePermissionService perms = SeedMatrix.permissionService(Map.of());
         service = new WfhAnchorService(ruleRepository, employeeRepository, userRepository, historyRepository, departmentRepository,
-                locationRepository, perms, auditService, workingDayService, requestRepository, leaveRequestRepository);
+                locationRepository, perms, auditService, workingDayService, requestRepository, leaveRequestRepository,
+                new AuditSnapshotSerializer(new com.fasterxml.jackson.databind.ObjectMapper()));
         manager = User.builder().id(managerId).email("mgr@test.com").roles(Set.of(SeedMatrix.role("MANAGER"))).build();
         hr = User.builder().id(UUID.randomUUID()).email("hr@test.com").roles(Set.of(SeedMatrix.role("HR_ADMIN"))).build();
         lenient().when(userRepository.findByEmail("mgr@test.com")).thenReturn(Optional.of(manager));
@@ -159,7 +160,7 @@ class WfhAnchorServiceTest {
         WfhAnchorDtos.Rule out = service.save(new WfhAnchorDtos.SaveRule("TEAM", managerId, List.of("thursday", "TUESDAY")), "mgr@test.com");
 
         assertEquals(List.of("TUESDAY", "THURSDAY"), out.days());
-        verify(auditService).log(eq(manager.getId()), eq("WFH_ANCHOR_RULE_SAVED"), any(UUID.class), eq(null), eq("TUESDAY,THURSDAY"));
+        verify(auditService).log(eq(manager.getId()), eq("WFH_ANCHOR_RULE_SAVED"), any(UUID.class), eq(null), eq("{\"anchorDays\":\"TUESDAY,THURSDAY\"}"));
     }
 
     @Test
@@ -185,7 +186,7 @@ class WfhAnchorServiceTest {
         assertEquals(List.of("WEDNESDAY"), out.days());
         assertEquals("Engineering", out.scopeName());
         assertEquals(2, out.memberCount());
-        verify(auditService).log(eq(hr.getId()), eq("WFH_ANCHOR_RULE_SAVED"), eq(existing.getId()), eq("MONDAY"), eq("WEDNESDAY"));
+        verify(auditService).log(eq(hr.getId()), eq("WFH_ANCHOR_RULE_SAVED"), eq(existing.getId()), eq("{\"anchorDays\":\"MONDAY\"}"), eq("{\"anchorDays\":\"WEDNESDAY\"}"));
     }
 
     @Test
@@ -226,7 +227,7 @@ class WfhAnchorServiceTest {
 
         service.delete(dep.getId(), "hr@test.com");
         verify(ruleRepository).delete(dep);
-        verify(auditService).log(eq(hr.getId()), eq("WFH_ANCHOR_RULE_REMOVED"), eq(dep.getId()), eq("MONDAY"), eq(null));
+        verify(auditService).log(eq(hr.getId()), eq("WFH_ANCHOR_RULE_REMOVED"), eq(dep.getId()), eq("{\"anchorDays\":\"MONDAY\"}"), eq(null));
     }
 
     // ---------------------------------------------------------------- mine

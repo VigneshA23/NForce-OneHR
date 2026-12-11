@@ -26,7 +26,6 @@ import {
   attendanceRequestApi,
   type AttendanceRequestRecord,
   type AttendanceRequestType,
-  type AttendanceRequestStatus,
   type PartialDayMode,
   type PartialDayBalance,
   type WfhDayMode,
@@ -59,6 +58,7 @@ import { TimeFormatProvider, useTimeFormat, formatLateBySeconds } from '../conte
 import { minutesSinceMidnight, secondsBetween, shiftMarkerPositions, segmentBarPosition, breakMarkerPosition, resolveWorkdayWindow, punchCalendarDateIfDiffers } from '../utils/shiftMarkers';
 import { computeWorkedMinutesFromPunches, msToMinuteEpoch } from '../utils/workedMinutes';
 import LiveClock from '../components/LiveClock';
+import { groupWfhRequests as groupWfhRequestRows, wfhGroupStatus as wfhGroupStatusOf } from '../utils/wfhGroups';
 
 // ─── Formatting helpers ───────────────────────────────────────────────────────
 // Server timestamps are wall-clock strings in the business timezone (no offset), so they are
@@ -176,13 +176,6 @@ function isoDaysAgo(n: number): string {
   const d = new Date();
   d.setDate(d.getDate() - n);
   return isoOf(d.getFullYear(), d.getMonth(), d.getDate());
-}
-
-/** ISO date N days after a given ISO date. */
-function isoDaysAfter(iso: string, n: number): string {
-  const [y, m, d] = iso.split('-').map(Number);
-  const date = new Date(y, m - 1, d + n);
-  return isoOf(date.getFullYear(), date.getMonth(), date.getDate());
 }
 
 // ─── Month-calendar helpers ────────────────────────────────────────────────────
@@ -2000,8 +1993,23 @@ const WFH_SINGLE_DAY_MODE_OPTIONS: { value: WfhDayMode; label: string }[] = [
 ];
 
 /** Module-level (not a component-scoped closure) so WfhDetailDrawer can call it directly. */
+/** What each date of a multi-day request is called in the detail panel. */
+const WFH_DATE_STATUS_LABEL: Record<string, string> = {
+  PENDING: 'Pending', APPROVED: 'Approved', REJECTED: 'Rejected', WITHDRAWN: 'Withdrawn', CANCELLED: 'Cancelled',
+};
 function wfhDayModeLabel(mode: string | null): string {
   return WFH_SINGLE_DAY_MODE_OPTIONS.find((o) => o.value === mode)?.label ?? 'Full Day';
+}
+/** One WFH date's length: the saved fraction, else 0.5 for a First/Second Half and 1 for anything else. */
+function wfhRecordDays(r: { wfhDayFraction: number | null; partialDayMode: string | null }): number {
+  if (r.wfhDayFraction != null) return Number(r.wfhDayFraction);
+  return r.partialDayMode === 'FIRST_HALF' || r.partialDayMode === 'SECOND_HALF' ? 0.5 : 1;
+}
+/** "1 Day", "0.5 Day", "2.5 Days": the real total of a WFH batch, so half days are not shown as whole days. */
+function wfhDaysText(records: { wfhDayFraction: number | null; partialDayMode: string | null }[]): string {
+  const total = records.reduce((sum, r) => sum + wfhRecordDays(r), 0);
+  const shown = Number.isInteger(total) ? String(total) : String(Math.round(total * 100) / 100);
+  return `${shown} Day${total > 1 ? 's' : ''}`;
 }
 type WfhRangeMode = 'FULL_DAYS' | 'CUSTOM';
 const WFH_RANGE_MODE_OPTIONS: { value: WfhRangeMode; label: string }[] = [
@@ -2243,7 +2251,9 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
   }, [requestType, fromDate, toDate, wfhRangeMode, wfhFirstMode, wfhLastMode, token]);
 
   const wfhPreviewOk = requestType === 'WFH' && !!wfhPreview && !wfhPreview.error;
-  const totalWfhDays = requestType !== 'WFH' ? 0
+  // Every date in the range is a week-off or holiday: nothing can be requested, so no count or balance is shown.
+  const wfhNoWorkingDay = requestType === 'WFH' && !!wfhPreview?.error && /no working day/i.test(wfhPreview.error);
+  const totalWfhDays = requestType !== 'WFH' || wfhNoWorkingDay ? 0
     : wfhPreviewOk ? (wfhPreview as WfhRangePreview).totalDays
     : dateList.reduce((sum, _d, i) => sum + wfhDayFraction(wfhModeForIndex(i)), 0);
 
@@ -2551,9 +2561,9 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
                 </>
               )}
 
-              {dateList.length > 0 && (
+              {dateList.length > 0 && !wfhNoWorkingDay && (
                 <div style={{ fontSize: 12, color: 'var(--txt-mut)' }}>
-                  You are requesting for <strong style={{ color: 'var(--txt)' }}>{trimDays(totalWfhDays)}</strong> day{totalWfhDays === 1 ? '' : 's'} of work from home
+                  You are requesting for <strong style={{ color: 'var(--txt)' }}>{trimDays(totalWfhDays)}</strong> day{totalWfhDays <= 1 ? '' : 's'} of work from home
                 </div>
               )}
               {wfhPreviewOk && (wfhPreview as WfhRangePreview).skipped.length > 0 && (
@@ -2561,7 +2571,7 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
                   Skipped automatically: {(wfhPreview as WfhRangePreview).skipped.map((k) => `${formatShortDay(k.date)} (${k.reason === 'HOLIDAY' ? 'holiday' : 'week-off'})`).join(', ')}
                 </div>
               )}
-              <div ref={wfhBalanceRef} style={{ position: 'relative' }}>
+              {!wfhNoWorkingDay && <div ref={wfhBalanceRef} style={{ position: 'relative' }}>
                 <div className="nf-am-balance" style={{ fontSize: 12, color: 'var(--txt-mut)', display: 'flex', alignItems: 'center', gap: 6 }}>
                   <Info size={13} />
                   Remaining balance: <strong style={{ color: 'var(--txt)' }}>{!wfhPolicyView ? '-' : wfhTightestLeft == null ? 'Unlimited' : trimDays(wfhTightestLeft)}</strong>{wfhTightestLeft != null && ' days'}
@@ -2596,7 +2606,7 @@ function AttendanceRequestModal({ presetType, onClose, onSaved, token, initialDa
                     )}
                   </div>
                 )}
-              </div>
+              </div>}
               {wfhNeedsJustification && (
                 <div data-testid="wfh-over-limit" style={{ display: 'flex', flexDirection: 'column', gap: 8, background: 'color-mix(in srgb, var(--warn) 10%, var(--panel))', border: '1px solid color-mix(in srgb, var(--warn) 35%, var(--line))', borderRadius: 8, padding: '10px 12px' }}>
                   <div style={{ fontSize: 12, color: 'var(--txt)', lineHeight: 1.5 }}>
@@ -6416,40 +6426,18 @@ function AttendanceRequestsSection({ token, canApprove, isPreview = false }: { t
   }
 
   /**
-   * A multi-day WFH request has no shared id on the backend - it's submitted as one independent
-   * AttendanceRequestRecord per date (see AttendanceRequestModal.doSubmit), each fully its own
-   * approvable unit. This reconstructs the original submission for display only (so "2 days" can
-   * be shown, and a reviewer can see a date belongs to a range) - it never merges actionability;
-   * every date keeps its own Approve/Reject. A "batch" is same employee + same reason + calendar-
-   * consecutive dates + createdAt within 10 minutes of each other, which is safe here because WFH
-   * requests are hard-capped at 2 days (WFH_MONTHLY_LIMIT_DAYS), so no batch can ever exceed 2.
+   * One WFH submission is stored as a row per working date. Rows of a multi-day request share a request group id, so
+   * a range that crosses a weekly off or a holiday still shows as ONE entry; older rows without one are grouped by
+   * back-to-back dates, reason and time (see utils/wfhGroups). Display only: every date keeps its own approve or reject.
    */
   function groupWfhRequests(rows: AttendanceRequestRecord[]): AttendanceRequestRecord[][] {
-    const sorted = [...rows].sort((a, b) => {
-      if (a.employeeUserId !== b.employeeUserId) return a.employeeUserId < b.employeeUserId ? -1 : 1;
-      return a.requestDate < b.requestDate ? -1 : a.requestDate > b.requestDate ? 1 : 0;
-    });
-    const groups: AttendanceRequestRecord[][] = [];
-    for (const r of sorted) {
-      const prevGroup = groups[groups.length - 1];
-      const prev = prevGroup?.[prevGroup.length - 1];
-      const sameBatch = !!prev
-        && prev.employeeUserId === r.employeeUserId
-        && prev.reason === r.reason
-        && isoDaysAfter(prev.requestDate, 1) === r.requestDate
-        && Math.abs(new Date(prev.createdAt).getTime() - new Date(r.createdAt).getTime()) <= 10 * 60 * 1000;
-      if (sameBatch && prevGroup) prevGroup.push(r);
-      else groups.push([r]);
-    }
-    return groups;
+    return groupWfhRequestRows(rows);
   }
 
   /** A group is APPROVED/REJECTED only once every date in it agrees - any date still PENDING
    * means the whole visual row still needs action, matching how Next Approver is shown below. */
-  function wfhGroupStatus(group: AttendanceRequestRecord[]): AttendanceRequestStatus {
-    if (group.some((r) => r.status === 'PENDING')) return 'PENDING';
-    if (group.every((r) => r.status === 'APPROVED')) return 'APPROVED';
-    return 'REJECTED';
+  function wfhGroupStatus(group: AttendanceRequestRecord[]): string {
+    return wfhGroupStatusOf(group);
   }
 
   function wfhGroupLastAction(group: AttendanceRequestRecord[]): AttendanceRequestRecord | null {
@@ -6462,7 +6450,7 @@ function AttendanceRequestsSection({ token, canApprove, isPreview = false }: { t
   function formatWfhRange(group: AttendanceRequestRecord[]): string {
     const days = group.length;
     const span = days > 1 ? `${formatShortDay(group[0].requestDate)} to ${formatShortDay(group[days - 1].requestDate)}` : formatShortDay(group[0].requestDate);
-    return `${span} • ${days} Day${days > 1 ? 's' : ''}`;
+    return `${span} • ${wfhDaysText(group)}`;
   }
 
   function renderWfhTable(rows: AttendanceRequestRecord[], showActions: boolean) {
@@ -6763,9 +6751,10 @@ function WfhDetailDrawer({ group, mode, comment, setComment, submitting, onClose
   onConfirmAction: () => void;
 }) {
   const first = group[0];
-  const status: AttendanceRequestStatus = group.some((r) => r.status === 'PENDING')
-    ? 'PENDING'
-    : group.every((r) => r.status === 'APPROVED') ? 'APPROVED' : 'REJECTED';
+  const status = wfhGroupStatusOf(group);
+  const approvedCount = group.filter((r) => r.status === 'APPROVED').length;
+  // The manager's "reason for the days not approved" belongs to the rejected days, not to the whole request.
+  const notApprovedReason = group.find((r) => r.status === 'REJECTED' && r.reviewComment)?.reviewComment ?? null;
   const decided = group.filter((r) => r.reviewedByName && r.reviewedAt);
   const lastAction = decided.length ? decided.reduce((a, b) => (a.reviewedAt! > b.reviewedAt! ? a : b)) : null;
 
@@ -6779,8 +6768,8 @@ function WfhDetailDrawer({ group, mode, comment, setComment, submitting, onClose
         <RdActionForm mode={mode} comment={comment} setComment={setComment} submitting={submitting} onClose={onClose} onConfirmAction={onConfirmAction} />
       ) : undefined}
     >
-      <RdSection title={`${group.length} day${group.length > 1 ? 's' : ''} of work from home`} icon={CalendarDays}>
-        <RdRows rows={group.map((r) => ({ left: formatDay(r.requestDate), right: wfhDayModeLabel(r.partialDayMode) }))} />
+      <RdSection title={`${wfhDaysText(group)} of work from home`} icon={CalendarDays}>
+        <RdRows rows={group.map((r) => ({ left: formatDay(r.requestDate), right: group.length > 1 ? `${wfhDayModeLabel(r.partialDayMode)} · ${WFH_DATE_STATUS_LABEL[r.status] ?? r.status}` : wfhDayModeLabel(r.partialDayMode) }))} />
       </RdSection>
 
       {first.assignedApproverName && (
@@ -6797,7 +6786,10 @@ function WfhDetailDrawer({ group, mode, comment, setComment, submitting, onClose
       </RdSection>
 
       {lastAction && (
-        <RdDecision rejected={status === 'REJECTED'} by={lastAction.reviewedByName ?? ''} at={lastAction.reviewedAt ? formatDay(lastAction.reviewedAt.slice(0, 10)) : undefined} comment={lastAction.reviewComment} />
+        <RdDecision rejected={status === 'REJECTED'} by={lastAction.reviewedByName ?? ''} at={lastAction.reviewedAt ? formatDay(lastAction.reviewedAt.slice(0, 10)) : undefined}
+          comment={status === 'PARTIALLY_APPROVED'
+            ? `Approved ${approvedCount} of ${group.length} days.${notApprovedReason ? ` Reason for the days not approved: ${notApprovedReason}` : ''}`
+            : lastAction.reviewComment} />
       )}
     </RequestDrawer>
   );

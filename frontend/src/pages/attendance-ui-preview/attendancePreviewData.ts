@@ -69,6 +69,12 @@ export function previewAttendanceRequests(): { mine: AttendanceRequestRecord[]; 
   const mine = [
     make(1, me, 8, 'WFH', 'APPROVED', 'Working from home', { reviewedByName: APPROVER.name, reviewedAt: `${isoAgo(9)}T09:00:00+05:30` }),
     make(2, me, 2, 'PARTIAL_DAY', 'PENDING', 'Doctor appointment in the morning'),
+    // a half-day WFH, so the list and the detail panel can be checked for "0.5 Day" (not "1 Day")
+    make(6, me, 4, 'WFH', 'PENDING', 'Plumber visit in the morning', { partialDayMode: 'FIRST_HALF', wfhDayFraction: 0.5 }),
+    // one request for Friday to Monday: the weekend in between is not requested, but it is still ONE entry (shared group id)
+    ...[0, 3].map((offset, i) => make(7 + i, me, 12 - offset, 'WFH', 'APPROVED', 'Working from home next to the weekend', { requestGroupId: 'mock-group-weekend', reviewedByName: APPROVER.name, reviewedAt: `${isoAgo(13)}T09:00:00+05:30` })),
+    // a 4-day request where the manager approved the 1st and 4th day and rejected the 2nd and 3rd
+    ...[20, 19, 18, 17].map((ago, i) => make(10 + i, me, ago, 'WFH', i === 0 || i === 3 ? 'APPROVED' : 'REJECTED', 'Client site is closed that week', { requestGroupId: 'mock-group-partial', reviewedByName: APPROVER.name, reviewedAt: `${isoAgo(21)}T09:00:00+05:30`, reviewComment: i === 0 || i === 3 ? 'Approved' : 'Team needs to be in the office on these days' })),
   ];
   const pending = [
     make(3, { id: PEOPLE[2].id, name: PEOPLE[2].name, email: PEOPLE[2].email, dept: PEOPLE[2].dept }, -1, 'WFH', 'PENDING', 'Internet installation at home'),
