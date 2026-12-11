@@ -587,8 +587,39 @@ public class LeaveAccrualService {
      */
     @Transactional
     public int reconcile(Collection<UUID> employeeUserIds, LocalDate from, boolean includeMigrated) {
-        int fromYear = LeaveBalanceService.leaveYearOf(from);
         LeavePlanCatalog catalog = employeeUserIds == null ? planRuleService.catalogForAll() : planRuleService.catalog(employeeUserIds);
+        int changed = 0;
+        for (Recredit r : recredits(catalog, employeeUserIds, from, includeMigrated)) {
+            if (apply(r)) changed++;
+        }
+        return changed;
+    }
+
+    /**
+     * One balance's re-credit, worked out by {@link #recredits} before anything is written: the months whose share
+     * changes ({@code months}, each with its new share), or for a migrated balance ({@code migratedReset}) every row
+     * set to its share. {@link #reconcile} applies it; the assignment preview only shows it.
+     */
+    public record Recredit(LeaveBalance balance, int year, boolean migratedReset, List<MonthShare> months, BigDecimal delta) {
+        public BigDecimal creditedBefore() {
+            return balance.getTotalDays();
+        }
+
+        public BigDecimal creditedAfter() {
+            return balance.getTotalDays().add(delta);
+        }
+    }
+
+    /** A credited month's row and the share it gets ({@code before} = what it holds now). */
+    public record MonthShare(LeaveAccrualCredit row, int month, BigDecimal before, BigDecimal after) {}
+
+    /**
+     * What {@link #reconcile} would change under {@code catalog} (which may hold an assignment not saved yet), without
+     * changing anything: one entry per balance whose credited months differ (or, migrated, that would be re-credited).
+     */
+    @Transactional(readOnly = true)
+    public List<Recredit> recredits(LeavePlanCatalog catalog, Collection<UUID> employeeUserIds, LocalDate from, boolean includeMigrated) {
+        int fromYear = LeaveBalanceService.leaveYearOf(from);
         List<LeaveBalance> balances = employeeUserIds == null ? leaveBalanceRepository.findByYearGreaterThanEqual(fromYear)
                 : employeeUserIds.isEmpty() ? List.of()
                 : leaveBalanceRepository.findByEmployeeUserIdInAndYearGreaterThanEqual(employeeUserIds, fromYear);
@@ -598,7 +629,7 @@ public class LeaveAccrualService {
         } else if (!balances.isEmpty()) {
             employeeRepository.findLeaveProfiles().forEach(p -> profiles.put(p.userId(), p));
         }
-        int changed = 0;
+        List<Recredit> out = new ArrayList<>();
         for (LeaveBalance b : balances) {
             LeaveType type = b.getLeaveType();
             if (!type.isAnnualBalance()) continue;
@@ -611,24 +642,18 @@ public class LeaveAccrualService {
             if (rows.isEmpty()) continue;
             int fromMonth = year == fromYear ? LeaveYear.monthIndex(from) : 1;
             boolean migrated = rows.stream().anyMatch(r -> LeaveAccrualCredit.SOURCE_MIGRATION.equals(r.getSource()));
-            BigDecimal before = b.getTotalDays();
+            List<MonthShare> months = new ArrayList<>();
             if (migrated) {
                 if (!includeMigrated || fromMonth != 1) continue;
                 BigDecimal newCredited = ZERO;
                 for (LeaveAccrualCredit r : rows) {
                     BigDecimal share = schedule.getOrDefault(r.getMonth(), ZERO);
                     newCredited = newCredited.add(share);
-                    r.setDays(share);
-                    r.setSource(LeaveAccrualCredit.SOURCE_ACCRUAL);
+                    months.add(new MonthShare(r, r.getMonth(), r.getDays(), share));
                 }
-                creditRepository.saveAll(rows);
-                b.setTotalDays(newCredited);
-                ledger.record(b.getEmployeeUserId(), type, year, LeaveBalanceService.yearStart(year), LeaveLedgerEntry.ACCRUAL,
-                        LeaveLedgerEntry.CURRENT, newCredited.subtract(before), "ACCRUAL_CREDIT", null,
-                        "Re-credited month by month under the leave plan", null);
+                out.add(new Recredit(b, year, true, months, newCredited.subtract(b.getTotalDays())));
             } else {
                 BigDecimal delta = ZERO;
-                List<LeaveAccrualCredit> touched = new ArrayList<>();
                 for (LeaveAccrualCredit r : rows) {
                     if (r.getMonth() < fromMonth) continue;
                     // LV-03: a withheld month stays withheld
@@ -636,22 +661,79 @@ public class LeaveAccrualService {
                     BigDecimal share = schedule.getOrDefault(r.getMonth(), ZERO);
                     if (share.compareTo(r.getDays()) == 0) continue;
                     delta = delta.add(share.subtract(r.getDays()));
-                    ledger.record(b.getEmployeeUserId(), type, year, LeaveYear.monthStart(year, r.getMonth()), LeaveLedgerEntry.ACCRUAL,
-                            LeaveLedgerEntry.CURRENT, share.subtract(r.getDays()), "ACCRUAL_CREDIT", r.getId(),
-                            "Re-credited for " + monthLabel(year, r.getMonth()) + " (plan or dates changed)", null);
-                    r.setDays(share);
-                    touched.add(r);
+                    months.add(new MonthShare(r, r.getMonth(), r.getDays(), share));
                 }
-                if (touched.isEmpty()) continue;
-                creditRepository.saveAll(touched);
-                b.setTotalDays(b.getTotalDays().add(delta));
-            }
-            if (b.getTotalDays().compareTo(before) != 0) {
-                leaveBalanceRepository.save(b);
-                changed++;
+                if (months.isEmpty()) continue;
+                out.add(new Recredit(b, year, false, months, delta));
             }
         }
-        return changed;
+        return out;
+    }
+
+    /** A (leave type, leave year) and the days the next crediting run would credit for it. */
+    public record DueCredit(LeaveType type, int year, BigDecimal days) {}
+
+    /**
+     * What the next crediting run would credit for one employee under {@code catalog} (which may hold an assignment not
+     * saved yet), without crediting anything: per active regular paid type, the due, not-yet-credited months of the
+     * current leave year (and, in its first month, the previous one). Paused credits are left out.
+     */
+    @Transactional(readOnly = true)
+    public List<DueCredit> dueCredits(LeavePlanCatalog catalog, UUID employeeUserId) {
+        LeaveEmployeeProfile profile = employeeRepository.findLeaveProfile(employeeUserId).orElse(null);
+        if (profile == null || !profile.employed()) return List.of();
+        LocalDate today = today();
+        int year = LeaveBalanceService.leaveYearOf(today);
+        List<Integer> years = LeaveYear.monthIndex(today) == 1 ? List.of(year - 1, year) : List.of(year);
+        List<DueCredit> out = new ArrayList<>();
+        for (LeaveType type : leaveTypeRepository.findByActiveTrueOrderByNameAsc()) {
+            if (!type.isAnnualBalance()) continue;
+            for (int y : years) {
+                Posting posting = plan(catalog, profile, type, y, postedMonths(employeeUserId, type, y), today);
+                if (posting == null) continue;
+                BigDecimal days = posting.dues().stream().filter(d -> !d.paused()).map(Due::days).reduce(ZERO, BigDecimal::add);
+                if (days.signum() != 0) out.add(new DueCredit(type, y, days));
+            }
+        }
+        return out;
+    }
+
+    /** Writes one {@link Recredit}: the month rows, the ledger and the balance. True when the credited total changed. */
+    private boolean apply(Recredit rc) {
+        LeaveBalance b = rc.balance();
+        LeaveType type = b.getLeaveType();
+        int year = rc.year();
+        BigDecimal before = b.getTotalDays();
+        List<LeaveAccrualCredit> touched = new ArrayList<>();
+        if (rc.migratedReset()) {
+            BigDecimal newCredited = ZERO;
+            for (MonthShare m : rc.months()) {
+                newCredited = newCredited.add(m.after());
+                m.row().setDays(m.after());
+                m.row().setSource(LeaveAccrualCredit.SOURCE_ACCRUAL);
+                touched.add(m.row());
+            }
+            creditRepository.saveAll(touched);
+            b.setTotalDays(newCredited);
+            ledger.record(b.getEmployeeUserId(), type, year, LeaveBalanceService.yearStart(year), LeaveLedgerEntry.ACCRUAL,
+                    LeaveLedgerEntry.CURRENT, newCredited.subtract(before), "ACCRUAL_CREDIT", null,
+                    "Re-credited month by month under the leave plan", null);
+        } else {
+            for (MonthShare m : rc.months()) {
+                ledger.record(b.getEmployeeUserId(), type, year, LeaveYear.monthStart(year, m.month()), LeaveLedgerEntry.ACCRUAL,
+                        LeaveLedgerEntry.CURRENT, m.after().subtract(m.before()), "ACCRUAL_CREDIT", m.row().getId(),
+                        "Re-credited for " + monthLabel(year, m.month()) + " (plan or dates changed)", null);
+                m.row().setDays(m.after());
+                touched.add(m.row());
+            }
+            creditRepository.saveAll(touched);
+            b.setTotalDays(b.getTotalDays().add(rc.delta()));
+        }
+        if (b.getTotalDays().compareTo(before) != 0) {
+            leaveBalanceRepository.save(b);
+            return true;
+        }
+        return false;
     }
 
     // ── Batch ───────────────────────────────────────────────────────────────────────────────────

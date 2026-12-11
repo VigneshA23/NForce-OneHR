@@ -786,6 +786,43 @@ export interface PlanAllocation {
   createdAt: string;
 }
 
+/**
+ * One leave type and leave year in the assignment preview. RECREDIT: months already credited are re-credited when
+ * the plan is assigned (credited/left = credited minus used, carried-forward days not included). NEXT_RUN: credits
+ * not given yet that the next crediting run adds (current plan vs new plan).
+ */
+export interface BalanceChangeLine {
+  kind: 'RECREDIT' | 'NEXT_RUN';
+  leaveTypeId: string;
+  leaveTypeName: string;
+  yearLabel: string;
+  creditedBefore: number | null;
+  creditedAfter: number | null;
+  leftBefore: number | null;
+  leftAfter: number | null;
+  months: { month: string; before: number; after: number }[];
+  nextRunBefore: number | null;
+  nextRunAfter: number | null;
+}
+
+/** What assigning a plan would do to balances (nothing saved). A month goes by the plan in effect on its 1st. */
+export interface AllocationPreview {
+  planName: string;
+  effectiveFrom: string;
+  pastDate: boolean;
+  /** First month credited under the new plan, e.g. "Jul 2026". */
+  firstMonth: string;
+  /** The month "From" falls in when it isn't the 1st: it stays on the current plan. */
+  keptMonth: string | null;
+  /** "Until" is before today: the assignment is history once saved and can't be edited or removed. */
+  endsInPast: boolean;
+  previewLimit: number;
+  employeesPreviewed: number;
+  employeesSkipped: number;
+  employeesNotPreviewed: number;
+  employees: { employeeUserId: string; fullName: string | null; employeeCode: string | null; lines: BalanceChangeLine[] }[];
+}
+
 export interface EmployeePlanRow {
   employeeUserId: string;
   employeeCode: string | null;
@@ -1143,6 +1180,8 @@ export const leaveConfigApi = {
     send<BulkResult>('POST', `${CONFIG}/plan-allocations/bulk-remove`, token, { employeeUserIds }),
   checkPlanConflicts: (payload: { employeeUserIds: string[]; effectiveFrom: string; effectiveTo?: string | null }, token: string) =>
     send<Record<string, PlanAllocation>>('POST', `${CONFIG}/plan-allocations/check-conflicts`, token, payload),
+  previewPlanAllocation: (payload: { employeeUserIds: string[]; planId: string; effectiveFrom: string; effectiveTo?: string | null }, token: string) =>
+    send<AllocationPreview>('POST', `${CONFIG}/plan-allocations/preview`, token, payload),
 };
 
 // ── LV-11: HR adjustments ──

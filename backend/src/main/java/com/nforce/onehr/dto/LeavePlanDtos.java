@@ -330,4 +330,34 @@ public final class LeavePlanDtos {
 
     public record ConflictCheckRequest(@NotEmpty @Size(max = 5000) List<UUID> employeeUserIds, @NotNull LocalDate effectiveFrom,
                                        LocalDate effectiveTo, UUID excludeAllocationId) {}
+
+    /** What assigning {@code planId} from {@code effectiveFrom} would do to the employees' balances; nothing is saved. */
+    public record AllocationPreviewRequest(@NotEmpty @Size(max = 5000) List<UUID> employeeUserIds, @NotNull UUID planId,
+                                           @NotNull LocalDate effectiveFrom, LocalDate effectiveTo) {}
+
+    /**
+     * The assignment preview. {@code firstMonth}: the first month credited under the new plan (a month goes by the plan
+     * on its 1st); {@code keptMonth}: the month "From" falls in when it isn't the 1st, which stays on the current plan
+     * (null otherwise). {@code endsInPast}: "Until" is before today, so the assignment is history once saved and can't be
+     * edited or removed. {@code employeesSkipped}: already assigned for these dates (the assign skips them);
+     * {@code employeesNotPreviewed}: beyond the {@code previewLimit} employees worked out.
+     */
+    public record AllocationPreview(String planName, LocalDate effectiveFrom, boolean pastDate, String firstMonth, String keptMonth,
+                                    boolean endsInPast, int previewLimit, int employeesPreviewed, int employeesSkipped,
+                                    int employeesNotPreviewed, List<EmployeeBalancePreview> employees) {}
+
+    /** One employee's balance changes; only employees with at least one change are listed. */
+    public record EmployeeBalancePreview(UUID employeeUserId, String fullName, String employeeCode, List<BalanceChangeLine> lines) {}
+
+    /**
+     * One leave type and leave year. {@code kind} RECREDIT: months already credited are re-credited now —
+     * {@code creditedBefore/After} the year's credited days, {@code leftBefore/After} credited minus used (carried-forward
+     * days not included), {@code months} the months whose share changes. NEXT_RUN: credits not given yet, which the next
+     * crediting run adds — {@code nextRunBefore} under the current plan, {@code nextRunAfter} under the new one.
+     */
+    public record BalanceChangeLine(String kind, UUID leaveTypeId, String leaveTypeName, String yearLabel,
+                                    BigDecimal creditedBefore, BigDecimal creditedAfter, BigDecimal leftBefore, BigDecimal leftAfter,
+                                    List<MonthChange> months, BigDecimal nextRunBefore, BigDecimal nextRunAfter) {}
+
+    public record MonthChange(String month, BigDecimal before, BigDecimal after) {}
 }
