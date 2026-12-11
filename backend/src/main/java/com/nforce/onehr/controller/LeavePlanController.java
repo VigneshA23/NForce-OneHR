@@ -2,6 +2,8 @@ package com.nforce.onehr.controller;
 
 import com.nforce.onehr.dto.LeavePlanDtos.AllocateRequest;
 import com.nforce.onehr.dto.LeavePlanDtos.AllocationDto;
+import com.nforce.onehr.dto.LeavePlanDtos.AllocationPreview;
+import com.nforce.onehr.dto.LeavePlanDtos.AllocationPreviewRequest;
 import com.nforce.onehr.dto.LeavePlanDtos.BulkAllocateRequest;
 import com.nforce.onehr.dto.LeavePlanDtos.BulkRemoveRequest;
 import com.nforce.onehr.dto.LeavePlanDtos.ClonePlanRequest;
@@ -218,6 +220,13 @@ public class LeavePlanController {
     @PreAuthorize("hasAuthority('leave_configuration:CONFIGURE:ALL')")
     public AssignmentBulkResultResponse bulkRemove(@Valid @RequestBody BulkRemoveRequest req, Principal principal) {
         return allocationService.bulkRemove(req, principal.getName());
+    }
+
+    /** What assigning a plan would do to the employees' balances (re-credits now, credits the next run adds); nothing saved. */
+    @PostMapping("/plan-allocations/preview")
+    @PreAuthorize("hasAuthority('leave_configuration:CONFIGURE:ALL')")
+    public AllocationPreview previewAllocation(@Valid @RequestBody AllocationPreviewRequest req) {
+        return allocationService.preview(req);
     }
 
     @PostMapping("/plan-allocations/check-conflicts")

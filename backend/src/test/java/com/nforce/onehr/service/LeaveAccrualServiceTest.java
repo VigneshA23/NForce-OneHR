@@ -516,4 +516,33 @@ class LeaveAccrualServiceTest {
         service.reconcile(List.of(emp), LocalDate.of(2025, 7, 1), false);
         assertDays("6", balance.getTotalDays());
     }
+
+    @Test
+    void recredits_reportsWhatReconcileWouldChange_withoutChangingAnything() {
+        employee(LocalDate.of(2020, 1, 1), null, true);
+        balance = LeaveBalance.builder().employeeUserId(emp).leaveType(paid).year(2025)
+                .totalDays(new BigDecimal("12")).usedDays(new BigDecimal("4")).build();
+        for (int m = 1; m <= 12; m++) {
+            ledger.add(LeaveAccrualCredit.builder().year(2025).month(m).days(BigDecimal.ONE).source("ACCRUAL").build());
+        }
+        when(balanceRepo.findByEmployeeUserIdInAndYearGreaterThanEqual(List.of(emp), 2025)).thenReturn(List.of(balance));
+        LeavePlanCatalog whatIf = switchToRicherPlanInJuly(Y, true);
+
+        List<LeaveAccrualService.Recredit> preview = service.recredits(whatIf, List.of(emp), LocalDate.of(2025, 7, 1), false);
+
+        assertEquals(1, preview.size());
+        LeaveAccrualService.Recredit r = preview.get(0);
+        assertDays("12", r.creditedBefore());
+        assertDays("18", r.creditedAfter());
+        assertEquals(List.of(7, 8, 9, 10, 11, 12), r.months().stream().map(LeaveAccrualService.MonthShare::month).toList());
+        // Nothing written: the balance, the month rows and the repositories are untouched.
+        assertDays("12", balance.getTotalDays());
+        assertTrue(ledger.stream().allMatch(c -> c.getDays().compareTo(BigDecimal.ONE) == 0));
+        org.mockito.Mockito.verify(balanceRepo, org.mockito.Mockito.never()).save(any());
+        org.mockito.Mockito.verify(creditRepo, org.mockito.Mockito.never()).saveAll(any());
+
+        // Applying it gives the same result.
+        service.reconcile(List.of(emp), LocalDate.of(2025, 7, 1), false);
+        assertDays("18", balance.getTotalDays());
+    }
 }
