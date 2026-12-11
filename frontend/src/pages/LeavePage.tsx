@@ -19,6 +19,7 @@ import { leaveApi, type LeaveType, type LeaveBalance, type LeavePreview, type Le
 import { useToast } from '../context/ToastContext';
 import { subscribeToNewNotifications } from '../lib/notificationEvents';
 import { allowanceLine, approvalNote, choiceLabel, firstAvailable, isOptionalHolidayType } from '../utils/optionalHolidays';
+import { unpaidBlockedMessage } from '../utils/leaveSplit';
 import { advanceImpact, backdateEarliest, daysAsHours, daysByYear, fmtHours, halfDayEdgesLabel, leaveYearLabel, leaveYearOf, partialDayLabel, quarterDayHours, roundDays, viewableBalanceYears, withHalfDayEdges, yearBreakdownLabel } from '../utils/leaveDays';
 import { useLeaveYear } from '../hooks/useLeaveYear';
 import { ATTACHMENT_MAX_MB, attachmentProblem, hourlyDays, isHalfHourStep, previewNotes, ruleLines } from './leave-config/planRules';
@@ -487,14 +488,15 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
   const requestedDays = [...segments.values()].reduce((s, d) => s + d, 0);
 
   // Mirrors the backend's "use paid leave before unpaid" rule (LeaveService#validateEntitlement), which
-  // looks at the paid balances of the leave year the request STARTS in: blocked while one has days left,
-  // unless one has dropped below zero (taken in advance) - unpaid is open then.
+  // looks at the paid balances of the leave year the request STARTS in.
   const startYear = form.startDate ? leaveYearOf(form.startDate) : currentYear;
   const startYearBalances = balancesByYear[startYear];
-  const startYearPaid = Array.isArray(startYearBalances) ? startYearBalances.filter(isRegularPaid) : [];
-  const hasAnyPaidBalance = !startYearPaid.some(b => Number(b.remainingDays) < 0)
-    && startYearPaid.some(b => Number(b.remainingDays) > 0);
-  const blockedUnpaidWithPaidBalance = selectedType?.classification === 'UNPAID' && hasAnyPaidBalance;
+  const paidLeft = Array.isArray(startYearBalances)
+    ? startYearBalances.filter(b => isRegularPaid(b) && Number(b.remainingDays) > 0)
+      .map(b => ({ leaveTypeName: b.leaveTypeName, days: Number(b.remainingDays) }))
+    : [];
+  const blockedUnpaidWithPaidBalance = selectedType?.classification === 'UNPAID' && paidLeft.length > 0;
+  const unpaidBlockedText = unpaidBlockedMessage(paidLeft);
 
   function submitPayload(): SubmitLeaveRequestPayload {
     return { ...form, ...sessionFields, endDate: singleDay ? form.startDate : form.endDate, hours: hourly ? Number(form.hours) : null, quarterDay };
@@ -550,7 +552,7 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
       return;
     }
     if (blockedUnpaidWithPaidBalance) {
-      setError('You cannot apply for unpaid leave while you have an available paid leave balance.');
+      setError(unpaidBlockedText);
       return;
     }
     setSubmitting(true); setError(null);
@@ -649,9 +651,7 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
                 </div>
               ))}
               {blockedUnpaidWithPaidBalance && (
-                <div className="nf-lv-warn">
-                  You cannot apply for unpaid leave while you have an available paid leave balance.
-                </div>
+                <div className="nf-lv-warn" data-testid="leave-unpaid-blocked">{unpaidBlockedText}</div>
               )}
               {heldBack?.availabilityNote && (
                 <div className="nf-lv-warn" data-testid="leave-available-from">{heldBack.availabilityNote}</div>
