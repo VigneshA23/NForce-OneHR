@@ -341,22 +341,6 @@ class LeavePlanServiceTest {
     }
 
     @Test
-    void hourlyLeave_alwaysHasAHalfHourMinimum_whateverWasSentOrStored() {
-        version(1, jan1(), null, "15");
-        service.saveVersion(plan.getId(), new SaveVersionRequest(LocalDate.of(year, 7, 1), List.of(new TypeRuleRequest(
-                paid.getId(), new BigDecimal("15"), "YEARLY", false, null, null, null, null,
-                limits(null, null, null, null, new BigDecimal("3"), true, null))), false), "hr@test.com");
-        LeavePlanVersion v2 = versions.stream().filter(v -> v.getVersion() == 2).findFirst().orElseThrow();
-        LeavePlanTypeRule saved = rules.stream().filter(r -> r.getVersionId().equals(v2.getId())).findFirst().orElseThrow();
-        assertEquals(0, new BigDecimal("0.5").compareTo(saved.getMinHours()));
-        // An older version that stored another minimum reads as 0.5 h too.
-        saved.setMinHours(new BigDecimal("2"));
-        assertEquals(0, new BigDecimal("0.5").compareTo(LeavePlanRuleService.limitsOf(saved, java.util.Set.of()).minHours()));
-        saved.setAllowHourly(false);
-        assertNull(LeavePlanRuleService.limitsOf(saved, java.util.Set.of()).minHours());
-    }
-
-    @Test
     void halfHourSteps() {
         assertTrue(LeavePlanService.isHalfHourStep(new BigDecimal("0.5")));
         assertTrue(LeavePlanService.isHalfHourStep(new BigDecimal("2.00")));
@@ -380,9 +364,14 @@ class LeavePlanServiceTest {
                 limits(new BigDecimal("3"), new BigDecimal("2"), null, null, null, false, null)))).getMessage().contains("minimum days"));
         assertThrows(IllegalArgumentException.class, () -> service.validateRules(paidWith.apply(
                 limits(null, null, null, List.of(paid.getId()), null, false, null)))); // blocks itself
-        // Minimum hours aren't set per plan (always 0.5 h with hourly leave): whatever a request sends is accepted.
-        assertEquals(1, service.validateRules(paidWith.apply(limits(null, null, null, null, null, true, null))).size());
-        assertEquals(1, service.validateRules(paidWith.apply(limits(null, null, null, null, new BigDecimal("1.25"), true, null))).size());
+        assertThrows(IllegalArgumentException.class, () -> service.validateRules(paidWith.apply(
+                limits(null, null, null, null, new BigDecimal("2"), false, null)))); // min hours without hourly
+        IllegalArgumentException noMin = assertThrows(IllegalArgumentException.class, () -> service.validateRules(paidWith.apply(
+                limits(null, null, null, null, null, true, null)))); // hourly without a minimum
+        assertTrue(noMin.getMessage().contains("set the minimum hours"), noMin.getMessage());
+        assertThrows(IllegalArgumentException.class, () -> service.validateRules(paidWith.apply(
+                limits(null, null, null, null, new BigDecimal("1.25"), true, null)))); // not a 0.5-hour step
+        assertEquals(1, service.validateRules(paidWith.apply(limits(null, null, null, null, new BigDecimal("1.5"), true, null))).size());
         assertThrows(IllegalArgumentException.class, () -> service.validateRules(paidWith.apply(
                 limits(null, null, null, null, null, false, "pdf, ../exe")))); // not an extension
         assertThrows(IllegalArgumentException.class, () -> service.validateRules(List.of(
@@ -416,7 +405,6 @@ class LeavePlanServiceTest {
         LeavePlanTypeRule saved = rules.stream().filter(r -> r.getVersionId().equals(v2.getId())).findFirst().orElseThrow();
         assertEquals(0, new BigDecimal("3").compareTo(saved.getMaxDaysPerRequest()));
         assertEquals("pdf,jpg", saved.getAttachmentAllowedTypes());
-        assertNull(saved.getMinHours()); // no hourly leave, no minimum
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<com.nforce.onehr.entity.LeavePlanTypeClubbing>> clubbing = ArgumentCaptor.forClass(List.class);
         verify(clubbingRepo, atLeastOnce()).saveAll(clubbing.capture());

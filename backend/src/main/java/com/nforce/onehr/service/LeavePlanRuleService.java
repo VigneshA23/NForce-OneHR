@@ -170,7 +170,7 @@ public class LeavePlanRuleService {
                 // No yearly request cap and a fixed 10 MB attachment size, whatever an older version stored.
                 r.getMinDaysPerRequest(), r.getMaxDaysPerRequest(), r.getMaxRequestsPerMonth(), null,
                 r.getMaxConsecutiveDays(), r.getNoticeDays(), r.getNoticeAppliesOverDays(), r.isAllowHalfDay(), r.isAllowHourly(),
-                LeavePlanService.hourlyMinimum(r.isAllowHourly()), r.getAttachmentRequiredOverDays(), LeavePlanService.supportedExtensions(r.getAttachmentAllowedTypes()), null,
+                r.getMinHours(), r.getAttachmentRequiredOverDays(), LeavePlanService.supportedExtensions(r.getAttachmentAllowedTypes()), null,
                 Set.copyOf(clubbingBlocked), new LeavePlanCatalog.Sandwich(r.isSandwichEnabled(),
                         r.getSandwichAppliesTo() == null ? LeavePlanTypeRule.SANDWICH_BOTH : r.getSandwichAppliesTo(),
                         r.getSandwichMinDays(), r.isSandwichAcrossRequests()), r.getBackdateWindowDays(),
