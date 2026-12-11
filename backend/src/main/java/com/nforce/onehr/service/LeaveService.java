@@ -873,11 +873,9 @@ public class LeaveService {
     /**
      * Entitlement check shared by {@link #submitRequest} and {@link #update}. Unpaid types are
      * unlimited and never touch a paid balance, but an employee with paid leave still available
-     * (any regular paid type, request's leave year) must use that first — a business rule, applied to
-     * every Unpaid type. Once any paid type has dropped below zero (taken in advance), unpaid leave is
-     * open even if another type still shows days — see {@link LeaveBalanceService#availablePaidDays}.
-     * Paid types are checked against their OWN balance (or occurrence), split across leave years — see
-     * {@link LeaveBalanceService#requireAvailable}.
+     * (any regular paid type, current request's leave year) must use that first — a business rule,
+     * applied to every Unpaid type. Paid types are checked against their OWN balance (or occurrence),
+     * split across leave years — see {@link LeaveBalanceService#requireAvailable}.
      */
     private void validateEntitlement(UUID employeeUserId, LeaveType type, LocalDate start, LocalDate end,
                                      BigDecimal totalDays, UUID excludeRequestId, LeaveDayCounts counts) {
@@ -908,9 +906,9 @@ public class LeaveService {
             return;
         }
         if (!type.isPaid()) {
-            if (leaveBalanceService.availablePaidDays(employeeUserId, LeaveBalanceService.leaveYearOf(start), excludeRequestId).signum() > 0) {
-                throw new IllegalArgumentException(
-                        "You cannot apply for unpaid leave while you have an available paid leave balance.");
+            List<String> left = paidLeft(employeeUserId, LeaveBalanceService.leaveYearOf(start), excludeRequestId, null);
+            if (!left.isEmpty()) {
+                throw new IllegalArgumentException(unpaidBlockedMessage(left));
             }
             return;
         }
@@ -918,22 +916,29 @@ public class LeaveService {
     }
 
     /**
-     * "Use your remaining paid leave first: 3 days of Study Leave." for the paid types other than {@code except}, or
-     * null when none has days left or one of them has dropped below zero (same rule as
-     * {@link LeaveBalanceService#availablePaidDays}; {@code except} is left out, as the first request is taking it).
+     * "You cannot apply for unpaid leave because you still have paid leave available: 1.25 days of Casual Leave.
+     * Use your paid leave first." Mirrored by the Request Leave form (frontend utils/leaveSplit#unpaidBlockedMessage).
      */
+    static String unpaidBlockedMessage(List<String> left) {
+        return "You cannot apply for unpaid leave because you still have paid leave available: "
+                + String.join(", ", left) + ". Use your paid leave first.";
+    }
+
+    /** "Use your remaining paid leave first: 3 days of Study Leave." for the paid types other than {@code except}, or null. */
     private String paidLeftFirst(UUID employeeUserId, int year, UUID excludeRequestId, LeaveType except) {
-        Map<LeaveType, BigDecimal> others = new java.util.LinkedHashMap<>(
-                leaveBalanceService.paidRemainingByType(employeeUserId, year, excludeRequestId));
-        others.keySet().removeIf(t -> t.getId().equals(except.getId()));
-        if (others.values().stream().anyMatch(d -> d.signum() < 0)) return null;
+        List<String> left = paidLeft(employeeUserId, year, excludeRequestId, except);
+        return left.isEmpty() ? null : "Use your remaining paid leave first: " + String.join(", ", left) + ".";
+    }
+
+    /** "3 days of Study Leave" for each paid type with days left in {@code year}, other than {@code except} (null: none left out). */
+    private List<String> paidLeft(UUID employeeUserId, int year, UUID excludeRequestId, LeaveType except) {
         List<String> left = new ArrayList<>();
-        others.forEach((t, days) -> {
-            if (days.signum() > 0) {
+        leaveBalanceService.availablePaidDaysByType(employeeUserId, year, excludeRequestId).forEach((t, days) -> {
+            if ((except == null || !t.getId().equals(except.getId())) && days.signum() > 0) {
                 left.add(formatDays(days) + (days.compareTo(BigDecimal.ONE) == 0 ? " day" : " days") + " of " + t.getName());
             }
         });
-        return left.isEmpty() ? null : "Use your remaining paid leave first: " + String.join(", ", left) + ".";
+        return left;
     }
 
     /**
