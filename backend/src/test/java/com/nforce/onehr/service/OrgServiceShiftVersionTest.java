@@ -133,6 +133,16 @@ class OrgServiceShiftVersionTest {
     }
 
     @Test
+    void createShift_rejectsABreakAsLongAsTheShift() {
+        when(shiftRepo.existsByNameIgnoreCase(any())).thenReturn(false);
+        CreateShiftRequest req = createReq("Short Shift", LocalTime.of(9, 0), LocalTime.of(10, 0));
+        req.setBreakMinutes(60);
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> service.createShift(req));
+        assertEquals("Break duration must be shorter than the shift (60 minutes)", ex.getMessage());
+    }
+
+    @Test
     void createShift_neverCreatesAPendingVersion() {
         when(shiftRepo.existsByNameIgnoreCase(any())).thenReturn(false);
         ShiftResponse response = service.createShift(createReq("Morning Shift", LocalTime.of(9, 0), LocalTime.of(18, 0)));

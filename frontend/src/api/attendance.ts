@@ -155,6 +155,8 @@ export interface AttendanceConfig {
   /** Null for the same no-Shift-assigned case as {@link shiftName}, or for an assigned Shift with
    * no scheduled end. */
   shiftEnd: string | null;
+  /** Effective shift length in minutes: start to end minus the shift's allowed break. Null with no shift. */
+  shiftWorkMinutes?: number | null;
   lateGraceMinutes: number;
   /** Sourced from the persisted, Admin-editable Attendance Rules setting — see orgApi.getAttendanceRules. */
   halfDayMaxHours: number;

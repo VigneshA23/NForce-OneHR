@@ -333,6 +333,8 @@ public class AttendanceService {
                 .shiftName(shift.getName())
                 .shiftStart(shiftDayPolicy.resolveShiftStart(pinnedToday, configDay))
                 .shiftEnd(shiftDayPolicy.shiftEndAt(pinnedToday, configDay).toLocalTime())
+                // Effective hours: start to end minus the allowed break.
+                .shiftWorkMinutes(expectedWorkHoursService.shiftMinutes(employee, configDay))
                 // Per-Shift-Version grace (see V168).
                 .lateGraceMinutes(shiftDayPolicy.resolveLateGraceMinutes(pinnedToday, configDay))
                 .build();

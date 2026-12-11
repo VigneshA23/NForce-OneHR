@@ -12,8 +12,8 @@ import java.util.UUID;
 
 /**
  * LV-13: how many hours make one day of leave for an employee on a date — the length of their shift that day (the
- * shift assignment and shift version in effect, as attendance uses them), so hours convert to days on the
- * employee's own working day. With no shift assigned, {@code app.leave.hours-per-day} (default 8).
+ * shift assignment and shift version in effect, as attendance uses them, minus the shift's allowed break), so hours
+ * convert to days on the employee's own working day: 09:00-18:00 with a 60-minute break is 8 h, so 2 h = 0.25 day. With no shift assigned, {@code app.leave.hours-per-day} (default 8).
  */
 @Component
 @RequiredArgsConstructor

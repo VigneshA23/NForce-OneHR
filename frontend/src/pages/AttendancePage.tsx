@@ -4404,7 +4404,9 @@ function ShiftPolicyPanel({ config, holidays }: { config: AttendanceConfig | nul
   const hasShift = startMin != null && endMin != null;
   const nowD = new Date();
   const nowMin = nowD.getHours() * 60 + nowD.getMinutes();
-  const shiftHours = hasShift ? (((endMin! - startMin!) + 1440) % 1440) / 60 : null;
+  // Effective shift length: the server's start-to-end minus the allowed break (the span only if it isn't sent).
+  const shiftHours = config?.shiftWorkMinutes != null ? config.shiftWorkMinutes / 60
+    : hasShift ? (((endMin! - startMin!) + 1440) % 1440) / 60 : null;
   const pct = (m: number) => `${(m / 1440) * 100}%`;
   // A shift that crosses midnight is drawn as two segments.
   const segs: [number, number][] = hasShift ? (endMin! > startMin! ? [[startMin!, endMin!]] : [[startMin!, 1440], [0, endMin!]]) : [];
