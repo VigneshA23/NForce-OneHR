@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { isOptionalHolidayType } from '../../utils/optionalHolidays';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronRight, Info } from 'lucide-react';
 import { KebabMenu, type KebabItem } from '../../components/KebabMenu';
 import { useToast } from '../../context/ToastContext';
 import {
@@ -653,6 +653,7 @@ function VersionImpactDialog({ impact, recredit, onRecredit, onBack, onConfirm }
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [recreditHelp, setRecreditHelp] = useState(false);
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
@@ -660,6 +661,7 @@ function VersionImpactDialog({ impact, recredit, onRecredit, onBack, onConfirm }
   }
   const later = impact.laterVersions.filter(l => l.applied.length || l.kept.length || l.problem);
   return (
+    <>
     <Dialog title="Review the change" kind="edit" width={620} onClose={onBack}>
       <form onSubmit={submit} data-testid="lp-impact">
         <p style={{ margin: '0 0 12px', fontSize: 13.5, fontWeight: 600 }}>{impactHeadline(impact, fmtDate)}</p>
@@ -686,11 +688,23 @@ function VersionImpactDialog({ impact, recredit, onRecredit, onBack, onConfirm }
         )}
         <p style={{ margin: '14px 0 0', fontSize: 12.5, color: 'var(--txt-mut)', lineHeight: 1.5 }}>{impactPeopleLine(impact)}</p>
         {impact.affectsPast && (
-          <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 12.5, margin: '12px 0 0', color: 'var(--txt-mut)' }}>
-            <input type="checkbox" checked={recredit} onChange={e => onRecredit(e.target.checked)} style={{ marginTop: 3 }} />
-            <span>Re-credit the months already credited from {fmtDate(impact.effectiveFrom)} for this plan&apos;s employees
-              (otherwise only months not credited yet follow the new days).</span>
-          </label>
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6, margin: '12px 0 0' }}>
+            <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 12.5, color: 'var(--txt-mut)', flex: 1 }}>
+              <input type="checkbox" checked={recredit} onChange={e => onRecredit(e.target.checked)} style={{ marginTop: 3 }} data-testid="lp-recredit" />
+              <span>
+                <span style={{ color: 'var(--txt)', fontWeight: 600 }}>Also update leave already credited from {fmtDate(impact.effectiveFrom)}</span>
+                <br />
+                Ticked: leave already credited to this plan&apos;s employees is recalculated with the new rules.
+                Unticked: it stays as it is, and only leave credited from now on uses the new rules.
+              </span>
+            </label>
+            <button type="button" onClick={() => setRecreditHelp(true)} aria-label="What does updating leave already credited mean?"
+              title="What does this mean?" data-testid="lp-recredit-help"
+              style={{ flexShrink: 0, display: 'grid', placeItems: 'center', width: 24, height: 24, padding: 0, borderRadius: '50%', cursor: 'pointer',
+                color: 'var(--txt-mut)', background: 'transparent', border: '1px solid var(--line)' }}>
+              <Info size={14} />
+            </button>
+          </div>
         )}
         <div style={{ height: 16 }} />
         <FormError error={error} />
@@ -699,6 +713,71 @@ function VersionImpactDialog({ impact, recredit, onRecredit, onBack, onConfirm }
           <button type="submit" disabled={busy} style={primaryBtn(busy)}>{busy ? 'Saving…' : 'Save'}</button>
         </div>
       </form>
+    </Dialog>
+    {recreditHelp && <RecreditHelpDialog onClose={() => setRecreditHelp(false)} />}
+    </>
+  );
+}
+
+/** Plain-language explanation of the "update leave already credited" option, for someone seeing it for the first time. */
+function RecreditHelpDialog({ onClose }: { onClose(): void }) {
+  const h: React.CSSProperties = { margin: '16px 0 6px', fontSize: 13.5, fontWeight: 700, color: 'var(--txt)' };
+  const p: React.CSSProperties = { margin: '0 0 8px', fontSize: 13, lineHeight: 1.6, color: 'var(--txt-mut)' };
+  const li: React.CSSProperties = { margin: '0 0 6px' };
+  return (
+    <Dialog title="Updating leave already credited" kind="info" width={560} onClose={onClose}>
+      <div data-testid="lp-recredit-help-dialog">
+        <h3 style={{ ...h, marginTop: 0 }}>How employees get leave</h3>
+        <p style={p}>
+          Employees don&apos;t get all their leave on day one. The system adds leave days to each employee&apos;s
+          balance over the year, every month or all at once, depending on the leave type&apos;s settings.
+          This is called <b>crediting</b>. For example, with 12 days a year credited monthly, each employee gets 1 day every month.
+        </p>
+
+        <h3 style={h}>Why this option exists</h3>
+        <p style={p}>
+          You are changing the plan&apos;s rules from a date that is today or earlier. Some of those months may already
+          have been credited using the <b>old</b> rules. This option decides what happens to that leave.
+        </p>
+
+        <h3 style={h}>Example</h3>
+        <p style={p}>The plan changes from 12 days a year to 24 days a year, starting 1 October. October and November were already credited at 1 day each.</p>
+        <ul style={{ ...p, paddingLeft: 20 }}>
+          <li style={li}><b>Ticked:</b> October and November are recalculated at 2 days each. Every employee on the plan gets 2 extra days in their balance now.</li>
+          <li style={li}><b>Unticked:</b> October and November stay at 1 day each. Months that haven&apos;t been credited yet get 2 days each.</li>
+        </ul>
+
+        <h3 style={h}>Good to know</h3>
+        <ul style={{ ...p, paddingLeft: 20 }}>
+          <li style={li}>
+            <b>Each month uses the rules in force on the 1st of that month.</b> If the change starts in the middle of a month
+            (for example 11 December), that month is still credited with the old rules, ticked or not. The new rules apply from the next month.
+          </li>
+          <li style={li}>
+            <b>Days can be taken back.</b> If the new rules give fewer days, or remove a leave type from the plan, ticking this
+            removes the extra days already given. If an employee has already used them, their balance can go below zero.
+            Leave credited to them later fills that gap first.
+          </li>
+          <li style={li}><b>Only the difference changes.</b> Days added or removed by hand stay as they are.</li>
+          <li style={li}><b>Leave already applied for is not touched.</b> Approved and pending requests stay as they are.</li>
+          <li style={li}><b>Who is affected:</b> only employees on this plan between the start date and today.</li>
+          <li style={li}>
+            <b>Unticked is not permanent.</b> Some later actions recalculate months already credited using the plan&apos;s
+            rules at that time, for example changing a plan&apos;s proration settings, moving an employee to another plan,
+            or an employee leaving. Those can apply this change to past months later.
+          </li>
+        </ul>
+
+        <h3 style={h}>Which should I choose?</h3>
+        <ul style={{ ...p, paddingLeft: 20 }}>
+          <li style={li}><b>Tick it</b> when you are fixing a mistake and employees should have had the new amount from the start date.</li>
+          <li style={li}><b>Leave it unticked</b> when employees should keep what they have already received.</li>
+        </ul>
+
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>
+          <button type="button" onClick={onClose} style={primaryBtn(false)}>Got it</button>
+        </div>
+      </div>
     </Dialog>
   );
 }
