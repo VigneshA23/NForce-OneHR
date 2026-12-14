@@ -53,6 +53,7 @@ function EmployeeView({ token, api, userId, onPick }: { token: string; api: Retu
   const [sub, setSub] = useState('summary');
   const people = useLoad(() => api.employees(''), [api]);
   const missing = useLoad(() => api.missingBank(), [api]);
+  const missingIds = new Set((missing.data ?? []).map(m => m.employeeId));
   const options = (people.data ?? []).map(p => ({ id: p.id, label: `${p.name} (${p.code})` }));
   return (
     <>
@@ -60,16 +61,30 @@ function EmployeeView({ token, api, userId, onPick }: { token: string; api: Retu
         <EmployeePicker value={userId ?? ''} onChange={onPick} options={options} />
       </div>
       {!userId && (
-        <div style={{ ...panelStyle, padding: '16px 20px' }}>
-          <strong style={{ color: 'var(--txt)' }}>Missing bank details</strong>
-          {missing.data?.length === 0 && <div style={muted}>Everyone has bank details on file.</div>}
-          {missing.error && <div style={muted}>{missing.error}</div>}
-          {missing.data?.map(m => (
-            <div key={m.employeeId} style={{ padding: '6px 0', borderTop: '1px solid var(--line)' }}>
-              <button onClick={() => onPick(m.employeeId)} style={{ background: 'none', border: 'none', color: 'var(--brand)', cursor: 'pointer', padding: 0 }}>{m.employeeName} ({m.employeeCode})</button>
+        <>
+          {!!missing.data?.length && (
+            <div style={{ ...panelStyle, padding: '16px 20px', marginBottom: 16 }}>
+              <strong style={{ color: 'var(--txt)' }}>Missing bank details ({missing.data.length})</strong>
+              {missing.data.map(m => (
+                <div key={m.employeeId} style={{ padding: '6px 0', borderTop: '1px solid var(--line)' }}>
+                  <button onClick={() => onPick(m.employeeId)} style={{ background: 'none', border: 'none', color: 'var(--brand)', cursor: 'pointer', padding: 0 }}>{m.employeeName} ({m.employeeCode})</button>
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
+          )}
+          {missing.error && <div style={muted}>{missing.error}</div>}
+          <div style={{ ...panelStyle, padding: '16px 20px' }}>
+            <strong style={{ color: 'var(--txt)' }}>All employees{people.data ? ` (${people.data.length})` : ''}</strong>
+            {people.error && <div style={muted}>{people.error}</div>}
+            {people.data?.length === 0 && <div style={muted}>No employees found.</div>}
+            {people.data?.map(p => (
+              <div key={p.id} style={{ padding: '6px 0', borderTop: '1px solid var(--line)' }}>
+                <button onClick={() => onPick(p.id)} style={{ background: 'none', border: 'none', color: 'var(--brand)', cursor: 'pointer', padding: 0 }}>{p.name} ({p.code})</button>
+                {missingIds.has(p.id) && <span style={{ ...muted, marginLeft: 8 }}>Bank details missing</span>}
+              </div>
+            ))}
+          </div>
+        </>
       )}
       {userId && (
         <>

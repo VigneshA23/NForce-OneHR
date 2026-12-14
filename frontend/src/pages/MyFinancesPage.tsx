@@ -41,13 +41,6 @@ const TAX_TABS: TabDef<string>[] = [
 ];
 const SUBTABS: Record<string, TabDef<string>[]> = { pay: PAY_TABS, tax: TAX_TABS };
 
-/** US-F14: partner tabs disappear when no partner of that kind is enabled. */
-function visibleSubtabs(tab: string, filing: Filing | null): TabDef<string>[] {
-  const subs = SUBTABS[tab];
-  if (tab !== "tax" || !filing) return subs;
-  return subs.filter(t => (t.key === "tax-filing" ? filing.filing.length > 0 : t.key === "investments" ? filing.saving.length > 0 : true));
-}
-
 function formatPeriod(period: string) {
   const [year, month] = period.split('-');
   return new Date(Number(year), Number(month) - 1, 1).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
@@ -178,7 +171,7 @@ export default function MyFinancesPage() {
 
       <TabBar tabs={TOP_TABS} active={tab} onChange={k => navigate(`${BASE}/${k}`)} ariaLabel="My Finances sections" style={{ marginBottom: 16 }} />
       {SUBTABS[tab] && sub && (
-        <TabBar tabs={visibleSubtabs(tab, filing)} active={sub} onChange={k => navigate(`${BASE}/${tab}/${k}`)} size="sm" className="nf-boxedtabs"
+        <TabBar tabs={SUBTABS[tab]} active={sub} onChange={k => navigate(`${BASE}/${tab}/${k}`)} size="sm" className="nf-boxedtabs"
           ariaLabel={`${TOP_TABS.find(t => t.key === tab)?.label} sections`} style={{ marginBottom: 16 }} />
       )}
       {data.loaded && !noPayrollRecord && ['salary', 'income-tax', 'declaration'].includes(sub ?? '') && (
