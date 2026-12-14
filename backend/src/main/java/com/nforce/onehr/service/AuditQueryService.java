@@ -1,5 +1,6 @@
 package com.nforce.onehr.service;
 
+import com.nforce.onehr.dto.audit.AffectedUserDto;
 import com.nforce.onehr.dto.audit.AuditLogEntryDto;
 import com.nforce.onehr.dto.audit.AuditLogStatsDto;
 import com.nforce.onehr.entity.AuditLog;
@@ -297,7 +298,9 @@ public class AuditQueryService {
                 actorEmails.put(u.getId(), u.getEmail());
             }
         }
-        return log -> AuditLogEntryDto.builder()
+        return log -> {
+            List<AffectedUserDto> affected = targetResolver.affectedUsers(log.getAction(), log.getTargetId(), log.getAfterState());
+            return AuditLogEntryDto.builder()
                 .id(log.getId())
                 .actorId(log.getActorId())
                 .actorName(log.getActorId() != null ? actorNames.get(log.getActorId()) : null)
@@ -306,12 +309,15 @@ public class AuditQueryService {
                 .actionCategory(AuditActionCategory.of(log.getAction()).name())
                 .actionGroup(AuditActionGroup.of(log.getAction()).name())
                 .targetId(log.getTargetId())
-                .targetLabel(targetResolver.resolve(log.getAction(), log.getTargetId()))
-                .targetEmployeeCode(targetResolver.resolveEmployeeCode(log.getAction(), log.getTargetId()))
-                .affectedUsers(targetResolver.resolveAffectedUsers(log.getAction(), log.getTargetId()))
+                .targetLabel(affected != null ? AuditTargetResolver.countLabel(affected.size())
+                        : targetResolver.resolve(log.getAction(), log.getTargetId()))
+                .targetEmployeeCode(affected != null ? "" : targetResolver.resolveEmployeeCode(log.getAction(), log.getTargetId()))
+                .affectedUsers(affected)
+                .affectedUserCount(affected != null ? affected.size() : null)
                 .beforeState(log.getBeforeState())
-                .afterState(log.getAfterState())
+                .afterState(AuditTargetResolver.withoutRecordedIds(log.getAfterState()))
                 .occurredAt(log.getOccurredAt())
                 .build();
+        };
     }
 }
