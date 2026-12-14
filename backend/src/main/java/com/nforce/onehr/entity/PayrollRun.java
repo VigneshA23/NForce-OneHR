@@ -51,7 +51,7 @@ public class PayrollRun {
 
     @Column(nullable = false, length = 20)
     @Builder.Default
-    private String status = PayrollRunStatus.DRAFT;
+    private String status = PayrollRunStatus.OPEN;
 
     @Column(name = "employee_count", nullable = false)
     private int employeeCount;
@@ -80,6 +80,19 @@ public class PayrollRun {
 
     @Column(name = "disbursed_at")
     private LocalDateTime disbursedAt;
+
+    // PRK-01 — who last ran Process Payroll and when; who locked the run and when.
+    @Column(name = "processed_at")
+    private LocalDateTime processedAt;
+
+    @Column(name = "processed_by")
+    private UUID processedBy;
+
+    @Column(name = "locked_at")
+    private LocalDateTime lockedAt;
+
+    @Column(name = "locked_by")
+    private UUID lockedBy;
 
     @Column(name = "last_rolled_back_at")
     private LocalDateTime lastRolledBackAt;

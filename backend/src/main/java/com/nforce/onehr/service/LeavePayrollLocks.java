@@ -15,14 +15,13 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * LV-09: the employee's payroll cycles overlapping a date range whose run is past draft (submitted, approved or
- * disbursed) — "locked": a change to leave in them is no longer picked up by simply regenerating a draft.
+ * LV-09: the employee's payroll cycles overlapping a date range whose run is LOCKED: a change to leave in them is no longer picked up by simply processing the payroll again.
  */
 @Component
 @RequiredArgsConstructor
 public class LeavePayrollLocks {
 
-    static final Set<String> LOCKED_RUNS = Set.of(PayrollRunStatus.SUBMITTED, PayrollRunStatus.APPROVED, PayrollRunStatus.DISBURSED);
+    static final Set<String> LOCKED_RUNS = Set.of(PayrollRunStatus.LOCKED);
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("d MMM yyyy");
 
     private final PayslipRepository payslipRepository;

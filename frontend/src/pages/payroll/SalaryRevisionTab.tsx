@@ -14,7 +14,7 @@ import { ReviseCompensationScreen } from './EmployeeCompensationTab';
  * AdHocDeductionsTab) - it used to offer the full org roster despite being documented as a
  * run-scoped convenience, which was misleading even though the backend validates pay group
  * membership separately regardless. */
-export function SalaryRevisionTab({ runId, payGroupId, canConfigure }: { runId: string; payGroupId: string; canConfigure: boolean }) {
+export function SalaryRevisionTab({ runId, payGroupId, canConfigure, onChanged }: { runId: string; payGroupId: string; canConfigure: boolean; onChanged?: () => void }) {
   const token = useAuthStore(s => s.token)!;
   const { employees, nameFor } = useEmployeeDirectory();
   const [employeeIds, setEmployeeIds] = useState<string[]>([]);
@@ -51,8 +51,8 @@ export function SalaryRevisionTab({ runId, payGroupId, canConfigure }: { runId: 
       {canConfigure && (
         <>
           <div style={{ maxWidth: 320, marginBottom: 14 }}>
-            <label style={labelStyle}>Employee (from this run)</label>
-            <EmployeePicker value={employeeId} onChange={setEmployeeId} options={employeeIds.map(id => ({ id, label: nameFor(id) }))} />
+            <label style={labelStyle}>Employee</label>
+            <EmployeePicker value={employeeId} onChange={setEmployeeId} options={(employeeIds.length ? employeeIds : employees.map(e => e.userId)).map(id => ({ id, label: nameFor(id) }))} />
           </div>
           {employeeId && (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 14 }}>
@@ -72,7 +72,7 @@ export function SalaryRevisionTab({ runId, payGroupId, canConfigure }: { runId: 
       {showRevise && employee && (
         <ReviseCompensationScreen
           employee={employee} current={current} structures={structures} payGroups={thisPayGroup}
-          onClose={() => setShowRevise(false)} onSaved={() => setEmployeeId('')}
+          onClose={() => setShowRevise(false)} onSaved={() => { setEmployeeId(''); onChanged?.(); }}
         />
       )}
     </div>

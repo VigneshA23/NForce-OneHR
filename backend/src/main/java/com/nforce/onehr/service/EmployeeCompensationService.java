@@ -116,7 +116,7 @@ public class EmployeeCompensationService {
     // PENDING Arrears row per affected cycle, without touching that cycle's real Payslip.
     private void raiseArrearsForBackdatedRevision(EmployeeCompensation revised, String actorEmail) {
         List<Payslip> closedCyclePayslips = payslipRepository.findVisibleForEmployee(
-                revised.getEmployeeId(), Set.of(PayrollRunStatus.APPROVED, PayrollRunStatus.DISBURSED));
+                revised.getEmployeeId(), Set.of(PayrollRunStatus.LOCKED));
 
         for (Payslip historical : closedCyclePayslips) {
             if (historical.getPayrollRun().getCycleEnd().isBefore(revised.getEffectiveFrom())) {

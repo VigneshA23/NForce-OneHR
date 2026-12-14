@@ -214,10 +214,10 @@ export function PayslipsTab({ runId, payGroupId, cycleStart, runStatus, canConfi
   const { nameFor } = useEmployeeDirectory();
 
   // The rendered PDF (view/download-all/distribute) only exists for a payslip PayslipService
-  // itself will serve - APPROVED/DISBURSED only, same gate CostReportTab already applies to its
-  // own PDF-adjacent data. A DRAFT/SUBMITTED run still has real figures to review, just not yet a
+  // itself will serve - LOCKED only, same gate CostReportTab already applies to its
+  // own PDF-adjacent data. An OPEN/PROCESSED run still has real figures to review, just not yet a
   // "payslip" to hand anyone.
-  const viewable = runStatus === 'APPROVED' || runStatus === 'DISBURSED';
+  const viewable = runStatus === 'LOCKED';
 
   function reload() {
     payrollApi.listPayslips(runId, token).then(setPayslips).catch(() => showToast('error', 'Failed to load payslips'));

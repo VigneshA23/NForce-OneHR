@@ -1,125 +1,61 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
-  ArrowLeft, Users, IndianRupee, MinusCircle, Wallet, LayoutGrid, Receipt, CalendarCheck,
-  PlusCircle, PauseCircle, Undo2, UserRoundPlus, Gift, Receipt as ReceiptIcon, History,
-  ShieldCheck, PieChart, AlertTriangle, CheckCircle2,
+  ArrowLeft, Users, IndianRupee, Wallet, CalendarCheck, PauseCircle, LockOpen, Lock, Play, UserRoundPlus, Gift,
+  Receipt as ReceiptIcon, ShieldCheck, AlertTriangle, CheckCircle2, Check, PieChart, ClipboardList,
 } from 'lucide-react';
 import PageTitleBlock from '../../components/PageTitleBlock';
-import { TabBar, type TabDef } from '../../components/TabBar';
 import { useAuthStore } from '../../store/authStore';
 import { hasPermission } from '../../lib/permissions';
 import { useToast } from '../../context/ToastContext';
-import { payrollApi, type PayrollRunResponse, type PayrollRunRollbackResponse, type PayrollRunStatus, type PayGroupResponse, type PreApprovalSummaryResponse } from '../../api/payroll';
+import { payrollApi, type PayrollRunResponse, type PayrollRunEventResponse, type PayrollRunSummaryResponse, type PayrollRunStatus, type PayGroupResponse, type PreApprovalSummaryResponse, type PayrollRunStepResponse, type PayrollStepKey } from '../../api/payroll';
 import {
-  fmtCurrency, fmtDateTime, fmtCycle, StatusBadge, StatTile, StepCard, SectionHead, Modal, FormRow,
+  fmtCurrency, fmtDateTime, StatusBadge, StatTile, SectionHead, Modal, FormRow,
   labelStyle, inputStyle, BtnPrimary, BtnGhost, WithFaqPanel, useEmployeeDirectory, panelStyle, thStyle, tdStyle, type FaqItem,
 } from './payrollShared';
-import { PayslipsTab } from './PayslipsTab';
-import { LeaveAppliedReviewTab } from './LeaveAppliedReviewTab';
-import { NoAttendanceReviewTab } from './NoAttendanceReviewTab';
-import { AdHocPaymentsTab } from './AdHocPaymentsTab';
-import { AdHocDeductionsTab } from './AdHocDeductionsTab';
-import { SalaryHoldsTab } from './SalaryHoldsTab';
-import { CostReportTab } from './CostReportTab';
-import { PayableUnitsTab } from './PayableUnitsTab';
-import { JoinersExitsTab } from './JoinersExitsTab';
-import { SalaryRevisionTab } from './SalaryRevisionTab';
-import { SalaryComponentClaimTab } from './SalaryComponentClaimTab';
-import { StatutoryOverrideTab } from './StatutoryOverrideTab';
-import { ArrearsTab } from './ArrearsTab';
+import { STEP_DEFS, completedCount, incompleteSteps, stepStatusLine, STEP_STATUS_LABEL } from './payrollSteps';
 import './payroll.css';
 
-const LIFECYCLE: { key: PayrollRunStatus; label: string }[] = [
-  { key: 'DRAFT', label: 'Draft' },
-  { key: 'SUBMITTED', label: 'Submitted' },
-  { key: 'APPROVED', label: 'Approved' },
-  { key: 'DISBURSED', label: 'Disbursed' },
-];
+export type RunAction = 'process' | 'lock' | 'unlock';
 
-export type RunAction = 'regenerate' | 'submit' | 'approve' | 'disburse' | 'rollback';
-
-/** Which run-level actions are available for a given status - the client-side mirror of
- * PayrollRunService's own transition guards (submit requires DRAFT, approve requires SUBMITTED,
- * disburse requires APPROVED; rollback is allowed from SUBMITTED/APPROVED/DISBURSED, not DRAFT,
- * per that service's "rejected back to DRAFT while SUBMITTED, not just APPROVED/DISBURSED" note).
- * This is a hint only - the backend's own guard is the real enforcement either way. */
+/** Which run-level buttons a status shows (PRK-01): Process Payroll while the run isn't locked (and it can be repeated),
+ * Lock Payroll alongside it (enabled only once PROCESSED - see canLock), Unlock only on a LOCKED run. A hint only -
+ * the backend's own guards are the real enforcement. */
 export function availableActions(status: PayrollRunStatus): RunAction[] {
   switch (status) {
-    case 'DRAFT': return ['regenerate', 'submit'];
-    case 'SUBMITTED': return ['approve', 'rollback'];
-    case 'APPROVED': return ['disburse', 'rollback'];
-    case 'DISBURSED': return ['rollback'];
+    case 'OPEN': return ['process', 'lock'];
+    case 'PROCESSED': return ['process', 'lock'];
+    case 'LOCKED': return ['unlock'];
     default: return [];
   }
 }
 
-// ── Step groups, matching Keka's own "Run Payroll" step-card layout (see the console's Javadoc-
-// equivalent note below) - NOT_AVAILABLE steps/sub-steps are disabled rather than omitted, so the
-// shape of the real workflow is visible even before the backend behind them exists. ──
+export const canLock = (status: PayrollRunStatus) => status === 'PROCESSED';
 
-type StepKey = 'overview' | 'payslips' | 'leave-attendance' | 'joiners-exits' | 'bonus-revisions-ot' | 'reimbursement-adhoc' | 'holds-arrears' | 'statutory-override' | 'cost-report';
+/** "DEC-2026 (NOV 26 – DEC 25, 30 days)" */
+export function runTitle(cycleStart: string, cycleEnd: string, days: number): string {
+  const [ey, em] = cycleEnd.split('-').map(Number);
+  const [, sm, sd] = cycleStart.split('-').map(Number);
+  const [, , ed] = cycleEnd.split('-').map(Number);
+  const mon = (m: number) => new Date(2000, m - 1, 1).toLocaleDateString('en-US', { month: 'short' }).toUpperCase();
+  return `${mon(em)}-${ey} (${mon(sm)} ${sd} – ${mon(em)} ${ed}, ${days} days)`;
+}
 
-const STEPS: TabDef<StepKey>[] = [
-  { key: 'overview', label: 'Overview', icon: <LayoutGrid size={15} /> },
-  { key: 'payslips', label: 'Payslips', icon: <Receipt size={15} /> },
-  { key: 'leave-attendance', label: 'Leave & Attendance', icon: <CalendarCheck size={15} /> },
-  { key: 'joiners-exits', label: 'Joinees & Exits', icon: <UserRoundPlus size={15} /> },
-  { key: 'bonus-revisions-ot', label: 'Bonus & Revisions', icon: <Gift size={15} /> },
-  { key: 'reimbursement-adhoc', label: 'Reimbursements', icon: <ReceiptIcon size={15} /> },
-  { key: 'holds-arrears', label: 'Holds & Arrears', icon: <PauseCircle size={15} /> },
-  { key: 'statutory-override', label: 'Statutory Override', icon: <ShieldCheck size={15} /> },
-  { key: 'cost-report', label: 'Cost Report', icon: <PieChart size={15} /> },
-];
+function daysInclusive(a: string, b: string) {
+  const [y1, m1, d1] = a.split('-').map(Number); const [y2, m2, d2] = b.split('-').map(Number);
+  return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86400000) + 1;
+}
 
-// Overview's step-card grid, matching Keka's own "Run Payroll" dashboard (§3.1 of the restyle
-// spec) - every other step as a clickable card instead of leaving Overview a dead end. Excludes
-// 'overview' itself; tone values cycle through the app's existing semantic tokens (StatTile's own
-// convention) rather than introducing new colors.
-const OVERVIEW_CARDS: { key: StepKey; label: string; caption: string; icon: ReactNode; tone: string }[] = [
-  { key: 'payslips', label: 'Payslips', caption: "Review and recompute every employee's payslip for this cycle.", icon: <Receipt size={20} />, tone: 'var(--info)' },
-  { key: 'leave-attendance', label: 'Leave, Attendance & Payable Units', caption: 'Decide leave-applied and no-attendance cases; review payable units.', icon: <CalendarCheck size={20} />, tone: 'var(--brand)' },
-  { key: 'joiners-exits', label: 'New Joinees & Exits', caption: 'Employees who joined or exited within this cycle.', icon: <UserRoundPlus size={20} />, tone: 'var(--ok)' },
-  { key: 'bonus-revisions-ot', label: 'Bonus, Salary Revisions & Overtime', caption: 'Ad-hoc bonus/overtime payments and mid-cycle salary revisions.', icon: <Gift size={20} />, tone: 'var(--warn)' },
-  { key: 'reimbursement-adhoc', label: 'Reimbursement, Adhoc Payment, Deduction', caption: 'Cleared expense claims, ad-hoc payments and deductions.', icon: <ReceiptIcon size={20} />, tone: 'var(--info)' },
-  { key: 'holds-arrears', label: 'Salaries on Hold & Arrears', caption: 'Employees excluded from processing or payout, and pending arrears.', icon: <PauseCircle size={20} />, tone: 'var(--risk)' },
-  { key: 'statutory-override', label: 'Override (PF, ESI, PT)', caption: 'Per-employee overrides to the computed statutory deductions.', icon: <ShieldCheck size={20} />, tone: 'var(--brand)' },
-  { key: 'cost-report', label: 'Cost Report', caption: "This run's total cost broken down by department and project.", icon: <PieChart size={20} />, tone: 'var(--ok)' },
-];
+const STEP_ICON: Record<PayrollStepKey, ReactNode> = {
+  LEAVE_ATTENDANCE: <CalendarCheck size={20} />, JOINERS_EXITS: <UserRoundPlus size={20} />, BONUS_REVISIONS_OT: <Gift size={20} />,
+  REIMBURSEMENT_ADHOC: <ReceiptIcon size={20} />, HOLDS_ARREARS: <PauseCircle size={20} />, OVERRIDE: <ShieldCheck size={20} />,
+};
+const STEP_TONE: Record<PayrollStepKey, string> = {
+  LEAVE_ATTENDANCE: 'var(--brand)', JOINERS_EXITS: 'var(--ok)', BONUS_REVISIONS_OT: 'var(--warn)',
+  REIMBURSEMENT_ADHOC: 'var(--info)', HOLDS_ARREARS: 'var(--risk)', OVERRIDE: 'var(--brand)',
+};
 
-type LeaveAttendanceSubTab = 'leave-applied' | 'no-attendance' | 'lop-summary' | 'lop-reversal' | 'payable-units';
-const LEAVE_ATTENDANCE_SUBTABS: TabDef<LeaveAttendanceSubTab>[] = [
-  { key: 'leave-applied', label: 'Leave Applied' },
-  { key: 'no-attendance', label: 'No Attendance' },
-  { key: 'lop-summary', label: 'LOP Summary', disabled: true, title: 'Not available in this release - use the Payslips tab\'s Recompute/Override LOP actions' },
-  { key: 'lop-reversal', label: 'LOP Reversal', disabled: true, title: 'Use the Payslips tab\'s Override LOP action on the historical cycle\'s own run - it now raises Arrears automatically when that cycle is already closed' },
-  { key: 'payable-units', label: 'Payable Units' },
-];
-
-// "Salary Component Claim" and "Expenses" used to be two separate sub-tabs that rendered the
-// exact same component with no difference - reads as broken ("I clicked a different tab and
-// nothing changed") rather than two genuinely distinct views. Collapsed into one.
-type ReimbursementSubTab = 'salary-component-claim' | 'adhoc-payments' | 'adhoc-deductions';
-const REIMBURSEMENT_SUBTABS: TabDef<ReimbursementSubTab>[] = [
-  { key: 'salary-component-claim', label: 'Salary Component Claim / Expenses' },
-  { key: 'adhoc-payments', label: 'Adhoc Payments', icon: <PlusCircle size={14} /> },
-  { key: 'adhoc-deductions', label: 'Adhoc Deductions', icon: <MinusCircle size={14} /> },
-];
-
-type BonusRevisionsOtSubTab = 'bonus-ot' | 'salary-revision';
-const BONUS_REVISIONS_OT_SUBTABS: TabDef<BonusRevisionsOtSubTab>[] = [
-  { key: 'bonus-ot', label: 'Bonus & Overtime' },
-  { key: 'salary-revision', label: 'Salary Revision' },
-];
-
-type HoldsSubTab = 'processing-hold' | 'payout-hold' | 'arrears';
-const HOLDS_SUBTABS: TabDef<HoldsSubTab>[] = [
-  { key: 'processing-hold', label: 'Salary Processing on Hold' },
-  { key: 'payout-hold', label: 'Salary Payout on Hold' },
-  { key: 'arrears', label: 'Arrears', icon: <History size={14} /> },
-];
-
-function RollbackModal({ onClose, onConfirm }: { onClose: () => void; onConfirm: (reason: string) => Promise<void> }) {
+function UnlockModal({ onClose, onConfirm }: { onClose: () => void; onConfirm: (reason: string) => Promise<boolean> }) {
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -127,25 +63,93 @@ function RollbackModal({ onClose, onConfirm }: { onClose: () => void; onConfirm:
     if (!reason.trim()) return;
     setSubmitting(true);
     try {
-      await onConfirm(reason.trim());
-      onClose();
+      if (await onConfirm(reason.trim())) onClose();
     } finally {
       setSubmitting(false);
     }
   }
 
   return (
-    <Modal title="Rollback Run" subtitle="Reverts this run back to DRAFT for reprocessing. Every payslip and review decision will be regenerated." onClose={onClose}>
+    <Modal title="Unlock Payroll" subtitle="Moves this run back to PROCESSED so inputs can be edited and payroll processed again. Blocked if a later month is already locked." onClose={onClose}>
       <FormRow>
         <label style={labelStyle}>Reason</label>
         <textarea value={reason} onChange={e => setReason(e.target.value)} style={{ ...inputStyle, minHeight: 80, resize: 'vertical' }} />
       </FormRow>
       <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
         <BtnGhost onClick={onClose}>Cancel</BtnGhost>
-        <BtnPrimary onClick={submit} disabled={!reason.trim() || submitting}>{submitting ? 'Rolling back…' : 'Rollback'}</BtnPrimary>
+        <BtnPrimary onClick={submit} disabled={!reason.trim() || submitting}>{submitting ? 'Unlocking…' : 'Unlock'}</BtnPrimary>
       </div>
     </Modal>
   );
+}
+
+/** Confirmation before locking: the existing pre-approval checks - who needs attention and what changed in net pay since last month. */
+function LockModal({ preApproval, steps, onClose, onConfirm }: { preApproval: PreApprovalSummaryResponse | null; steps: PayrollRunStepResponse[]; onClose: () => void; onConfirm: () => Promise<boolean> }) {
+  const [submitting, setSubmitting] = useState(false);
+  async function submit() {
+    setSubmitting(true);
+    try { if (await onConfirm()) onClose(); } finally { setSubmitting(false); }
+  }
+  const attention = preApproval?.needsAttentionDetails ?? [];
+  const variances = preApproval?.variances ?? [];
+  const open = incompleteSteps(steps);
+  return (
+    <Modal title="Lock Payroll" subtitle="Locking makes this month final: every input becomes read-only and payslips can be released. Only Unlock reopens it." onClose={onClose} wide>
+      <div style={{ maxHeight: '55vh', overflowY: 'auto', marginBottom: 14 }}>
+        {open.length > 0 && (
+          <div style={{ ...panelStyle, padding: '10px 14px', marginBottom: 14, fontSize: 13 }}>
+            <strong>{open.length} of {steps.length} steps aren't marked complete</strong> (you can still lock):
+            <ul style={{ margin: '6px 0 0', paddingLeft: 18, color: 'var(--txt-mut)' }}>
+              {open.map(st => <li key={st.stepKey}>{st.label} - {STEP_STATUS_LABEL[st.status]}</li>)}
+            </ul>
+          </div>
+        )}
+        <div className="nf-pr-subhead">Needs attention ({attention.length})</div>
+        {attention.length === 0
+          ? <div style={{ color: 'var(--txt-mut)', fontSize: 13, marginBottom: 14 }}>No employees need attention.</div>
+          : (
+            <div style={{ ...panelStyle, marginBottom: 14 }}>
+              <table className="nf-pr-table nf-pr-aligned nf-pr-c2" style={{ width: '100%', borderCollapse: 'collapse' }}>
+                <thead><tr>{['Employee', 'Reason(s)'].map(h => <th key={h} style={thStyle}>{h}</th>)}</tr></thead>
+                <tbody>{attention.map(i => <tr key={i.employeeId}><td style={tdStyle}>{i.employeeName}</td><td style={tdStyle}>{i.reasons.join(', ')}</td></tr>)}</tbody>
+              </table>
+            </div>
+          )}
+        <div className="nf-pr-subhead">Net pay changes since last month ({variances.length})</div>
+        {variances.length === 0
+          ? <div style={{ color: 'var(--txt-mut)', fontSize: 13 }}>No net-pay changes to review.</div>
+          : (
+            <div style={panelStyle}>
+              <table className="nf-pr-table nf-pr-aligned nf-pr-c5" style={{ width: '100%', borderCollapse: 'collapse' }}>
+                <thead><tr>{['Employee', 'Previous Net', 'Current Net', 'Change', 'Likely Reason(s)'].map(h => <th key={h} style={thStyle}>{h}</th>)}</tr></thead>
+                <tbody>{variances.map(v => (
+                  <tr key={v.employeeId}>
+                    <td style={tdStyle}>{v.employeeName}</td><td style={tdStyle}>{fmtCurrency(v.previousNetPay)}</td><td style={tdStyle}>{fmtCurrency(v.currentNetPay)}</td>
+                    <td style={{ ...tdStyle, color: v.delta >= 0 ? 'var(--ok)' : 'var(--risk)' }}>{v.delta >= 0 ? '+' : ''}{fmtCurrency(v.delta)}</td>
+                    <td style={tdStyle}>{v.drivers.join(', ')}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          )}
+      </div>
+      <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+        <BtnGhost onClick={onClose}>Cancel</BtnGhost>
+        <BtnPrimary onClick={submit} disabled={submitting}>{submitting ? 'Locking…' : 'Confirm & Lock'}</BtnPrimary>
+      </div>
+    </Modal>
+  );
+}
+
+const EVENT_LABEL: Record<PayrollRunEventResponse['eventType'], string> = {
+  OPENED: 'Month opened', PROCESSED: 'Payroll processed', STEP_COMPLETED: 'Step completed', LOCKED: 'Payroll locked', UNLOCKED: 'Payroll unlocked',
+};
+
+function costTile(label: string, value: number, prev: number | null | undefined, tone: string, sign: string | null) {
+  const delta = prev != null ? value - prev : null;
+  const hint = prev == null ? 'No previous month to compare'
+    : `Last month ${fmtCurrency(prev)} · ${delta === 0 ? 'no change' : `${delta! > 0 ? '+' : '-'}${fmtCurrency(Math.abs(delta!))}`}`;
+  return <StatTile key={label} tone={tone} icon={<IndianRupee size={20} />} label={sign ? `${sign} ${label}` : label} value={fmtCurrency(value)} hint={hint} />;
 }
 
 /**
@@ -159,12 +163,13 @@ function RollbackModal({ onClose, onConfirm }: { onClose: () => void; onConfirm:
  * once its backend exists.
  */
 const FAQ_ITEMS: FaqItem[] = [
-  { q: 'What does Regenerate do?', a: 'Rebuilds every payslip in this run from scratch using current data - updated LOP, ad-hoc payments, statutory rules, holds and arrears. Only available in Draft; it replaces the existing draft payslips, it doesn’t add to them.' },
-  { q: 'What do Submit, Approve and Disburse actually change?', a: 'They move the run through its lifecycle: Submit sends a Draft for approval, Approve locks in the numbers as final, Disburse marks it as paid out. Which buttons you see depends on the run’s current status and your permissions.' },
-  { q: 'Can I undo an action after Approve or Disburse?', a: 'Use Rollback - it reverts the run back to Draft with a required reason, so you can fix something and regenerate. It’s available only at the stages where this app allows a reversal.' },
-  { q: 'Where do Arrears come from?', a: 'They’re never entered directly - a backdated salary revision, an LOP reversal, or releasing a salary hold automatically creates an arrears row, which the next regenerate picks up as a line item. The Arrears tab (under Holds & Arrears) is read-only, showing what’s pending or already applied.' },
-  { q: 'What’s the difference between a Processing Hold and a Payout Hold?', a: 'A Processing Hold excludes someone from this run entirely - regenerate and they’re skipped. A Payout Hold still includes them in the run’s numbers but holds back the actual disbursement for that person.' },
-  { q: 'Why can’t I edit a statutory deduction amount directly on a payslip?', a: 'Payslip line items are rebuilt on every regenerate, so a direct edit would be silently lost. Use Statutory Override instead - it persists independently of any one run and survives regeneration.' },
+  { q: 'What does Process Payroll do?', a: 'Calculates a payslip for everyone except employees on a processing hold, using current LOP, ad-hoc payments, statutory rules, holds and arrears, and moves the run to Processed. Opening a month calculates nothing. You can run it again as often as you like before locking - each pass replaces the previous payslips.' },
+  { q: 'Do I have to finish every step before processing?', a: 'No. The six input steps guide you through what to check, and "Mark as Complete" only helps you keep track. Process Payroll and Lock are never blocked by incomplete steps; the Lock confirmation just lists the ones you haven\u2019t completed. Changing anything in a completed step puts it back in progress.' },
+  { q: 'When can I lock the payroll?', a: 'Once the run is Processed and the Leave Applied and No Attendance reviews are fully decided. The confirmation shows who still needs attention and how net pay changed since last month. A locked run is final: every input step is read-only.' },
+  { q: 'How do I change a locked month?', a: 'Use Unlock (needs a reason). It moves the run back to Processed so you can edit inputs and process again. It is blocked while a later month is already locked. Every unlock is kept in the Activity panel.' },
+  { q: 'Where do Arrears come from?', a: 'They’re never entered directly - a backdated salary revision, an LOP reversal, or releasing a salary hold automatically creates an arrears row, which the next Process Payroll picks up as a line item. The Arrears tab (under Holds & Arrears) is read-only.' },
+  { q: 'What’s the difference between a Processing Hold and a Payout Hold?', a: 'A Processing Hold excludes someone from this run entirely - Process Payroll skips them. A Payout Hold still includes them in the run’s numbers but holds back the actual payment for that person.' },
+  { q: 'Why can’t I edit a statutory deduction amount directly on a payslip?', a: 'Payslip line items are rebuilt on every Process Payroll, so a direct edit would be silently lost. Use Statutory Override instead - it persists independently of any one run and survives reprocessing.' },
 ];
 
 export default function PayrollRunDetailPage() {
@@ -178,21 +183,21 @@ export default function PayrollRunDetailPage() {
 
   const [run, setRun] = useState<PayrollRunResponse | null>(null);
   const [payGroups, setPayGroups] = useState<PayGroupResponse[]>([]);
-  const [step, setStep] = useState<StepKey>('overview');
-  const [leaveAttendanceSubTab, setLeaveAttendanceSubTab] = useState<LeaveAttendanceSubTab>('leave-applied');
-  const [reimbursementSubTab, setReimbursementSubTab] = useState<ReimbursementSubTab>('adhoc-payments');
-  const [holdsSubTab, setHoldsSubTab] = useState<HoldsSubTab>('processing-hold');
-  const [bonusRevisionsOtSubTab, setBonusRevisionsOtSubTab] = useState<BonusRevisionsOtSubTab>('bonus-ot');
+  const [steps, setSteps] = useState<PayrollRunStepResponse[]>([]);
   const [busy, setBusy] = useState(false);
-  const [showRollback, setShowRollback] = useState(false);
-  const [rollbackHistory, setRollbackHistory] = useState<PayrollRunRollbackResponse[]>([]);
+  const [showUnlock, setShowUnlock] = useState(false);
+  const [showLock, setShowLock] = useState(false);
+  const [activity, setActivity] = useState<PayrollRunEventResponse[]>([]);
+  const [summary, setSummary] = useState<PayrollRunSummaryResponse | null>(null);
   const [preApproval, setPreApproval] = useState<PreApprovalSummaryResponse | null>(null);
   const [showNeedsAttention, setShowNeedsAttention] = useState(false);
 
   const reload = useCallback(() => {
     if (!runId) return;
     payrollApi.getRun(runId, token).then(setRun).catch(() => showToast('error', 'Failed to load this payroll run'));
-    payrollApi.rollbackHistory(runId, token).then(setRollbackHistory).catch(() => {});
+    payrollApi.runActivity(runId, token).then(setActivity).catch(() => {});
+    payrollApi.runSummary(runId, token).then(setSummary).catch(() => {});
+    payrollApi.runSteps(runId, token).then(setSteps).catch(() => {});
     payrollApi.preApprovalSummary(runId, token).then(setPreApproval).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runId, token]);
@@ -204,14 +209,17 @@ export default function PayrollRunDetailPage() {
   // company has more than one).
   useEffect(() => { payrollApi.listPayGroups(token).then(setPayGroups).catch(() => {}); }, [token]);
 
-  async function act(action: () => Promise<PayrollRunResponse>, successMessage: string) {
+  async function act(action: () => Promise<PayrollRunResponse>, successMessage: string): Promise<boolean> {
     setBusy(true);
     try {
       const updated = await action();
       setRun(updated);
+      reload();
       showToast('success', successMessage);
+      return true;
     } catch (e) {
       showToast('error', e instanceof Error ? e.message : 'Action failed');
+      return false;
     } finally {
       setBusy(false);
     }
@@ -221,8 +229,13 @@ export default function PayrollRunDetailPage() {
     return <div style={{ padding: '24px 28px', color: 'var(--txt-mut)' }}>Loading…</div>;
   }
 
+  const locked = run.status === 'LOCKED';
   const actions = canConfigure ? availableActions(run.status) : [];
+  const calendarDays = summary?.calendarDays ?? daysInclusive(run.cycleStart, run.cycleEnd);
   const payGroupName = payGroups.find(pg => pg.id === run.payGroupId)?.name;
+  const go = (slug: string) => navigate(`/payroll-runs/${runId}/${slug}`);
+  const done = completedCount(steps);
+  const stepOf = (key: PayrollStepKey) => steps.find(x => x.stepKey === key);
 
   return (
     <div style={{ padding: '24px 28px' }}>
@@ -233,38 +246,21 @@ export default function PayrollRunDetailPage() {
       <div className="nf-page-hdr nf-pr-hdr">
         <PageTitleBlock icon={Wallet}>
           <h1 style={{ margin: 0, fontSize: 22, fontWeight: 800, letterSpacing: '-.01em', color: 'var(--txt)' }}>
-            {(() => { const [y, m] = run.cycleEnd.split('-').map(Number); return new Date(y, m - 1, 1).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }); })()} Payroll
+            {runTitle(run.cycleStart, run.cycleEnd, calendarDays)}
           </h1>
           <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <span style={{ fontSize: 12.5, color: 'var(--txt-mut)' }}>{fmtCycle(run.cycleStart, run.cycleEnd)}</span>
             <StatusBadge status={run.status} />
             {payGroupName && <span style={{ fontSize: 12.5, color: 'var(--txt-mut)' }}>{payGroupName}</span>}
+            <span style={{ fontSize: 12.5, color: 'var(--txt-mut)' }}>
+              {run.processedAt ? `Payroll was last processed on ${fmtDateTime(run.processedAt)} by ${run.processedBy ? nameFor(run.processedBy) : '-'}` : 'Payroll has not been processed yet'}
+            </span>
           </div>
-          <ol className="nf-pr-life" aria-label="Run progress">
-            {LIFECYCLE.map((l, i) => {
-              const at = LIFECYCLE.findIndex(x => x.key === run.status);
-              return <li key={l.key} className={i < at ? 'is-done' : i === at ? 'is-now' : ''}><button type="button" onClick={() => { setStep('overview'); document.querySelector('.nf-pr-panel')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }} title="Show run status"><span className="nf-pr-life-dot">{i < at ? <CheckCircle2 size={13} /> : i + 1}</span>{l.label}</button></li>;
-            })}
-          </ol>
         </PageTitleBlock>
 
         <div className="nf-pr-hero-actions">
-          {actions.includes('regenerate') && (
-            <BtnGhost disabled={busy} onClick={() => act(() => payrollApi.generateDraft({ payGroupId: run.payGroupId, referenceDate: run.cycleStart }, token), 'Draft regenerated')}>
-              Regenerate
-            </BtnGhost>
-          )}
-          {actions.includes('submit') && (
-            <BtnPrimary disabled={busy} onClick={() => act(() => payrollApi.submit(runId, token), 'Submitted for approval')}>Submit</BtnPrimary>
-          )}
-          {actions.includes('approve') && (
-            <BtnPrimary disabled={busy} onClick={() => act(() => payrollApi.approve(runId, token), 'Approved')}>Approve</BtnPrimary>
-          )}
-          {actions.includes('disburse') && (
-            <BtnPrimary disabled={busy} onClick={() => act(() => payrollApi.disburse(runId, token), 'Disbursed')}>Disburse</BtnPrimary>
-          )}
-          {actions.includes('rollback') && (
-            <BtnGhost disabled={busy} onClick={() => setShowRollback(true)}><Undo2 size={14} style={{ marginRight: 6, verticalAlign: 'text-bottom' }} />Rollback</BtnGhost>
+          <BtnGhost onClick={() => go('cost-report')}><PieChart size={14} style={{ marginRight: 6, verticalAlign: 'text-bottom' }} />Cost report</BtnGhost>
+          {actions.includes('unlock') && (
+            <BtnGhost disabled={busy} onClick={() => setShowUnlock(true)}><LockOpen size={14} style={{ marginRight: 6, verticalAlign: 'text-bottom' }} />Unlock</BtnGhost>
           )}
         </div>
       </div>
@@ -272,128 +268,98 @@ export default function PayrollRunDetailPage() {
       <WithFaqPanel items={FAQ_ITEMS} title="Payroll Run Help">
       <div>
       <div className="nf-pr-tiles" style={{ marginBottom: 18 }}>
-        <StatTile tone="var(--info)" icon={<Users size={20} />} label="Employees" value={String(run.employeeCount)} hint="Paid in this cycle" onClick={() => setStep('payslips')} />
-        <StatTile tone="var(--brand)" icon={<IndianRupee size={20} />} label="Gross Pay" value={fmtCurrency(run.totalGross)} hint="Before deductions" onClick={() => setStep('payslips')} />
-        <StatTile tone="var(--warn)" icon={<MinusCircle size={20} />} label="Deductions" value={fmtCurrency(run.totalDeductions)} hint="Total withheld" onClick={() => setStep('cost-report')} />
-        <StatTile tone="var(--ok)" icon={<IndianRupee size={20} />} label="Net Pay" value={fmtCurrency(run.totalNet)} hint="Take-home total" onClick={() => setStep('payslips')} />
+        <StatTile tone="var(--info)" icon={<Users size={20} />} label="Total Employees" value={String(summary?.totalEmployees ?? run.employeeCount)} hint={summary ? `↑ ${summary.joinees} joinees · ↓ ${summary.exits} exits` : undefined} onClick={() => go('joiners-exits')} />
+        <StatTile tone="var(--brand)" icon={<CalendarCheck size={20} />} label="Calendar Days" value={String(calendarDays)} hint="In this cycle" />
+        <StatTile tone="var(--ok)" icon={<CheckCircle2 size={20} />} label="Payroll Processed" value={`${summary?.processedCount ?? 0}/${summary?.totalEmployees ?? 0}`} hint="Employees processed" onClick={() => go('review')} />
       </div>
+      {summary && (
+        <div className="nf-pr-tiles" style={{ marginBottom: 18 }}>
+          {costTile('Employee Deposit', summary.employeeDeposit, summary.previousEmployeeDeposit, 'var(--ok)', null)}
+          {costTile('Total Deductions', summary.totalDeductions, summary.previousTotalDeductions, 'var(--warn)', '+')}
+          {costTile('Total Contributions', summary.totalContributions, summary.previousTotalContributions, 'var(--info)', '+')}
+          {costTile('Total Payroll Cost', summary.totalPayrollCost, summary.previousTotalPayrollCost, 'var(--brand)', '=')}
+        </div>
+      )}
 
-      <div className="nf-pr-settabs-wrap nf-pr-steptabs-wrap">
-        <TabBar tabs={STEPS} active={step} onChange={setStep} ariaLabel="Payroll run steps" className="nf-tabs-card nf-pr-settabs" />
-      </div>
-
-      {step === 'overview' && (
-        <>
-          <div className="nf-pr-steps">
-            {OVERVIEW_CARDS.map(c => (
-              <StepCard key={c.key} icon={c.icon} tone={c.tone} label={c.label} caption={c.caption} onClick={() => setStep(c.key)} />
-            ))}
-          </div>
-          <div className="nf-pr-panel">
-            <SectionHead title="Run Status" />
-            <dl className="nf-pr-rs">
-              {([
-                ['Submitted', fmtDateTime(run.submittedAt), !!run.submittedAt],
-                ['Approved', fmtDateTime(run.approvedAt), !!run.approvedAt],
-                ['Disbursed', fmtDateTime(run.disbursedAt), !!run.disbursedAt],
-                ['Pending Approval Stage', run.pendingApprovalStage ?? '-', !!run.pendingApprovalStage],
-              ] as [string, string, boolean][]).map(([k, v, on]) => (
-                <button type="button" key={k} className={on ? 'is-on' : ''} onClick={() => setStep('payslips')} title="Open the Payslips step"><dt>{k}</dt><dd>{v}</dd></button>
-              ))}
-            </dl>
-          </div>
-
-          {preApproval && (
-            <div style={{ marginTop: 18 }}>
-              <SectionHead title="Pre-Approval Summary" />
-
-              <div className="nf-pr-tiles" style={{ marginBottom: 18 }}>
-                {([
-                  ['Gross Pay', preApproval.current.grossPay, preApproval.previous?.grossPay, 'var(--brand)', 'payslips'],
-                  ['Deductions', preApproval.current.totalDeductions, preApproval.previous?.totalDeductions, 'var(--warn)', 'cost-report'],
-                  ['Net Pay', preApproval.current.netPay, preApproval.previous?.netPay, 'var(--ok)', 'payslips'],
-                  ['Employer Contributions', preApproval.current.employerContributions, preApproval.previous?.employerContributions, 'var(--info)', 'cost-report'],
-                ] as const).map(([label, value, prevValue, tone, goTo]) => {
-                  const delta = prevValue != null ? value - prevValue : null;
-                  const hint = delta == null ? 'No previous cycle to compare'
-                    : delta === 0 ? 'No change vs last cycle'
-                    : `${delta > 0 ? 'Up' : 'Down'} ${fmtCurrency(Math.abs(delta))} vs last cycle`;
-                  return <StatTile key={label} tone={tone} icon={<IndianRupee size={20} />} label={label} value={fmtCurrency(value)} hint={hint} onClick={() => setStep(goTo)} />;
-                })}
-              </div>
-
-              <div className="nf-pr-tiles" style={{ marginBottom: 20 }}>
-                <StatTile tone="var(--info)" icon={<CheckCircle2 size={20} />} label="Processed" value={String(preApproval.processedCount)} hint="Included in this run" onClick={() => setStep('payslips')} />
-                <StatTile tone="var(--warn)" icon={<PauseCircle size={20} />} label="On Hold" value={String(preApproval.onHoldCount)} hint="Held back from this run" onClick={() => setStep('holds-arrears')} />
-                <StatTile
-                  tone="var(--risk)" icon={<AlertTriangle size={20} />} label="Needs Attention"
-                  value={String(preApproval.needsAttentionCount)}
-                  hint={preApproval.needsAttentionCount > 0 ? (showNeedsAttention ? 'Click to hide details' : 'Click to see who, and why') : undefined}
-                  onClick={preApproval.needsAttentionCount > 0 ? () => setShowNeedsAttention(v => !v) : undefined}
-                />
-              </div>
-
-              {showNeedsAttention && preApproval.needsAttentionDetails.length > 0 && (
-                <div style={{ marginBottom: 20 }}>
-                  <div className="nf-pr-subhead">
-                    Employees needing attention before approval
-                  </div>
-                  <div style={panelStyle}>
-                    <table className="nf-pr-table nf-pr-aligned nf-pr-c2" style={{ width: '100%', borderCollapse: 'collapse' }}>
-                      <thead><tr>{['Employee', 'Reason(s)'].map(h => <th key={h} style={thStyle}>{h}</th>)}</tr></thead>
-                      <tbody>
-                        {preApproval.needsAttentionDetails.map(item => (
-                          <tr key={item.employeeId}>
-                            <td style={tdStyle}>{item.employeeName}</td>
-                            <td style={tdStyle}>{item.reasons.join(', ')}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-
-              {preApproval.variances.length > 0 && (
-                <div>
-                  <div className="nf-pr-subhead">
-                    Employees whose net pay changed vs last cycle
-                  </div>
-                  <div style={panelStyle}>
-                    <table className="nf-pr-table nf-pr-aligned nf-pr-c5" style={{ width: '100%', borderCollapse: 'collapse' }}>
-                      <thead><tr>{['Employee', 'Previous Net', 'Current Net', 'Change', 'Likely Reason(s)'].map(h => <th key={h} style={thStyle}>{h}</th>)}</tr></thead>
-                      <tbody>
-                        {preApproval.variances.map(v => (
-                          <tr key={v.employeeId}>
-                            <td style={tdStyle}>{v.employeeName}</td>
-                            <td style={tdStyle}>{fmtCurrency(v.previousNetPay)}</td>
-                            <td style={tdStyle}>{fmtCurrency(v.currentNetPay)}</td>
-                            <td style={{ ...tdStyle, color: v.delta >= 0 ? 'var(--ok)' : 'var(--risk)' }}>
-                              {v.delta >= 0 ? '+' : ''}{fmtCurrency(v.delta)}
-                            </td>
-                            <td style={tdStyle}>{v.drivers.join(', ')}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-            </div>
+      <section className="nf-pr-runpanel" aria-label="Run Payroll">
+        <SectionHead title="Run Payroll" />
+        <div style={{ fontSize: 13, color: 'var(--txt-mut)' }}>Work through the inputs below, then process payroll. Marking a step complete is optional.</div>
+        <div className="nf-pr-runcards">
+          {STEP_DEFS.map(def => {
+            const st = stepOf(def.key);
+            const complete = st?.status === 'COMPLETED';
+            return (
+              <button type="button" key={def.key} className={`nf-pr-runcard${complete ? ' is-done' : ''}`} style={{ ['--mk' as string]: STEP_TONE[def.key] }} onClick={() => go(def.slug)}>
+                <span className="nf-pr-stepcard-ico" style={{ ['--mk' as string]: STEP_TONE[def.key] }}>{STEP_ICON[def.key]}</span>
+                <span>
+                  <div className="nf-pr-runcard-title">{def.label}</div>
+                  <div className="nf-pr-runcard-status">{stepStatusLine(st, fmtDateTime)}</div>
+                </span>
+                {complete && <span className="nf-pr-runcard-tick" title="Marked complete" aria-label="Completed"><Check size={14} /></span>}
+              </button>
+            );
+          })}
+        </div>
+        <div style={{ fontSize: 12.5, color: 'var(--txt-mut)', marginBottom: 6 }}>{done} of {STEP_DEFS.length} steps completed</div>
+        <div className="nf-pr-progress" role="progressbar" aria-valuemin={0} aria-valuemax={STEP_DEFS.length} aria-valuenow={done}><span style={{ width: `${(done / STEP_DEFS.length) * 100}%` }} /></div>
+        <div className="nf-pr-runactions">
+          {actions.includes('process') && (
+            <BtnPrimary disabled={busy} onClick={() => act(() => payrollApi.processRun(runId, token), 'Payroll processed')}>
+              <Play size={14} style={{ marginRight: 6, verticalAlign: 'text-bottom' }} />{busy ? 'Processing…' : 'Process Payroll'}
+            </BtnPrimary>
           )}
+          <BtnGhost onClick={() => go('review')}><ClipboardList size={14} style={{ marginRight: 6, verticalAlign: 'text-bottom' }} />Review all employees</BtnGhost>
+          {canConfigure && !locked && (
+            <BtnGhost disabled={busy || !canLock(run.status)} onClick={() => setShowLock(true)}>
+              <Lock size={14} style={{ marginRight: 6, verticalAlign: 'text-bottom' }} />Lock Payroll
+            </BtnGhost>
+          )}
+        </div>
+      </section>
 
-          {rollbackHistory.length > 0 && (
-            <div style={{ marginTop: 18 }}>
-              <SectionHead title="Rollback History" />
+      {preApproval && (
+        <div style={{ marginTop: 18 }}>
+          <SectionHead title="Pre-Approval Summary" />
+
+          <div className="nf-pr-tiles" style={{ marginBottom: 18 }}>
+            {([
+              ['Gross Pay', preApproval.current.grossPay, preApproval.previous?.grossPay, 'var(--brand)', 'review'],
+              ['Deductions', preApproval.current.totalDeductions, preApproval.previous?.totalDeductions, 'var(--warn)', 'cost-report'],
+              ['Net Pay', preApproval.current.netPay, preApproval.previous?.netPay, 'var(--ok)', 'review'],
+              ['Employer Contributions', preApproval.current.employerContributions, preApproval.previous?.employerContributions, 'var(--info)', 'cost-report'],
+            ] as const).map(([label, value, prevValue, tone, goTo]) => {
+              const delta = prevValue != null ? value - prevValue : null;
+              const hint = delta == null ? 'No previous cycle to compare'
+                : delta === 0 ? 'No change vs last cycle'
+                : `${delta > 0 ? 'Up' : 'Down'} ${fmtCurrency(Math.abs(delta))} vs last cycle`;
+              return <StatTile key={label} tone={tone} icon={<IndianRupee size={20} />} label={label} value={fmtCurrency(value)} hint={hint} onClick={() => go(goTo)} />;
+            })}
+          </div>
+
+          <div className="nf-pr-tiles" style={{ marginBottom: 20 }}>
+            <StatTile tone="var(--info)" icon={<CheckCircle2 size={20} />} label="Processed" value={String(preApproval.processedCount)} hint="Included in this run" onClick={() => go('review')} />
+            <StatTile tone="var(--warn)" icon={<PauseCircle size={20} />} label="On Hold" value={String(preApproval.onHoldCount)} hint="Held back from this run" onClick={() => go('holds-arrears')} />
+            <StatTile
+              tone="var(--risk)" icon={<AlertTriangle size={20} />} label="Needs Attention"
+              value={String(preApproval.needsAttentionCount)}
+              hint={preApproval.needsAttentionCount > 0 ? (showNeedsAttention ? 'Click to hide details' : 'Click to see who, and why') : undefined}
+              onClick={preApproval.needsAttentionCount > 0 ? () => setShowNeedsAttention(v => !v) : undefined}
+            />
+          </div>
+
+          {showNeedsAttention && preApproval.needsAttentionDetails.length > 0 && (
+            <div style={{ marginBottom: 20 }}>
+              <div className="nf-pr-subhead">
+                Employees needing attention before approval
+              </div>
               <div style={panelStyle}>
-                <table className="nf-pr-table nf-pr-aligned nf-pr-c3" style={{ width: '100%', borderCollapse: 'collapse' }}>
-                  <thead><tr>{['When', 'By', 'Reason'].map(h => <th key={h} style={thStyle}>{h}</th>)}</tr></thead>
+                <table className="nf-pr-table nf-pr-aligned nf-pr-c2" style={{ width: '100%', borderCollapse: 'collapse' }}>
+                  <thead><tr>{['Employee', 'Reason(s)'].map(h => <th key={h} style={thStyle}>{h}</th>)}</tr></thead>
                   <tbody>
-                    {rollbackHistory.map(h => (
-                      <tr key={h.id}>
-                        <td style={tdStyle}>{fmtDateTime(h.rolledBackAt)}</td>
-                        <td style={tdStyle}>{h.rolledBackBy ? nameFor(h.rolledBackBy) : '-'}</td>
-                        <td style={tdStyle}>{h.reason}</td>
+                    {preApproval.needsAttentionDetails.map(item => (
+                      <tr key={item.employeeId}>
+                        <td style={tdStyle}>{item.employeeName}</td>
+                        <td style={tdStyle}>{item.reasons.join(', ')}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -401,61 +367,69 @@ export default function PayrollRunDetailPage() {
               </div>
             </div>
           )}
-        </>
-      )}
 
-      {step === 'payslips' && <PayslipsTab runId={runId} payGroupId={run.payGroupId} cycleStart={run.cycleStart} runStatus={run.status} canConfigure={canConfigure} />}
-
-      {step === 'joiners-exits' && <JoinersExitsTab runId={runId} />}
-
-      {step === 'leave-attendance' && (
-        <div>
-          <TabBar tabs={LEAVE_ATTENDANCE_SUBTABS} active={leaveAttendanceSubTab} onChange={setLeaveAttendanceSubTab} size="sm" className="nf-boxedtabs" ariaLabel="Leave, attendance and payable units steps" style={{ marginBottom: 16 }} />
-          {leaveAttendanceSubTab === 'leave-applied' && <LeaveAppliedReviewTab runId={runId} canConfigure={canConfigure} />}
-          {leaveAttendanceSubTab === 'no-attendance' && <NoAttendanceReviewTab runId={runId} canConfigure={canConfigure} />}
-          {leaveAttendanceSubTab === 'payable-units' && <PayableUnitsTab runId={runId} />}
+          {preApproval.variances.length > 0 && (
+            <div>
+              <div className="nf-pr-subhead">
+                Employees whose net pay changed vs last cycle
+              </div>
+              <div style={panelStyle}>
+                <table className="nf-pr-table nf-pr-aligned nf-pr-c5" style={{ width: '100%', borderCollapse: 'collapse' }}>
+                  <thead><tr>{['Employee', 'Previous Net', 'Current Net', 'Change', 'Likely Reason(s)'].map(h => <th key={h} style={thStyle}>{h}</th>)}</tr></thead>
+                  <tbody>
+                    {preApproval.variances.map(v => (
+                      <tr key={v.employeeId}>
+                        <td style={tdStyle}>{v.employeeName}</td>
+                        <td style={tdStyle}>{fmtCurrency(v.previousNetPay)}</td>
+                        <td style={tdStyle}>{fmtCurrency(v.currentNetPay)}</td>
+                        <td style={{ ...tdStyle, color: v.delta >= 0 ? 'var(--ok)' : 'var(--risk)' }}>
+                          {v.delta >= 0 ? '+' : ''}{fmtCurrency(v.delta)}
+                        </td>
+                        <td style={tdStyle}>{v.drivers.join(', ')}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
-      {step === 'bonus-revisions-ot' && (
-        <div>
-          <TabBar tabs={BONUS_REVISIONS_OT_SUBTABS} active={bonusRevisionsOtSubTab} onChange={setBonusRevisionsOtSubTab} size="sm" className="nf-boxedtabs" ariaLabel="Bonus, salary revisions and overtime steps" style={{ marginBottom: 16 }} />
-          {bonusRevisionsOtSubTab === 'bonus-ot' && <AdHocPaymentsTab runId={runId} canConfigure={canConfigure} />}
-          {bonusRevisionsOtSubTab === 'salary-revision' && <SalaryRevisionTab runId={runId} payGroupId={run.payGroupId} canConfigure={canConfigure} />}
+      <div style={{ marginTop: 18 }}>
+        <SectionHead title="Activity" />
+        <div style={panelStyle}>
+          <table className="nf-pr-table nf-pr-aligned nf-pr-c3" style={{ width: '100%', borderCollapse: 'collapse' }}>
+            <thead><tr>{['When', 'Event', 'By'].map(h => <th key={h} style={thStyle}>{h}</th>)}</tr></thead>
+            <tbody>
+              {activity.map(ev => (
+                <tr key={ev.id}>
+                  <td style={tdStyle}>{fmtDateTime(ev.createdAt)}</td>
+                  <td style={tdStyle}>{EVENT_LABEL[ev.eventType] ?? ev.eventType}{ev.note ? ` - ${ev.note}` : ''}</td>
+                  <td style={tdStyle}>{ev.actorName ?? (ev.actorId ? nameFor(ev.actorId) : '-')}</td>
+                </tr>
+              ))}
+              {activity.length === 0 && <tr><td style={tdStyle} colSpan={3}>No activity yet.</td></tr>}
+            </tbody>
+          </table>
         </div>
-      )}
+      </div>
 
-      {step === 'reimbursement-adhoc' && (
-        <div>
-          <TabBar tabs={REIMBURSEMENT_SUBTABS} active={reimbursementSubTab} onChange={setReimbursementSubTab} size="sm" className="nf-boxedtabs" ariaLabel="Reimbursement, adhoc payment and deduction steps" style={{ marginBottom: 16 }} />
-          {reimbursementSubTab === 'salary-component-claim' && <SalaryComponentClaimTab runId={runId} />}
-          {reimbursementSubTab === 'adhoc-payments' && <AdHocPaymentsTab runId={runId} canConfigure={canConfigure} />}
-          {reimbursementSubTab === 'adhoc-deductions' && <AdHocDeductionsTab runId={runId} canConfigure={canConfigure} />}
-        </div>
-      )}
-
-      {step === 'holds-arrears' && (
-        <div>
-          <TabBar tabs={HOLDS_SUBTABS} active={holdsSubTab} onChange={setHoldsSubTab} size="sm" className="nf-boxedtabs" ariaLabel="Salaries on hold and arrears steps" style={{ marginBottom: 16 }} />
-          {holdsSubTab === 'processing-hold' && <SalaryHoldsTab runId={runId} holdType="PROCESSING" canConfigure={canConfigure} />}
-          {holdsSubTab === 'payout-hold' && <SalaryHoldsTab runId={runId} holdType="PAYOUT" canConfigure={canConfigure} />}
-          {holdsSubTab === 'arrears' && <ArrearsTab runId={runId} />}
-        </div>
-      )}
-
-      {step === 'statutory-override' && <StatutoryOverrideTab payGroupId={run.payGroupId} cycleStart={run.cycleStart} canConfigure={canConfigure} />}
-
-      {step === 'cost-report' && <CostReportTab runId={runId} runStatus={run.status} />}
       </div>
       </WithFaqPanel>
 
-      {showRollback && (
-        <RollbackModal
-          onClose={() => setShowRollback(false)}
-          onConfirm={async (reason) => {
-            await act(() => payrollApi.rollbackRun(runId, reason, token), 'Run rolled back to DRAFT');
-            payrollApi.rollbackHistory(runId, token).then(setRollbackHistory).catch(() => {});
-          }}
+      {showLock && (
+        <LockModal
+          preApproval={preApproval}
+          steps={steps}
+          onClose={() => setShowLock(false)}
+          onConfirm={() => act(() => payrollApi.lockRun(runId, token), 'Payroll locked')}
+        />
+      )}
+      {showUnlock && (
+        <UnlockModal
+          onClose={() => setShowUnlock(false)}
+          onConfirm={reason => act(() => payrollApi.unlockRun(runId, reason, token), 'Payroll unlocked')}
         />
       )}
     </div>

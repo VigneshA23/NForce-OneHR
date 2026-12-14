@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildMonthStrip } from './PayrollRunsPage';
+import { buildMonthStrip, currentFyStart } from './PayrollRunsPage';
 import type { PayGroupResponse, PayrollRunResponse, PayrollRunStatus } from '../api/payroll';
 
 const payGroup: PayGroupResponse = {
@@ -11,55 +11,66 @@ function run(cycleStart: string, cycleEnd: string, status: PayrollRunStatus): Pa
   return {
     id: `${cycleEnd}-${status}`, payGroupId: 'pg-1', cycleStart, cycleEnd, status,
     employeeCount: 2, totalGross: 100000, totalDeductions: 10000, totalNet: 90000,
-    submittedAt: null, approvedAt: null, disbursedAt: null, lastRolledBackAt: null,
-    lastRollbackReason: null, approvalStages: null, pendingApprovalStage: null, createdAt: '2026-01-01T00:00:00',
+    processedAt: null, processedBy: null, lockedAt: null, lockedBy: null, lastRolledBackAt: null,
+    lastRollbackReason: null, lastRolledBackBy: null, approvalStages: null, pendingApprovalStage: null, createdAt: '2026-01-01T00:00:00',
   };
 }
 
-// Today's date (Nov 10, 2026) falls inside the Oct 26 – Nov 25 cycle (ends in November), so that's
-// this pay group's "current" cycle for every test below.
+// Today (Nov 10, 2026) is inside the Oct 26 – Nov 25 cycle, which ends in November: FY 2026-27 (Apr 2026 - Mar 2027).
 const today = new Date(2026, 10, 10);
 
+describe('currentFyStart', () => {
+  it('resolves the financial year of the current cycle', () => {
+    expect(currentFyStart(payGroup, today)).toBe(2026);
+    expect(currentFyStart(payGroup, new Date(2027, 0, 10))).toBe(2026);
+    expect(currentFyStart(payGroup, new Date(2027, 2, 28))).toBe(2027); // past the 25th: the cycle ends in April 2027
+  });
+});
+
 describe('buildMonthStrip', () => {
-  it('marks the cycle containing today as CURRENT when no run exists for it yet', () => {
+  it('spans the 12 months of the financial year, Apr to Mar', () => {
     const tiles = buildMonthStrip(payGroup, [], today);
-    const novTile = tiles.find(t => t.label === 'Nov 2026')!;
-    expect(novTile.status).toBe('CURRENT');
-    expect(novTile.run).toBeNull();
+    expect(tiles).toHaveLength(12);
+    expect(tiles[0].label).toBe('Apr 2026');
+    expect(tiles[11].label).toBe('Mar 2027');
+  });
+
+  it('shows the cycle range on each tile', () => {
+    const tiles = buildMonthStrip(payGroup, [], today);
+    expect(tiles.find(t => t.label === 'Dec 2026')!.range).toBe('26 NOV – 25 DEC');
+  });
+
+  it('marks the current cycle and unopened past cycles as CURRENT', () => {
+    const tiles = buildMonthStrip(payGroup, [], today);
+    expect(tiles.find(t => t.label === 'Nov 2026')!.status).toBe('CURRENT');
+    expect(tiles.find(t => t.label === 'Aug 2026')!.status).toBe('CURRENT');
+    expect(tiles.find(t => t.label === 'Aug 2026')!.run).toBeNull();
   });
 
   it('marks cycles that start after today as UPCOMING', () => {
     const tiles = buildMonthStrip(payGroup, [], today);
-    const decTile = tiles.find(t => t.label === 'Dec 2026')!;
-    expect(decTile.status).toBe('UPCOMING');
+    expect(tiles.find(t => t.label === 'Dec 2026')!.status).toBe('UPCOMING');
+    expect(tiles.find(t => t.label === 'Mar 2027')!.status).toBe('UPCOMING');
   });
 
-  it('marks a past cycle with no run as NOT_GENERATED', () => {
-    const tiles = buildMonthStrip(payGroup, [], today);
-    const augTile = tiles.find(t => t.label === 'Aug 2026')!;
-    expect(augTile.status).toBe('NOT_GENERATED');
+  it('marks OPEN and PROCESSED runs as CURRENT', () => {
+    const open = run('2026-07-26', '2026-08-25', 'OPEN');
+    const processed = run('2026-08-26', '2026-09-25', 'PROCESSED');
+    const tiles = buildMonthStrip(payGroup, [open, processed], today);
+    expect(tiles.find(t => t.label === 'Aug 2026')!.status).toBe('CURRENT');
+    expect(tiles.find(t => t.label === 'Aug 2026')!.run).toBe(open);
+    expect(tiles.find(t => t.label === 'Sept 2026')!.status).toBe('CURRENT');
   });
 
-  it('marks any non-DISBURSED run as CURRENT regardless of calendar position', () => {
-    const draft = run('2026-07-26', '2026-08-25', 'DRAFT');
-    const tiles = buildMonthStrip(payGroup, [draft], today);
-    const augTile = tiles.find(t => t.label === 'Aug 2026')!;
-    expect(augTile.status).toBe('CURRENT');
-    expect(augTile.run).toBe(draft);
+  it('marks LOCKED runs as COMPLETED', () => {
+    const locked = run('2026-08-26', '2026-09-25', 'LOCKED');
+    const tiles = buildMonthStrip(payGroup, [locked], today);
+    expect(tiles.find(t => t.label === 'Sept 2026')!.status).toBe('COMPLETED');
   });
 
-  it('marks the most recently DISBURSED cycle as COMPLETED and older DISBURSED cycles as LOCKED', () => {
-    const older = run('2026-08-26', '2026-09-25', 'DISBURSED');
-    const mostRecent = run('2026-09-26', '2026-10-25', 'DISBURSED');
-    const tiles = buildMonthStrip(payGroup, [older, mostRecent], today);
-    expect(tiles.find(t => t.label === 'Sept 2026')!.status).toBe('LOCKED');
-    expect(tiles.find(t => t.label === 'Oct 2026')!.status).toBe('COMPLETED');
-  });
-
-  it('spans exactly 8 months: 5 before the current cycle through 2 after it', () => {
-    const tiles = buildMonthStrip(payGroup, [], today);
-    expect(tiles).toHaveLength(8);
-    expect(tiles[0].label).toBe('Jun 2026');
-    expect(tiles[tiles.length - 1].label).toBe('Jan 2027');
+  it('builds another financial year when asked', () => {
+    const tiles = buildMonthStrip(payGroup, [], today, 2025);
+    expect(tiles[0].label).toBe('Apr 2025');
+    expect(tiles.every(t => t.status === 'CURRENT')).toBe(true);
   });
 });

@@ -11,8 +11,15 @@ import {
   FilterBar,
 } from './payrollShared';
 
-function BulkAddModal({ runId, components, employeeCount, onClose, onDone }: {
+type Kind = 'ADHOC' | 'BONUS';
+const WORDS: Record<Kind, { title: string; noun: string; add: string; empty: string }> = {
+  ADHOC: { title: 'Ad-hoc Payments', noun: 'ad-hoc payment', add: 'Add Payment', empty: 'No ad-hoc payments for this run.' },
+  BONUS: { title: 'Bonus', noun: 'bonus', add: 'Add Bonus', empty: 'No bonuses for this run.' },
+};
+
+function BulkAddModal({ runId, kind, components, employeeCount, onClose, onDone }: {
   runId: string;
+  kind: Kind;
   components: SalaryComponentCatalogResponse[];
   employeeCount: number;
   onClose: () => void;
@@ -31,7 +38,7 @@ function BulkAddModal({ runId, components, employeeCount, onClose, onDone }: {
     if (!valid) return;
     setSubmitting(true);
     try {
-      const result = await payrollApi.bulkAddAdHocPayment(runId, { componentName, amount: Number(amount), reason: reason.trim() }, token);
+      const result = await payrollApi.bulkAddAdHocPayment(runId, { componentName, amount: Number(amount), reason: reason.trim(), kind }, token);
       onClose();
       onDone(result.skippedCount > 0
         ? `Added to ${result.added.length} employee(s) - skipped ${result.skippedCount} who already had ${componentName} this cycle`
@@ -67,8 +74,9 @@ function BulkAddModal({ runId, components, employeeCount, onClose, onDone }: {
   );
 }
 
-function AddPaymentModal({ runId, components, onClose, onCreated }: {
+function AddPaymentModal({ runId, kind, components, onClose, onCreated }: {
   runId: string;
+  kind: Kind;
   components: SalaryComponentCatalogResponse[];
   onClose: () => void;
   onCreated: (p: AdHocPaymentResponse) => void;
@@ -88,10 +96,10 @@ function AddPaymentModal({ runId, components, onClose, onCreated }: {
     if (!valid) return;
     setSubmitting(true);
     try {
-      const payment = await payrollApi.addAdHocPayment(runId, { employeeId, componentName, amount: Number(amount), reason: reason.trim() }, token);
+      const payment = await payrollApi.addAdHocPayment(runId, { employeeId, componentName, amount: Number(amount), reason: reason.trim(), kind }, token);
       onCreated(payment);
       onClose();
-      showToast('success', 'Ad-hoc payment added');
+      showToast('success', kind === 'BONUS' ? 'Bonus added' : 'Ad-hoc payment added');
     } catch (e) {
       showToast('error', e instanceof Error ? e.message : 'Failed to add payment');
     } finally {
@@ -100,7 +108,7 @@ function AddPaymentModal({ runId, components, onClose, onCreated }: {
   }
 
   return (
-    <Modal title="Add Ad-hoc Payment" subtitle="A one-off amount for this run, added at face value - never prorated for LOP or joiner/exit." onClose={onClose}>
+    <Modal title={kind === 'BONUS' ? 'Add Bonus' : 'Add Ad-hoc Payment'} subtitle="A one-off amount for this run, added at face value - never prorated for LOP or joiner/exit." onClose={onClose}>
       <FormRow>
         <label style={labelStyle}>Employee</label>
         <EmployeePicker value={employeeId} onChange={setEmployeeId} options={employees.map(e => ({ id: e.userId, label: e.fullName }))} />
@@ -121,13 +129,14 @@ function AddPaymentModal({ runId, components, onClose, onCreated }: {
       </FormRow>
       <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
         <BtnGhost onClick={onClose}>Cancel</BtnGhost>
-        <BtnPrimary onClick={submit} disabled={!valid || submitting}>{submitting ? 'Adding…' : 'Add Payment'}</BtnPrimary>
+        <BtnPrimary onClick={submit} disabled={!valid || submitting}>{submitting ? 'Adding…' : WORDS[kind].add}</BtnPrimary>
       </div>
     </Modal>
   );
 }
 
-export function AdHocPaymentsTab({ runId, canConfigure }: { runId: string; canConfigure: boolean }) {
+export function AdHocPaymentsTab({ runId, canConfigure, kind = 'ADHOC', headerExtra }: { runId: string; canConfigure: boolean; kind?: Kind; headerExtra?: React.ReactNode }) {
+  const words = WORDS[kind];
   const token = useAuthStore(s => s.token)!;
   const { showToast } = useToast();
   const { nameFor } = useEmployeeDirectory();
@@ -140,23 +149,23 @@ export function AdHocPaymentsTab({ runId, canConfigure }: { runId: string; canCo
   const [search, setSearch] = useState('');
 
   function reload() {
-    payrollApi.listAdHocPayments(runId, token).then(setPayments).catch(() => showToast('error', 'Failed to load ad-hoc payments'));
+    payrollApi.listAdHocPayments(runId, token, kind).then(setPayments).catch(() => showToast('error', 'Failed to load ad-hoc payments'));
   }
 
-  useEffect(reload, [runId, token]);
+  useEffect(reload, [runId, token, kind]);
   useEffect(() => {
     payrollApi.listSalaryComponents(token)
       .then(all => setComponents(all.filter(c => c.type === 'AD_HOC_EARNING' && c.active)))
       .catch(() => {});
   }, [token]);
   useEffect(() => {
-    payrollApi.listPayslips(runId, token).then(slips => setEmployeeCount(slips.length)).catch(() => {});
+    payrollApi.runSummary(runId, token).then(s => setEmployeeCount(s.totalEmployees)).catch(() => {});
   }, [runId, token]);
 
   async function remove(paymentId: string) {
     try {
       await payrollApi.removeAdHocPayment(runId, paymentId, token);
-      showToast('success', 'Payment removed');
+      showToast('success', `${kind === 'BONUS' ? 'Bonus' : 'Payment'} removed`);
       reload();
     } catch (e) {
       showToast('error', e instanceof Error ? e.message : 'Failed to remove payment');
@@ -168,7 +177,7 @@ export function AdHocPaymentsTab({ runId, canConfigure }: { runId: string; canCo
   return (
     <div>
       <SectionHead
-        title="Ad-hoc Payments"
+        title={words.title}
         action={
           <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
             {payments.length > 0 && (
@@ -176,10 +185,11 @@ export function AdHocPaymentsTab({ runId, canConfigure }: { runId: string; canCo
             )}
             {canConfigure ? (
               <>
+                {headerExtra}
                 <BtnGhost onClick={() => setShowBulkAdd(true)}><Users size={14} style={{ marginRight: 6, verticalAlign: 'text-bottom' }} />Add to All</BtnGhost>
-                <BtnPrimary onClick={() => setShowAdd(true)}><Plus size={14} style={{ marginRight: 6, verticalAlign: 'text-bottom' }} />Add Payment</BtnPrimary>
+                <BtnPrimary onClick={() => setShowAdd(true)}><Plus size={14} style={{ marginRight: 6, verticalAlign: 'text-bottom' }} />{words.add}</BtnPrimary>
               </>
-            ) : <NoPermissionNote action="add ad-hoc payments" />}
+            ) : <NoPermissionNote action={`add ${words.noun}s`} />}
           </div>
         }
       />
@@ -204,7 +214,7 @@ export function AdHocPaymentsTab({ runId, canConfigure }: { runId: string; canCo
               </tr>
             ))}
             {filtered.length === 0 && (
-              <EmptyRow cols={7} msg={payments.length === 0 ? 'No ad-hoc payments for this run.' : 'No matches for your search.'} />
+              <EmptyRow cols={7} msg={payments.length === 0 ? words.empty : 'No matches for your search.'} />
             )}
           </tbody>
         </table>
@@ -212,6 +222,7 @@ export function AdHocPaymentsTab({ runId, canConfigure }: { runId: string; canCo
       {showAdd && (
         <AddPaymentModal
           runId={runId}
+          kind={kind}
           components={components}
           onClose={() => setShowAdd(false)}
           onCreated={p => setPayments(prev => [p, ...prev])}
@@ -220,6 +231,7 @@ export function AdHocPaymentsTab({ runId, canConfigure }: { runId: string; canCo
       {showBulkAdd && (
         <BulkAddModal
           runId={runId}
+          kind={kind}
           components={components}
           employeeCount={employeeCount}
           onClose={() => setShowBulkAdd(false)}
@@ -228,7 +240,7 @@ export function AdHocPaymentsTab({ runId, canConfigure }: { runId: string; canCo
       )}
       {removing && (
         <ConfirmDialog
-          title="Remove Ad-hoc Payment"
+          title={`Remove ${kind === 'BONUS' ? 'Bonus' : 'Ad-hoc Payment'}`}
           message={`Remove the ${fmtCurrency(removing.amount)} ${removing.componentName} payment for ${nameFor(removing.employeeId)}? This can't be undone.`}
           confirmLabel="Remove"
           onClose={() => setRemoving(null)}

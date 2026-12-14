@@ -15,6 +15,9 @@ public interface AdHocPaymentRepository extends JpaRepository<AdHocPayment, UUID
     @Query("SELECT p FROM AdHocPayment p WHERE p.payrollRun.id = :runId ORDER BY p.addedAt")
     List<AdHocPayment> findByPayrollRunId(@Param("runId") UUID runId);
 
+    @Query("SELECT p FROM AdHocPayment p WHERE p.payrollRun.id = :runId AND p.paymentKind = :kind ORDER BY p.addedAt")
+    List<AdHocPayment> findByPayrollRunIdAndKind(@Param("runId") UUID runId, @Param("kind") String kind);
+
     @Query("SELECT p FROM AdHocPayment p WHERE p.payrollRun.id = :runId AND p.employeeId = :employeeId ORDER BY p.addedAt")
     List<AdHocPayment> findByPayrollRunIdAndEmployeeId(@Param("runId") UUID runId, @Param("employeeId") UUID employeeId);
 

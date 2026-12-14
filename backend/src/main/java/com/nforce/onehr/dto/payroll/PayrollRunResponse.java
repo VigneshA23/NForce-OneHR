@@ -21,6 +21,10 @@ public class PayrollRunResponse {
     private BigDecimal totalGross;
     private BigDecimal totalDeductions;
     private BigDecimal totalNet;
+    private LocalDateTime processedAt;
+    private UUID processedBy;
+    private LocalDateTime lockedAt;
+    private UUID lockedBy;
     private LocalDateTime submittedAt;
     private LocalDateTime approvedAt;
     private LocalDateTime disbursedAt;

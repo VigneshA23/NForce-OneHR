@@ -46,7 +46,7 @@ class LeaveEncashmentServiceTest {
     private LeaveEncashmentService service;
     private final UUID emp = UUID.randomUUID(), hr = UUID.randomUUID();
     private final LeaveType paid = LeaveType.builder().id(UUID.randomUUID()).name("Paid Leave").build();
-    private final PayrollRun run = PayrollRun.builder().id(UUID.randomUUID()).status(PayrollRunStatus.DRAFT)
+    private final PayrollRun run = PayrollRun.builder().id(UUID.randomUUID()).status(PayrollRunStatus.OPEN)
             .cycleStart(LocalDate.of(2026, 1, 1)).cycleEnd(LocalDate.of(2026, 1, 31)).build();
 
     @BeforeEach
@@ -109,8 +109,8 @@ class LeaveEncashmentServiceTest {
         verify(adHocRepo).delete(payment);
         assertEquals(LeaveEncashment.CANCELLED, e.getStatus());
 
-        run.setStatus(PayrollRunStatus.SUBMITTED);
+        run.setStatus(PayrollRunStatus.LOCKED);
         e.setStatus(LeaveEncashment.ADDED);
-        assertTrue(service.blockingReason(e).contains("submitted payroll run"));
+        assertTrue(service.blockingReason(e).contains("locked payroll run"));
     }
 }

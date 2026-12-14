@@ -70,10 +70,10 @@ function CreateDeductionModal({ employeeId, components, onClose, onCreated }: {
   );
 }
 
-export function AdHocDeductionsTab({ runId, canConfigure }: { runId: string; canConfigure: boolean }) {
+export function AdHocDeductionsTab({ runId, canConfigure, onChanged }: { runId: string; canConfigure: boolean; onChanged?: () => void }) {
   const token = useAuthStore(s => s.token)!;
   const { showToast } = useToast();
-  const { nameFor } = useEmployeeDirectory();
+  const { employees, nameFor } = useEmployeeDirectory();
   const [employeeIds, setEmployeeIds] = useState<string[]>([]);
   const [employeeId, setEmployeeId] = useState('');
   const [deductions, setDeductions] = useState<AdHocDeductionResponse[]>([]);
@@ -104,6 +104,7 @@ export function AdHocDeductionsTab({ runId, canConfigure }: { runId: string; can
     try {
       await payrollApi.cancelAdHocDeduction(deductionId, token);
       showToast('success', 'Deduction cancelled');
+      onChanged?.();
       reload();
     } catch (e) {
       showToast('error', e instanceof Error ? e.message : 'Failed to cancel deduction');
@@ -129,7 +130,7 @@ export function AdHocDeductionsTab({ runId, canConfigure }: { runId: string; can
       />
       <div style={{ marginBottom: 16, maxWidth: 320 }}>
         <label style={labelStyle}>Employee (from this run)</label>
-        <EmployeePicker value={employeeId} onChange={setEmployeeId} options={employeeIds.map(id => ({ id, label: nameFor(id) }))} />
+        <EmployeePicker value={employeeId} onChange={setEmployeeId} options={(employeeIds.length ? employeeIds : employees.map(e => e.userId)).map(id => ({ id, label: nameFor(id) }))} />
       </div>
       <div style={panelStyle}>
         <table className="nf-pr-center nf-pr-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
@@ -161,7 +162,7 @@ export function AdHocDeductionsTab({ runId, canConfigure }: { runId: string; can
           employeeId={employeeId}
           components={components}
           onClose={() => setShowAdd(false)}
-          onCreated={d => setDeductions(prev => [d, ...prev])}
+          onCreated={d => { setDeductions(prev => [d, ...prev]); onChanged?.(); }}
         />
       )}
       {cancelling && (

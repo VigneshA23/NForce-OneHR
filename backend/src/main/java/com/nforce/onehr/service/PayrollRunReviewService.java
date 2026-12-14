@@ -51,6 +51,8 @@ public class PayrollRunReviewService {
     private final AuditService auditService;
     private final AuditSnapshotSerializer auditSnapshot;
     private final AttendancePenaltyDisputeRepository penaltyDisputeRepository;
+    private final PayrollRunEventService eventService;
+    private final PayrollRunStepService stepService;
 
     @Transactional
     public void generateItemsForEmployee(PayrollRun run, UUID employeeId, PayCycleWindow window,
@@ -144,7 +146,7 @@ public class PayrollRunReviewService {
 
     @Transactional
     public BulkDecideLeaveReviewResponse bulkDecideLeaveApplied(UUID runId, BulkDecideLeaveReviewRequest req, String actorEmail) {
-        requireRun(runId);
+        requireEditableRun(runId);
         List<PayrollRunReviewItem> items = payrollRunReviewItemRepository.findByIdIn(req.getItemIds()).stream()
                 .filter(i -> i.getPayrollRun().getId().equals(runId))
                 .collect(Collectors.toList());
@@ -195,12 +197,14 @@ public class PayrollRunReviewService {
         auditService.log(actor.getId(), "PAYROLL_RUN_REVIEW_LEAVE_DECIDED", runId, null,
                 auditSnapshot.toJson(Map.of("decision", req.getDecision(), "itemIds", succeeded)));
 
+        stepService.touch(runId, PayrollRunStep.LEAVE_ATTENDANCE, actor.getId());
+        recordStepIfComplete(runId, PayrollRunReviewStepType.LEAVE_APPLIED, actor.getId());
         return BulkDecideLeaveReviewResponse.builder().succeededIds(succeeded).failed(failed).build();
     }
 
     @Transactional
     public PayrollRunReviewItemResponse decideNoAttendance(UUID runId, UUID itemId, DecideNoAttendanceReviewRequest req, String actorEmail) {
-        requireRun(runId);
+        requireEditableRun(runId);
         PayrollRunReviewItem item = payrollRunReviewItemRepository.findById(itemId)
                 .orElseThrow(() -> new NoSuchElementException("Review item not found: " + itemId));
         if (!item.getPayrollRun().getId().equals(runId)) {
@@ -227,6 +231,8 @@ public class PayrollRunReviewService {
 
         auditService.log(actor.getId(), "PAYROLL_RUN_REVIEW_NO_ATTENDANCE_DECIDED", item.getId(), before,
                 auditSnapshot.toJson(itemSnapshot(item)));
+        stepService.touch(runId, PayrollRunStep.LEAVE_ATTENDANCE, actor.getId());
+        recordStepIfComplete(runId, PayrollRunReviewStepType.NO_ATTENDANCE, actor.getId());
         return toResponse(item);
     }
 
@@ -247,7 +253,7 @@ public class PayrollRunReviewService {
      *  regardless of how many ids it covers. */
     @Transactional
     public List<PayrollRunReviewItemResponse> bulkDecideNoAttendance(UUID runId, BulkDecideNoAttendanceRequest req, String actorEmail) {
-        requireRun(runId);
+        requireEditableRun(runId);
         if (NoAttendanceReviewDecision.DEDUCT_FROM_LEAVE.equals(req.getAction()) && req.getSelectedLeaveTypeId() == null) {
             throw new IllegalArgumentException("selectedLeaveTypeId is required for DEDUCT_FROM_LEAVE");
         }
@@ -272,7 +278,26 @@ public class PayrollRunReviewService {
         auditService.log(actor.getId(), "PAYROLL_RUN_REVIEW_NO_ATTENDANCE_DECIDED", runId, null,
                 auditSnapshot.toJson(Map.of("action", req.getAction(), "itemIds", req.getItemIds())));
 
+        stepService.touch(runId, PayrollRunStep.LEAVE_ATTENDANCE, actor.getId());
+        recordStepIfComplete(runId, PayrollRunReviewStepType.NO_ATTENDANCE, actor.getId());
         return toResponses(payrollRunReviewItemRepository.findByIdIn(req.getItemIds()));
+    }
+
+    /** PRK-01 Activity panel: log once when a review step has no pending items left. */
+    private void recordStepIfComplete(UUID runId, String stepType, UUID actorId) {
+        if (isStepComplete(runId, stepType)) {
+            eventService.recordStepCompleted(runId, actorId,
+                    PayrollRunReviewStepType.LEAVE_APPLIED.equals(stepType) ? "Leave Applied" : "No Attendance");
+        }
+    }
+
+    /** Review decisions are inputs: read-only once the run is LOCKED. */
+    private PayrollRun requireEditableRun(UUID runId) {
+        PayrollRun run = requireRun(runId);
+        if (!PayrollRunStatus.isEditable(run.getStatus())) {
+            throw new IllegalStateException("This run is LOCKED — unlock it to change review decisions");
+        }
+        return run;
     }
 
     private void decide(PayrollRunReviewItem item, String decision, UUID actorId) {

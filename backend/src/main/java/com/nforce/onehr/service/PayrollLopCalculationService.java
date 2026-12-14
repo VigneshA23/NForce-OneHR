@@ -187,7 +187,7 @@ public class PayrollLopCalculationService {
     private void raiseArrearsIfCycleAlreadyClosed(PayrollLopCalculation calc, BigDecimal oldEffectiveLopDays, String actorEmail) {
         List<Payslip> closedCyclePayslip = payslipRepository.findVisibleForEmployeeBetween(
                 calc.getEmployeeId(), calc.getCycleEnd(), calc.getCycleEnd(),
-                Set.of(PayrollRunStatus.APPROVED, PayrollRunStatus.DISBURSED));
+                Set.of(PayrollRunStatus.LOCKED));
         if (closedCyclePayslip.isEmpty()) {
             return;
         }

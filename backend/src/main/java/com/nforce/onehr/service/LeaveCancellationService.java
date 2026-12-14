@@ -57,8 +57,7 @@ public class LeaveCancellationService {
     private static final String EMPLOYEE_LEAVE_LINK = "/my-requests?type=LEAVE";
     private static final String TEAM_LEAVE_LINK = "/my-team";
     private static final String APPROVER_TEAM_AUTHORITY = "leave:APPROVE:TEAM";
-    private static final Set<String> LOCKED_RUNS = Set.of(PayrollRunStatus.SUBMITTED, PayrollRunStatus.APPROVED,
-            PayrollRunStatus.DISBURSED);
+    private static final Set<String> LOCKED_RUNS = Set.of(PayrollRunStatus.LOCKED);
 
     private final LeaveService leaveService;
     private final LeaveRequestRepository leaveRequestRepository;
@@ -401,9 +400,6 @@ public class LeaveCancellationService {
             String cycle = LeaveService.date(start) + " to " + LeaveService.date(end);
             if (r.getLeaveType().isPaid()) {
                 notes.add(LeaveBalanceService.formatDays(n) + " paid day(s) fall in the processed " + cycle + " payroll: pay is not affected.");
-            } else if (PayrollRunStatus.SUBMITTED.equals(slip.getPayrollRun().getStatus())) {
-                blockers.add(LeaveBalanceService.formatDays(n) + " unpaid day(s) fall in the submitted " + cycle
-                        + " payroll. Roll the run back or approve it first.");
             } else {
                 notes.add(LeaveBalanceService.formatDays(n) + " unpaid day(s) fall in the processed " + cycle
                         + " payroll: the loss of pay will be returned as arrears in the next payroll.");
@@ -587,10 +583,6 @@ public class LeaveCancellationService {
             if (r.getLeaveType().isPaid()) {
                 thisFlag = LeaveCancellation.PAYROLL_NO_PAY_CHANGE;
                 notes.add(LeaveBalanceService.formatDays(days) + " paid day(s) in the " + cycle + " payroll: pay was not affected.");
-            } else if (PayrollRunStatus.SUBMITTED.equals(status)) {
-                thisFlag = LeaveCancellation.PAYROLL_REVIEW;
-                notes.add(LeaveBalanceService.formatDays(days) + " unpaid day(s) in the submitted " + cycle
-                        + " payroll: roll the run back and regenerate it to drop the loss of pay.");
             } else {
                 thisFlag = LeaveCancellation.PAYROLL_ARREARS;
                 BigDecimal amount = slip.getCycleDays() == 0 ? BigDecimal.ZERO : days.multiply(slip.getGrossPay())

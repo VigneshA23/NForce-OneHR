@@ -188,7 +188,7 @@ class PayslipServiceTest {
     // ── visibility and lookup ──
 
     @Test
-    void onlyApprovedAndDisbursedRunsAreEverQueried() {
+    void onlyLockedRunsAreEverQueried() {
         stubUser("emp@x.com", employeeId, "EMPLOYEE");
         stubPayslip();
 
@@ -197,7 +197,7 @@ class PayslipServiceTest {
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Collection<String>> statuses = ArgumentCaptor.forClass(Collection.class);
         verify(payslipRepository).findReleasedForEmployeeBetween(eq(employeeId), any(), any(), statuses.capture());
-        assertEquals(Set.of(PayrollRunStatus.APPROVED, PayrollRunStatus.DISBURSED), Set.copyOf(statuses.getValue()));
+        assertEquals(Set.of(PayrollRunStatus.LOCKED), Set.copyOf(statuses.getValue()));
     }
 
     @Test
@@ -424,7 +424,7 @@ class PayslipServiceTest {
 
     private Payslip payslipEndingOn(LocalDate cycleEnd) {
         PayrollRun run = PayrollRun.builder().payGroupId(payGroupId).cycleStart(cycleEnd.minusDays(30))
-                .cycleEnd(cycleEnd).status(PayrollRunStatus.APPROVED).build();
+                .cycleEnd(cycleEnd).status(PayrollRunStatus.LOCKED).build();
         return Payslip.builder().id(UUID.randomUUID()).payrollRun(run).employeeId(employeeId)
                 .ctc(new BigDecimal("1200000")).cycleDays(31).employedDays(31).lopDays(BigDecimal.ZERO)
                 .prorationFactor(BigDecimal.ONE).grossPay(new BigDecimal("100.00"))

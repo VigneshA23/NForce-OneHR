@@ -33,6 +33,7 @@ import MyRequestsPage from './pages/MyRequestsPage';
 import AssetsExpensesPage from './pages/AssetsExpensesPage';
 import PayrollRunsPage from './pages/PayrollRunsPage';
 import PayrollRunDetailPage from './pages/payroll/PayrollRunDetailPage';
+import PayrollRunStepPage from './pages/payroll/PayrollRunStepPage';
 import PayrollSetupPage from './pages/payroll/PayrollSetupPage';
 import StatutoryCompliancePage from './pages/payroll/StatutoryCompliancePage';
 import PayrollReportsPage from './pages/payroll/PayrollReportsPage';
@@ -243,6 +244,7 @@ export default function App() {
           <Route path="/assets"       element={<AssetsExpensesPage />} />
           <Route path="/payroll-runs" element={<PayrollRunsPage />} />
           <Route path="/payroll-runs/:runId" element={<PayrollRunDetailPage />} />
+          <Route path="/payroll-runs/:runId/:stepSlug" element={<PayrollRunStepPage />} />
           <Route path="/payroll-setup" element={<PayrollSetupPage />} />
           <Route path="/statutory-compliance" element={<StatutoryCompliancePage />} />
           <Route path="/payroll-reports" element={<PayrollReportsPage />} />

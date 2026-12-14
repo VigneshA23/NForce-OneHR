@@ -2,6 +2,7 @@ package com.nforce.onehr.controller;
 
 import com.nforce.onehr.dto.payroll.*;
 import com.nforce.onehr.service.PayrollRunService;
+import com.nforce.onehr.service.PayrollRunStepService;
 import com.nforce.onehr.service.PayslipService.PayslipFile;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -17,48 +18,78 @@ import java.security.Principal;
 import java.util.List;
 import java.util.UUID;
 
-/** US-C08 (ONEHR-614) / US-C10 / US-C11 / US-C27 (whole-run and per-employee rollback), Phase 3. HR Admin/Super Admin only. */
+/** PRK-01 — open / process / lock / unlock a payroll month (OPEN → PROCESSED → LOCKED), plus the run's payslip tools. Super Admin only. */
 @RestController
 @RequestMapping("/api/payroll/runs")
 @RequiredArgsConstructor
 public class PayrollRunController {
 
     private final PayrollRunService payrollRunService;
+    private final PayrollRunStepService stepService;
 
-    @PostMapping("/generate")
+    /** PRK-01 — opens the month in OPEN status; calculates nothing. Idempotent. */
+    @PostMapping("/open")
     @PreAuthorize("hasAuthority('payroll:CONFIGURE:ALL')")
-    public PayrollRunResponse generateDraft(@Valid @RequestBody GenerateDraftRequest req, Principal principal) {
-        return payrollRunService.generateDraft(req, principal.getName());
+    public PayrollRunResponse open(@Valid @RequestBody GenerateDraftRequest req, Principal principal) {
+        return payrollRunService.open(req, principal.getName());
     }
 
-    @PostMapping("/{runId}/submit")
+    /** PRK-01 — Process Payroll: builds the payslips and moves the run to PROCESSED; can be repeated until it is locked. */
+    @PostMapping("/{runId}/process")
     @PreAuthorize("hasAuthority('payroll:CONFIGURE:ALL')")
-    public PayrollRunResponse submit(@PathVariable UUID runId, Principal principal) {
-        return payrollRunService.submit(runId, principal.getName());
+    public PayrollRunResponse process(@PathVariable UUID runId, Principal principal) {
+        return payrollRunService.process(runId, principal.getName());
     }
 
-    @PostMapping("/{runId}/approve")
+    @PostMapping("/{runId}/lock")
     @PreAuthorize("hasAuthority('payroll:CONFIGURE:ALL')")
-    public PayrollRunResponse approve(@PathVariable UUID runId, Principal principal) {
-        return payrollRunService.approve(runId, principal.getName());
+    public PayrollRunResponse lock(@PathVariable UUID runId, Principal principal) {
+        return payrollRunService.lock(runId, principal.getName());
     }
 
-    @PostMapping("/{runId}/disburse")
+    /** PRK-01 — back to PROCESSED; needs a reason and is blocked if a later month is already locked. */
+    @PostMapping("/{runId}/unlock")
     @PreAuthorize("hasAuthority('payroll:CONFIGURE:ALL')")
-    public PayrollRunResponse disburse(@PathVariable UUID runId, Principal principal) {
-        return payrollRunService.disburse(runId, principal.getName());
+    public PayrollRunResponse unlock(@PathVariable UUID runId, @Valid @RequestBody UnlockRunRequest req, Principal principal) {
+        return payrollRunService.unlock(runId, req, principal.getName());
     }
 
-    @PostMapping("/{runId}/rollback")
-    @PreAuthorize("hasAuthority('payroll:CONFIGURE:ALL')")
-    public PayrollRunResponse rollback(@PathVariable UUID runId, @Valid @RequestBody RollbackRunRequest req, Principal principal) {
-        return payrollRunService.rollbackWholeRun(runId, req, principal.getName());
-    }
-
-    @GetMapping("/{runId}/rollback-history")
+    @GetMapping("/{runId}/unlock-history")
     @PreAuthorize("hasAuthority('payroll:VIEW:ALL')")
-    public List<PayrollRunRollbackResponse> rollbackHistory(@PathVariable UUID runId) {
-        return payrollRunService.listRollbackHistory(runId);
+    public List<PayrollRunEventResponse> unlockHistory(@PathVariable UUID runId) {
+        return payrollRunService.listUnlockHistory(runId);
+    }
+
+    @GetMapping("/{runId}/activity")
+    @PreAuthorize("hasAuthority('payroll:VIEW:ALL')")
+    public List<PayrollRunEventResponse> activity(@PathVariable UUID runId) {
+        return payrollRunService.listActivity(runId);
+    }
+
+    /** PRK-02 — the six input steps with their completion state. */
+    @GetMapping("/{runId}/steps")
+    @PreAuthorize("hasAuthority('payroll:VIEW:ALL')")
+    public List<PayrollRunStepResponse> steps(@PathVariable UUID runId) {
+        return stepService.list(runId);
+    }
+
+    @PostMapping("/{runId}/steps/{stepKey}/complete")
+    @PreAuthorize("hasAuthority('payroll:CONFIGURE:ALL')")
+    public PayrollRunStepResponse completeStep(@PathVariable UUID runId, @PathVariable String stepKey, Principal principal) {
+        return stepService.complete(runId, stepKey, principal.getName());
+    }
+
+    /** Records a change made inside a step by something that isn't run-scoped on the server (salary revisions, deductions, overrides, claims). */
+    @PostMapping("/{runId}/steps/{stepKey}/touch")
+    @PreAuthorize("hasAuthority('payroll:CONFIGURE:ALL')")
+    public void touchStep(@PathVariable UUID runId, @PathVariable String stepKey, Principal principal) {
+        stepService.touchAs(runId, stepKey, principal.getName());
+    }
+
+    @GetMapping("/{runId}/summary")
+    @PreAuthorize("hasAuthority('payroll:VIEW:ALL')")
+    public PayrollRunSummaryResponse summary(@PathVariable UUID runId) {
+        return payrollRunService.getSummary(runId);
     }
 
     // US-C10 — previous-cycle comparison, status counts and the employee variance list, for the
@@ -102,7 +133,7 @@ public class PayrollRunController {
 
     /** Admin "view payslip" — the same rendered PDF the employee would see under My Finances, just
      * reachable from the run console without switching into that employee's own view. Only
-     * readable once the run (and therefore the payslip) is APPROVED/DISBURSED — see PayslipService. */
+     * readable once the run (and therefore the payslip) is LOCKED — see PayslipService. */
     @GetMapping("/{runId}/payslips/{employeeId}/pdf")
     @PreAuthorize("hasAuthority('payroll:VIEW:ALL')")
     public ResponseEntity<byte[]> getPayslipPdf(@PathVariable UUID runId, @PathVariable UUID employeeId, Principal principal) {

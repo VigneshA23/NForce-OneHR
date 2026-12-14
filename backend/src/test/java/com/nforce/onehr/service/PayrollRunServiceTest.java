@@ -37,7 +37,6 @@ class PayrollRunServiceTest {
     @Mock private SalaryStructureComponentRepository salaryStructureComponentRepository;
     @Mock private PayrollLopCalculationService payrollLopCalculationService;
     @Mock private PayrollProrationService payrollProrationService;
-    @Mock private ApprovalRuleEvaluationService approvalRuleEvaluationService;
     @Mock private AdHocPaymentRepository adHocPaymentRepository;
     @Mock private RecurringAdHocPaymentRuleRepository recurringAdHocPaymentRuleRepository;
     @Mock private AdHocDeductionRepository adHocDeductionRepository;
@@ -53,7 +52,7 @@ class PayrollRunServiceTest {
     @Mock private AuditSnapshotSerializer auditSnapshot;
     @Mock private PayslipService payslipService;
     @Mock private PayRegisterExcelService payRegisterExcelService;
-    @Mock private PayrollRunRollbackRepository payrollRunRollbackRepository;
+    @Mock private PayrollRunEventService eventService;
     @Mock private ArrearsRepository arrearsRepository;
     @Mock private PayrollRunReviewItemRepository payrollRunReviewItemRepository;
     @Mock private BankTransferExcelService bankTransferExcelService;
@@ -78,11 +77,11 @@ class PayrollRunServiceTest {
     void setUp() {
         service = new PayrollRunService(payrollRunRepository, payslipRepository, payslipLineItemRepository,
                 payGroupRepository, employeeCompensationRepository, salaryStructureComponentRepository,
-                payrollLopCalculationService, payrollProrationService, approvalRuleEvaluationService,
+                payrollLopCalculationService, payrollProrationService,
                 adHocPaymentRepository, recurringAdHocPaymentRuleRepository, adHocDeductionRepository, adHocDeductionInstallmentRepository,
                 salaryHoldRepository, payrollRunReviewService, new SalaryStructureResolutionService(),
                 statutoryDeductionService, arrearsService, salaryComponentRepository, employeeRepository,
-                userRepository, auditService, auditSnapshot, payslipService, payRegisterExcelService, payrollRunRollbackRepository,
+                userRepository, auditService, auditSnapshot, payslipService, payRegisterExcelService, eventService,
                 arrearsRepository, payrollRunReviewItemRepository, bankTransferExcelService, otCalculationRepository,
                 mock(LeaveEncashmentService.class));
 
@@ -113,11 +112,6 @@ class PayrollRunServiceTest {
         User actor = User.builder().id(actorId).email(actorEmail).roles(Set.of(hrAdminRole)).build();
         lenient().when(userRepository.findByEmail(actorEmail)).thenReturn(Optional.of(actor));
         lenient().when(auditSnapshot.toJson(any())).thenReturn("{}");
-
-        // US-C09: no active ApprovalRule for PAYROLL_RUN by default — single HR_ADMIN-only stage,
-        // the exact behavior this app shipped with before this story.
-        lenient().when(approvalRuleEvaluationService.evaluatePayrollRun(any())).thenReturn(
-                new ApprovalRuleEvaluationService.Decision(false, List.of("HR_ADMIN"), null));
 
         PayGroup payGroup = PayGroup.builder().id(payGroupId).cycleStartDay(1).cycleEndDay(28).build();
         lenient().when(payGroupRepository.findById(payGroupId)).thenReturn(Optional.of(payGroup));
@@ -177,6 +171,14 @@ class PayrollRunServiceTest {
                 .ctc(ctc).effectiveFrom(LocalDate.of(2026, 1, 1)).build();
     }
 
+    /** Runs Process Payroll against a freshly opened (OPEN, empty) run for the test cycle. */
+    private PayrollRunResponse generate() {
+        PayrollRun open = PayrollRun.builder().id(UUID.randomUUID()).payGroupId(payGroupId).cycleStart(cycleStart).cycleEnd(cycleEnd)
+                .status(PayrollRunStatus.OPEN).totalGross(BigDecimal.ZERO).totalDeductions(BigDecimal.ZERO).totalNet(BigDecimal.ZERO).build();
+        lenient().when(payrollRunRepository.findById(open.getId())).thenReturn(Optional.of(open));
+        return service.process(open.getId(), actorEmail);
+    }
+
     private GenerateDraftRequest generateReq() {
         GenerateDraftRequest req = new GenerateDraftRequest();
         req.setPayGroupId(payGroupId);
@@ -205,9 +207,8 @@ class PayrollRunServiceTest {
 
         when(employeeCompensationRepository.findAllEffectiveAt(cycleEnd)).thenReturn(List.of(compensation(new BigDecimal("1200000"))));
         when(salaryStructureComponentRepository.findByStructureId(structureId)).thenReturn(List.of(basic, hra, lta, conveyance, balancing));
-        when(payrollRunRepository.findByPayGroupIdAndCycleStartAndCycleEnd(payGroupId, cycleStart, cycleEnd)).thenReturn(Optional.empty());
 
-        PayrollRunResponse resp = service.generateDraft(generateReq(), actorEmail);
+        PayrollRunResponse resp = generate();
 
         org.mockito.ArgumentCaptor<PayslipLineItem> captor = org.mockito.ArgumentCaptor.forClass(PayslipLineItem.class);
         verify(payslipLineItemRepository, times(5)).save(captor.capture());
@@ -222,12 +223,12 @@ class PayrollRunServiceTest {
         assertEquals(0, new BigDecimal("1600.00").compareTo(byName.get("Conveyance Allowance")));
         assertEquals(0, new BigDecimal("18400.00").compareTo(byName.get("Other/Special Allowance")));
 
-        assertEquals(PayrollRunStatus.DRAFT, resp.getStatus());
+        assertEquals(PayrollRunStatus.PROCESSED, resp.getStatus());
         assertEquals(1, resp.getEmployeeCount());
         assertEquals(0, new BigDecimal("100000.00").compareTo(resp.getTotalGross()));
         assertEquals(0, BigDecimal.ZERO.compareTo(resp.getTotalDeductions()));
         assertEquals(0, new BigDecimal("100000.00").compareTo(resp.getTotalNet()));
-        verify(auditService).log(eq(actorId), eq("PAYROLL_RUN_DRAFT_GENERATED"), any(), isNull(), any());
+        verify(auditService).log(eq(actorId), eq("PAYROLL_RUN_PROCESSED"), any(), any(), any());
     }
 
     @Test
@@ -237,9 +238,8 @@ class PayrollRunServiceTest {
 
         when(employeeCompensationRepository.findAllEffectiveAt(cycleEnd)).thenReturn(List.of(compensation(new BigDecimal("1200000"))));
         when(salaryStructureComponentRepository.findByStructureId(structureId)).thenReturn(List.of(basic));
-        when(payrollRunRepository.findByPayGroupIdAndCycleStartAndCycleEnd(payGroupId, cycleStart, cycleEnd)).thenReturn(Optional.empty());
 
-        PayrollRunResponse resp = service.generateDraft(generateReq(), actorEmail);
+        PayrollRunResponse resp = generate();
 
         // 40% of CTC monthly (100,000) = 40,000.
         assertEquals(0, new BigDecimal("40000.00").compareTo(resp.getTotalGross()));
@@ -255,13 +255,12 @@ class PayrollRunServiceTest {
 
         when(employeeCompensationRepository.findAllEffectiveAt(cycleEnd)).thenReturn(List.of(compensation(new BigDecimal("1200000"))));
         when(salaryStructureComponentRepository.findByStructureId(structureId)).thenReturn(List.of(basic));
-        when(payrollRunRepository.findByPayGroupIdAndCycleStartAndCycleEnd(payGroupId, cycleStart, cycleEnd)).thenReturn(Optional.empty());
 
         SalaryComponent pfCatalog = SalaryComponent.builder().id(UUID.randomUUID()).name("PF").type(SalaryComponentType.DEDUCTION).build();
         when(statutoryDeductionService.computeDeductions(any(), any(), any(), any(), eq(cycleEnd)))
                 .thenReturn(List.of(new StatutoryDeductionService.ComputedDeduction(pfCatalog, new BigDecimal("6000.00"))));
 
-        PayrollRunResponse resp = service.generateDraft(generateReq(), actorEmail);
+        PayrollRunResponse resp = generate();
 
         org.mockito.ArgumentCaptor<PayslipLineItem> captor = org.mockito.ArgumentCaptor.forClass(PayslipLineItem.class);
         verify(payslipLineItemRepository, times(2)).save(captor.capture());
@@ -284,9 +283,8 @@ class PayrollRunServiceTest {
 
         when(employeeCompensationRepository.findAllEffectiveAt(cycleEnd)).thenReturn(List.of(compensation(new BigDecimal("1200000"))));
         when(salaryStructureComponentRepository.findByStructureId(structureId)).thenReturn(List.of(basic));
-        when(payrollRunRepository.findByPayGroupIdAndCycleStartAndCycleEnd(payGroupId, cycleStart, cycleEnd)).thenReturn(Optional.empty());
 
-        PayrollRunResponse resp = service.generateDraft(generateReq(), actorEmail);
+        PayrollRunResponse resp = generate();
 
         verify(payslipLineItemRepository, times(1)).save(any(PayslipLineItem.class));
         assertEquals(0, BigDecimal.ZERO.compareTo(resp.getTotalDeductions()));
@@ -298,14 +296,13 @@ class PayrollRunServiceTest {
         SalaryStructureComponent basic = structureComponent(basicCatalog, SalaryCalculationType.PERCENT_OF_GROSS, new BigDecimal("50"), null);
         when(employeeCompensationRepository.findAllEffectiveAt(cycleEnd)).thenReturn(List.of(compensation(new BigDecimal("1200000"))));
         when(salaryStructureComponentRepository.findByStructureId(structureId)).thenReturn(List.of(basic));
-        when(payrollRunRepository.findByPayGroupIdAndCycleStartAndCycleEnd(payGroupId, cycleStart, cycleEnd)).thenReturn(Optional.empty());
 
         Arrears pending = Arrears.builder().id(UUID.randomUUID()).employeeId(employeeId).amount(new BigDecimal("4000.00")).build();
         when(arrearsService.findPendingFor(employeeId)).thenReturn(List.of(pending));
         SalaryComponent arrearsCatalog = SalaryComponent.builder().id(UUID.randomUUID()).name("Arrears").type(SalaryComponentType.AD_HOC_EARNING).active(true).build();
         when(salaryComponentRepository.findByNameIgnoreCase("Arrears")).thenReturn(Optional.of(arrearsCatalog));
 
-        PayrollRunResponse resp = service.generateDraft(generateReq(), actorEmail);
+        PayrollRunResponse resp = generate();
 
         org.mockito.ArgumentCaptor<PayslipLineItem> captor = org.mockito.ArgumentCaptor.forClass(PayslipLineItem.class);
         verify(payslipLineItemRepository, times(2)).save(captor.capture());
@@ -324,14 +321,13 @@ class PayrollRunServiceTest {
         SalaryStructureComponent basic = structureComponent(basicCatalog, SalaryCalculationType.PERCENT_OF_GROSS, new BigDecimal("50"), null);
         when(employeeCompensationRepository.findAllEffectiveAt(cycleEnd)).thenReturn(List.of(compensation(new BigDecimal("1200000"))));
         when(salaryStructureComponentRepository.findByStructureId(structureId)).thenReturn(List.of(basic));
-        when(payrollRunRepository.findByPayGroupIdAndCycleStartAndCycleEnd(payGroupId, cycleStart, cycleEnd)).thenReturn(Optional.empty());
 
         Arrears pending = Arrears.builder().id(UUID.randomUUID()).employeeId(employeeId).amount(new BigDecimal("-1500.00")).build();
         when(arrearsService.findPendingFor(employeeId)).thenReturn(List.of(pending));
         SalaryComponent recoveryCatalog = SalaryComponent.builder().id(UUID.randomUUID()).name("Arrears Recovery").type(SalaryComponentType.AD_HOC_DEDUCTION).active(true).build();
         when(salaryComponentRepository.findByNameIgnoreCase("Arrears Recovery")).thenReturn(Optional.of(recoveryCatalog));
 
-        PayrollRunResponse resp = service.generateDraft(generateReq(), actorEmail);
+        PayrollRunResponse resp = generate();
 
         org.mockito.ArgumentCaptor<PayslipLineItem> captor = org.mockito.ArgumentCaptor.forClass(PayslipLineItem.class);
         verify(payslipLineItemRepository, times(2)).save(captor.capture());
@@ -348,13 +344,12 @@ class PayrollRunServiceTest {
         SalaryStructureComponent basic = structureComponent(basicCatalog, SalaryCalculationType.PERCENT_OF_GROSS, new BigDecimal("50"), null);
         when(employeeCompensationRepository.findAllEffectiveAt(cycleEnd)).thenReturn(List.of(compensation(new BigDecimal("1200000"))));
         when(salaryStructureComponentRepository.findByStructureId(structureId)).thenReturn(List.of(basic));
-        when(payrollRunRepository.findByPayGroupIdAndCycleStartAndCycleEnd(payGroupId, cycleStart, cycleEnd)).thenReturn(Optional.empty());
 
         Arrears pending = Arrears.builder().id(UUID.randomUUID()).employeeId(employeeId).amount(new BigDecimal("4000.00")).build();
         when(arrearsService.findPendingFor(employeeId)).thenReturn(List.of(pending));
         when(salaryComponentRepository.findByNameIgnoreCase("Arrears")).thenReturn(Optional.empty());
 
-        service.generateDraft(generateReq(), actorEmail);
+        generate();
 
         verify(payslipLineItemRepository, times(1)).save(any(PayslipLineItem.class)); // just Basic, no arrears line
         verify(arrearsService, never()).markApplied(any(), any());
@@ -370,13 +365,12 @@ class PayrollRunServiceTest {
 
         when(employeeCompensationRepository.findAllEffectiveAt(cycleEnd)).thenReturn(List.of(compensation(new BigDecimal("1200000"))));
         when(salaryStructureComponentRepository.findByStructureId(structureId)).thenReturn(List.of(basic, conveyance));
-        when(payrollRunRepository.findByPayGroupIdAndCycleStartAndCycleEnd(payGroupId, cycleStart, cycleEnd)).thenReturn(Optional.empty());
         // 2 LOP days out of a 28-day cycle, fully employed: factor = (28-2)/28 = 0.9286
         when(payrollLopCalculationService.recomputeWithDetails(any(), any())).thenReturn(
                 new PayrollLopCalculationService.RecomputeResult(
                         PayrollLopCalculationResponse.builder().effectiveLopDays(new BigDecimal("2")).build(), List.of(), List.of()));
 
-        service.generateDraft(generateReq(), actorEmail);
+        generate();
 
         org.mockito.ArgumentCaptor<PayslipLineItem> captor = org.mockito.ArgumentCaptor.forClass(PayslipLineItem.class);
         verify(payslipLineItemRepository, times(2)).save(captor.capture());
@@ -395,7 +389,6 @@ class PayrollRunServiceTest {
 
         when(employeeCompensationRepository.findAllEffectiveAt(cycleEnd)).thenReturn(List.of(compensation(new BigDecimal("1200000"))));
         when(salaryStructureComponentRepository.findByStructureId(structureId)).thenReturn(List.of(basic));
-        when(payrollRunRepository.findByPayGroupIdAndCycleStartAndCycleEnd(payGroupId, cycleStart, cycleEnd)).thenReturn(Optional.empty());
         // 2 LOP days out of 28 — would reduce a prorated component, but must NOT reduce the ad-hoc one.
         when(payrollLopCalculationService.recomputeWithDetails(any(), any())).thenReturn(
                 new PayrollLopCalculationService.RecomputeResult(
@@ -408,7 +401,7 @@ class PayrollRunServiceTest {
                 .reason("Referral").addedBy(actorId).build();
         when(adHocPaymentRepository.findByPayrollRunIdAndEmployeeId(any(), eq(employeeId))).thenReturn(List.of(adHoc));
 
-        PayrollRunResponse resp = service.generateDraft(generateReq(), actorEmail);
+        PayrollRunResponse resp = generate();
 
         org.mockito.ArgumentCaptor<PayslipLineItem> captor = org.mockito.ArgumentCaptor.forClass(PayslipLineItem.class);
         verify(payslipLineItemRepository, times(2)).save(captor.capture());
@@ -427,7 +420,6 @@ class PayrollRunServiceTest {
         SalaryStructureComponent basic = structureComponent(basicCatalog, SalaryCalculationType.FIXED, new BigDecimal("336000"), null);
         when(employeeCompensationRepository.findAllEffectiveAt(cycleEnd)).thenReturn(List.of(compensation(new BigDecimal("1200000"))));
         when(salaryStructureComponentRepository.findByStructureId(structureId)).thenReturn(List.of(basic));
-        when(payrollRunRepository.findByPayGroupIdAndCycleStartAndCycleEnd(payGroupId, cycleStart, cycleEnd)).thenReturn(Optional.empty());
 
         UUID ruleComponentId = UUID.randomUUID();
         RecurringAdHocPaymentRule rule = RecurringAdHocPaymentRule.builder().id(UUID.randomUUID())
@@ -436,7 +428,7 @@ class PayrollRunServiceTest {
         when(recurringAdHocPaymentRuleRepository.findActiveForPayGroup(payGroupId)).thenReturn(List.of(rule));
         when(adHocPaymentRepository.findEmployeeIdsByPayrollRunIdAndComponentName(any(), eq("Food Allowance"))).thenReturn(List.of());
 
-        service.generateDraft(generateReq(), actorEmail);
+        generate();
 
         org.mockito.ArgumentCaptor<List<AdHocPayment>> captor = org.mockito.ArgumentCaptor.forClass(List.class);
         verify(adHocPaymentRepository).saveAll(captor.capture());
@@ -453,7 +445,6 @@ class PayrollRunServiceTest {
         SalaryStructureComponent basic = structureComponent(basicCatalog, SalaryCalculationType.FIXED, new BigDecimal("336000"), null);
         when(employeeCompensationRepository.findAllEffectiveAt(cycleEnd)).thenReturn(List.of(compensation(new BigDecimal("1200000"))));
         when(salaryStructureComponentRepository.findByStructureId(structureId)).thenReturn(List.of(basic));
-        when(payrollRunRepository.findByPayGroupIdAndCycleStartAndCycleEnd(payGroupId, cycleStart, cycleEnd)).thenReturn(Optional.empty());
 
         RecurringAdHocPaymentRule rule = RecurringAdHocPaymentRule.builder().id(UUID.randomUUID())
                 .componentId(UUID.randomUUID()).componentName("Food Allowance").componentType(SalaryComponentType.AD_HOC_EARNING)
@@ -462,7 +453,7 @@ class PayrollRunServiceTest {
         // Already has this exact component in this run — e.g. HR manually added it first.
         when(adHocPaymentRepository.findEmployeeIdsByPayrollRunIdAndComponentName(any(), eq("Food Allowance"))).thenReturn(List.of(employeeId));
 
-        service.generateDraft(generateReq(), actorEmail);
+        generate();
 
         verify(adHocPaymentRepository, never()).saveAll(any());
     }
@@ -473,7 +464,6 @@ class PayrollRunServiceTest {
         SalaryStructureComponent basic = structureComponent(basicCatalog, SalaryCalculationType.FIXED, new BigDecimal("600000"), null);
         when(employeeCompensationRepository.findAllEffectiveAt(cycleEnd)).thenReturn(List.of(compensation(new BigDecimal("1200000"))));
         when(salaryStructureComponentRepository.findByStructureId(structureId)).thenReturn(List.of(basic));
-        when(payrollRunRepository.findByPayGroupIdAndCycleStartAndCycleEnd(payGroupId, cycleStart, cycleEnd)).thenReturn(Optional.empty());
 
         AdHocDeduction deduction = AdHocDeduction.builder().id(UUID.randomUUID()).employeeId(employeeId)
                 .componentId(UUID.randomUUID()).componentName("Asset Damage Recovery (ADR)")
@@ -484,7 +474,7 @@ class PayrollRunServiceTest {
         when(adHocDeductionInstallmentRepository.findByAdHocDeductionIdAndPayrollRunId(eq(deduction.getId()), any()))
                 .thenReturn(Optional.empty());
 
-        PayrollRunResponse resp = service.generateDraft(generateReq(), actorEmail);
+        PayrollRunResponse resp = generate();
 
         org.mockito.ArgumentCaptor<PayslipLineItem> captor = org.mockito.ArgumentCaptor.forClass(PayslipLineItem.class);
         verify(payslipLineItemRepository, times(2)).save(captor.capture());
@@ -505,7 +495,6 @@ class PayrollRunServiceTest {
         SalaryStructureComponent basic = structureComponent(basicCatalog, SalaryCalculationType.FIXED, new BigDecimal("600000"), null);
         when(employeeCompensationRepository.findAllEffectiveAt(cycleEnd)).thenReturn(List.of(compensation(new BigDecimal("1200000"))));
         when(salaryStructureComponentRepository.findByStructureId(structureId)).thenReturn(List.of(basic));
-        when(payrollRunRepository.findByPayGroupIdAndCycleStartAndCycleEnd(payGroupId, cycleStart, cycleEnd)).thenReturn(Optional.empty());
 
         AdHocDeduction deduction = AdHocDeduction.builder().id(UUID.randomUUID()).employeeId(employeeId)
                 .componentId(UUID.randomUUID()).componentName("Asset Damage Recovery (ADR)")
@@ -516,7 +505,7 @@ class PayrollRunServiceTest {
         when(adHocDeductionInstallmentRepository.findByAdHocDeductionIdAndPayrollRunId(eq(deduction.getId()), any()))
                 .thenReturn(Optional.empty());
 
-        service.generateDraft(generateReq(), actorEmail);
+        generate();
 
         assertEquals(0, BigDecimal.ZERO.compareTo(deduction.getRemainingBalance()));
         assertEquals(AdHocDeductionStatus.COMPLETED, deduction.getStatus());
@@ -528,7 +517,6 @@ class PayrollRunServiceTest {
         SalaryStructureComponent basic = structureComponent(basicCatalog, SalaryCalculationType.FIXED, new BigDecimal("600000"), null);
         when(employeeCompensationRepository.findAllEffectiveAt(cycleEnd)).thenReturn(List.of(compensation(new BigDecimal("1200000"))));
         when(salaryStructureComponentRepository.findByStructureId(structureId)).thenReturn(List.of(basic));
-        when(payrollRunRepository.findByPayGroupIdAndCycleStartAndCycleEnd(payGroupId, cycleStart, cycleEnd)).thenReturn(Optional.empty());
 
         AdHocDeduction deduction = AdHocDeduction.builder().id(UUID.randomUUID()).employeeId(employeeId)
                 .componentId(UUID.randomUUID()).componentName("Asset Damage Recovery (ADR)")
@@ -542,35 +530,12 @@ class PayrollRunServiceTest {
         when(adHocDeductionInstallmentRepository.findByAdHocDeductionIdAndPayrollRunId(eq(deduction.getId()), any()))
                 .thenReturn(Optional.of(existing));
 
-        service.generateDraft(generateReq(), actorEmail);
+        generate();
 
         // Balance must stay untouched — no new installment was created, the existing one was reused.
         assertEquals(0, new BigDecimal("4000.00").compareTo(deduction.getRemainingBalance()));
         verify(adHocDeductionRepository, never()).save(any());
         verify(adHocDeductionInstallmentRepository, never()).save(any());
-    }
-
-    @Test
-    void rollback_reversesAdHocDeductionInstallment_restoresBalanceAndReopensCompletedPlan() {
-        PayrollRun approved = run(PayrollRunStatus.APPROVED);
-        when(payrollRunRepository.findById(approved.getId())).thenReturn(Optional.of(approved));
-        when(payrollRunRepository.findLaterLockedRuns(payGroupId, cycleStart)).thenReturn(List.of());
-
-        AdHocDeduction deduction = AdHocDeduction.builder().id(UUID.randomUUID()).employeeId(employeeId)
-                .componentName("Asset Damage Recovery (ADR)").totalAmount(new BigDecimal("1500.00"))
-                .installmentAmount(new BigDecimal("2000.00")).remainingBalance(BigDecimal.ZERO)
-                .status(AdHocDeductionStatus.COMPLETED).build();
-        AdHocDeductionInstallment installment = AdHocDeductionInstallment.builder().id(UUID.randomUUID())
-                .adHocDeduction(deduction).payrollRun(approved).amount(new BigDecimal("1500.00")).build();
-        when(adHocDeductionInstallmentRepository.findByPayrollRunId(approved.getId())).thenReturn(List.of(installment));
-
-        RollbackRunRequest req = new RollbackRunRequest();
-        req.setReason("test rollback reverses deduction");
-        service.rollbackWholeRun(approved.getId(), req, actorEmail);
-
-        assertEquals(0, new BigDecimal("1500.00").compareTo(deduction.getRemainingBalance()));
-        assertEquals(AdHocDeductionStatus.ACTIVE, deduction.getStatus());
-        verify(adHocDeductionInstallmentRepository).delete(installment);
     }
 
     @Test
@@ -583,18 +548,16 @@ class PayrollRunServiceTest {
 
         when(employeeCompensationRepository.findAllEffectiveAt(cycleEnd)).thenReturn(List.of(compensation(new BigDecimal("1200000"))));
         when(salaryStructureComponentRepository.findByStructureId(structureId)).thenReturn(List.of(a, b));
-        when(payrollRunRepository.findByPayGroupIdAndCycleStartAndCycleEnd(payGroupId, cycleStart, cycleEnd)).thenReturn(Optional.empty());
 
-        assertThrows(IllegalStateException.class, () -> service.generateDraft(generateReq(), actorEmail));
+        assertThrows(IllegalStateException.class, () -> generate());
     }
 
     @Test
     void generateDraft_heldEmployee_excludedEntirely_noPayslipNoDeductions() {
         when(employeeCompensationRepository.findAllEffectiveAt(cycleEnd)).thenReturn(List.of(compensation(new BigDecimal("1200000"))));
-        when(payrollRunRepository.findByPayGroupIdAndCycleStartAndCycleEnd(payGroupId, cycleStart, cycleEnd)).thenReturn(Optional.empty());
         when(salaryHoldRepository.findActiveEmployeeIdsByPayrollRunIdAndType(any(), eq(SalaryHoldType.PROCESSING))).thenReturn(Set.of(employeeId));
 
-        PayrollRunResponse resp = service.generateDraft(generateReq(), actorEmail);
+        PayrollRunResponse resp = generate();
 
         assertEquals(0, resp.getEmployeeCount());
         assertEquals(0, BigDecimal.ZERO.compareTo(resp.getTotalGross()));
@@ -609,9 +572,8 @@ class PayrollRunServiceTest {
         SalaryStructureComponent basic = structureComponent(basicCatalog, SalaryCalculationType.BALANCING_REMAINDER, null, null);
         when(employeeCompensationRepository.findAllEffectiveAt(cycleEnd)).thenReturn(List.of(compensation(new BigDecimal("1200000"))));
         when(salaryStructureComponentRepository.findByStructureId(structureId)).thenReturn(List.of(basic));
-        when(payrollRunRepository.findByPayGroupIdAndCycleStartAndCycleEnd(payGroupId, cycleStart, cycleEnd)).thenReturn(Optional.empty());
 
-        service.generateDraft(generateReq(), actorEmail);
+        generate();
 
         verify(payrollRunReviewService).generateItemsForEmployee(any(), eq(employeeId), any(), any(), any(), any());
         verify(payrollRunReviewService, never()).deleteItemsForEmployee(any(), any());
@@ -624,10 +586,9 @@ class PayrollRunServiceTest {
         // must delete their review items from a prior regenerate itself — otherwise those stale
         // PENDING rows would block submit() forever for a step that no longer applies to them.
         when(employeeCompensationRepository.findAllEffectiveAt(cycleEnd)).thenReturn(List.of(compensation(new BigDecimal("1200000"))));
-        when(payrollRunRepository.findByPayGroupIdAndCycleStartAndCycleEnd(payGroupId, cycleStart, cycleEnd)).thenReturn(Optional.empty());
         when(salaryHoldRepository.findActiveEmployeeIdsByPayrollRunIdAndType(any(), eq(SalaryHoldType.PROCESSING))).thenReturn(Set.of(employeeId));
 
-        service.generateDraft(generateReq(), actorEmail);
+        generate();
 
         verify(payrollRunReviewService).deleteItemsForEmployee(any(), eq(employeeId));
         verify(payrollRunReviewService, never()).generateItemsForEmployee(any(), any(), any(), any(), any(), any());
@@ -640,11 +601,10 @@ class PayrollRunServiceTest {
         // guard, buildPayslip's own PayrollProrationService#recompute would throw for them and roll
         // back payslip generation for every OTHER employee in the same @Transactional run too.
         when(employeeCompensationRepository.findAllEffectiveAt(cycleEnd)).thenReturn(List.of(compensation(new BigDecimal("1200000"))));
-        when(payrollRunRepository.findByPayGroupIdAndCycleStartAndCycleEnd(payGroupId, cycleStart, cycleEnd)).thenReturn(Optional.empty());
         when(employeeRepository.findAllById(any())).thenReturn(
                 List.of(Employee.builder().userId(employeeId).joiningDate(cycleEnd.plusDays(1)).build()));
 
-        PayrollRunResponse resp = service.generateDraft(generateReq(), actorEmail);
+        PayrollRunResponse resp = generate();
 
         assertEquals(0, resp.getEmployeeCount());
         verify(payslipRepository, never()).save(any());
@@ -654,12 +614,11 @@ class PayrollRunServiceTest {
     @Test
     void generateDraft_employeeExitedBeforeThisCycleStarts_excludedEntirely() {
         when(employeeCompensationRepository.findAllEffectiveAt(cycleEnd)).thenReturn(List.of(compensation(new BigDecimal("1200000"))));
-        when(payrollRunRepository.findByPayGroupIdAndCycleStartAndCycleEnd(payGroupId, cycleStart, cycleEnd)).thenReturn(Optional.empty());
         when(employeeRepository.findAllById(any())).thenReturn(
                 List.of(Employee.builder().userId(employeeId).joiningDate(LocalDate.of(2000, 1, 1))
                         .lastWorkingDay(cycleStart.minusDays(1)).build()));
 
-        PayrollRunResponse resp = service.generateDraft(generateReq(), actorEmail);
+        PayrollRunResponse resp = generate();
 
         assertEquals(0, resp.getEmployeeCount());
         verify(payslipRepository, never()).save(any());
@@ -668,18 +627,8 @@ class PayrollRunServiceTest {
     @Test
     void generateDraft_noEmployeesWithCompensation_rejected() {
         when(employeeCompensationRepository.findAllEffectiveAt(cycleEnd)).thenReturn(List.of());
-        when(payrollRunRepository.findByPayGroupIdAndCycleStartAndCycleEnd(payGroupId, cycleStart, cycleEnd)).thenReturn(Optional.empty());
 
-        assertThrows(IllegalArgumentException.class, () -> service.generateDraft(generateReq(), actorEmail));
-    }
-
-    @Test
-    void generateDraft_regenerateWhileNotDraft_rejected() {
-        PayrollRun existing = PayrollRun.builder().id(UUID.randomUUID()).payGroupId(payGroupId)
-                .cycleStart(cycleStart).cycleEnd(cycleEnd).status(PayrollRunStatus.SUBMITTED).build();
-        when(payrollRunRepository.findByPayGroupIdAndCycleStartAndCycleEnd(payGroupId, cycleStart, cycleEnd)).thenReturn(Optional.of(existing));
-
-        assertThrows(IllegalStateException.class, () -> service.generateDraft(generateReq(), actorEmail));
+        assertThrows(IllegalArgumentException.class, () -> generate());
     }
 
     private PayrollRun run(String status) {
@@ -687,170 +636,150 @@ class PayrollRunServiceTest {
                 .status(status).totalGross(new BigDecimal("100000.00")).totalDeductions(BigDecimal.ZERO).totalNet(new BigDecimal("100000.00")).build();
     }
 
+    // ── PRK-01: open → process → lock → unlock ──
+
     @Test
-    void submit_reconciliationMatches_transitionsToSubmitted() {
-        PayrollRun draft = run(PayrollRunStatus.DRAFT);
-        when(payrollRunRepository.findById(draft.getId())).thenReturn(Optional.of(draft));
-        when(payslipLineItemRepository.sumAmountByComponentType(draft.getId()))
-                .thenReturn(List.<Object[]>of(new Object[]{SalaryComponentType.EARNING, new BigDecimal("100000.00")}));
+    void open_createsAnOpenRun_withoutCalculatingAnything() {
+        when(payrollRunRepository.findByPayGroupIdAndCycleStartAndCycleEnd(payGroupId, cycleStart, cycleEnd)).thenReturn(Optional.empty());
 
-        PayrollRunResponse resp = service.submit(draft.getId(), actorEmail);
+        PayrollRunResponse resp = service.open(generateReq(), actorEmail);
 
-        assertEquals(PayrollRunStatus.SUBMITTED, resp.getStatus());
-        assertNotNull(resp.getSubmittedAt());
-        // US-C09: legacy default (no active rule) snapshots a single HR_ADMIN-only stage.
-        assertEquals(List.of("HR_ADMIN"), resp.getApprovalStages());
-        assertEquals("HR_ADMIN", resp.getPendingApprovalStage());
-        verify(auditService).log(eq(actorId), eq("PAYROLL_RUN_TRANSITION"), any(), any(), any());
+        assertEquals(PayrollRunStatus.OPEN, resp.getStatus());
+        assertEquals(0, resp.getEmployeeCount());
+        assertEquals(cycleStart, resp.getCycleStart());
+        verifyNoInteractions(payslipRepository, employeeCompensationRepository);
+        verify(auditService).log(eq(actorId), eq("PAYROLL_RUN_OPENED"), any(), any(), any());
+        verify(eventService).record(any(), eq(PayrollRunEvent.OPENED), eq(actorId), any());
     }
 
     @Test
-    void submit_activeRuleRequiresEscalation_snapshotsTwoStageChain() {
-        PayrollRun draft = run(PayrollRunStatus.DRAFT);
-        when(payrollRunRepository.findById(draft.getId())).thenReturn(Optional.of(draft));
-        when(payslipLineItemRepository.sumAmountByComponentType(draft.getId()))
-                .thenReturn(List.<Object[]>of(new Object[]{SalaryComponentType.EARNING, new BigDecimal("100000.00")}));
-        UUID ruleId = UUID.randomUUID();
-        when(approvalRuleEvaluationService.evaluatePayrollRun(new BigDecimal("100000.00"))).thenReturn(
-                new ApprovalRuleEvaluationService.Decision(true, List.of("HR_ADMIN", "SUPER_ADMIN"), ruleId));
+    void open_monthAlreadyOpened_returnsTheExistingRun() {
+        PayrollRun existing = run(PayrollRunStatus.PROCESSED);
+        when(payrollRunRepository.findByPayGroupIdAndCycleStartAndCycleEnd(payGroupId, cycleStart, cycleEnd)).thenReturn(Optional.of(existing));
 
-        PayrollRunResponse resp = service.submit(draft.getId(), actorEmail);
+        PayrollRunResponse resp = service.open(generateReq(), actorEmail);
 
-        assertEquals(List.of("HR_ADMIN", "SUPER_ADMIN"), resp.getApprovalStages());
-        assertEquals("HR_ADMIN", resp.getPendingApprovalStage());
+        assertEquals(existing.getId(), resp.getId());
+        assertEquals(PayrollRunStatus.PROCESSED, resp.getStatus());
+        verify(payrollRunRepository, never()).save(any());
+        verifyNoInteractions(eventService);
     }
 
     @Test
-    void submit_reconciliationMismatch_rejected() {
-        PayrollRun draft = run(PayrollRunStatus.DRAFT);
-        when(payrollRunRepository.findById(draft.getId())).thenReturn(Optional.of(draft));
-        when(payslipLineItemRepository.sumAmountByComponentType(draft.getId()))
+    void process_stampsWhoAndWhen_andLogsAuditAndActivity() {
+        SalaryComponent basicCatalog = catalogComponent("Basic", SalaryComponentType.EARNING, true);
+        SalaryStructureComponent basic = structureComponent(basicCatalog, SalaryCalculationType.FIXED, new BigDecimal("600000"), null);
+        when(employeeCompensationRepository.findAllEffectiveAt(cycleEnd)).thenReturn(List.of(compensation(new BigDecimal("1200000"))));
+        when(salaryStructureComponentRepository.findByStructureId(structureId)).thenReturn(List.of(basic));
+
+        PayrollRunResponse resp = generate();
+
+        assertEquals(PayrollRunStatus.PROCESSED, resp.getStatus());
+        assertNotNull(resp.getProcessedAt());
+        assertEquals(actorId, resp.getProcessedBy());
+        verify(auditService).log(eq(actorId), eq("PAYROLL_RUN_PROCESSED"), any(), any(), any());
+        verify(eventService).record(any(), eq(PayrollRunEvent.PROCESSED), eq(actorId), any());
+    }
+
+    @Test
+    void process_canBeRunAgainWhileProcessed_andCountsTheAttempt() {
+        PayrollRun processed = run(PayrollRunStatus.PROCESSED);
+        when(payrollRunRepository.findById(processed.getId())).thenReturn(Optional.of(processed));
+        SalaryComponent basicCatalog = catalogComponent("Basic", SalaryComponentType.EARNING, true);
+        SalaryStructureComponent basic = structureComponent(basicCatalog, SalaryCalculationType.FIXED, new BigDecimal("600000"), null);
+        when(employeeCompensationRepository.findAllEffectiveAt(cycleEnd)).thenReturn(List.of(compensation(new BigDecimal("1200000"))));
+        when(salaryStructureComponentRepository.findByStructureId(structureId)).thenReturn(List.of(basic));
+
+        PayrollRunResponse resp = service.process(processed.getId(), actorEmail);
+
+        assertEquals(PayrollRunStatus.PROCESSED, resp.getStatus());
+        assertEquals(1, processed.getRegenerateCount());
+        verify(payslipRepository).deleteByPayrollRunId(processed.getId());
+    }
+
+    @Test
+    void process_lockedRun_rejected() {
+        PayrollRun locked = run(PayrollRunStatus.LOCKED);
+        when(payrollRunRepository.findById(locked.getId())).thenReturn(Optional.of(locked));
+
+        assertThrows(IllegalStateException.class, () -> service.process(locked.getId(), actorEmail));
+        verify(payslipRepository, never()).deleteByPayrollRunId(any());
+    }
+
+    @Test
+    void lock_reconciliationMatches_locksTheRun() {
+        PayrollRun processed = run(PayrollRunStatus.PROCESSED);
+        when(payrollRunRepository.findById(processed.getId())).thenReturn(Optional.of(processed));
+        when(payslipLineItemRepository.sumAmountByComponentType(processed.getId()))
+                .thenReturn(List.<Object[]>of(new Object[]{SalaryComponentType.EARNING, new BigDecimal("100000.00")}));
+
+        PayrollRunResponse resp = service.lock(processed.getId(), actorEmail);
+
+        assertEquals(PayrollRunStatus.LOCKED, resp.getStatus());
+        assertNotNull(resp.getLockedAt());
+        assertEquals(actorId, resp.getLockedBy());
+        verify(auditService).log(eq(actorId), eq("PAYROLL_RUN_LOCKED"), any(), any(), any());
+        verify(eventService).record(any(), eq(PayrollRunEvent.LOCKED), eq(actorId), any());
+    }
+
+    @Test
+    void lock_openRun_rejected() {
+        PayrollRun open = run(PayrollRunStatus.OPEN);
+        when(payrollRunRepository.findById(open.getId())).thenReturn(Optional.of(open));
+
+        assertThrows(IllegalStateException.class, () -> service.lock(open.getId(), actorEmail));
+    }
+
+    @Test
+    void lock_alreadyLocked_rejected() {
+        PayrollRun locked = run(PayrollRunStatus.LOCKED);
+        when(payrollRunRepository.findById(locked.getId())).thenReturn(Optional.of(locked));
+
+        assertThrows(IllegalStateException.class, () -> service.lock(locked.getId(), actorEmail));
+    }
+
+    @Test
+    void lock_reconciliationMismatch_rejected() {
+        PayrollRun processed = run(PayrollRunStatus.PROCESSED);
+        when(payrollRunRepository.findById(processed.getId())).thenReturn(Optional.of(processed));
+        when(payslipLineItemRepository.sumAmountByComponentType(processed.getId()))
                 .thenReturn(List.<Object[]>of(new Object[]{SalaryComponentType.EARNING, new BigDecimal("99999.00")}));
 
-        assertThrows(IllegalStateException.class, () -> service.submit(draft.getId(), actorEmail));
+        assertThrows(IllegalStateException.class, () -> service.lock(processed.getId(), actorEmail));
+        assertEquals(PayrollRunStatus.PROCESSED, processed.getStatus());
     }
 
     @Test
-    void submit_notDraft_rejected() {
-        PayrollRun submitted = run(PayrollRunStatus.SUBMITTED);
-        when(payrollRunRepository.findById(submitted.getId())).thenReturn(Optional.of(submitted));
+    void lock_leaveAppliedStepIncomplete_rejected() {
+        PayrollRun processed = run(PayrollRunStatus.PROCESSED);
+        when(payrollRunRepository.findById(processed.getId())).thenReturn(Optional.of(processed));
+        when(payrollRunReviewService.isStepComplete(processed.getId(), PayrollRunReviewStepType.LEAVE_APPLIED)).thenReturn(false);
 
-        assertThrows(IllegalStateException.class, () -> service.submit(submitted.getId(), actorEmail));
+        assertThrows(IllegalStateException.class, () -> service.lock(processed.getId(), actorEmail));
     }
 
     @Test
-    void submit_leaveAppliedStepIncomplete_rejected() {
-        PayrollRun draft = run(PayrollRunStatus.DRAFT);
-        when(payrollRunRepository.findById(draft.getId())).thenReturn(Optional.of(draft));
-        when(payrollRunReviewService.isStepComplete(draft.getId(), PayrollRunReviewStepType.LEAVE_APPLIED)).thenReturn(false);
+    void lock_noAttendanceStepIncomplete_rejected() {
+        PayrollRun processed = run(PayrollRunStatus.PROCESSED);
+        when(payrollRunRepository.findById(processed.getId())).thenReturn(Optional.of(processed));
+        when(payrollRunReviewService.isStepComplete(processed.getId(), PayrollRunReviewStepType.NO_ATTENDANCE)).thenReturn(false);
 
-        assertThrows(IllegalStateException.class, () -> service.submit(draft.getId(), actorEmail));
-        verify(payslipLineItemRepository, never()).sumAmountByComponentType(any());
+        assertThrows(IllegalStateException.class, () -> service.lock(processed.getId(), actorEmail));
     }
 
     @Test
-    void submit_noAttendanceStepIncomplete_rejected() {
-        PayrollRun draft = run(PayrollRunStatus.DRAFT);
-        when(payrollRunRepository.findById(draft.getId())).thenReturn(Optional.of(draft));
-        when(payrollRunReviewService.isStepComplete(draft.getId(), PayrollRunReviewStepType.NO_ATTENDANCE)).thenReturn(false);
-
-        assertThrows(IllegalStateException.class, () -> service.submit(draft.getId(), actorEmail));
-    }
-
-    @Test
-    void approve_fromSubmitted_succeeds() {
-        PayrollRun submitted = run(PayrollRunStatus.SUBMITTED);
-        when(payrollRunRepository.findById(submitted.getId())).thenReturn(Optional.of(submitted));
-
-        PayrollRunResponse resp = service.approve(submitted.getId(), actorEmail);
-
-        assertEquals(PayrollRunStatus.APPROVED, resp.getStatus());
-        assertNotNull(resp.getApprovedAt());
-    }
-
-    @Test
-    void approve_notSubmitted_rejected() {
-        PayrollRun draft = run(PayrollRunStatus.DRAFT);
-        when(payrollRunRepository.findById(draft.getId())).thenReturn(Optional.of(draft));
-
-        assertThrows(IllegalStateException.class, () -> service.approve(draft.getId(), actorEmail));
-    }
-
-    @Test
-    void approve_actorMissingPendingStageRole_rejected() {
-        PayrollRun submitted = run(PayrollRunStatus.SUBMITTED);
-        submitted.setApprovalStages("HR_ADMIN,SUPER_ADMIN");
-        submitted.setPendingApprovalStage("SUPER_ADMIN");
-        when(payrollRunRepository.findById(submitted.getId())).thenReturn(Optional.of(submitted));
-        // Default test actor only holds HR_ADMIN, but the run is awaiting SUPER_ADMIN.
-
-        assertThrows(org.springframework.security.access.AccessDeniedException.class,
-                () -> service.approve(submitted.getId(), actorEmail));
-    }
-
-    @Test
-    void approve_twoStageChain_hrAdminAdvancesThenSuperAdminFinalizes() {
-        PayrollRun submitted = run(PayrollRunStatus.SUBMITTED);
-        submitted.setApprovalStages("HR_ADMIN,SUPER_ADMIN");
-        submitted.setPendingApprovalStage("HR_ADMIN");
-        when(payrollRunRepository.findById(submitted.getId())).thenReturn(Optional.of(submitted));
-
-        PayrollRunResponse afterFirst = service.approve(submitted.getId(), actorEmail);
-
-        assertEquals(PayrollRunStatus.SUBMITTED, afterFirst.getStatus());
-        assertEquals("SUPER_ADMIN", afterFirst.getPendingApprovalStage());
-        verify(auditService).log(eq(actorId), eq("PAYROLL_RUN_STAGE_APPROVED"), any(), any(), any());
-
-        // A different actor, holding SUPER_ADMIN, clears the final stage.
-        UUID superAdminActorId = UUID.randomUUID();
-        String superAdminEmail = "super.admin@test.com";
-        User superAdminActor = User.builder().id(superAdminActorId).email(superAdminEmail).roles(Set.of(superAdminRole)).build();
-        when(userRepository.findByEmail(superAdminEmail)).thenReturn(Optional.of(superAdminActor));
-
-        PayrollRunResponse afterSecond = service.approve(submitted.getId(), superAdminEmail);
-
-        assertEquals(PayrollRunStatus.APPROVED, afterSecond.getStatus());
-        assertNull(afterSecond.getPendingApprovalStage());
-        assertNotNull(afterSecond.getApprovedAt());
-    }
-
-    @Test
-    void approve_superAdminActor_collapsesTwoStageChainInOneCall() {
-        PayrollRun submitted = run(PayrollRunStatus.SUBMITTED);
-        submitted.setApprovalStages("HR_ADMIN,SUPER_ADMIN");
-        submitted.setPendingApprovalStage("HR_ADMIN");
-        when(payrollRunRepository.findById(submitted.getId())).thenReturn(Optional.of(submitted));
-        User superAdminActor = User.builder().id(actorId).email(actorEmail).roles(Set.of(superAdminRole)).build();
-        when(userRepository.findByEmail(actorEmail)).thenReturn(Optional.of(superAdminActor));
-
-        PayrollRunResponse resp = service.approve(submitted.getId(), actorEmail);
-
-        assertEquals(PayrollRunStatus.APPROVED, resp.getStatus());
-        assertNull(resp.getPendingApprovalStage());
-    }
-
-    @Test
-    void disburse_fromApproved_succeeds() {
-        PayrollRun approved = run(PayrollRunStatus.APPROVED);
-        when(payrollRunRepository.findById(approved.getId())).thenReturn(Optional.of(approved));
-
-        PayrollRunResponse resp = service.disburse(approved.getId(), actorEmail);
-
-        assertEquals(PayrollRunStatus.DISBURSED, resp.getStatus());
-        assertNotNull(resp.getDisbursedAt());
-    }
-
-    @Test
-    void disburse_withActivePayoutHold_flagsThatEmployeesPaymentWithheld() {
-        PayrollRun approved = run(PayrollRunStatus.APPROVED);
-        when(payrollRunRepository.findById(approved.getId())).thenReturn(Optional.of(approved));
-        when(salaryHoldRepository.findActiveEmployeeIdsByPayrollRunIdAndType(approved.getId(), SalaryHoldType.PAYOUT))
+    void lock_withActivePayoutHold_flagsThatEmployeesPaymentWithheld() {
+        PayrollRun processed = run(PayrollRunStatus.PROCESSED);
+        when(payrollRunRepository.findById(processed.getId())).thenReturn(Optional.of(processed));
+        when(payslipLineItemRepository.sumAmountByComponentType(processed.getId()))
+                .thenReturn(List.<Object[]>of(new Object[]{SalaryComponentType.EARNING, new BigDecimal("100000.00")}));
+        when(salaryHoldRepository.findActiveEmployeeIdsByPayrollRunIdAndType(processed.getId(), SalaryHoldType.PAYOUT))
                 .thenReturn(Set.of(employeeId));
-        Payslip heldPayslip = Payslip.builder().id(UUID.randomUUID()).payrollRun(approved).employeeId(employeeId).build();
-        Payslip otherPayslip = Payslip.builder().id(UUID.randomUUID()).payrollRun(approved).employeeId(UUID.randomUUID()).build();
-        when(payslipRepository.findByPayrollRunId(approved.getId())).thenReturn(List.of(heldPayslip, otherPayslip));
+        Payslip heldPayslip = Payslip.builder().id(UUID.randomUUID()).payrollRun(processed).employeeId(employeeId).build();
+        Payslip otherPayslip = Payslip.builder().id(UUID.randomUUID()).payrollRun(processed).employeeId(UUID.randomUUID()).build();
+        when(payslipRepository.findByPayrollRunId(processed.getId())).thenReturn(List.of(heldPayslip, otherPayslip));
 
-        service.disburse(approved.getId(), actorEmail);
+        service.lock(processed.getId(), actorEmail);
 
         assertTrue(heldPayslip.isPaymentWithheld());
         assertFalse(otherPayslip.isPaymentWithheld());
@@ -858,61 +787,68 @@ class PayrollRunServiceTest {
         verify(payslipRepository, never()).save(otherPayslip);
     }
 
+    private UnlockRunRequest unlockReq(String reason) {
+        UnlockRunRequest req = new UnlockRunRequest();
+        req.setReason(reason);
+        return req;
+    }
+
     @Test
-    void rollback_fromApproved_revertsToDraft_withReasonAudited() {
-        PayrollRun approved = run(PayrollRunStatus.APPROVED);
-        when(payrollRunRepository.findById(approved.getId())).thenReturn(Optional.of(approved));
+    void unlock_fromLocked_returnsToProcessed_withReasonInHistory() {
+        PayrollRun locked = run(PayrollRunStatus.LOCKED);
+        locked.setLockedAt(LocalDateTime.now());
+        when(payrollRunRepository.findById(locked.getId())).thenReturn(Optional.of(locked));
         when(payrollRunRepository.findLaterLockedRuns(payGroupId, cycleStart)).thenReturn(List.of());
 
-        RollbackRunRequest req = new RollbackRunRequest();
-        req.setReason("Reconciliation error found after approval");
-        PayrollRunResponse resp = service.rollbackWholeRun(approved.getId(), req, actorEmail);
+        PayrollRunResponse resp = service.unlock(locked.getId(), unlockReq("Reconciliation error found"), actorEmail);
 
-        assertEquals(PayrollRunStatus.DRAFT, resp.getStatus());
-        assertEquals("Reconciliation error found after approval", resp.getLastRollbackReason());
-        assertNotNull(resp.getLastRolledBackAt());
-        assertEquals(actorId, resp.getLastRolledBackBy());
-        verify(auditService).log(eq(actorId), eq("PAYROLL_RUN_TRANSITION"), any(), any(), any());
+        assertEquals(PayrollRunStatus.PROCESSED, resp.getStatus());
+        assertNull(resp.getLockedAt());
+        verify(eventService).record(any(), eq(PayrollRunEvent.UNLOCKED), eq(actorId), eq("Reconciliation error found"));
+        verify(auditService).log(eq(actorId), eq("PAYROLL_RUN_UNLOCKED"), any(), any(), any());
+        // Payslips and installments are left alone — Process Payroll rebuilds them if the inputs change.
+        verifyNoInteractions(adHocDeductionInstallmentRepository);
     }
 
     @Test
-    void rollback_fromSubmitted_allowed_clearsPendingApprovalStage() {
-        // US-C09: before this story, a SUBMITTED run had no path back to DRAFT at all — this
-        // closes that gap (an approver rejecting mid-chain reuses rollback).
-        PayrollRun submitted = run(PayrollRunStatus.SUBMITTED);
-        submitted.setApprovalStages("HR_ADMIN,SUPER_ADMIN");
-        submitted.setPendingApprovalStage("SUPER_ADMIN");
-        when(payrollRunRepository.findById(submitted.getId())).thenReturn(Optional.of(submitted));
-        when(payrollRunRepository.findLaterLockedRuns(payGroupId, cycleStart)).thenReturn(List.of());
+    void unlock_notLocked_rejected() {
+        PayrollRun processed = run(PayrollRunStatus.PROCESSED);
+        when(payrollRunRepository.findById(processed.getId())).thenReturn(Optional.of(processed));
 
-        RollbackRunRequest req = new RollbackRunRequest();
-        req.setReason("Found an error at the Super Admin stage");
-        PayrollRunResponse resp = service.rollbackWholeRun(submitted.getId(), req, actorEmail);
-
-        assertEquals(PayrollRunStatus.DRAFT, resp.getStatus());
-        assertNull(resp.getPendingApprovalStage());
+        assertThrows(IllegalStateException.class, () -> service.unlock(processed.getId(), unlockReq("test"), actorEmail));
     }
 
     @Test
-    void rollback_whileDraft_rejected() {
-        PayrollRun draft = run(PayrollRunStatus.DRAFT);
-        when(payrollRunRepository.findById(draft.getId())).thenReturn(Optional.of(draft));
+    void unlock_laterMonthAlreadyLocked_rejected() {
+        PayrollRun locked = run(PayrollRunStatus.LOCKED);
+        when(payrollRunRepository.findById(locked.getId())).thenReturn(Optional.of(locked));
+        when(payrollRunRepository.findLaterLockedRuns(payGroupId, cycleStart)).thenReturn(List.of(run(PayrollRunStatus.LOCKED)));
 
-        RollbackRunRequest req = new RollbackRunRequest();
-        req.setReason("test");
-        assertThrows(IllegalStateException.class, () -> service.rollbackWholeRun(draft.getId(), req, actorEmail));
+        assertThrows(IllegalStateException.class, () -> service.unlock(locked.getId(), unlockReq("test"), actorEmail));
+        assertEquals(PayrollRunStatus.LOCKED, locked.getStatus());
     }
 
     @Test
-    void rollback_laterCycleLocked_rejected() {
-        PayrollRun approved = run(PayrollRunStatus.APPROVED);
-        when(payrollRunRepository.findById(approved.getId())).thenReturn(Optional.of(approved));
-        PayrollRun laterRun = run(PayrollRunStatus.APPROVED);
-        when(payrollRunRepository.findLaterLockedRuns(payGroupId, cycleStart)).thenReturn(List.of(laterRun));
+    void getSummary_costEquation_isDepositPlusDeductionsPlusContributions_withLastMonthsFigures() {
+        PayrollRun current = run(PayrollRunStatus.PROCESSED);
+        current.setTotalNet(new BigDecimal("80000.00")); current.setTotalDeductions(new BigDecimal("20000.00")); current.setEmployeeCount(1);
+        PayrollRun previous = PayrollRun.builder().id(UUID.randomUUID()).payGroupId(payGroupId)
+                .cycleStart(cycleStart.minusMonths(1)).cycleEnd(cycleEnd.minusMonths(1)).status(PayrollRunStatus.LOCKED)
+                .totalGross(new BigDecimal("90000.00")).totalDeductions(new BigDecimal("10000.00")).totalNet(new BigDecimal("80000.00")).build();
+        when(payrollRunRepository.findById(current.getId())).thenReturn(Optional.of(current));
+        when(payrollRunRepository.findPreviousFinalizedRun(payGroupId, cycleStart)).thenReturn(Optional.of(previous));
+        when(payslipLineItemRepository.sumAmountByComponentType(current.getId()))
+                .thenReturn(List.<Object[]>of(new Object[]{SalaryComponentType.CONTRIBUTION, new BigDecimal("5000.00")}));
+        when(payslipLineItemRepository.sumAmountByComponentType(previous.getId()))
+                .thenReturn(List.<Object[]>of(new Object[]{SalaryComponentType.CONTRIBUTION, new BigDecimal("4000.00")}));
+        when(employeeCompensationRepository.findAllEffectiveAt(cycleEnd)).thenReturn(List.of(compensation(new BigDecimal("1200000"))));
 
-        RollbackRunRequest req = new RollbackRunRequest();
-        req.setReason("test");
-        assertThrows(IllegalStateException.class, () -> service.rollbackWholeRun(approved.getId(), req, actorEmail));
+        PayrollRunSummaryResponse summary = service.getSummary(current.getId());
+
+        assertEquals(1, summary.getTotalEmployees());
+        assertEquals(28, summary.getCalendarDays());
+        assertEquals(0, new BigDecimal("105000.00").compareTo(summary.getTotalPayrollCost()));
+        assertEquals(0, new BigDecimal("94000.00").compareTo(summary.getPreviousTotalPayrollCost()));
     }
 
     private RollbackEmployeePayslipRequest rollbackEmployeeReq(String reason) {
@@ -922,17 +858,17 @@ class PayrollRunServiceTest {
     }
 
     @Test
-    void rollbackEmployeePayslip_draftRun_rejected() {
-        PayrollRun draft = run(PayrollRunStatus.DRAFT);
-        when(payrollRunRepository.findById(draft.getId())).thenReturn(Optional.of(draft));
+    void rollbackEmployeePayslip_lockedRun_rejected() {
+        PayrollRun locked = run(PayrollRunStatus.LOCKED);
+        when(payrollRunRepository.findById(locked.getId())).thenReturn(Optional.of(locked));
 
         assertThrows(IllegalStateException.class,
-                () -> service.rollbackEmployeePayslip(draft.getId(), employeeId, rollbackEmployeeReq("test"), actorEmail));
+                () -> service.rollbackEmployeePayslip(locked.getId(), employeeId, rollbackEmployeeReq("test"), actorEmail));
     }
 
     @Test
     void rollbackEmployeePayslip_noPayslipForEmployee_rejected() {
-        PayrollRun approved = run(PayrollRunStatus.APPROVED);
+        PayrollRun approved = run(PayrollRunStatus.PROCESSED);
         when(payrollRunRepository.findById(approved.getId())).thenReturn(Optional.of(approved));
         when(payslipRepository.findByPayrollRunIdAndEmployeeId(approved.getId(), employeeId)).thenReturn(Optional.empty());
 
@@ -942,7 +878,7 @@ class PayrollRunServiceTest {
 
     @Test
     void rollbackEmployeePayslip_noCurrentCompensation_rejected() {
-        PayrollRun approved = run(PayrollRunStatus.APPROVED);
+        PayrollRun approved = run(PayrollRunStatus.PROCESSED);
         when(payrollRunRepository.findById(approved.getId())).thenReturn(Optional.of(approved));
         Payslip existing = Payslip.builder().id(UUID.randomUUID()).employeeId(employeeId).build();
         when(payslipRepository.findByPayrollRunIdAndEmployeeId(approved.getId(), employeeId)).thenReturn(Optional.of(existing));
@@ -957,7 +893,7 @@ class PayrollRunServiceTest {
         SalaryComponent basicCatalog = catalogComponent("Basic", SalaryComponentType.EARNING, true);
         SalaryStructureComponent basic = structureComponent(basicCatalog, SalaryCalculationType.FIXED, new BigDecimal("600000"), null);
 
-        PayrollRun approvedRun = run(PayrollRunStatus.APPROVED);
+        PayrollRun approvedRun = run(PayrollRunStatus.PROCESSED);
         Payslip existing = Payslip.builder().id(UUID.randomUUID()).employeeId(employeeId).payrollRun(approvedRun).build();
         Payslip recomputed = Payslip.builder().id(UUID.randomUUID()).employeeId(employeeId).payrollRun(approvedRun)
                 .grossPay(new BigDecimal("50000.00")).totalDeductions(BigDecimal.ZERO).netPay(new BigDecimal("50000.00")).build();
@@ -976,8 +912,8 @@ class PayrollRunServiceTest {
 
         verify(payslipLineItemRepository).deleteByPayrollRunIdAndEmployeeId(approvedRun.getId(), employeeId);
         verify(payslipRepository).deleteByPayrollRunIdAndEmployeeId(approvedRun.getId(), employeeId);
-        // The run's own status is untouched — still APPROVED, not reset to DRAFT like rollbackWholeRun.
-        assertEquals(PayrollRunStatus.APPROVED, approvedRun.getStatus());
+        // The run's own status is untouched — still PROCESSED.
+        assertEquals(PayrollRunStatus.PROCESSED, approvedRun.getStatus());
         assertEquals(0, new BigDecimal("50000.00").compareTo(approvedRun.getTotalGross()));
         assertEquals(0, BigDecimal.ZERO.compareTo(approvedRun.getTotalDeductions()));
         assertEquals(0, new BigDecimal("50000.00").compareTo(approvedRun.getTotalNet()));
@@ -1001,7 +937,7 @@ class PayrollRunServiceTest {
 
     @Test
     void distributePayslips_draftRun_rejected() {
-        PayrollRun draft = run(PayrollRunStatus.DRAFT);
+        PayrollRun draft = run(PayrollRunStatus.PROCESSED);
         when(payrollRunRepository.findById(draft.getId())).thenReturn(Optional.of(draft));
 
         assertThrows(IllegalStateException.class, () -> service.distributePayslips(draft.getId(), distributeReq(Set.of("PORTAL")), actorEmail));
@@ -1009,7 +945,7 @@ class PayrollRunServiceTest {
 
     @Test
     void distributePayslips_portalOnly_releasesEveryEmployeeInRun_sendsNoEmail() {
-        PayrollRun approved = run(PayrollRunStatus.APPROVED);
+        PayrollRun approved = run(PayrollRunStatus.LOCKED);
         when(payrollRunRepository.findById(approved.getId())).thenReturn(Optional.of(approved));
         UUID otherEmployeeId = UUID.randomUUID();
         Payslip p1 = Payslip.builder().id(UUID.randomUUID()).payrollRun(approved).employeeId(employeeId).build();
@@ -1026,7 +962,7 @@ class PayrollRunServiceTest {
 
     @Test
     void distributePayslips_emailOnly_doesNotRelease_emailsEveryEmployee() {
-        PayrollRun approved = run(PayrollRunStatus.APPROVED);
+        PayrollRun approved = run(PayrollRunStatus.LOCKED);
         when(payrollRunRepository.findById(approved.getId())).thenReturn(Optional.of(approved));
         Payslip p1 = Payslip.builder().id(UUID.randomUUID()).payrollRun(approved).employeeId(employeeId).build();
         when(payslipRepository.findByPayrollRunId(approved.getId())).thenReturn(List.of(p1));
@@ -1042,7 +978,7 @@ class PayrollRunServiceTest {
 
     @Test
     void distributePayslips_emailFailsForOneEmployee_othersStillCounted() {
-        PayrollRun approved = run(PayrollRunStatus.APPROVED);
+        PayrollRun approved = run(PayrollRunStatus.LOCKED);
         when(payrollRunRepository.findById(approved.getId())).thenReturn(Optional.of(approved));
         UUID otherEmployeeId = UUID.randomUUID();
         Payslip p1 = Payslip.builder().id(UUID.randomUUID()).payrollRun(approved).employeeId(employeeId).build();
@@ -1060,7 +996,7 @@ class PayrollRunServiceTest {
 
     @Test
     void distributePayslips_bothChannels_releasesAndEmails() {
-        PayrollRun approved = run(PayrollRunStatus.APPROVED);
+        PayrollRun approved = run(PayrollRunStatus.LOCKED);
         when(payrollRunRepository.findById(approved.getId())).thenReturn(Optional.of(approved));
         Payslip p1 = Payslip.builder().id(UUID.randomUUID()).payrollRun(approved).employeeId(employeeId).build();
         when(payslipRepository.findByPayrollRunId(approved.getId())).thenReturn(List.of(p1));
@@ -1075,7 +1011,7 @@ class PayrollRunServiceTest {
 
     @Test
     void bulkPayslipPdf_zipsOnePdfPerPayslipInRun() throws Exception {
-        PayrollRun approved = run(PayrollRunStatus.APPROVED);
+        PayrollRun approved = run(PayrollRunStatus.LOCKED);
         when(payrollRunRepository.findById(approved.getId())).thenReturn(Optional.of(approved));
         UUID otherEmployeeId = UUID.randomUUID();
         Payslip p1 = Payslip.builder().id(UUID.randomUUID()).payrollRun(approved).employeeId(employeeId).build();
@@ -1099,7 +1035,7 @@ class PayrollRunServiceTest {
 
     @Test
     void payRegisterExcel_sortsColumnsByCatalogDisplayOrder_andCapturesEachEmployeesAmounts() {
-        PayrollRun approved = run(PayrollRunStatus.APPROVED);
+        PayrollRun approved = run(PayrollRunStatus.LOCKED);
         when(payrollRunRepository.findById(approved.getId())).thenReturn(Optional.of(approved));
         Payslip p1 = Payslip.builder().id(UUID.randomUUID()).payrollRun(approved).employeeId(employeeId)
                 .grossPay(new BigDecimal("42000.00")).totalDeductions(new BigDecimal("3600.00")).netPay(new BigDecimal("38400.00")).build();
@@ -1136,7 +1072,7 @@ class PayrollRunServiceTest {
 
     @Test
     void getPreApprovalSummary_noPreviousRun_returnsNullPreviousAndEmptyVariances() {
-        PayrollRun current = run(PayrollRunStatus.DRAFT);
+        PayrollRun current = run(PayrollRunStatus.PROCESSED);
         when(payrollRunRepository.findById(current.getId())).thenReturn(Optional.of(current));
         when(payrollRunRepository.findPreviousFinalizedRun(payGroupId, cycleStart)).thenReturn(Optional.empty());
         when(payslipLineItemRepository.sumAmountByComponentType(current.getId())).thenReturn(List.of());
@@ -1153,9 +1089,9 @@ class PayrollRunServiceTest {
 
     @Test
     void getPreApprovalSummary_withPreviousRun_flagsLopAndStatutoryDrivers() {
-        PayrollRun current = run(PayrollRunStatus.DRAFT);
+        PayrollRun current = run(PayrollRunStatus.PROCESSED);
         PayrollRun previousRun = PayrollRun.builder().id(UUID.randomUUID()).payGroupId(payGroupId)
-                .cycleStart(cycleStart.minusMonths(1)).cycleEnd(cycleEnd.minusMonths(1)).status(PayrollRunStatus.DISBURSED)
+                .cycleStart(cycleStart.minusMonths(1)).cycleEnd(cycleEnd.minusMonths(1)).status(PayrollRunStatus.LOCKED)
                 .totalGross(new BigDecimal("100000.00")).totalDeductions(BigDecimal.ZERO).totalNet(new BigDecimal("100000.00")).build();
         when(payrollRunRepository.findById(current.getId())).thenReturn(Optional.of(current));
         when(payrollRunRepository.findPreviousFinalizedRun(payGroupId, cycleStart)).thenReturn(Optional.of(previousRun));
@@ -1192,9 +1128,9 @@ class PayrollRunServiceTest {
 
     @Test
     void getPreApprovalSummary_withPreviousRun_unchangedNetPay_producesNoVariance() {
-        PayrollRun current = run(PayrollRunStatus.DRAFT);
+        PayrollRun current = run(PayrollRunStatus.PROCESSED);
         PayrollRun previousRun = PayrollRun.builder().id(UUID.randomUUID()).payGroupId(payGroupId)
-                .cycleStart(cycleStart.minusMonths(1)).cycleEnd(cycleEnd.minusMonths(1)).status(PayrollRunStatus.APPROVED)
+                .cycleStart(cycleStart.minusMonths(1)).cycleEnd(cycleEnd.minusMonths(1)).status(PayrollRunStatus.LOCKED)
                 .totalGross(new BigDecimal("100000.00")).totalDeductions(BigDecimal.ZERO).totalNet(new BigDecimal("100000.00")).build();
         when(payrollRunRepository.findById(current.getId())).thenReturn(Optional.of(current));
         when(payrollRunRepository.findPreviousFinalizedRun(payGroupId, cycleStart)).thenReturn(Optional.of(previousRun));
@@ -1219,7 +1155,7 @@ class PayrollRunServiceTest {
 
     @Test
     void getPreApprovalSummary_employeeMissingBankDetails_countsTowardNeedsAttention() {
-        PayrollRun current = run(PayrollRunStatus.DRAFT);
+        PayrollRun current = run(PayrollRunStatus.PROCESSED);
         when(payrollRunRepository.findById(current.getId())).thenReturn(Optional.of(current));
         when(payrollRunRepository.findPreviousFinalizedRun(payGroupId, cycleStart)).thenReturn(Optional.empty());
         when(payslipLineItemRepository.sumAmountByComponentType(current.getId())).thenReturn(List.of());
@@ -1238,7 +1174,7 @@ class PayrollRunServiceTest {
 
     @Test
     void getPreApprovalSummary_employeeMissingPan_countsTowardNeedsAttention() {
-        PayrollRun current = run(PayrollRunStatus.DRAFT);
+        PayrollRun current = run(PayrollRunStatus.PROCESSED);
         when(payrollRunRepository.findById(current.getId())).thenReturn(Optional.of(current));
         when(payrollRunRepository.findPreviousFinalizedRun(payGroupId, cycleStart)).thenReturn(Optional.empty());
         when(payslipLineItemRepository.sumAmountByComponentType(current.getId())).thenReturn(List.of());
@@ -1258,7 +1194,7 @@ class PayrollRunServiceTest {
 
     @Test
     void getPreApprovalSummary_needsAttentionDetails_namesEachEmployeeAndTheirSpecificReasons() {
-        PayrollRun current = run(PayrollRunStatus.DRAFT);
+        PayrollRun current = run(PayrollRunStatus.PROCESSED);
         when(payrollRunRepository.findById(current.getId())).thenReturn(Optional.of(current));
         when(payrollRunRepository.findPreviousFinalizedRun(payGroupId, cycleStart)).thenReturn(Optional.empty());
         when(payslipLineItemRepository.sumAmountByComponentType(current.getId())).thenReturn(List.of());
@@ -1280,7 +1216,7 @@ class PayrollRunServiceTest {
 
     @Test
     void bankTransferExcel_excludesPayoutHoldAndMissingBankDetails() {
-        PayrollRun approved = run(PayrollRunStatus.APPROVED);
+        PayrollRun approved = run(PayrollRunStatus.LOCKED);
         when(payrollRunRepository.findById(approved.getId())).thenReturn(Optional.of(approved));
 
         UUID payoutHeldId = UUID.randomUUID();

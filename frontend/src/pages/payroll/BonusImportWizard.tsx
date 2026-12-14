@@ -99,7 +99,7 @@ export function BonusImportWizard({ payGroups, onClose, onImported }: {
       if (rows[i].error) continue;
       try {
         await payrollApi.addAdHocPayment(rows[i].runId!, {
-          employeeId: rows[i].employeeId!, componentName, amount: rows[i].amount!, reason: rows[i].reason!,
+          employeeId: rows[i].employeeId!, componentName, amount: rows[i].amount!, reason: rows[i].reason!, kind: 'BONUS',
         }, token);
         rows[i] = { ...rows[i], outcome: 'imported' };
       } catch (e) {
@@ -156,7 +156,7 @@ export function BonusImportWizard({ payGroups, onClose, onImported }: {
             <input value={defaultReason} onChange={e => setDefaultReason(e.target.value)} style={inputStyle} placeholder="e.g. Annual bonus FY 2026-27" />
           </FormRow>
           <div style={{ fontSize: 12.5, color: 'var(--txt-dim)', marginBottom: 14 }}>
-            Each row's own payout date must fall inside an already-generated DRAFT cycle for this pay group - {runs.length === 0 ? 'no runs found for this pay group yet.' : `${runs.length} run${runs.length === 1 ? '' : 's'} found.`}
+            Each row's own payout date must fall inside an already-opened, unlocked cycle for this pay group - {runs.length === 0 ? 'no runs found for this pay group yet.' : `${runs.length} run${runs.length === 1 ? '' : 's'} found.`}
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'flex-start' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, fontWeight: 700, color: 'var(--brand)', background: 'var(--raised)', borderRadius: 20, padding: '4px 10px', cursor: 'pointer' }} onClick={downloadTemplate}>

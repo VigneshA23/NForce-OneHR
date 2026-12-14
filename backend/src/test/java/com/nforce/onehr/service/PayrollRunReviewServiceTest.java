@@ -35,6 +35,8 @@ class PayrollRunReviewServiceTest {
     @Mock private AuditService auditService;
     @Mock private AuditSnapshotSerializer auditSnapshot;
     @Mock private com.nforce.onehr.repository.AttendancePenaltyDisputeRepository penaltyDisputeRepository;
+    @Mock private PayrollRunEventService eventService;
+    @Mock private PayrollRunStepService stepService;
 
     private PayrollRunReviewService service;
 
@@ -50,7 +52,7 @@ class PayrollRunReviewServiceTest {
     @BeforeEach
     void setUp() {
         service = new PayrollRunReviewService(payrollRunReviewItemRepository, payrollRunRepository,
-                attendancePenaltyService, employeeRepository, userRepository, auditService, auditSnapshot, penaltyDisputeRepository);
+                attendancePenaltyService, employeeRepository, userRepository, auditService, auditSnapshot, penaltyDisputeRepository, eventService, stepService);
 
         User actor = User.builder().id(actorId).email(actorEmail).build();
         lenient().when(userRepository.findByEmail(actorEmail)).thenReturn(Optional.of(actor));
@@ -63,7 +65,7 @@ class PayrollRunReviewServiceTest {
     }
 
     private PayrollRun run() {
-        return PayrollRun.builder().id(runId).status(PayrollRunStatus.DRAFT).build();
+        return PayrollRun.builder().id(runId).status(PayrollRunStatus.PROCESSED).build();
     }
 
     @Test
@@ -297,7 +299,7 @@ class PayrollRunReviewServiceTest {
     @Test
     void decideNoAttendance_differentRun_rejected() {
         when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(run()));
-        PayrollRun otherRun = PayrollRun.builder().id(UUID.randomUUID()).status(PayrollRunStatus.DRAFT).build();
+        PayrollRun otherRun = PayrollRun.builder().id(UUID.randomUUID()).status(PayrollRunStatus.PROCESSED).build();
         PayrollRunReviewItem item = PayrollRunReviewItem.builder().id(UUID.randomUUID()).payrollRun(otherRun)
                 .employeeId(employeeId).stepType(PayrollRunReviewStepType.NO_ATTENDANCE)
                 .sourceType(PayrollReviewItemSourceType.NO_ATTENDANCE).itemDate(cycleStart).days(BigDecimal.ONE)
@@ -373,7 +375,7 @@ class PayrollRunReviewServiceTest {
     @Test
     void bulkDecideNoAttendance_itemFromDifferentRun_rejectsWholeBatch() {
         when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(run()));
-        PayrollRun otherRun = PayrollRun.builder().id(UUID.randomUUID()).status(PayrollRunStatus.DRAFT).build();
+        PayrollRun otherRun = PayrollRun.builder().id(UUID.randomUUID()).status(PayrollRunStatus.PROCESSED).build();
         PayrollRunReviewItem item = PayrollRunReviewItem.builder().id(UUID.randomUUID()).payrollRun(otherRun)
                 .employeeId(employeeId).stepType(PayrollRunReviewStepType.NO_ATTENDANCE)
                 .sourceType(PayrollReviewItemSourceType.NO_ATTENDANCE).itemDate(cycleStart).days(BigDecimal.ONE)

@@ -130,7 +130,7 @@ const PAGES: { key: string; label: string; title: string; subtitle: string }[] =
   { key: 'employee-master-page', label: 'Employee Master (full page)', title: 'Employee Master', subtitle: 'The real page with sample employees and the themed table header.' },
   { key: 'payroll-setup-page', label: 'Payroll Setup (full page)', title: 'Payroll Setup', subtitle: 'The real Payroll Setup page with sample components, a structure and a pay group. Nothing to click first.' },
   { key: 'payroll-runs-page', label: 'Payroll Runs list (first page)', title: 'Payroll Runs', subtitle: 'The real Payroll Runs list with a sample pay group and runs. Nothing to click first.' },
-  { key: 'payroll-run-page', label: 'Payroll Run details (full page)', title: 'Payroll Run details', subtitle: 'The real run console with a sample run. Add &status=DRAFT, SUBMITTED, APPROVED or DISBURSED to the URL.' },
+  { key: 'payroll-run-page', label: 'Payroll Run details (full page)', title: 'Payroll Run details', subtitle: 'The real run console with a sample run. Add &status=OPEN, PROCESSED or LOCKED to the URL.' },
   { key: 'skill-modal', label: 'Add Skill dialog', title: 'Add Skill', subtitle: 'The real dialog with the search icon clear of the placeholder text.' },
   { key: 'hr-requests-page', label: 'HR Service Requests (full page)', title: 'HR Service Requests', subtitle: 'The real page with sample tickets, the themed tab card and header.' },
   { key: 'user-edit', label: 'Edit User popup (Access)', title: 'User Management: Edit popup', subtitle: 'Open the popup for an active or an inactive user. Saving only changes this preview.' },
@@ -1446,12 +1446,12 @@ function PayrollRunsListMock() {
     const json = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } }));
     const run = (id: string, a: string, b: string, status: string, n: number, gross: number, ded: number, created: string) => ({
       id, payGroupId: 'g1', cycleStart: a, cycleEnd: b, status, employeeCount: n, totalGross: gross, totalDeductions: ded, totalNet: gross - ded,
-      submittedAt: null, approvedAt: null, disbursedAt: null, lastRolledBackAt: null, lastRollbackReason: null, lastRolledBackBy: null, approvalStages: null, pendingApprovalStage: null, createdAt: created });
+      processedAt: null, processedBy: null, lockedAt: null, lockedBy: null, lastRolledBackAt: null, lastRollbackReason: null, lastRolledBackBy: null, approvalStages: null, pendingApprovalStage: null, createdAt: created });
     const runs = [
-      run('a', '2026-10-26', '2026-11-25', 'APPROVED', 14, 999961.59, 24626.6, '2026-11-10T09:00:00'),
-      run('b', '2026-09-26', '2026-10-25', 'DISBURSED', 7, 1074794.88, 0, '2026-11-11T09:00:00'),
-      run('c', '2026-08-26', '2026-09-25', 'DISBURSED', 7, 956983.75, 0, '2026-11-17T09:00:00'),
-      run('d', '2026-07-26', '2026-08-25', 'DRAFT', 3, 85461.8, 3175.88, '2026-11-23T09:00:00'),
+      run('a', '2026-10-26', '2026-11-25', 'PROCESSED', 14, 999961.59, 24626.6, '2026-11-10T09:00:00'),
+      run('b', '2026-09-26', '2026-10-25', 'LOCKED', 7, 1074794.88, 0, '2026-11-11T09:00:00'),
+      run('c', '2026-08-26', '2026-09-25', 'LOCKED', 7, 956983.75, 0, '2026-11-17T09:00:00'),
+      run('d', '2026-07-26', '2026-08-25', 'OPEN', 3, 85461.8, 3175.88, '2026-11-23T09:00:00'),
     ];
     window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input).split('?')[0];
@@ -1473,15 +1473,16 @@ function PayrollRunMock() {
     const prevFetch = window.fetch;
     const prevAuth = useAuthStore.getState();
     const json = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } }));
-    const status = new URLSearchParams(window.location.search).get('status') ?? 'APPROVED';
+    const status = new URLSearchParams(window.location.search).get('status') ?? 'PROCESSED';
     const run = { id: 'r1', payGroupId: 'g1', cycleStart: '2026-10-26', cycleEnd: '2026-11-25', status, employeeCount: 14, totalGross: 999961.59, totalDeductions: 24626.6, totalNet: 975334.99,
-      submittedAt: status === 'DRAFT' ? null : '2026-11-10T10:12:00', approvedAt: status === 'APPROVED' || status === 'DISBURSED' ? '2026-11-10T16:40:00' : null, disbursedAt: status === 'DISBURSED' ? '2026-11-11T09:05:00' : null,
-      lastRolledBackAt: null, lastRollbackReason: null, lastRolledBackBy: null, approvalStages: null, pendingApprovalStage: status === 'SUBMITTED' ? 'Finance Head' : null, createdAt: '2026-11-10T09:00:00' };
+      processedAt: status === 'OPEN' ? null : '2026-11-10T10:12:00', processedBy: null, lockedAt: status === 'LOCKED' ? '2026-11-10T16:40:00' : null, lockedBy: null,
+      lastRolledBackAt: null, lastRollbackReason: null, lastRolledBackBy: null, approvalStages: null, pendingApprovalStage: null, createdAt: '2026-11-10T09:00:00' };
     const totals = (g: number, d: number, e: number) => ({ grossPay: g, totalDeductions: d, netPay: g - d, employerContributions: e, employeeCount: 14 });
     window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input).split('?')[0];
       if (path.endsWith('/api/payroll/pay-groups')) return json([{ id: 'g1', name: 'NForce One Pvt Ltd' }]);
-      if (path.endsWith('/rollback-history')) return json([{ id: 'h1', reason: 'Wrong LOP days for two employees', rolledBackBy: null, rolledBackAt: '2026-11-09T18:20:00' }]);
+      if (path.endsWith('/activity')) return json([{ id: 'h1', eventType: 'UNLOCKED', actorId: null, actorName: 'Admin', note: 'Wrong LOP days for two employees', createdAt: '2026-11-09T18:20:00' }, { id: 'h0', eventType: 'OPENED', actorId: null, actorName: 'Admin', note: null, createdAt: '2026-11-01T09:00:00' }]);
+      if (path.endsWith('/summary')) return json({ totalEmployees: 14, joinees: 2, exits: 1, calendarDays: 31, processedCount: 12, employeeDeposit: 975334.99, totalDeductions: 24626.6, totalContributions: 61000, totalPayrollCost: 1060961.59, previousEmployeeDeposit: 1074794.88, previousTotalDeductions: 0, previousTotalContributions: 58000, previousTotalPayrollCost: 1132794.88 });
       if (path.endsWith('/pre-approval-summary')) return json({ current: totals(999961.59, 24626.6, 61000), previous: totals(1074794.88, 0, 58000), processedCount: 12, onHoldCount: 1, needsAttentionCount: 1,
         needsAttentionDetails: [{ employeeId: 'e1', employeeName: 'Sri vidya', reasons: ['Missing bank details'] }],
         variances: [{ employeeId: 'e2', employeeName: 'Praveen Gurram', previousNetPay: 82000, currentNetPay: 76500, delta: -5500, drivers: ['LOP 2 days'] }, { employeeId: 'e3', employeeName: 'Ramesh A', previousNetPay: 90000, currentNetPay: 94000, delta: 4000, drivers: ['Bonus'] }] });

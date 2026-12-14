@@ -97,7 +97,6 @@ class NoRawRoleChecksTest {
             Map.entry("ai/data/PeopleDataProviders.java", "DISPLAY: role labels"),
             Map.entry("service/ApprovalRuleService.java", "WORKFLOW: Workflow Studio stage roles"),
             Map.entry("service/ApprovalRuleEvaluationService.java", "WORKFLOW: approval stage resolution"),
-            Map.entry("service/PayrollRunService.java", "WORKFLOW: payroll stage (endpoint is permission-gated)"),
             Map.entry("service/ExpenseService.java", "WORKFLOW: expense approval stages + labels"),
             Map.entry("service/revert/ExpenseRevertHandler.java", "DISPLAY: names the expense approval stage a reverted claim returns to"),
             Map.entry("service/ApprovalCenterService.java", "WORKFLOW: expense stage tags"),

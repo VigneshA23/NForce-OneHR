@@ -66,7 +66,7 @@ public class PayslipService {
     /** Bytes + content type + filename — same shape as {@code ExpenseService.ReceiptFile}. */
     public record PayslipFile(byte[] data, String contentType, String fileName) {}
 
-    static final Set<String> VISIBLE_RUN_STATUSES = Set.of(PayrollRunStatus.APPROVED, PayrollRunStatus.DISBURSED);
+    static final Set<String> VISIBLE_RUN_STATUSES = Set.of(PayrollRunStatus.LOCKED);
     private static final Set<String> EARNING_TYPES = Set.of(
             SalaryComponentType.EARNING, SalaryComponentType.AD_HOC_EARNING, SalaryComponentType.REIMBURSEMENT);
     private static final Set<String> DEDUCTION_TYPES = Set.of(
