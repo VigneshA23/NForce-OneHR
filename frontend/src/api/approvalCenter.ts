@@ -34,6 +34,8 @@ export interface ApprovalItem {
   employeeUserId: string;
   employeeName: string;
   createdAt: string;
+  /** LEAVE only: when the employee last changed the request while it was pending; null = never edited. */
+  editedAt?: string | null;
 
   // Leave
   leaveTypeCode?: string;

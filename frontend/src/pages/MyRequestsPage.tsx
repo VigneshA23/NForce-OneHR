@@ -20,6 +20,7 @@ import { subscribeToNewNotifications } from '../lib/notificationEvents';
 import { TabBar } from '../components/TabBar';
 import './RequestsPage.css';
 import { ApprovalSteps } from '../components/leave/ApprovalSteps';
+import { UpdatedTag, latestSubmitted } from '../components/leave/UpdatedTag';
 
 // Every notification type the backend emits for a decision on one of this page's request types
 // (see NotificationService) - mirrors the LEAVE_APPROVED/LEAVE_REJECTED pattern LeavePage already
@@ -536,7 +537,9 @@ function RequestDetailModal({ item, onClose }: { item: MyRequestItem; onClose: (
             <TypeIcon type={item.requestType} size={20} />
             <div style={{ minWidth: 0 }}>
               <h2 id="nf-rq-modal-title" className="nf-rq-modal-title">{TYPE_LABELS[item.requestType]} request</h2>
-              <div className="nf-rq-modal-sub">Submitted on {fmtDate(item.createdAt)}</div>
+              <div className="nf-rq-modal-sub">
+                Submitted on {fmtDate(item.createdAt)}{item.editedAt && <> · Updated on {fmtDate(item.editedAt)}</>}
+              </div>
             </div>
           </div>
           <StatusBadge status={item.status} />
@@ -568,7 +571,9 @@ function RequestDetailModal({ item, onClose }: { item: MyRequestItem; onClose: (
                 <span className="nf-rq-md-dot tone-ok"><Send size={13} /></span>
                 <div>
                   <div className="nf-rq-md-step-t">Submitted</div>
-                  <div className="nf-rq-md-step-s">{fmtDate(item.createdAt)}</div>
+                  <div className="nf-rq-md-step-s">
+                    {fmtDate(item.createdAt)}{item.editedAt && <> · updated {fmtDate(item.editedAt)}</>}
+                  </div>
                 </div>
               </li>
               <li className={`nf-rq-md-step ${decided ? 'is-done' : 'is-now'}`}>
@@ -755,7 +760,8 @@ export default function MyRequestsPage() {
   }, [byStatus, search]);
 
   const filtered = useMemo(() => {
-    const sorted = [...searched].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    // By the date the Submitted column shows: an edited leave request sorts by the date it was changed.
+    const sorted = [...searched].sort((a, b) => Date.parse(latestSubmitted(a)) - Date.parse(latestSubmitted(b)));
     if (sortOrder === 'latest') sorted.reverse();
     return sorted;
   }, [searched, sortOrder]);
@@ -859,8 +865,9 @@ export default function MyRequestsPage() {
                       <td data-label="Summary"><ItemDetail item={item} /></td>
                       <td data-label="Status"><StatusBadge status={item.status} /></td>
                       <td data-label="Submitted" className="nf-rq-nowrap">
-                        <div className="nf-rq-strong">{fmtDate(item.createdAt)}</div>
-                        <div className="nf-rq-sub">{fmtTime(item.createdAt)}</div>
+                        <div className="nf-rq-strong">{fmtDate(latestSubmitted(item))}</div>
+                        <div className="nf-rq-sub">{fmtTime(latestSubmitted(item))}</div>
+                        {item.editedAt && <div style={{ marginTop: 5 }}><UpdatedTag submittedOn={fmtDate(item.createdAt)} /></div>}
                       </td>
                       <td className="nf-rq-td-actions">
                         <div className="nf-rq-actions-col">

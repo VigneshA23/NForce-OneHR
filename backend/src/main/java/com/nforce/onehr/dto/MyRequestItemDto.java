@@ -25,6 +25,8 @@ public class MyRequestItemDto {
     private UUID employeeUserId;
     private String employeeName;
     private Instant createdAt;
+    /** LEAVE only: when the employee last edited the request while pending (null = never); shown as "Updated". */
+    private Instant editedAt;
 
     // ── Unified status/decision fields (verbatim per-type status; decision fields
     //    collapsed from each type's own naming — see MyRequestsController mappers) ──

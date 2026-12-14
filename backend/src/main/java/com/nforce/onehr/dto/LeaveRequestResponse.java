@@ -71,4 +71,6 @@ public class LeaveRequestResponse {
     private String decidedByName;
     private LocalDateTime decidedAt;
     private LocalDateTime createdAt;
+    /** When the employee last edited the request while pending; null = unchanged since it was submitted. */
+    private LocalDateTime editedAt;
 }

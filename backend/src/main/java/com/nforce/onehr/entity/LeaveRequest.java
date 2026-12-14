@@ -115,6 +115,10 @@ public class LeaveRequest {
     @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt;
 
+    /** When the employee last changed this request while it was pending; null = never edited since it was submitted. */
+    @Column(name = "edited_at")
+    private LocalDateTime editedAt;
+
     /** Whether only half of {@code date} is leave: a single half day, or the half-day first / last date of a range. */
     public boolean isHalfOn(LocalDate date) {
         if (halfDay) return date.equals(startDate);
