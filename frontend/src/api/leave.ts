@@ -338,6 +338,8 @@ export interface LeaveRequestRecord {
   decidedByName: string | null;
   decidedAt: string | null;
   createdAt: string;
+  /** When the employee last changed the request while it was pending; null = never edited. */
+  editedAt?: string | null;
 }
 
 export type LeaveDisplayStatus = LeaveRequestRecord['status'] | 'CANCEL_REQUESTED';
