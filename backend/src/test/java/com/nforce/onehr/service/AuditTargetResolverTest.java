@@ -32,6 +32,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -297,6 +298,56 @@ class AuditTargetResolverTest {
             assertEquals("", resolver.resolveEmployeeCode(action, settingId), action);
         }
         verifyNoInteractions(employeeRepository, userRepository);
+    }
+
+    @Test
+    void affectedUsers_leavePlanChange_listsTheRecordedEmployeesByName_withTheirEmployeeNumbers() {
+        UUID zoya = UUID.randomUUID(), aman = UUID.randomUUID(), gone = UUID.randomUUID();
+        when(employeeRepository.findAllById(List.of(zoya, aman, gone))).thenReturn(List.of(
+                Employee.builder().userId(zoya).fullName("Zoya Khan").employeeCode("NF-00002").build(),
+                Employee.builder().userId(aman).fullName("aman Gupta").employeeCode("NF-00001").build()));
+        String after = "{\"plan\":\"Full-time\",\"affectedEmployeeIds\":[\"" + zoya + "\",\"" + aman + "\",\"" + gone + "\",\"" + zoya + "\"]}";
+
+        List<AffectedUserDto> affected = resolver.affectedUsers("LEAVE_PLAN_VERSION_SAVED", UUID.randomUUID(), after);
+
+        assertEquals(List.of(aman, zoya, gone), affected.stream().map(AffectedUserDto::getUserId).toList());
+        assertEquals("NF-00001", affected.get(0).getEmployeeCode());
+        assertNull(affected.get(2).getFullName()); // no longer an employee record: still counted
+        assertEquals("3 employees", AuditTargetResolver.countLabel(affected.size()));
+    }
+
+    @Test
+    void affectedUsers_bulkPlanAssign_usesTheEmployeesItSucceededFor() {
+        UUID a = UUID.randomUUID();
+        when(employeeRepository.findAllById(List.of(a))).thenReturn(List.of(
+                Employee.builder().userId(a).fullName("Divya Iyer").employeeCode("NF-00007").build()));
+        String after = "{\"employeeCount\":1,\"succeededEmployeeIds\":[\"" + a + "\"],\"failed\":[]}";
+
+        assertEquals(1, resolver.affectedUsers("LEAVE_PLAN_ALLOCATION_BULK_ASSIGNED", UUID.randomUUID(), after).size());
+        assertEquals("1 employee", AuditTargetResolver.countLabel(1));
+    }
+
+    @Test
+    void affectedUsers_leavePlanChangeLoggedBeforeEmployeesWereRecorded_isNull_andOtherActionsToo() {
+        assertNull(resolver.affectedUsers("LEAVE_PLAN_UPDATED", UUID.randomUUID(), "{\"name\":\"Full-time\"}"));
+        assertNull(resolver.affectedUsers("LEAVE_PLAN_UPDATED", UUID.randomUUID(), null));
+        assertNull(resolver.affectedUsers("LEAVE_TYPE_UPDATED", UUID.randomUUID(), "{\"affectedEmployeeIds\":[]}"));
+        assertNull(resolver.affectedUsers("EMPLOYEE_UPDATED", UUID.randomUUID(), null));
+        verifyNoInteractions(employeeRepository);
+    }
+
+    @Test
+    void affectedUsers_noEmployeesOnThePlan_isAnEmptyList() {
+        assertEquals(List.of(), resolver.affectedUsers("LEAVE_PLAN_STATUS_CHANGED", UUID.randomUUID(), "{\"affectedEmployeeIds\":[]}"));
+    }
+
+    @Test
+    void withoutRecordedIds_dropsTheIdListsOnly() {
+        String stripped = AuditTargetResolver.withoutRecordedIds(
+                "{\"plan\":\"Full-time\",\"version\":2,\"affectedEmployeeIds\":[\"x\"],\"succeededEmployeeIds\":[\"y\"]}");
+        assertEquals("{\"plan\":\"Full-time\",\"version\":2}", stripped);
+        assertEquals("{\"plan\":\"Full-time\"}", AuditTargetResolver.withoutRecordedIds("{\"plan\":\"Full-time\"}"));
+        assertNull(AuditTargetResolver.withoutRecordedIds(null));
     }
 
     @Test

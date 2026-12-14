@@ -145,6 +145,24 @@ class LeavePlanServiceTest {
         verify(accrual, never()).reconcile(any(), any(), anyBoolean()); // credited months keep their days unless asked
     }
 
+    @Test
+    void savingAVersion_recordsTheEmployeesOnThePlan_asTheAuditEntrysAffectedEmployees() {
+        version(1, jan1(), null, "15");
+        UUID asha = UUID.randomUUID(), ben = UUID.randomUUID();
+        when(planRuleService.catalogForAll()).thenReturn(new LeavePlanCatalog(Map.of(plan.getId(), plan), Map.of(), Map.of(), Map.of(), Map.of(), null));
+        when(employeeRepo.findLeaveProfiles()).thenReturn(List.of(
+                new com.nforce.onehr.dto.LeaveEmployeeProfile(asha, null, null, null, null, null, null, true, null),
+                new com.nforce.onehr.dto.LeaveEmployeeProfile(ben, null, null, null, null, null, null, true, null)));
+
+        service.saveVersion(plan.getId(), new SaveVersionRequest(LocalDate.of(year, 7, 1), paidDays("18"), false), "hr@test.com");
+
+        org.mockito.ArgumentCaptor<String> after = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(audit).log(eq(hr.getId()), eq("LEAVE_PLAN_VERSION_SAVED"), eq(plan.getId()), any(), after.capture());
+        List<java.util.UUID> recorded = AuditTargetResolver.recordedIds(after.getValue());
+        assertNotNull(recorded);
+        assertEquals(java.util.Set.of(asha, ben), new java.util.HashSet<>(recorded));
+    }
+
     private SaveVersionRequest update(LeavePlanVersion v, List<TypeRuleRequest> rules, boolean recredit) {
         return new SaveVersionRequest(null, rules, recredit, LeavePlanService.MODE_UPDATE, v.getId());
     }
