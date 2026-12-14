@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { TabBar } from '../../components/TabBar';
 import { KebabMenu, type KebabItem } from '../../components/KebabMenu';
 import { usePaged } from '../../components/usePaged';
@@ -24,6 +24,8 @@ import {
   OPENING_BALANCE_HEADERS, OPENING_BALANCE_INSTRUCTIONS, OPENING_BALANCE_SHEET, errorReportRows, parseUploadRows, templateSheetRows,
 } from './openingBalances';
 import { type NamedOption } from './AppliesTo';
+import { groupCreditingLines } from './creditingPreviewGroups';
+import './creditingPreview.css';
 import {
   Badge, ConfirmDialog, currentLeaveYear, Dialog, DialogActions, FormError, MONTHS, Table, days, errMsg, fmtDate, frequencyLabel,
   hintS, inputS, labelS, primaryBtn, secondaryBtn, tdS, type Confirm,
@@ -823,47 +825,112 @@ function CreditingRun({ token, canConfigure }: { token: string; canConfigure: bo
  * LV-03 dry run: what crediting up to a date would post, one line per employee and leave type for the whole period
  * (per leave year). Nothing is written.
  */
+const monthsOf = (m: number[]) => m.length === 1 ? MONTHS[m[0] - 1] : `${MONTHS[m[0] - 1]}–${MONTHS[m[m.length - 1] - 1]}`;
+const periodOf = (l: AccrualPreviewLine) => l.period || `${monthsOf(l.months)} ${l.year}`;
+
 function CreditingPreview({ preview, onClose }: { preview: AccrualPreview; onClose(): void }) {
-  const paged = usePaged(preview.lines, [preview]);
-  const periodOf = (m: number[]) => m.length === 1 ? MONTHS[m[0] - 1] : `${MONTHS[m[0] - 1]}–${MONTHS[m[m.length - 1] - 1]}`;
-  const creditDates = (l: AccrualPreviewLine) => l.firstCreditDate && l.firstCreditDate !== l.creditDate
-    ? `${fmtDate(l.firstCreditDate)} – ${fmtDate(l.creditDate)}` : fmtDate(l.creditDate);
+  // One row per employee and leave year with the totals; its leave types open underneath (like the sidebar's groups).
+  const groups = useMemo(() => groupCreditingLines(preview.lines, periodOf), [preview]);
+  const paged = usePaged(groups, [preview]);
+  const [open, setOpen] = useState<Set<string>>(() => new Set());
+  useEffect(() => { setOpen(new Set()); }, [preview]);
+  const toggle = (key: string) => setOpen(prev => {
+    const next = new Set(prev);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    return next;
+  });
+  const expandable = groups.filter(g => g.lines.length > 1);
+  const allOpen = expandable.length > 0 && expandable.every(g => open.has(g.key));
+  const dateRange = (first: string | null | undefined, last: string) => first && first !== last
+    ? `${fmtDate(first)} – ${fmtDate(last)}` : fmtDate(last);
+  const result = (status: AccrualPreviewLine['status'], reason?: string | null) => status === 'PAUSED'
+    ? <><Badge tone="warn">Paused</Badge>{reason && <> <span style={{ fontSize: 11.5 }}>{reason}</span></>}</>
+    : status === 'PARTLY_PAUSED'
+      ? <><Badge tone="ok">Credit</Badge> <Badge tone="warn">Partly paused</Badge>{reason && <> <span style={{ fontSize: 11.5 }}>{reason}</span></>}</>
+      : <Badge tone="ok">Credit</Badge>;
+  const employeeCell = (name: string | null, code: string | null, id: string) => (
+    <>
+      <span style={{ color: 'var(--txt)' }}>{name ?? id}</span>
+      {code && <span style={{ color: 'var(--txt-dim)' }}> · {code}</span>}
+    </>
+  );
   return (
     <div style={{ marginTop: 14 }} data-testid="accrual-preview">
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
-        <p style={{ ...hintS, margin: '0 0 8px' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '10px 12px', flexWrap: 'wrap', marginBottom: 14 }}>
+        <p style={{ ...hintS, margin: 0 }}>
           Dry run{preview.period ? ` for ${preview.period}` : ''} (credits due up to {fmtDate(preview.asOf)}): {days(preview.creditDays)} day(s) would be credited
           {preview.paused > 0 ? `, ${preview.paused} credit(s) paused` : ''}, for {preview.employees} employee(s). Nothing has been posted.
+          {expandable.length > 0 && ' Click a total to see the leave types that make it up.'}
         </p>
-        <button type="button" style={secondaryBtn} onClick={onClose}>Close preview</button>
+        <div style={{ display: 'flex', gap: 8 }}>
+          {expandable.length > 0 && (
+            <button type="button" style={secondaryBtn}
+              onClick={() => setOpen(allOpen ? new Set() : new Set(expandable.map(g => g.key)))}>
+              {allOpen ? 'Collapse all' : 'Expand all'}
+            </button>
+          )}
+          <button type="button" style={secondaryBtn} onClick={onClose}>Close preview</button>
+        </div>
       </div>
       <Table head={['Employee', 'Leave type', 'Period', 'Days', 'Balance now', 'After balance', 'Credit dates', 'Result']}
         empty={preview.lines.length === 0 && 'Nothing is due: every credit up to this date has been posted.'}>
-        {paged.pageRows.map((l, i) => (
-          <tr key={`${l.employeeUserId}-${l.leaveTypeId}-${l.year}-${i}`}>
-            <td style={tdS}>
-              <span style={{ color: 'var(--txt)' }}>{l.employeeName ?? l.employeeUserId}</span>
-              {l.employeeCode && <span style={{ color: 'var(--txt-dim)' }}> · {l.employeeCode}</span>}
-            </td>
-            <td style={tdS}>{l.leaveTypeName}</td>
-            <td style={tdS}>{l.period || `${periodOf(l.months)} ${l.year}`} <span style={{ color: 'var(--txt-dim)' }}>({frequencyLabel(l.frequency).toLowerCase()})</span></td>
-            <td style={{ ...tdS, color: 'var(--txt)' }}>{days(l.days)}</td>
-            <td style={tdS}>{l.balanceNow != null ? days(l.balanceNow) : '–'}</td>
-            <td style={{ ...tdS, color: 'var(--txt)', fontWeight: 600 }} data-testid="accrual-after-balance">
-              {l.balanceAfter != null ? days(l.balanceAfter) : '–'}
-            </td>
-            <td style={tdS}>{creditDates(l)}</td>
-            <td style={tdS}>
-              {l.status === 'PAUSED'
-                ? <><Badge tone="warn">Paused</Badge> <span style={{ fontSize: 11.5 }}>{l.reason}</span></>
-                : l.status === 'PARTLY_PAUSED'
-                  ? <><Badge tone="ok">Credit</Badge> <Badge tone="warn">Partly paused</Badge> <span style={{ fontSize: 11.5 }}>{l.reason}</span></>
-                  : <Badge tone="ok">Credit</Badge>}
-            </td>
-          </tr>
-        ))}
+        {paged.pageRows.map(g => {
+          if (g.lines.length === 1) {
+            const l = g.lines[0];
+            return (
+              <tr key={g.key} data-testid="accrual-row">
+                <td style={tdS}>{employeeCell(g.employeeName, g.employeeCode, g.employeeUserId)}</td>
+                <td style={tdS}>{l.leaveTypeName}</td>
+                <td style={tdS}>{periodOf(l)} <span style={{ color: 'var(--txt-dim)' }}>({frequencyLabel(l.frequency).toLowerCase()})</span></td>
+                <td style={{ ...tdS, color: 'var(--txt)' }}>{days(l.days)}</td>
+                <td style={tdS}>{days(l.balanceNow)}</td>
+                <td style={{ ...tdS, color: 'var(--txt)', fontWeight: 600 }} data-testid="accrual-after-balance">{days(l.balanceAfter)}</td>
+                <td style={tdS}>{dateRange(l.firstCreditDate, l.creditDate)}</td>
+                <td style={tdS}>{result(l.status, l.reason)}</td>
+              </tr>
+            );
+          }
+          const isOpen = open.has(g.key);
+          return (
+            <Fragment key={g.key}>
+              <tr className={`lc-group-row${isOpen ? ' is-open' : ''}`} data-testid="accrual-group-row"
+                role="button" tabIndex={0} aria-expanded={isOpen}
+                aria-label={`${g.employeeName ?? g.employeeUserId}: ${days(g.balanceAfter)} days after crediting, ${g.lines.length} leave types. ${isOpen ? 'Hide' : 'Show'} the leave types.`}
+                onClick={() => toggle(g.key)}
+                onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(g.key); } }}>
+                <td style={tdS}>{employeeCell(g.employeeName, g.employeeCode, g.employeeUserId)}</td>
+                <td style={tdS}>
+                  <span className="lc-group-toggle">
+                    {g.lines.length} leave types
+                    <svg className="lc-group-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                      strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9" /></svg>
+                  </span>
+                </td>
+                <td style={tdS}>{g.periods.length === 1 ? g.periods[0] : <span style={{ color: 'var(--txt-dim)' }}>Per leave type</span>}</td>
+                <td style={{ ...tdS, color: 'var(--txt)' }}>{days(g.days)}</td>
+                <td style={tdS}>{days(g.balanceNow)}</td>
+                <td style={{ ...tdS, color: 'var(--txt)', fontWeight: 700 }} data-testid="accrual-after-balance">{days(g.balanceAfter)}</td>
+                <td style={tdS}>{dateRange(g.firstCreditDate, g.lastCreditDate)}</td>
+                <td style={tdS}>{result(g.status)}</td>
+              </tr>
+              {isOpen && g.lines.map((l, i) => (
+                <tr key={`${g.key}-${l.leaveTypeId}-${i}`} className={`lc-sub-row${i === g.lines.length - 1 ? ' is-last' : ''}`}
+                  data-testid="accrual-sub-row">
+                  <td style={tdS} />
+                  <td style={{ ...tdS, color: 'var(--txt)' }} className="lc-sub-guide">{l.leaveTypeName}</td>
+                  <td style={tdS}>{periodOf(l)} <span style={{ color: 'var(--txt-dim)' }}>({frequencyLabel(l.frequency).toLowerCase()})</span></td>
+                  <td style={tdS}>{days(l.days)}</td>
+                  <td style={tdS}>{days(l.balanceNow)}</td>
+                  <td style={tdS}>{days(l.balanceAfter)}</td>
+                  <td style={tdS}>{dateRange(l.firstCreditDate, l.creditDate)}</td>
+                  <td style={tdS}>{result(l.status, l.reason)}</td>
+                </tr>
+              ))}
+            </Fragment>
+          );
+        })}
       </Table>
-      {preview.lines.length > 0 && <TablePagination {...paged.pagerProps} noun="credits" />}
+      {groups.length > 0 && <TablePagination {...paged.pagerProps} noun="employees" />}
     </div>
   );
 }
