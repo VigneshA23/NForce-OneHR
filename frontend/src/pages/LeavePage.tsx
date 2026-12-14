@@ -10,6 +10,7 @@ import { CancelLeaveDialog } from '../components/leave/CancelLeaveDialog';
 import { WithdrawLeaveDialog } from '../components/leave/WithdrawLeaveDialog';
 import { SplitLeaveDialog } from '../components/leave/SplitLeaveDialog';
 import { LedgerDialog } from '../components/leave/LedgerDialog';
+import { UpdatedTag, latestSubmitted } from '../components/leave/UpdatedTag';
 import { cancellationLine, ownActions, pendingCancellation, shownStatus } from '../utils/leaveCancel';
 import { approvalProgressLine, stepStatusText, stepWho } from '../utils/leaveApprovalChain';
 import './leaveModal.css';
@@ -837,6 +838,11 @@ function formatDecisionTimestamp(iso: string) {
   return new Date(iso).toLocaleString(undefined, { day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true });
 }
 
+/** The date a request was submitted, or last edited by the employee ("14 Dec 2026"). */
+function fmtSubmitted(iso: string) {
+  return new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
 function toISODate(year: number, month: number, day: number) {
   return `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
@@ -1121,7 +1127,7 @@ export default function LeavePage({ optionalHolidayId, onOptionalHolidayHandled 
             <table className="nf-rep-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead>
                 <tr>
-                  {['Type', 'Dates', 'Days', 'Status', 'Reason', 'Approved/Rejected By', ...(showActions ? ['Actions'] : [])].map(h => <th key={h} style={thStyle}>{h}</th>)}
+                  {['Type', 'Dates', 'Days', 'Status', 'Reason', 'Submitted', 'Approved/Rejected By', ...(showActions ? ['Actions'] : [])].map(h => <th key={h} style={thStyle}>{h}</th>)}
                 </tr>
               </thead>
               <tbody>
@@ -1189,6 +1195,10 @@ export default function LeavePage({ optionalHolidayId, onOptionalHolidayHandled 
                           <Paperclip size={12} /> {r.attachmentName}
                         </button>
                       )}
+                    </td>
+                    <td style={{ ...tdStyle, whiteSpace: 'nowrap' }} data-testid="leave-submitted">
+                      <span style={{ color: 'var(--txt)', fontWeight: 600 }}>{fmtSubmitted(latestSubmitted(r))}</span>
+                      {r.editedAt && <div style={{ marginTop: 5 }}><UpdatedTag submittedOn={fmtSubmitted(r.createdAt)} /></div>}
                     </td>
                     <td style={{ ...tdStyle, maxWidth: 240 }}>
                       {r.status === 'PENDING' || r.status === 'WITHDRAWN' ? (
