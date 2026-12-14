@@ -1,10 +1,9 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { Users, CalendarCheck, Clock, Package, Shield, Tag, X, ChevronRight, CalendarClock, UserCog, ArrowRightLeft } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { ActionGroup, AuditLogEntry } from '../../api/audit';
-import { EmployeeAvatar } from '../EmployeeAvatar';
 import { fmtDateTime, fmtSnapshotValue, plain } from './auditFormat';
+import { AffectedCount, AffectedUsersDialog } from './AffectedUsersDialog';
 import './auditTable.css';
 
 // EMPLOYEE_UPDATED and USER_UPDATED both land under the Employee Management group (see
@@ -100,38 +99,10 @@ function ActionBadge({ group }: { group: ActionGroup }) {
 
 const overlayStyle: React.CSSProperties = { position: 'fixed', inset: 0, background: 'rgba(0,0,0,.65)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 500 };
 
-// For actions where "affected user" is a whole set of employees (e.g. everyone governed by a
-// penalization policy whose rules just changed) rather than one — each name is clickable and
-// opens that employee's Company Directory profile, the same "/directory?userId=" deep link
-// DashboardPage's EmployeeCard/openProfile already use for "go look at this person" elsewhere
-// in the app. Capped height + independent scroll (same pattern as MyTeamPage's "Not in yet
-// today" roster) so a policy governing 100+ employees can't grow the modal without bound.
-function AffectedUsersList({ users, onNavigate }: {
-  users: { userId: string; fullName: string }[];
-  onNavigate: () => void;
-}) {
-  const navigate = useNavigate();
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 220, overflowY: 'auto' }}>
-      {users.map(u => (
-        <button
-          key={u.userId}
-          onClick={() => { onNavigate(); navigate(`/directory?userId=${u.userId}`); }}
-          style={{
-            display: 'flex', alignItems: 'center', gap: 8, background: 'var(--raised)',
-            border: '1px solid var(--line)', borderRadius: 8, padding: '6px 10px',
-            cursor: 'pointer', font: 'inherit', textAlign: 'left', width: '100%',
-          }}
-          onMouseEnter={e => { (e.currentTarget as HTMLButtonElement).style.background = 'var(--raised2)'; }}
-          onMouseLeave={e => { (e.currentTarget as HTMLButtonElement).style.background = 'var(--raised)'; }}
-        >
-          <EmployeeAvatar userId={u.userId} name={u.fullName} size={24} fontSize={10} />
-          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--txt)' }}>{u.fullName}</span>
-        </button>
-      ))}
-    </div>
-  );
-}
+// For actions where "affected user" is a whole set of employees (a leave plan or penalization
+// policy change) rather than one, the row and the detail modal show how many as a clickable count;
+// it opens AffectedUsersDialog with every employee's name and employee number.
+const isSetOfEmployees = (e: AuditLogEntry) => e.affectedUsers != null && (e.affectedUserCount != null || e.affectedUsers.length > 0);
 
 // Snapshot values shaped like a raw UUID (e.g. managerDecidedBy/decidedBy/finalDecidedBy/
 // assignedTo, all stored as actor.getId().toString() or similar) are internal id references
@@ -142,7 +113,7 @@ function AffectedUsersList({ users, onNavigate }: {
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isRawId = (value: unknown): boolean => typeof value === 'string' && UUID_PATTERN.test(value);
 
-function AuditDetailModal({ entry, onClose }: { entry: AuditLogEntry; onClose: () => void }) {
+function AuditDetailModal({ entry, onClose, onShowAffected }: { entry: AuditLogEntry; onClose: () => void; onShowAffected(): void }) {
   const before = parseState(entry.beforeState);
   const after = parseState(entry.afterState);
   // Union of keys across both snapshots, after-first so newly-set fields lead, then narrowed to
@@ -155,8 +126,6 @@ function AuditDetailModal({ entry, onClose }: { entry: AuditLogEntry; onClose: (
     .filter(key => (before ? before[key] : undefined) !== (after ? after[key] : undefined))
     .filter(key => !isRawId(before ? before[key] : undefined) && !isRawId(after ? after[key] : undefined))
     .filter(key => !allowlist || allowlist.includes(key));
-
-  const affectedUsers = entry.affectedUsers ?? [];
 
   const cat = CATEGORY_STYLE[entry.actionGroup] ?? CATEGORY_STYLE.OTHER;
   const CatIcon = cat.icon;
@@ -180,10 +149,10 @@ function AuditDetailModal({ entry, onClose }: { entry: AuditLogEntry; onClose: (
             <InfoCard icon={<UserCog size={14} />} label="Performed By" value={entry.actorName ? `${entry.actorName}${entry.actorEmail ? ` (${entry.actorEmail})` : ''}` : 'System'} />
           </div>
 
-          {affectedUsers.length > 0 ? (
+          {isSetOfEmployees(entry) ? (
             <div className="nf-audit-card">
-              <div className="nf-audit-lbl"><Users size={14} />{affectedUsers.length === 1 ? 'Affected User' : `Affected Users (${affectedUsers.length})`}</div>
-              <AffectedUsersList users={affectedUsers} onNavigate={onClose} />
+              <div className="nf-audit-lbl"><Users size={14} />Affected Users</div>
+              <AffectedCount users={entry.affectedUsers ?? []} onOpen={onShowAffected} />
             </div>
           ) : (
             <InfoCard icon={<Users size={14} />} label="Affected User" value={plain(entry.targetLabel)} />
@@ -235,6 +204,7 @@ interface Props {
  *  any before/after snapshot fields the backend captured (e.g. a rejection's review comment). */
 export function AuditLogTable({ rows, extraColumn }: Props) {
   const [viewing, setViewing] = useState<AuditLogEntry | null>(null);
+  const [affectedOf, setAffectedOf] = useState<AuditLogEntry | null>(null);
 
   return (
     <div style={{ overflowX: 'auto' }}>
@@ -277,7 +247,9 @@ export function AuditLogTable({ rows, extraColumn }: Props) {
                   <span className="nf-audit-date">{d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: '2-digit' })}</span>
                   <span className="nf-audit-time">{d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>
                 </td>
-                <td className="nf-audit-user" title={plain(r.targetLabel)}>{plain(r.targetLabel)}</td>
+                {isSetOfEmployees(r)
+                  ? <td className="nf-audit-user"><AffectedCount users={r.affectedUsers ?? []} onOpen={() => setAffectedOf(r)} /></td>
+                  : <td className="nf-audit-user" title={plain(r.targetLabel)}>{plain(r.targetLabel)}</td>}
                 <td>
                   <div className="nf-audit-by">
                     <span className={`nf-audit-by-av${r.actorName ? '' : ' sys'}`}>{r.actorName ? initialsOf(r.actorName) : 'SY'}</span>
@@ -305,7 +277,17 @@ export function AuditLogTable({ rows, extraColumn }: Props) {
       </table>
 
       {viewing && (
-        <AuditDetailModal entry={viewing} onClose={() => setViewing(null)} />
+        <AuditDetailModal entry={viewing} onClose={() => setViewing(null)} onShowAffected={() => setAffectedOf(viewing)} />
+      )}
+      {affectedOf && (
+        <AffectedUsersDialog
+          users={affectedOf.affectedUsers ?? []}
+          title={humanizeAction(affectedOf.action)}
+          subtitle={fmtDateTime(affectedOf.occurredAt)}
+          color={(CATEGORY_STYLE[affectedOf.actionGroup] ?? CATEGORY_STYLE.OTHER).color}
+          onClose={() => setAffectedOf(null)}
+          onNavigate={() => setViewing(null)}
+        />
       )}
     </div>
   );

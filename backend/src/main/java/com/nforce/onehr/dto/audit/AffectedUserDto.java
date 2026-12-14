@@ -14,5 +14,6 @@ import java.util.UUID;
 @Getter @Setter @NoArgsConstructor @AllArgsConstructor @Builder
 public class AffectedUserDto {
     private UUID userId;
-    private String fullName;
+    private String fullName;     // null when the employee record no longer exists
+    private String employeeCode; // business id, e.g. "NF-00001"
 }
