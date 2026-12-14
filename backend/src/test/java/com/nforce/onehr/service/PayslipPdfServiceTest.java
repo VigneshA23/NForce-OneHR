@@ -34,8 +34,8 @@ class PayslipPdfServiceTest {
         assertTrue(pdf.length > 0);
         assertEquals("%PDF", new String(pdf, 0, 4));
         String text = text(pdf);
-        assertTrue(text.contains("Payslip for November 2026"), text);
-        assertTrue(text.contains("Asha Rao") && text.contains("EMP001"), text);
+        assertTrue(text.contains("PAYSLIP NOV 2026"), text);
+        assertTrue(text.contains("ASHA RAO") && text.contains("EMP001"), text);
         assertTrue(text.contains("Basic") && text.contains("50,000.00"), text);
         assertTrue(text.contains("Professional Tax"), text);
         assertTrue(text.contains("71,600.00") && text.contains("1,200.00") && text.contains("70,400.00"), text);
@@ -114,11 +114,11 @@ class PayslipPdfServiceTest {
                 base.cycleStart(), base.cycleEnd(), base.employeeName(), base.employeeCode(), base.department(),
                 base.designation(), base.joiningDate(), base.cycleDays(), base.employedDays(), base.lopDays(),
                 base.earnings(), base.deductions(), base.grossPay(), base.totalDeductions(), base.netPay(),
-                "PAYSLIP", "Custom footer note.", null, PayslipExtras.none(), null);
+                "SALARY SLIP", "Custom footer note.", null, PayslipExtras.none(), null);
 
         String text = text(service.render(withText));
 
-        assertTrue(text.contains("PAYSLIP November 2026"), text);
+        assertTrue(text.contains("SALARY SLIP NOV 2026"), text);
         assertTrue(text.contains("Custom footer note."), text);
         assertFalse(text.contains(DEFAULT_FOOTER_FOR_TEST), text);
     }
@@ -167,8 +167,8 @@ class PayslipPdfServiceTest {
 
         assertTrue(text.contains("Income"), text);
         assertTrue(text.contains("Outgoings"), text);
-        assertTrue(text.contains("Gross Income"), text);
-        assertTrue(text.contains("Total Outgoings"), text);
+        assertTrue(text.contains("Total Income (A)"), text);
+        assertTrue(text.contains("Total Outgoings (C)"), text);
         assertFalse(text.contains("Earnings"), text);
     }
 
@@ -223,7 +223,7 @@ class PayslipPdfServiceTest {
 
         String text = text(service.render(withLeave));
 
-        assertTrue(text.contains("Leave Summary"), text);
+        assertTrue(text.contains("LEAVE SUMMARY"), text);
         assertTrue(text.contains("Earned Leave"), text);
         assertTrue(text.contains("12.5"), text);
         assertTrue(text.contains("Sick Leave"), text);
@@ -238,7 +238,7 @@ class PayslipPdfServiceTest {
 
         String text = text(service.render(withArrears));
 
-        assertTrue(text.contains("Arrears Breakup"), text);
+        assertTrue(text.contains("ARREARS BREAKUP"), text);
         assertTrue(text.contains("Backdated salary revision"), text);
         assertTrue(text.contains("5,000.00"), text);
     }
@@ -272,8 +272,8 @@ class PayslipPdfServiceTest {
         PayslipPdfModel base = model(List.of(new Line("Basic", bd("100.00"))), List.of(), bd("100.00"), bd("0"), bd("100.00"));
         PayslipPdfModel withAddress = withAddress(base, "4th Floor, Example Towers, Hyderabad 500081");
 
-        assertTrue(text(service.render(withAddress)).contains("4th Floor, Example Towers, Hyderabad 500081"));
-        assertTrue(text(service.render(withLogo(withAddress, ONE_PIXEL_PNG))).contains("4th Floor, Example Towers, Hyderabad 500081"));
+        assertTrue(text(service.render(withAddress)).contains("4TH FLOOR, EXAMPLE TOWERS, HYDERABAD 500081"));
+        assertTrue(text(service.render(withLogo(withAddress, ONE_PIXEL_PNG))).contains("4TH FLOOR, EXAMPLE TOWERS, HYDERABAD 500081"));
     }
 
     @Test
@@ -304,10 +304,35 @@ class PayslipPdfServiceTest {
 
         String text = text(service.render(m));
 
-        assertTrue(text.contains("Contributions"), text);
+        assertTrue(text.contains("EMPLOYER CONTRIBUTIONS"), text);
         assertTrue(text.contains("Employer PF"), text);
-        assertTrue(text.contains("Total Contributions"), text);
+        assertTrue(text.contains("Total Employer Contributions"), text);
         assertTrue(text.contains("Provident Fund"), text);
+    }
+
+    @Test
+    void render_followsTheTemplate_splittingEmployeePfIntoContributionsB() throws IOException {
+        PayslipPdfModel base = model(
+                List.of(new Line("Basic", bd("30000.00"), bd("210000.00")), new Line("HRA", bd("15000.00"), bd("105000.00"))),
+                List.of(new Line("PF", bd("2165.00"), bd("12965.00")), new Line("Professional Tax", bd("200.00"), bd("1400.00"))),
+                bd("45000.00"), bd("2365.00"), bd("42635.00"));
+        PayslipExtras extras = new PayslipExtras(false, null, null, PayslipFields.DEFAULT_KEYS, "XXXXXXXX1234", null, "XXXXXX123F",
+                "Bank Transfer", "RIGHT", 70, "SQUARE", List.of(), List.of(), true, List.of());
+
+        String text = text(service.render(withAddress(withExtras(base, extras), "4th Floor, Example Towers")));
+
+        for (String expected : List.of("PAYSLIP NOV 2026", "NFORCE ONE PVT LTD", "4TH FLOOR, EXAMPLE TOWERS",
+                "Employee Number", "Date Joined", "01 Apr 2024", "Payment Mode", "Bank Transfer", "UAN", "XXXXXXXX1234",
+                "PAN Number", "SALARY DETAILS", "Actual Payable Days", "Total Working Days", "Loss Of Pay Days", "Days Payable",
+                "EARNINGS", "CONTRIBUTIONS", "PF Employee", "Total Contributions (B)", "TAXES & DEDUCTIONS",
+                "Total Taxes & Deductions", "Total Earnings (A)", "Net Salary Payable ( A - B - C )", "42,635.00",
+                "Net Salary in words", "All amounts displayed in this payslip are in INR",
+                "This is computer generated statement, does not require signature.")) {
+            assertTrue(text.contains(expected), "missing '" + expected + "' in:\n" + text);
+        }
+        assertTrue(text.contains("2,165.00") && text.contains("12,965.00"), text); // B amount + YTD
+        assertTrue(text.contains("1,400.00"), text); // C YTD
+        assertFalse(text.contains("Pay Period"), text);
     }
 
     @Test
@@ -315,7 +340,7 @@ class PayslipPdfServiceTest {
         String text = text(service.render(model(List.of(new Line("Basic", bd("37216.00"))), List.of(),
                 bd("37216.00"), bd("0.00"), bd("37216.00"))));
 
-        assertTrue(text.contains("Thirty Seven Thousand Two Hundred and Sixteen Rupees Only"), text);
+        assertTrue(text.contains("Thirty Seven Thousand Two Hundred and Sixteen Rupees only"), text);
     }
 
     private PayslipExtras extras(boolean excludeNaFields, String earningsHeading, String deductionsHeading,
@@ -366,7 +391,7 @@ class PayslipPdfServiceTest {
         assertDoesNotThrow(() -> new PdfReader(pdf, "ABCDE1234F".getBytes()));
     }
 
-    private static final String DEFAULT_FOOTER_FOR_TEST = "This is a computer-generated payslip and does not require a signature.";
+    private static final String DEFAULT_FOOTER_FOR_TEST = "This is computer generated statement, does not require signature.";
 
     private PayslipPdfModel model(List<Line> earnings, List<Line> deductions,
                                   BigDecimal gross, BigDecimal totalDeductions, BigDecimal net) {
