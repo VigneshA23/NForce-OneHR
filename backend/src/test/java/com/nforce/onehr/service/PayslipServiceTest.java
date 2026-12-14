@@ -109,7 +109,7 @@ class PayslipServiceTest {
         assertEquals("application/pdf", file.contentType());
         assertEquals("payslip-EMP001-2026-11.pdf", file.fileName());
         assertEquals("%PDF", new String(file.data(), 0, 4));
-        assertTrue(text(file.data()).contains("Asha Rao"));
+        assertTrue(text(file.data()).contains("ASHA RAO"));
     }
 
     @Test
@@ -301,7 +301,7 @@ class PayslipServiceTest {
         PayslipFile file = service.getMyPayslipPdf("emp@x.com", "2026-11");
 
         String text = text(file.data());
-        assertTrue(text.contains("PAYSLIP November 2026"), text);
+        assertTrue(text.contains("PAYSLIP NOV 2026"), text);
         assertTrue(text.contains("Custom footer."), text);
     }
 
@@ -335,7 +335,7 @@ class PayslipServiceTest {
         PayslipFile file = service.getMyPayslipPdf("emp@x.com", "2026-11");
 
         String text = text(file.data());
-        assertTrue(text.contains("Leave Summary"), text);
+        assertTrue(text.contains("LEAVE SUMMARY"), text);
         assertTrue(text.contains("Earned Leave"), text);
         assertTrue(text.contains("10"), text);
     }
@@ -368,7 +368,7 @@ class PayslipServiceTest {
         PayslipFile file = service.getMyPayslipPdf("emp@x.com", "2026-11");
 
         String text = text(file.data());
-        assertTrue(text.contains("Arrears Breakup"), text);
+        assertTrue(text.contains("ARREARS BREAKUP"), text);
         assertTrue(text.contains("Backdated salary revision"), text);
         assertTrue(text.contains("5,000.00"), text);
     }
