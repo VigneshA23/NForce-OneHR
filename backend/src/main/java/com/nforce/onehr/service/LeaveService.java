@@ -54,6 +54,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -487,6 +488,17 @@ public class LeaveService {
                 "totalDays", existing.getTotalDays(),
                 "reason", existing.getEmployeeReason()));
 
+        // Saving without changing anything isn't an edit: the lists keep showing the date it was submitted.
+        boolean edited = newFile || typeChanged
+                || !req.getStartDate().equals(existing.getStartDate()) || !req.getEndDate().equals(existing.getEndDate())
+                || req.isHalfDay() != existing.isHalfDay()
+                || !Objects.equals(req.isHalfDay() ? req.getHalfDaySession() : null, existing.getHalfDaySession())
+                || !Objects.equals(edges.startHalf() ? LeaveHalfDaySession.SECOND_HALF : null, existing.getStartSession())
+                || !Objects.equals(edges.endHalf() ? LeaveHalfDaySession.FIRST_HALF : null, existing.getEndSession())
+                || !Objects.equals(durationTypeOf(req), existing.getDurationType())
+                || !sameAmount(partialHours(req, actor.getId()), existing.getLeaveHours())
+                || !req.getReason().trim().equals(existing.getEmployeeReason());
+
         if (typeChanged) {
             existing.setOriginalLeaveTypeName(null); // the pre-merge label no longer describes this request
         }
@@ -503,9 +515,6 @@ public class LeaveService {
         existing.setDurationType(durationTypeOf(req));
         existing.setLeaveHours(partialHours(req, actor.getId()));
         existing.setDayCounts(count.counts().toJson());
-        existing = leaveRequestRepository.save(existing);
-        if (newFile) storeAttachment(existing.getId(), attachment, actor.getId());
-
         String after = auditSnapshot.toJson(Map.of(
                 "leaveTypeCode", existing.getLeaveType().getCode(),
                 "startDate", existing.getStartDate().toString(),
@@ -514,10 +523,17 @@ public class LeaveService {
                 "halfDayEdges", edgesLabel(existing),
                 "totalDays", existing.getTotalDays(),
                 "reason", existing.getEmployeeReason()));
+        if (edited) existing.setEditedAt(LocalDateTime.now());
+        existing = leaveRequestRepository.save(existing);
+        if (newFile) storeAttachment(existing.getId(), attachment, actor.getId());
         auditService.log(actor.getId(), "LEAVE_REQUEST_UPDATED", existing.getId(), before, after);
         // LV-12: the changed request is routed again from level 1 (the levels' approvals were for the old details).
         if (superAdminRouting(actor.getId()).isEmpty()) approvalChain.route(existing, actor, true);
         return toRequestResponse(existing);
+    }
+
+    private static boolean sameAmount(BigDecimal a, BigDecimal b) {
+        return a == null ? b == null : b != null && a.compareTo(b) == 0;
     }
 
     /**
@@ -1934,6 +1950,7 @@ public class LeaveService {
                 .decidedByName(r.getDecidedBy() != null ? employeeName(r.getDecidedBy()) : null)
                 .decidedAt(r.getDecidedAt())
                 .createdAt(r.getCreatedAt())
+                .editedAt(r.getEditedAt())
                 .build();
     }
 
@@ -1977,6 +1994,7 @@ public class LeaveService {
                 .decidedByName(r.getDecidedBy() != null ? namesById.getOrDefault(r.getDecidedBy(), "Unknown") : null)
                 .decidedAt(r.getDecidedAt())
                 .createdAt(r.getCreatedAt())
+                .editedAt(r.getEditedAt())
                 .build();
     }
 }

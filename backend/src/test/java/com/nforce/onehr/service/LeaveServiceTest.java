@@ -1861,7 +1861,25 @@ class LeaveServiceTest {
         assertEquals("Updated reason", resp.getEmployeeReason());
         assertEquals(new BigDecimal("3"), resp.getTotalDays());
         assertEquals("PENDING", resp.getStatus());
+        assertNotNull(resp.getEditedAt(), "the lists show the edit date with an \"Updated\" tag");
         verify(auditService).log(eq(employeeId), eq("LEAVE_REQUEST_UPDATED"), eq(existing.getId()), any(), any());
+    }
+
+    @Test
+    void update_savedWithoutChanges_isNotMarkedAsEdited() {
+        LocalDate start = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        LeaveRequest existing = pendingRequest(start, start.plusDays(1), new BigDecimal("2"));
+        when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
+        when(leaveRequestRepository.findById(existing.getId())).thenReturn(Optional.of(existing));
+        when(leaveTypeRepository.findByCode("ANNUAL")).thenReturn(Optional.of(annual));
+        when(leaveBalanceRepository.findByEmployeeUserIdAndLeaveTypeIdAndYear(eq(employeeId), eq(annual.getId()), any()))
+                .thenReturn(Optional.of(balanceOf(new BigDecimal("20"), BigDecimal.ZERO)));
+        when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        LeaveRequestResponse resp = leaveService.update(existing.getId(),
+                request(start, start.plusDays(1), false, "  Original reason "), employeeEmail);
+
+        assertNull(resp.getEditedAt(), "nothing changed, so the list keeps showing the submission date only");
     }
 
     @Test
@@ -1910,6 +1928,7 @@ class LeaveServiceTest {
         LeaveRequestResponse resp = leaveService.update(existing.getId(), request(start, end, false, "Same dates, edited reason"), employeeEmail);
 
         assertEquals(new BigDecimal("5"), resp.getTotalDays());
+        assertNotNull(resp.getEditedAt(), "a changed reason is an edit too");
         verify(leaveRequestRepository).save(any(LeaveRequest.class));
     }
 

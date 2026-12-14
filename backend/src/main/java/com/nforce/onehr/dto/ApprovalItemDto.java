@@ -26,6 +26,8 @@ public class ApprovalItemDto {
     private UUID employeeUserId;
     private String employeeName;
     private Instant createdAt;
+    /** LEAVE only: when the employee last edited the request while pending (null = never); shown as "Updated". */
+    private Instant editedAt;
 
     // ── Leave ────────────────────────────────────────────
     /** Leave type code (e.g. COMP_OFF) so the UI can group Comp-Off requests apart from other leave. */
