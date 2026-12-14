@@ -4,6 +4,7 @@ import com.nforce.onehr.dto.TeamGrowthResponse;
 import com.nforce.onehr.dto.TeamGrowthSummary;
 import com.nforce.onehr.dto.certificates.EmployeeCertificateResponse;
 import com.nforce.onehr.dto.learning.EmployeeLearningEntryResponse;
+import com.nforce.onehr.dto.skill.SkillDtos.RatingResponse;
 import com.nforce.onehr.dto.skills.EmployeeSkillResponse;
 import com.nforce.onehr.entity.Employee;
 import com.nforce.onehr.entity.User;
@@ -39,6 +40,9 @@ public class TeamGrowthService {
     private final EmployeeCertificateService certificateService;
     private final EmployeeLearningEntryService learningEntryService;
     private final EffectivePermissionService effectivePermissionService;
+    // ONEHR-733: the employee's 1-5 self-ratings (My Skills → Skill ratings) live in a separate
+    // table from Skills & Expertise; without these the manager never saw skills added there.
+    private final SkillService skillRatingService;
 
     @Transactional(readOnly = true)
     public TeamGrowthResponse getEmployeeGrowth(String actorEmail, UUID employeeUserId) {
@@ -57,6 +61,8 @@ public class TeamGrowthService {
                 .employeeUserId(employeeUserId)
                 .employeeName(employeeName)
                 .skills(skillService.listForEmployee(employeeUserId))
+                .skillRatings(skillRatingService.ratingsForEmployees(List.of(employeeUserId))
+                        .getOrDefault(employeeUserId, List.of()))
                 .certificates(certificateService.listForEmployee(employeeUserId))
                 .learningEntries(learningEntryService.listForEmployee(employeeUserId))
                 .build();
@@ -77,6 +83,7 @@ public class TeamGrowthService {
         List<UUID> ids = reports.stream().map(Employee::getUserId).collect(Collectors.toList());
 
         Map<UUID, List<EmployeeSkillResponse>> skillsByEmployee = skillService.listForEmployees(ids);
+        Map<UUID, List<RatingResponse>> ratingsByEmployee = skillRatingService.ratingsForEmployees(ids);
         Map<UUID, List<EmployeeCertificateResponse>> certsByEmployee = certificateService.listForEmployees(ids);
         Map<UUID, List<EmployeeLearningEntryResponse>> learningByEmployee = learningEntryService.listForEmployees(ids);
 
@@ -86,6 +93,7 @@ public class TeamGrowthService {
                         .employeeName(e.getFullName())
                         .employeeCode(e.getEmployeeCode())
                         .skills(skillsByEmployee.getOrDefault(e.getUserId(), List.of()))
+                        .skillRatings(ratingsByEmployee.getOrDefault(e.getUserId(), List.of()))
                         .certificates(certsByEmployee.getOrDefault(e.getUserId(), List.of()))
                         .learningEntries(learningByEmployee.getOrDefault(e.getUserId(), List.of()))
                         .build())

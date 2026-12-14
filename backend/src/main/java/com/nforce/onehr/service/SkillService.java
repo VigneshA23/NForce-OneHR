@@ -19,6 +19,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -135,6 +136,25 @@ public class SkillService {
                         r.getSkillId(), skills.get(r.getSkillId()).getSkill(), r.getSelfRating(), r.getManagerRating()))
                 .sorted(Comparator.comparing(TeamRatingResponse::employeeName, Comparator.nullsLast(String::compareToIgnoreCase))
                         .thenComparing(TeamRatingResponse::skill, String.CASE_INSENSITIVE_ORDER)).toList();
+    }
+
+    /**
+     * ONEHR-733: the 1-5 self-rated skills of each given employee, for the manager's My Team
+     * Performance roster. Same no-permission-check contract as EmployeeSkillService#listForEmployees -
+     * the caller (TeamGrowthService) has already scoped {@code employeeUserIds} to who it may see.
+     */
+    @Transactional(readOnly = true)
+    public Map<UUID, List<RatingResponse>> ratingsForEmployees(Collection<UUID> employeeUserIds) {
+        if (employeeUserIds.isEmpty()) return Map.of();
+        Map<UUID, SkillTaxonomy> skills = taxonomyById();
+        return ratingRepository.findByEmployeeUserIdIn(employeeUserIds).stream()
+                .filter(r -> skills.containsKey(r.getSkillId()))
+                .collect(Collectors.groupingBy(EmployeeSkillRating::getEmployeeUserId,
+                        Collectors.collectingAndThen(Collectors.mapping(r -> new RatingResponse(r.getSkillId(),
+                                        skills.get(r.getSkillId()).getSkill(), skills.get(r.getSkillId()).getCategory(),
+                                        r.getSelfRating(), r.getManagerRating()), Collectors.toList()),
+                                list -> list.stream().sorted(Comparator.comparing(RatingResponse::skill,
+                                        String.CASE_INSENSITIVE_ORDER)).toList())));
     }
 
     private Map<UUID, SkillTaxonomy> taxonomyById() {

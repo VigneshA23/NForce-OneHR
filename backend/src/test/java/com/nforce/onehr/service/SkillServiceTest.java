@@ -206,4 +206,32 @@ class SkillServiceTest {
 
         assertThrows(NoSuchElementException.class, () -> service.rateAsManager("hr@test.com", report, skillId, 3));
     }
+
+    // ONEHR-733: per-employee self-ratings for the manager's My Team roster, sorted by skill name,
+    // dropping a rating whose taxonomy skill has since been deleted (same as myRatings/teamRatings).
+    @Test
+    void ratingsForEmployees_groupsByEmployee_sortedByName_skippingDeletedSkills() {
+        UUID a = UUID.randomUUID(), b = UUID.randomUUID();
+        UUID java = UUID.randomUUID(), aws = UUID.randomUUID(), gone = UUID.randomUUID();
+        when(taxonomyRepository.findAll()).thenReturn(List.of(
+                SkillTaxonomy.builder().id(java).skill("Java").category("Eng").build(),
+                SkillTaxonomy.builder().id(aws).skill("AWS").category("Cloud").build()));
+        when(ratingRepository.findByEmployeeUserIdIn(List.of(a, b))).thenReturn(List.of(
+                EmployeeSkillRating.builder().employeeUserId(a).skillId(java).selfRating(4).build(),
+                EmployeeSkillRating.builder().employeeUserId(a).skillId(aws).selfRating(2).managerRating(3).build(),
+                EmployeeSkillRating.builder().employeeUserId(a).skillId(gone).selfRating(5).build(),
+                EmployeeSkillRating.builder().employeeUserId(b).skillId(java).selfRating(1).build()));
+
+        Map<UUID, List<RatingResponse>> byEmployee = service.ratingsForEmployees(List.of(a, b));
+
+        assertEquals(List.of(new RatingResponse(aws, "AWS", "Cloud", 2, 3), new RatingResponse(java, "Java", "Eng", 4, null)),
+                byEmployee.get(a));
+        assertEquals(List.of(new RatingResponse(java, "Java", "Eng", 1, null)), byEmployee.get(b));
+    }
+
+    @Test
+    void ratingsForEmployees_noIds_noQuery() {
+        assertEquals(Map.of(), service.ratingsForEmployees(List.of()));
+        verifyNoInteractions(ratingRepository);
+    }
 }
