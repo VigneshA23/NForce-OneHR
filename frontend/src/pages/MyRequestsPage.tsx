@@ -866,7 +866,6 @@ export default function MyRequestsPage() {
                       <td data-label="Status"><StatusBadge status={item.status} /></td>
                       <td data-label="Submitted" className="nf-rq-nowrap">
                         <div className="nf-rq-strong">{fmtDate(latestSubmitted(item))}</div>
-                        <div className="nf-rq-sub">{fmtTime(latestSubmitted(item))}</div>
                         {item.editedAt && <div style={{ marginTop: 5 }}><UpdatedTag submittedOn={fmtDate(item.createdAt)} /></div>}
                       </td>
                       <td className="nf-rq-td-actions">
