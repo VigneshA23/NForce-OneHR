@@ -75,7 +75,7 @@ public class StatutoryDeductionService {
 
         computePf(employeeId, country, cycleStart, cycleEnd, basicAmount).ifPresent(deductions::add);
         computeEsi(employeeId, country, cycleStart, cycleEnd, grossPay).ifPresent(deductions::add);
-        computeProfessionalTax(employeeId, country, cycleStart, cycleEnd, grossPay).ifPresent(deductions::add);
+        computeProfessionalTax(employeeId, country, cycleStart, cycleEnd).ifPresent(deductions::add);
         return deductions;
     }
 
@@ -123,12 +123,12 @@ public class StatutoryDeductionService {
         return formulaEsi(country, cycleEnd, grossPay);
     }
 
-    private Optional<ComputedDeduction> computeProfessionalTax(UUID employeeId, String country, LocalDate cycleStart, LocalDate cycleEnd, BigDecimal grossPay) {
+    private Optional<ComputedDeduction> computeProfessionalTax(UUID employeeId, String country, LocalDate cycleStart, LocalDate cycleEnd) {
         Optional<BigDecimal> overridden = override(employeeId, PROFESSIONAL_TAX, cycleStart, cycleEnd);
         if (overridden.isPresent()) {
             return component("Professional Tax").map(catalog -> new ComputedDeduction(catalog, overridden.get()));
         }
-        return formulaProfessionalTax(country, cycleEnd, grossPay);
+        return formulaProfessionalTax(country, cycleEnd);
     }
 
     private Optional<ComputedDeduction> formulaPf(String country, LocalDate cycleEnd, BigDecimal basicAmount) {
@@ -154,30 +154,11 @@ public class StatutoryDeductionService {
         })).filter(d -> d.amount().signum() > 0);
     }
 
-    /** Flat {@code {"amount": 200}}, or gross-based slabs as in the CTC calculator:
-     * {@code {"slabs": [{"upTo": 15000, "amount": 0}, {"upTo": 20000, "amount": 150}, {"amount": 200}]}}
-     * — the first slab whose {@code upTo} (monthly gross, inclusive) covers this cycle's gross
-     * wins; a slab without {@code upTo} is the open-ended top slab. */
-    private Optional<ComputedDeduction> formulaProfessionalTax(String country, LocalDate cycleEnd, BigDecimal grossPay) {
+    private Optional<ComputedDeduction> formulaProfessionalTax(String country, LocalDate cycleEnd) {
         return rule(country, PROFESSIONAL_TAX, cycleEnd).flatMap(rule -> component("Professional Tax").map(catalog -> {
             JsonNode slab = parse(rule);
-            return new ComputedDeduction(catalog, round(professionalTaxAmount(slab, grossPay)));
+            return new ComputedDeduction(catalog, round(decimal(slab, "amount")));
         })).filter(d -> d.amount().signum() > 0);
-    }
-
-    private BigDecimal professionalTaxAmount(JsonNode config, BigDecimal grossPay) {
-        JsonNode slabs = config.get("slabs");
-        if (slabs == null || !slabs.isArray() || slabs.isEmpty()) {
-            return decimal(config, "amount");
-        }
-        BigDecimal gross = grossPay == null ? BigDecimal.ZERO : grossPay;
-        for (JsonNode s : slabs) {
-            JsonNode upTo = s.get("upTo");
-            if (upTo == null || upTo.isNull() || gross.compareTo(upTo.decimalValue()) <= 0) {
-                return decimal(s, "amount");
-            }
-        }
-        return BigDecimal.ZERO;
     }
 
     /** For the Statutory Override form: what the {@link StatutoryRule} formula alone would produce
@@ -190,7 +171,7 @@ public class StatutoryDeductionService {
         Optional<ComputedDeduction> result = switch (ruleType) {
             case PF -> formulaPf(country, cycleEnd, basicAmount);
             case ESI -> formulaEsi(country, cycleEnd, grossPay);
-            case PROFESSIONAL_TAX -> formulaProfessionalTax(country, cycleEnd, grossPay);
+            case PROFESSIONAL_TAX -> formulaProfessionalTax(country, cycleEnd);
             default -> throw new IllegalArgumentException("Unknown statutory rule type: " + ruleType);
         };
         return result.map(ComputedDeduction::amount);
