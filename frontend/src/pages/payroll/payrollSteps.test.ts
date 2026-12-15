@@ -15,12 +15,12 @@ describe('STEP_DEFS', () => {
 
   it('defines the sub-steps of each step', () => {
     const subs = (slug: string) => stepDefBySlug(slug)!.subSteps.map(s => s.label);
-    expect(subs('leave-attendance')).toEqual(['Leave Applied', 'No Attendance', 'Payable Units']);
+    expect(subs('leave-attendance')).toEqual(['Leave Applied', 'No Attendance', 'LOP Summary', 'LOP Reversal', 'Payable Units']);
     expect(subs('bonus-revisions-overtime')).toEqual(['Bonus', 'Salary Revision', 'Overtime']);
     expect(subs('reimbursement-adhoc')).toEqual(['Claims / Expenses', 'Adhoc Payments', 'Adhoc Deductions']);
     expect(subs('holds-arrears')).toEqual(['Processing Hold', 'Payout Hold', 'Arrears']);
-    expect(subs('joiners-exits')).toHaveLength(1);
-    expect(subs('overrides')).toHaveLength(1);
+    expect(subs('joiners-exits')).toEqual(['New Joinees', 'Employee in Exit Process', 'Full & Final Settlement']);
+    expect(subs('overrides')).toEqual(['PT', 'ESI', 'PF', 'TDS', 'LWF']);
   });
 
   it('does not treat Payslips or Cost Report as steps', () => {

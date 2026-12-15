@@ -14,6 +14,9 @@ public interface ArrearsRepository extends JpaRepository<Arrears, UUID> {
 
     List<Arrears> findByEmployeeIdIn(List<UUID> employeeIds);
 
+    List<Arrears> findByEmployeeIdAndSourceTypeAndSourceCycleStartAndSourceCycleEnd(UUID employeeId, String sourceType,
+            java.time.LocalDate sourceCycleStart, java.time.LocalDate sourceCycleEnd);
+
     List<Arrears> findByEmployeeIdAndAppliedToRunId(UUID employeeId, UUID appliedToRunId);
 
     // US-C10 pre-approval summary — every arrears row actually applied to this run, regardless of

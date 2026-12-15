@@ -1,4 +1,5 @@
 import { API_ORIGIN } from './config';
+import type { HistoricalLopRecord } from './lopReversal';
 const BASE = `${API_ORIGIN}/api/payroll`;
 
 function authHeaders(token: string) {
@@ -172,6 +173,8 @@ export interface PreApprovalSummaryResponse {
   needsAttentionCount: number;
   needsAttentionDetails: NeedsAttentionItemResponse[];
   variances: EmployeeVarianceResponse[];
+  /** PRK-04: exits of this cycle whose Full & Final settlement is still a draft. */
+  draftSettlements: { employeeId: string; employeeName: string; lastWorkingDay: string }[];
 }
 
 export interface PayslipLineItemResponse {
@@ -276,6 +279,29 @@ export interface AdHocPaymentResponse {
   addedByName: string;
   addedAt: string;
 }
+
+// PRK-03 — Leave, Attendance & Payable Units step
+export interface LeaveAppliedRow {
+  kind: 'LEAVE' | 'PENALTY'; id: string; employeeId: string; employeeName: string; employeeCode: string | null;
+  startDate: string; endDate: string; halfDay: boolean; totalDays: number; leaveType: string; classification: 'PAID' | 'UNPAID' | null;
+  status: 'PENDING' | 'PARTIALLY_APPROVED' | 'APPROVED' | 'REJECTED'; approver: string; actionable: boolean; decisionReason: string | null;
+}
+export interface DecideLeaveAppliedResult { succeeded: string[]; failed: { id: string; kind: string; reason: string }[] }
+export interface LopSummaryRow {
+  employeeId: string; employeeName: string; employeeCode: string | null;
+  unpaidLeaveDays: number; penaltyLopDays: number; noAttendanceLopDays: number; computedLopDays: number;
+  overrideLopDays: number | null; overrideReason: string | null; overriddenByName: string | null; overriddenAt: string | null; finalLopDays: number;
+}
+
+// PRK-05 - Statutory override step. ruleType: PROFESSIONAL_TAX | ESI | PF | TDS | LWF.
+export type StatutoryStepType = 'PROFESSIONAL_TAX' | 'ESI' | 'PF' | 'TDS' | 'LWF';
+export interface StatutoryOverrideRow {
+  employeeId: string; employeeCode: string | null; employeeName: string; grossSalary: number | null;
+  employeeCalculated: number | null; employeeOverride: number | null; employerCalculated: number | null; employerOverride: number | null;
+  overrideMonth: string; comment: string;
+}
+export interface StatutoryOverridePage { rows: StatutoryOverrideRow[]; total: number; page: number; size: number }
+export interface StatutoryStepPreview { grossSalary: number | null; employeeCalculated: number | null; employerCalculated: number | null; note: string | null }
 
 export type PayrollStepKey = 'LEAVE_ATTENDANCE' | 'JOINERS_EXITS' | 'BONUS_REVISIONS_OT' | 'REIMBURSEMENT_ADHOC' | 'HOLDS_ARREARS' | 'OVERRIDE';
 
@@ -441,22 +467,31 @@ export interface PayrollCostReportResponse {
 // and versions it; nothing in payroll-run generation reads slabConfig yet (see payroll-no-hardcoded-
 // values memory — this is the HR-editable config layer that replaces hardcoded Java constants, once
 // a later phase wires computation up to it).
-export interface EmployeeDateEntry {
-  employeeId: string;
-  employeeName: string;
-  date: string;
-  /** LV-04, exits only: paid leave left to encash on exit (null = not computed). */
-  leaveEncashableDays?: number | null;
-  /** LV-04, exits only: paid leave taken beyond the entitlement, to recover (null = not computed). */
-  leaveRecoveryDays?: number | null;
-}
+export type PayAction = 'PAY' | 'HOLD' | 'ARREARS_NEXT';
 
+/** PRK-04 - unitsWorked is the paid days (days employed in the cycle less LOP); salary is the gross for them (null without a salary structure). */
+export interface JoinerRow {
+  employeeId: string; employeeName: string; employeeCode: string | null; dateOfJoining: string;
+  unitsWorked: number; cycleDays: number; salary: number | null; payAction: PayAction; comment: string | null;
+}
+export interface ExitRow {
+  employeeId: string; employeeName: string; employeeCode: string | null; lastWorkingDay: string;
+  unitsWorked: number; cycleDays: number; salary: number | null;
+  /** Days of paid leave to encash / recover on exit (null = not computed). */
+  leaveToEncash: number | null; leaveToRecover: number | null; payAction: PayAction; comment: string | null;
+}
+export interface SettlementRow {
+  caseId: string; employeeId: string; employeeName: string; employeeCode: string | null; lastWorkingDay: string;
+  amount: number | null; status: 'DRAFT' | 'FINALISED'; addedToRun: boolean;
+}
 export interface PayrollJoinersExitsResponse {
   runId: string;
   cycleStart: string;
   cycleEnd: string;
-  joiners: EmployeeDateEntry[];
-  exits: EmployeeDateEntry[];
+  editable: boolean;
+  joiners: JoinerRow[];
+  exits: ExitRow[];
+  settlements: SettlementRow[];
 }
 
 export interface PayrollClaimResponse {
@@ -713,6 +748,27 @@ export const payrollApi = {
   bulkDecideLeaveApplied: (runId: string, payload: { itemIds: string[]; decision: 'APPROVED' | 'REJECTED'; reason?: string }, token: string) =>
     fetch(`${BASE}/runs/${runId}/review/leave-applied/decide`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify(payload) }).then(handle<BulkDecideLeaveReviewResult>),
 
+  // PRK-03 — Leave, Attendance & Payable Units step
+  listLeaveApplied: (runId: string, f: { leaveType?: string; status?: string; q?: string }, token: string) => {
+    const p = new URLSearchParams();
+    Object.entries(f).forEach(([k, v]) => { if (v) p.set(k, v); });
+    const qs = p.toString();
+    return fetch(`${BASE}/runs/${runId}/leave-attendance/leave-applied${qs ? `?${qs}` : ''}`, { headers: bearerOnly(token) }).then(handle<LeaveAppliedRow[]>);
+  },
+
+  decideLeaveApplied: (runId: string, payload: { leaveRequestIds: string[]; penaltyItemIds: string[]; decision: 'APPROVED' | 'REJECTED'; reason?: string }, token: string) =>
+    fetch(`${BASE}/runs/${runId}/leave-attendance/leave-applied/decide`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify(payload) }).then(handle<DecideLeaveAppliedResult>),
+
+  listLopSummary: (runId: string, q: string | undefined, token: string) =>
+    fetch(`${BASE}/runs/${runId}/leave-attendance/lop-summary${q ? `?q=${encodeURIComponent(q)}` : ''}`, { headers: bearerOnly(token) }).then(handle<LopSummaryRow[]>),
+
+  listRunLopReversalHistory: (runId: string, f: { q?: string; month?: string }, token: string) => {
+    const p = new URLSearchParams();
+    Object.entries(f).forEach(([k, v]) => { if (v) p.set(k, v); });
+    const qs = p.toString();
+    return fetch(`${BASE}/runs/${runId}/leave-attendance/lop-reversal/history${qs ? `?${qs}` : ''}`, { headers: bearerOnly(token) }).then(handle<HistoricalLopRecord[]>);
+  },
+
   // US-C23 — No Attendance review
   listNoAttendanceReview: (runId: string, token: string) =>
     fetch(`${BASE}/runs/${runId}/review/no-attendance`, { headers: bearerOnly(token) }).then(handle<PayrollRunReviewItemResponse[]>),
@@ -776,6 +832,28 @@ export const payrollApi = {
   // New Joinees & Exits
   getJoinersExits: (runId: string, token: string) =>
     fetch(`${BASE}/runs/${runId}/joiners-exits`, { headers: bearerOnly(token) }).then(handle<PayrollJoinersExitsResponse>),
+
+  setPayAction: (runId: string, payload: { employeeId: string; action: PayAction; comment?: string }, token: string) =>
+    fetch(`${BASE}/runs/${runId}/joiners-exits/pay-action`, { method: 'PUT', headers: authHeaders(token), body: JSON.stringify(payload) }).then(async res => {
+      if (!res.ok) await handle<never>(res);
+    }),
+
+  listStatutoryStep: (runId: string, ruleType: StatutoryStepType, f: { q?: string; page: number; size: number }, token: string) => {
+    const p = new URLSearchParams({ page: String(f.page), size: String(f.size) });
+    if (f.q) p.set('q', f.q);
+    return fetch(`${BASE}/runs/${runId}/statutory-overrides/${ruleType}?${p.toString()}`, { headers: bearerOnly(token) }).then(handle<StatutoryOverridePage>);
+  },
+
+  previewStatutoryStep: (runId: string, ruleType: StatutoryStepType, employeeId: string, token: string) =>
+    fetch(`${BASE}/runs/${runId}/statutory-overrides/${ruleType}/preview?employeeId=${employeeId}`, { headers: bearerOnly(token) }).then(handle<StatutoryStepPreview>),
+
+  saveStatutoryStep: (runId: string, ruleType: StatutoryStepType, payload: { employeeId: string; employeeAmount: number | null; employerAmount: number | null; comment: string }, token: string) =>
+    fetch(`${BASE}/runs/${runId}/statutory-overrides/${ruleType}`, { method: 'PUT', headers: authHeaders(token), body: JSON.stringify(payload) }).then(handle<StatutoryOverrideRow>),
+
+  clearStatutoryStep: (runId: string, ruleType: StatutoryStepType, employeeId: string, token: string) =>
+    fetch(`${BASE}/runs/${runId}/statutory-overrides/${ruleType}?employeeId=${employeeId}`, { method: 'DELETE', headers: bearerOnly(token) }).then(async res => {
+      if (!res.ok) await handle<never>(res);
+    }),
 
   // Salary Component Claim / Expenses — read-only visibility into expense claims cleared for payroll
   getClaims: (runId: string, token: string) =>

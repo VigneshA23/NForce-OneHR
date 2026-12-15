@@ -53,6 +53,8 @@ public class PayrollRunReviewService {
     private final AttendancePenaltyDisputeRepository penaltyDisputeRepository;
     private final PayrollRunEventService eventService;
     private final PayrollRunStepService stepService;
+    private final PayrollRunEligibilityService eligibilityService;
+    private final PayrollLopCalculationService lopCalculationService;
 
     @Transactional
     public void generateItemsForEmployee(PayrollRun run, UUID employeeId, PayCycleWindow window,
@@ -67,20 +69,8 @@ public class PayrollRunReviewService {
 
         List<PayrollRunReviewItem> items = new ArrayList<>();
 
-        for (LeaveRequest request : unpaidLeaveRequests) {
-            items.add(PayrollRunReviewItem.builder()
-                    .payrollRun(run)
-                    .employeeId(employeeId)
-                    .stepType(PayrollRunReviewStepType.LEAVE_APPLIED)
-                    .sourceType(PayrollReviewItemSourceType.LEAVE_UNPAID)
-                    .sourceId(request.getId())
-                    .itemDate(request.getStartDate())
-                    .days(request.getTotalDays())
-                    .leaveTypeName(request.getLeaveType().getName())
-                    .decision(LeaveReviewDecision.PENDING)
-                    .build());
-        }
-
+        // PRK-03: unpaid leave is no longer a review item — the Leave Applied step lists the leave requests
+        // themselves and approving/rejecting there updates the real request (which the LOP calculation reads).
         for (AttendancePenalty penalty : pendingPenalties) {
             items.add(PayrollRunReviewItem.builder()
                     .payrollRun(run)
@@ -108,6 +98,25 @@ public class PayrollRunReviewService {
         }
 
         payrollRunReviewItemRepository.saveAll(items);
+    }
+
+    /**
+     * PRK-03: builds the Leave Applied (penalty) and No Attendance review items for every employee the run covers,
+     * right when the run is opened — so the step can be worked before Process Payroll. Also stores each employee's
+     * LOP calculation, which the LOP Summary reads.
+     */
+    @Transactional(timeout = 600)
+    public void generateItemsForRun(PayrollRun run, String actorEmail) {
+        PayCycleWindow window = new PayCycleWindow(run.getCycleStart(), run.getCycleEnd());
+        for (UUID employeeId : eligibilityService.eligibleEmployeeIds(run)) {
+            RecomputeLopRequest req = new RecomputeLopRequest();
+            req.setEmployeeId(employeeId);
+            req.setPayGroupId(run.getPayGroupId());
+            req.setReferenceDate(run.getCycleStart());
+            req.setRunId(run.getId());
+            PayrollLopCalculationService.RecomputeResult result = lopCalculationService.recomputeWithDetails(req, actorEmail);
+            generateItemsForEmployee(run, employeeId, window, result.response(), result.unpaidLeaveRequests(), result.pendingPenalties());
+        }
     }
 
     /** Used for an employee EXCLUDED from a regenerate (e.g. a new "Hold processing" hold) — they

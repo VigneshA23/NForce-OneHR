@@ -83,17 +83,33 @@ class ProfileServiceTest {
     }
 
     @Test
-    void updateProfile_uanAndEsiAreTrimmedButNotCaseChanged() {
+    void updateProfile_statutoryFieldsAreViewOnlyForTheEmployee() {
         Employee emp = employee();
         when(employeeRepository.findById(userId)).thenReturn(Optional.of(emp));
         UpdateProfileRequest req = new UpdateProfileRequest();
         req.setUanNumber(" 987654321098 ");
         req.setEsiNumber(" abc123 ");
+        req.setPfEnabled(!emp.isPfEnabled());
+        req.setEsiEnabled(!emp.isEsiEnabled());
+        req.setPfNumber("PF-NEW");
+        req.setPfRegistrationDate(java.time.LocalDate.of(2020, 1, 1));
+        req.setNameAsPerPf("Someone Else");
+        req.setProfessionalTaxNumber("PT-NEW");
+        boolean pf = emp.isPfEnabled(), esi = emp.isEsiEnabled();
+        String uan = emp.getUanNumber(), esiNo = emp.getEsiNumber(), pfNo = emp.getPfNumber(), pt = emp.getProfessionalTaxNumber();
+        java.time.LocalDate pfDate = emp.getPfRegistrationDate();
+        String pfName = emp.getNameAsPerPf();
 
         service.updateProfile(email, req);
 
-        assertEquals("987654321098", emp.getUanNumber());
-        assertEquals("abc123", emp.getEsiNumber());
+        assertEquals(pf, emp.isPfEnabled());
+        assertEquals(esi, emp.isEsiEnabled());
+        assertEquals(uan, emp.getUanNumber());
+        assertEquals(esiNo, emp.getEsiNumber());
+        assertEquals(pfNo, emp.getPfNumber());
+        assertEquals(pfDate, emp.getPfRegistrationDate());
+        assertEquals(pfName, emp.getNameAsPerPf());
+        assertEquals(pt, emp.getProfessionalTaxNumber());
     }
 
     @Test
