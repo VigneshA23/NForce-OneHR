@@ -4,7 +4,7 @@ import { Users, CalendarCheck, Clock, Package, Shield, Tag, X, ChevronRight, Cal
 import type { LucideIcon } from 'lucide-react';
 import type { ActionGroup, AuditLogEntry } from '../../api/audit';
 import { EmployeeAvatar } from '../EmployeeAvatar';
-import { fmtDateTime, fmtSnapshotValue, plain } from './auditFormat';
+import { affectedPersonText, fmtDateTime, fmtSnapshotValue } from './auditFormat';
 import './auditTable.css';
 
 // EMPLOYEE_UPDATED and USER_UPDATED both land under the Employee Management group (see
@@ -107,7 +107,7 @@ const overlayStyle: React.CSSProperties = { position: 'fixed', inset: 0, backgro
 // in the app. Capped height + independent scroll (same pattern as MyTeamPage's "Not in yet
 // today" roster) so a policy governing 100+ employees can't grow the modal without bound.
 function AffectedUsersList({ users, onNavigate }: {
-  users: { userId: string; fullName: string }[];
+  users: { userId: string; fullName: string; employeeCode?: string | null }[];
   onNavigate: () => void;
 }) {
   const navigate = useNavigate();
@@ -126,7 +126,7 @@ function AffectedUsersList({ users, onNavigate }: {
           onMouseLeave={e => { (e.currentTarget as HTMLButtonElement).style.background = 'var(--raised)'; }}
         >
           <EmployeeAvatar userId={u.userId} name={u.fullName} size={24} fontSize={10} />
-          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--txt)' }}>{u.fullName}</span>
+          <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--txt)' }}>{affectedPersonText(u.employeeCode, u.fullName)}</span>
         </button>
       ))}
     </div>
@@ -186,7 +186,7 @@ function AuditDetailModal({ entry, onClose }: { entry: AuditLogEntry; onClose: (
               <AffectedUsersList users={affectedUsers} onNavigate={onClose} />
             </div>
           ) : (
-            <InfoCard icon={<Users size={14} />} label="Affected User" value={plain(entry.targetLabel)} />
+            <InfoCard icon={<Users size={14} />} label="Affected User" value={affectedPersonText(entry.targetEmployeeCode, entry.targetLabel)} />
           )}
 
           {keys.length > 0 && (
@@ -277,7 +277,7 @@ export function AuditLogTable({ rows, extraColumn }: Props) {
                   <span className="nf-audit-date">{d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: '2-digit' })}</span>
                   <span className="nf-audit-time">{d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span>
                 </td>
-                <td className="nf-audit-user" title={plain(r.targetLabel)}>{plain(r.targetLabel)}</td>
+                <td className="nf-audit-user" title={affectedPersonText(r.targetEmployeeCode, r.targetLabel)}>{affectedPersonText(r.targetEmployeeCode, r.targetLabel)}</td>
                 <td>
                   <div className="nf-audit-by">
                     <span className={`nf-audit-by-av${r.actorName ? '' : ' sys'}`}>{r.actorName ? initialsOf(r.actorName) : 'SY'}</span>

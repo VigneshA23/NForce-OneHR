@@ -3,6 +3,7 @@ package com.nforce.onehr.service;
 import com.nforce.onehr.dto.audit.AffectedUserDto;
 import com.nforce.onehr.entity.ApprovalDelegation;
 import com.nforce.onehr.entity.Attendance;
+import com.nforce.onehr.entity.AttendancePenaltyDispute;
 import com.nforce.onehr.entity.Employee;
 import com.nforce.onehr.entity.ExpenseClaim;
 import com.nforce.onehr.entity.LeaveBalance;
@@ -11,6 +12,7 @@ import com.nforce.onehr.entity.LeaveRequest;
 import com.nforce.onehr.entity.LeaveYearEndRunLine;
 import com.nforce.onehr.entity.PenalizationPolicyVersion;
 import com.nforce.onehr.repository.ApprovalDelegationRepository;
+import com.nforce.onehr.repository.AttendancePenaltyDisputeRepository;
 import com.nforce.onehr.repository.AttendanceRepository;
 import com.nforce.onehr.repository.EmployeeRepository;
 import com.nforce.onehr.repository.ExpenseClaimRepository;
@@ -75,6 +77,7 @@ public class AuditTargetResolver {
     private final LeaveCarryForwardTransferRepository leaveCarryForwardTransferRepository;
     private final LeaveYearEndRunLineRepository leaveYearEndRunLineRepository;
     private final ApprovalDelegationRepository approvalDelegationRepository;
+    private final AttendancePenaltyDisputeRepository penaltyDisputeRepository;
 
     /**
      * Leave configuration actions whose {@code target_id} is a leave type, leave plan, year-end run or location:
@@ -85,7 +88,9 @@ public class AuditTargetResolver {
         if (action == null) return false;
         if (action.startsWith("LEAVE_PLAN_ALLOCATION_")) return action.startsWith("LEAVE_PLAN_ALLOCATION_BULK_");
         return action.startsWith("LEAVE_TYPE_") || action.startsWith("LEAVE_PLAN_")
-                || action.startsWith("LEAVE_YEAR_END_RUN_") || action.equals("OPTIONAL_HOLIDAY_SETTINGS_UPDATED");
+                || action.startsWith("LEAVE_YEAR_END_RUN_") || action.equals("OPTIONAL_HOLIDAY_SETTINGS_UPDATED")
+                // Hybrid roster office days and blackout dates: target_id is the rule or blackout, not a person.
+                || action.startsWith("WFH_ANCHOR_RULE_") || action.startsWith("WFH_BLACKOUT_");
     }
 
     /**
@@ -110,10 +115,11 @@ public class AuditTargetResolver {
         if (hasNoAffectedUser(action)) return "—";
         try {
             UUID affectedUserId = resolveAffectedUserId(action, targetId);
-            return employeeNameOrEmail(affectedUserId).orElseGet(() -> shortId(affectedUserId));
+            // Never show a database id: a target that cannot be traced to a person reads as "—".
+            return employeeNameOrEmail(affectedUserId).orElse("—");
         } catch (Exception e) {
             log.warn("Failed to resolve audit target label for action={} targetId={}", action, targetId, e);
-            return shortId(targetId);
+            return "—";
         }
     }
 
@@ -131,7 +137,7 @@ public class AuditTargetResolver {
                     .map(PenalizationPolicyVersion::getPolicyId).orElse(null);
             if (policyId == null) return List.of();
             return penalizationPolicyService.resolveAffectedEmployees(policyId).stream()
-                    .map(e -> AffectedUserDto.builder().userId(e.getUserId()).fullName(e.getFullName()).build())
+                    .map(e -> AffectedUserDto.builder().userId(e.getUserId()).fullName(e.getFullName()).employeeCode(e.getEmployeeCode()).build())
                     .sorted(Comparator.comparing(AffectedUserDto::getFullName, Comparator.nullsLast(Comparator.naturalOrder())))
                     .toList();
         } catch (Exception e) {
@@ -193,6 +199,11 @@ public class AuditTargetResolver {
             return expenseClaimRepository.findById(targetId)
                     .map(ExpenseClaim::getEmployeeUserId).orElse(targetId);
         }
+        // target_id is the dispute raised against a penalty; the affected person is the employee who raised it.
+        if (action.startsWith("ATTENDANCE_PENALTY_DISPUTE_")) {
+            return penaltyDisputeRepository.findById(targetId)
+                    .map(AttendancePenaltyDispute::getEmployeeUserId).orElse(targetId);
+        }
         if (action.startsWith("ATTENDANCE_")) {
             return attendanceRepository.findById(targetId)
                     .map(Attendance::getEmployeeUserId).orElse(targetId);
@@ -231,7 +242,4 @@ public class AuditTargetResolver {
                 .or(() -> userRepository.findById(userId).map(u -> u.getEmail()));
     }
 
-    private String shortId(UUID id) {
-        return id.toString().substring(0, 8) + "…";
-    }
 }

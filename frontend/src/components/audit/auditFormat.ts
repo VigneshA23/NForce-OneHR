@@ -10,6 +10,14 @@ export function plain(text: string): string {
   return text.replace(/\s*[→]\s*/g, ' to ').replace(/\s*[—–]\s*/g, ' - ').replace(/^\s*-\s*$/, '-');
 }
 
+/** The affected person as "NF-00001 - Name": employee number first, then the name. Just the name when there is no number. */
+export function affectedPersonText(code: string | null | undefined, name: string | null | undefined): string {
+  const n = (name ?? '').trim();
+  const c = (code ?? '').trim();
+  if (!n || n === '—' || n === '-') return c || '-';
+  return c ? `${c} - ${plain(n)}` : plain(n);
+}
+
 export function fmtValue(v: unknown): string {
   if (v === null || v === undefined || v === '') return '-';
   if (typeof v === 'boolean') return v ? 'Yes' : 'No';

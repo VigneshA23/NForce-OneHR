@@ -30,7 +30,7 @@ export interface AuditLogEntry {
   // Populated only for actions where "affected user" is a set of employees rather than one
   // (e.g. penalization policy content changes) — null/empty for every other action, where
   // targetLabel already covers it.
-  affectedUsers: { userId: string; fullName: string }[] | null;
+  affectedUsers: { userId: string; fullName: string; employeeCode?: string | null }[] | null;
   beforeState: string | null;
   afterState: string | null;
 }

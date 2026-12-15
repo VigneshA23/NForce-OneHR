@@ -15,4 +15,6 @@ import java.util.UUID;
 public class AffectedUserDto {
     private UUID userId;
     private String fullName;
+    /** Business employee number (e.g. "NF-00001"), shown next to the name. */
+    private String employeeCode;
 }
