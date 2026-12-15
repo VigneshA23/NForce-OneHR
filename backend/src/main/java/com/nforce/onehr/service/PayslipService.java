@@ -167,7 +167,7 @@ public class PayslipService {
                 e.getDesignation() == null ? null : e.getDesignation().getTitle(),
                 paymentMode(e), e.getUanNumber(), e.getPanNumber(),
                 payslip.getCycleDays(), payslip.getLopDays(), BigDecimal.valueOf(payslip.getEmployedDays()).subtract(payslip.getLopDays()).max(BigDecimal.ZERO),
-                lines(items, EARNING_TYPES, components, ytd), lines(items, CONTRIBUTION_TYPES, components, ytd), lines(items, DEDUCTION_TYPES, components, ytd),
+                PayslipPdfService.templateEarnings(lines(items, EARNING_TYPES, components, ytd)), lines(items, CONTRIBUTION_TYPES, components, ytd), lines(items, DEDUCTION_TYPES, components, ytd),
                 payslip.getGrossPay(), payslip.getTotalDeductions(), payslip.getNetPay());
     }
 

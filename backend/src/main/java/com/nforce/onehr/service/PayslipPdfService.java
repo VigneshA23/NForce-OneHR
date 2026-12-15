@@ -330,8 +330,9 @@ public class PayslipPdfService {
         BigDecimal totalC = totalDeductions.subtract(totalB);
 
         PdfPTable left = halfTable(ytd);
-        section(left, upper(earningsHeading), m.earnings(), "Total " + earningsHeading + " (A)",
-                m.grossPay(), sumYtd(m.earnings()), ytd, false);
+        List<Line> earnings = templateEarnings(m.earnings());
+        section(left, upper(earningsHeading), earnings, "Total " + earningsHeading + " (A)",
+                m.grossPay(), sumYtd(earnings), ytd, false);
 
         PdfPTable right = halfTable(ytd);
         section(right, "CONTRIBUTIONS", contributionsB, "Total Contributions (B)", totalB, sumYtd(contributionsB), ytd, false);
@@ -360,6 +361,40 @@ public class PayslipPdfService {
         outer.addCell(lc);
         outer.addCell(rc);
         return outer;
+    }
+
+    /**
+     * Earnings in the payslip template's sequence — Basic, HRA, LTA, Other/Special Allowance,
+     * Conveyance, then anything else (bonus, arrears, ...), with Food Allowance always last —
+     * whatever the catalog's Order of Components says. Short names get the template's full form:
+     * "HRA" prints as "HRA (House Rent Allowance)", "LTA" as "LTA (Travel Reimbursement)".
+     * Used for both the PDF and the on-screen payslip so the two never disagree.
+     */
+    public static List<Line> templateEarnings(List<Line> earnings) {
+        if (earnings == null) return List.of();
+        List<Line> out = new ArrayList<>();
+        for (Line l : earnings) out.add(new Line(fullEarningName(l.name()), l.amount(), l.ytd()));
+        out.sort(java.util.Comparator.comparingInt(l -> earningRank(l.name()))); // stable: ties keep catalog order
+        return out;
+    }
+
+    private static String fullEarningName(String name) {
+        if (name == null) return null;
+        String n = name.trim();
+        if (n.equalsIgnoreCase("HRA")) return "HRA (House Rent Allowance)";
+        if (n.equalsIgnoreCase("LTA")) return "LTA (Travel Reimbursement)";
+        return name;
+    }
+
+    private static int earningRank(String name) {
+        String n = name == null ? "" : name.trim().toLowerCase(Locale.ENGLISH);
+        if (n.equals("basic")) return 0;
+        if (n.startsWith("hra") || n.contains("house rent")) return 1;
+        if (n.startsWith("lta") || n.contains("leave travel") || n.contains("travel reimbursement")) return 2;
+        if (n.contains("other") || n.contains("special")) return 3;
+        if (n.contains("conveyance")) return 4;
+        if (n.contains("food")) return 6;
+        return 5;
     }
 
     private PdfPTable halfTable(boolean ytd) {
