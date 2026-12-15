@@ -262,14 +262,9 @@ public class PayslipService {
                                        List<PayslipLineItem> items, Map<UUID, SalaryComponent> components, Map<String, BigDecimal> ytdByName) {
         boolean configured = settings != null;
 
-        List<LeaveLine> leaveSummary = configured && settings.isIncludeLeaveSummary()
-                ? leaveBalanceRepository.findByEmployeeUserIdAndYear(payslip.getEmployeeId(), LeaveBalanceService.leaveYearOf(payslip.getPayrollRun().getCycleEnd()))
-                        .stream()
-                        .filter(b -> b.getLeaveType().isAnnualBalance())
-                        .map(b -> new LeaveLine(b.getLeaveType().getName(),
-                                b.getTotalDays().subtract(b.getUsedDays()).add(LeaveBalanceService.carriedForwardAvailable(b))))
-                        .toList()
-                : List.of();
+        // The payslip template has no leave section, so leave balances are never printed
+        // (whatever the older "Include leave summary" setting says).
+        List<LeaveLine> leaveSummary = List.of();
 
         List<ArrearLine> arrearBreakup = configured && settings.isIncludeArrearBreakup()
                 ? arrearsRepository.findByEmployeeIdAndAppliedToRunId(payslip.getEmployeeId(), payslip.getPayrollRun().getId())

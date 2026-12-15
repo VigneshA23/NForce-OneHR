@@ -216,18 +216,17 @@ class PayslipPdfServiceTest {
     }
 
     @Test
-    void render_includeLeaveSummary_printsTheBalances() throws IOException {
+    void render_neverPrintsLeaveSummaryOrEsiNumber_evenWhenConfigured() throws IOException {
         PayslipPdfModel base = model(List.of(new Line("Basic", bd("100.00"))), List.of(), bd("100.00"), bd("0"), bd("100.00"));
-        PayslipExtras extras = extras(false, null, null, PayslipFields.DEFAULT_KEYS, null, null, null, "RIGHT",
-                List.of(new LeaveLine("Earned Leave", bd("12.5")), new LeaveLine("Sick Leave", bd("3"))), List.of());
-        PayslipPdfModel withLeave = withExtras(base, extras);
+        PayslipExtras extras = extras(false, null, null, List.of("esi", "uan", "pan"), null, "ESI12345", null, "RIGHT",
+                List.of(new LeaveLine("Earned Leave", bd("12.5"))), List.of());
 
-        String text = text(service.render(withLeave));
+        String text = text(service.render(withExtras(base, extras)));
 
-        assertTrue(text.contains("LEAVE SUMMARY"), text);
-        assertTrue(text.contains("Earned Leave"), text);
-        assertTrue(text.contains("12.5"), text);
-        assertTrue(text.contains("Sick Leave"), text);
+        assertFalse(text.contains("LEAVE SUMMARY"), text);
+        assertFalse(text.contains("Earned Leave"), text);
+        assertFalse(text.contains("ESI Number"), text);
+        assertFalse(text.contains("ESI12345"), text);
     }
 
     @Test

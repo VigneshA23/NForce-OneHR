@@ -169,9 +169,6 @@ public class PayslipPdfService {
 
             doc.add(netBox(m));
 
-            if (!extras.leaveSummary().isEmpty()) {
-                doc.add(leaveSummaryTable(extras));
-            }
             if (!extras.arrearBreakup().isEmpty()) {
                 doc.add(arrearBreakupTable(extras));
             }
@@ -255,14 +252,13 @@ public class PayslipPdfService {
     // ---------------------------------------------------------------- identity + days grids
 
     /** Template order, always: Employee Number, Date Joined, Department, Designation, then
-     * Payment Mode, UAN, PAN Number (plus ESI Number when the pay group's Payslip Fields list it).
+     * Payment Mode, UAN, PAN Number. No ESI Number and no leave summary: the template has neither.
      * A field with no value on file keeps its label with a blank value, so the layout never shifts. */
     private static final List<String> TEMPLATE_FIELDS = List.of(
             "dateOfJoining", "department", "designation", "paymentMode", "uan", "pan");
 
     private PdfPTable identityGrid(PayslipPdfModel m, PayslipExtras extras) {
-        List<String> keys = new ArrayList<>(TEMPLATE_FIELDS);
-        if (extras.identityFields() != null && extras.identityFields().contains("esi")) keys.add("esi");
+        List<String> keys = TEMPLATE_FIELDS;
 
         List<String[]> pairs = new ArrayList<>();
         pairs.add(new String[] {"Employee Number", blankIfNull(m.employeeCode())});
@@ -432,20 +428,6 @@ public class PayslipPdfService {
         c.setPaddingLeft(align == Element.ALIGN_LEFT ? 10 : 4);
         c.setPaddingRight(align == Element.ALIGN_RIGHT ? 4 : 4);
         return c;
-    }
-
-    private PdfPTable leaveSummaryTable(PayslipExtras extras) {
-        PdfPTable t = new PdfPTable(new float[] {5f, 2f});
-        t.setWidthPercentage(50);
-        t.setHorizontalAlignment(Element.ALIGN_LEFT);
-        t.setSpacingBefore(10);
-        t.addCell(amountCell("LEAVE SUMMARY", HEAD, Element.ALIGN_LEFT, 3));
-        t.addCell(amountCell("Balance", HEAD, Element.ALIGN_RIGHT, 3));
-        for (LeaveLine l : extras.leaveSummary()) {
-            t.addCell(amountCell(l.leaveType(), BODY, Element.ALIGN_LEFT, 2));
-            t.addCell(amountCell(plain(l.balance()), BODY, Element.ALIGN_RIGHT, 2));
-        }
-        return t;
     }
 
     private PdfPTable arrearBreakupTable(PayslipExtras extras) {
