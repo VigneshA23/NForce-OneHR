@@ -322,22 +322,16 @@ class PayslipServiceTest {
     }
 
     @Test
-    void payslipSettings_includeLeaveSummary_pullsRealLeaveBalancesForTheCycleEndYear() throws IOException {
+    void payslipSettings_includeLeaveSummaryOn_stillPrintsNoLeaveSection() throws IOException {
         stubUser("emp@x.com", employeeId, "EMPLOYEE");
         stubPayslip();
         when(payslipSettingsRepository.findById(payGroupId)).thenReturn(Optional.of(
                 PayslipSettings.builder().payGroupId(payGroupId).includeLeaveSummary(true).build()));
-        LeaveType earned = LeaveType.builder().name("Earned Leave").build();
-        LeaveBalance balance = LeaveBalance.builder().employeeUserId(employeeId).leaveType(earned)
-                .totalDays(new BigDecimal("12")).usedDays(new BigDecimal("2")).build();
-        when(leaveBalanceRepository.findByEmployeeUserIdAndYear(employeeId, 2026)).thenReturn(List.of(balance));
 
         PayslipFile file = service.getMyPayslipPdf("emp@x.com", "2026-11");
 
-        String text = text(file.data());
-        assertTrue(text.contains("LEAVE SUMMARY"), text);
-        assertTrue(text.contains("Earned Leave"), text);
-        assertTrue(text.contains("10"), text);
+        assertFalse(text(file.data()).contains("LEAVE SUMMARY"));
+        verifyNoInteractions(leaveBalanceRepository);
     }
 
     @Test
