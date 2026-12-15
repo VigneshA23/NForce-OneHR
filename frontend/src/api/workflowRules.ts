@@ -22,11 +22,31 @@ export interface ApprovalRule {
   conditionValue: string;
   approvalStages: string[];
   active: boolean;
+  /** LV-12 (LEAVE only): the leave type the rule is limited to (null = every type), its name, and order (lower first). */
+  leaveTypeId?: string | null;
+  leaveTypeName?: string | null;
+  priority?: number | null;
+  /** LV-12 (LEAVE only): the levels in order. */
+  levels?: ApprovalRuleLevel[];
   createdByName: string;
   createdAt: string;
   updatedByName: string | null;
   updatedAt: string;
 }
+
+/** LV-12: one level of a LEAVE rule. */
+export interface ApprovalRuleLevel {
+  approverType: 'REPORTING_MANAGER' | 'SKIP_LEVEL_MANAGER' | 'HR' | 'USER';
+  /** USER levels only. */
+  approverUserId?: string | null;
+  /** Hours the level has before the request moves to the next level (null = no SLA). */
+  slaHours?: number | null;
+  /** Response only. */
+  approverName?: string | null;
+  label?: string;
+}
+
+export interface MetadataOption { value: string; label: string }
 
 export interface ApprovalRuleMetadata {
   requestTypes: string[];
@@ -35,6 +55,10 @@ export interface ApprovalRuleMetadata {
   approvalRoles: string[];
   /** Display name per approvalRoles code — custom roles can be stages (V236), so codes aren't presentable. */
   approvalRoleLabels?: Record<string, string>;
+  /** LV-12: options for LEAVE rules — active leave types, level kinds, people who can approve leave. */
+  leaveTypes?: MetadataOption[];
+  leaveLevelTypes?: MetadataOption[];
+  leaveApprovers?: MetadataOption[];
 }
 
 export interface ApprovalRulePayload {
@@ -44,10 +68,16 @@ export interface ApprovalRulePayload {
   operator: string;
   conditionValue: string;
   approvalStages: string[];
+  /** LV-12 (LEAVE only). */
+  leaveTypeId?: string | null;
+  priority?: number | null;
+  levels?: ApprovalRuleLevel[];
 }
 
 export interface ApprovalRulePreviewPayload extends ApprovalRulePayload {
   sampleValue?: number | null;
+  /** LV-12 (LEAVE only): the sample request's leave type (default: the rule's own). */
+  sampleLeaveTypeId?: string | null;
 }
 
 export interface ApprovalRulePreview {

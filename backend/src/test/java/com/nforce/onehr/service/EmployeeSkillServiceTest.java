@@ -59,6 +59,45 @@ class EmployeeSkillServiceTest {
     }
 
     @Test
+    void create_addingASkillTheEmployeeAlreadyHasUpdatesItsLevelInsteadOfAddingADuplicate() {
+        when(userRepository.findByEmail("actor@test.com")).thenReturn(Optional.of(User.builder().id(ACTOR_ID).build()));
+        SkillMaster skill = SkillMaster.builder().id(UUID.randomUUID()).name("JavaScript").active(true).build();
+        ProficiencyLevel intermediate = ProficiencyLevel.builder().id(UUID.randomUUID()).name("Intermediate").active(true).build();
+        ProficiencyLevel expert = ProficiencyLevel.builder().id(UUID.randomUUID()).name("Expert").active(true).build();
+        when(skillMasterRepo.findById(skill.getId())).thenReturn(Optional.of(skill));
+        when(proficiencyLevelRepo.findById(expert.getId())).thenReturn(Optional.of(expert));
+        EmployeeSkill existing = EmployeeSkill.builder().id(UUID.randomUUID()).employeeUserId(ACTOR_ID).skillId(skill.getId())
+                .skillName("JavaScript").proficiencyLevelId(intermediate.getId()).proficiencyLevel("Intermediate").build();
+        when(repository.findFirstByEmployeeUserIdAndSkillIdOrderByCreatedAtAsc(ACTOR_ID, skill.getId())).thenReturn(Optional.of(existing));
+
+        EmployeeSkillResponse res = service.create("actor@test.com", req(skill.getId(), expert.getId()));
+
+        assertEquals(existing.getId(), res.getId(), "the same entry comes back, no second row");
+        assertEquals("Expert", res.getProficiencyLevel());
+        assertEquals(expert.getId(), existing.getProficiencyLevelId());
+        org.mockito.Mockito.verify(repository, org.mockito.Mockito.times(1)).save(existing);
+        org.mockito.Mockito.verify(repository, org.mockito.Mockito.never()).save(org.mockito.ArgumentMatchers.argThat(e -> e != existing));
+    }
+
+    @Test
+    void update_cannotMoveAnEntryOntoASkillTheEmployeeAlreadyHasElsewhere() {
+        UUID id = UUID.randomUUID();
+        EmployeeSkill mine = EmployeeSkill.builder().id(id).employeeUserId(ACTOR_ID).skillName("Java").proficiencyLevel("Beginner").build();
+        when(userRepository.findByEmail("actor@test.com")).thenReturn(Optional.of(User.builder().id(ACTOR_ID).build()));
+        when(repository.findById(id)).thenReturn(Optional.of(mine));
+        SkillMaster other = SkillMaster.builder().id(UUID.randomUUID()).name("Python").active(true).build();
+        ProficiencyLevel level = ProficiencyLevel.builder().id(UUID.randomUUID()).name("Expert").active(true).build();
+        when(skillMasterRepo.findById(other.getId())).thenReturn(Optional.of(other));
+        when(proficiencyLevelRepo.findById(level.getId())).thenReturn(Optional.of(level));
+        when(repository.existsByEmployeeUserIdAndSkillIdAndIdNot(ACTOR_ID, other.getId(), id)).thenReturn(true);
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> service.update("actor@test.com", id, req(other.getId(), level.getId())));
+        assertTrue(e.getMessage().contains("Python"));
+        org.mockito.Mockito.verify(repository, org.mockito.Mockito.never()).save(any());
+    }
+
+    @Test
     void create_rejectsAnInactiveSkill() {
         when(userRepository.findByEmail("actor@test.com")).thenReturn(Optional.of(User.builder().id(ACTOR_ID).build()));
         SkillMaster inactive = SkillMaster.builder().id(UUID.randomUUID()).name("COBOL").active(false).build();

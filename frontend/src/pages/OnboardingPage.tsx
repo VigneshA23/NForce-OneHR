@@ -6,6 +6,7 @@ import {
   Archive, Calendar, Users, AlertTriangle, ClipboardList, X, Eye, Search, UserPlus
 } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
+import { useCan } from '../lib/access';
 import { useToast } from '../context/ToastContext';
 import {
   onboardingApi, type OnboardingSummary, type OnboardingDetail, type OnboardingItem,
@@ -17,8 +18,11 @@ import { assetsApi, type AssetResponse } from '../api/assets';
 import { documentsForEmployee, fetchDocumentFile, type EmployeeDocument } from '../api/documents';
 import { EmployeeAvatar } from '../components/EmployeeAvatar';
 import { TabBar } from '../components/TabBar';
+import DashTile from '../components/DashTile';
 import { StatusBadge, inactiveDimStyle, InactiveEditBanner } from '../components/EmployeeStatus';
 import './onboarding.css';
+import { useSearchParams } from 'react-router-dom';
+import { ProbationView } from './probation/ProbationView';
 
 // ── Small shared bits ──────────────────────────────────────
 
@@ -56,16 +60,9 @@ function DocStatusBadge({ status }: { status: string }) {
 }
 
 function Kpi({ icon, label, value, note, danger, tone }: { icon: React.ReactNode; label: string; value: string | number; note: string; danger?: boolean; tone: string }) {
-  return (
-    <div className="nf-ob-kpi" style={{ ['--mk' as string]: danger ? 'var(--risk)' : tone }}>
-      <div className="nf-ob-kpi-top">
-        <span className="nf-ob-kpi-label">{label}</span>
-        <span className="nf-ob-kpi-ico">{icon}</span>
-      </div>
-      <div className="nf-ob-kpi-val">{value}</div>
-      <div className="nf-ob-kpi-note">{note}</div>
-    </div>
-  );
+  // Shared dashboard tile so the KPI row matches the rest of the app.
+  const accent = danger ? 'var(--risk)' : tone === 'var(--txt-mut)' ? 'var(--brand)' : tone;
+  return <DashTile icon={icon} label={label} value={String(value)} sub={note} accent={accent} />;
 }
 
 function Section({ icon, title, count, children }: { icon: React.ReactNode; title: string; count?: string; children: React.ReactNode }) {
@@ -310,6 +307,7 @@ function AssignAssetToEmployeeModal({
 
 function OnboardingDetailView({ checklistId, onBack, onChanged }: { checklistId: string; onBack: () => void; onChanged: () => void }) {
   const token = useAuthStore(s => s.token)!;
+  const can = useCan();
   const { showToast } = useToast();
   const [detail, setDetail] = useState<OnboardingDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -390,7 +388,7 @@ function OnboardingDetailView({ checklistId, onBack, onChanged }: { checklistId:
         </div>
       )}
 
-      {!detail.archived && detail.readyToComplete && (
+      {!detail.archived && detail.readyToComplete && can('onboarding', 'APPROVE') && (
         <div className="nf-ob-banner is-info">
           <span><Check size={17} />All tasks are done - review the details above, then submit to move {detail.employeeName} to Successfully Onboarded.</span>
           <button type="button" onClick={complete} disabled={completing} className="nf-ob-primary">
@@ -433,7 +431,7 @@ function OnboardingDetailView({ checklistId, onBack, onChanged }: { checklistId:
 
       <Section icon={<ClipboardList size={15} />} title="Pre-boarding" count={`${detail.preBoarding.filter(i => i.done).length}/${detail.preBoarding.length}`}>
         {detail.preBoarding.map(i => (
-          <ItemRow key={i.itemKey} item={i} onToggle={() => toggle(i)} toggling={toggling === i.id} />
+          <ItemRow key={i.itemKey} item={i} onToggle={can('onboarding', 'EDIT') ? () => toggle(i) : undefined} toggling={toggling === i.id} />
         ))}
       </Section>
 
@@ -468,7 +466,7 @@ function OnboardingDetailView({ checklistId, onBack, onChanged }: { checklistId:
             <ItemRow
               key={i.itemKey}
               item={i}
-              onToggle={i.auto ? undefined : () => toggle(i)}
+              onToggle={i.auto || !can('onboarding', 'EDIT') ? undefined : () => toggle(i)}
               toggling={toggling === i.id}
               action={assetCategory ? { label: `Assign ${assetCategory}`, onClick: () => setShowAssetModal(assetCategory) } : undefined}
             />
@@ -539,8 +537,15 @@ const STATUS_FOR_TAB: Record<Exclude<OnboardingTab, 'pending'>, OnboardingQueueS
 
 export default function OnboardingPage() {
   const token = useAuthStore(s => s.token)!;
+  const can = useCan();
   const { showToast } = useToast();
   const [tab, setTab] = useState<OnboardingTab>('pending');
+  // Onboarding → Probation: the org-wide probation list (needs employees:VIEW:ALL). ?tab=probation is
+  // where probation notifications link to.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const canSeeProbation = can('employees', 'VIEW');
+  const view: 'onboarding' | 'probation' = canSeeProbation && searchParams.get('tab') === 'probation' ? 'probation' : 'onboarding';
+  const setView = (v: 'onboarding' | 'probation') => setSearchParams(v === 'probation' ? { tab: 'probation' } : {}, { replace: true });
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
 
@@ -638,6 +643,18 @@ export default function OnboardingPage() {
         </PageTitleBlock>
       </div>
 
+      {canSeeProbation && (
+        <TabBar
+          ariaLabel="Onboarding or probation"
+          className="nf-pilltabs"
+          style={{ marginBottom: 16 }}
+          active={view}
+          onChange={setView}
+          tabs={[{ key: 'onboarding', label: 'Onboarding' }, { key: 'probation', label: 'Probation' }]}
+        />
+      )}
+
+      {view === 'probation' ? <ProbationView token={token} canEdit={can('employees', 'EDIT')} /> : <>
       <div className="nf-kpi-2x2-mobile nf-ob-kpis">
         <Kpi tone="var(--brand)" icon={<Users size={15} />} label="Pending onboarding" value={stats?.pendingCount ?? 0} note="Not yet started" />
         <Kpi tone="var(--info)" icon={<ClipboardList size={15} />} label="Onboarding started" value={stats?.startedCount ?? 0} note="In progress right now" />
@@ -713,6 +730,7 @@ export default function OnboardingPage() {
                     </td>
                     <td><span className="nf-ob-date"><Calendar size={13} />{fmtDate(e.joiningDate)}</span></td>
                     <td style={{ textAlign: 'right' }}>
+                      {can('onboarding', 'CREATE') && (
                       <button
                         type="button"
                         onClick={() => startOnboardingFor(e)}
@@ -721,6 +739,7 @@ export default function OnboardingPage() {
                       >
                         {startingId === e.userId ? 'Starting…' : 'Start Onboarding'}
                       </button>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -803,6 +822,7 @@ export default function OnboardingPage() {
           <PaginationBar page={page} totalPages={totalPages} onPrev={() => setPage(p => p - 1)} onNext={() => setPage(p => p + 1)} />
         </div>
       )}
+      </>}
     </div>
   );
 }

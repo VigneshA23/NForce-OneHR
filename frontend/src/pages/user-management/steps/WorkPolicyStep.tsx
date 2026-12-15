@@ -97,7 +97,7 @@ export function WorkPolicyStep({ form, setForm, opts, setOpts, token, startOnboa
       </div>
 
       <div>
-        <Field label="Attendance (Penalisation) Policy">
+        <Field label="Attendance (Penalization) Policy">
           <select style={inputStyle} value={form.penalisationPolicyId ?? ''} onChange={e => setForm(f => ({ ...f, penalisationPolicyId: e.target.value || undefined }))}>
             <option value="">None</option>
             {penalisationPolicies.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}

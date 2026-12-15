@@ -2,14 +2,20 @@ package com.nforce.onehr.service;
 
 import com.nforce.onehr.dto.audit.AffectedUserDto;
 import com.nforce.onehr.entity.Employee;
+import com.nforce.onehr.entity.ApprovalDelegation;
 import com.nforce.onehr.entity.ExpenseClaim;
+import com.nforce.onehr.entity.LeaveBalance;
 import com.nforce.onehr.entity.LeaveRequest;
 import com.nforce.onehr.entity.PenalizationPolicyVersion;
 import com.nforce.onehr.entity.User;
 import com.nforce.onehr.repository.AttendanceRepository;
 import com.nforce.onehr.repository.EmployeeRepository;
+import com.nforce.onehr.repository.ApprovalDelegationRepository;
 import com.nforce.onehr.repository.ExpenseClaimRepository;
+import com.nforce.onehr.repository.LeaveBalanceRepository;
+import com.nforce.onehr.repository.LeaveCarryForwardTransferRepository;
 import com.nforce.onehr.repository.LeaveRequestRepository;
+import com.nforce.onehr.repository.LeaveYearEndRunLineRepository;
 import com.nforce.onehr.repository.PenalizationPolicyVersionRepository;
 import com.nforce.onehr.repository.RegularizationRequestRepository;
 import com.nforce.onehr.repository.UserRepository;
@@ -26,6 +32,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -42,6 +49,10 @@ class AuditTargetResolverTest {
     @Mock private RegularizationRequestRepository regularizationRequestRepository;
     @Mock private PenalizationPolicyVersionRepository penalizationPolicyVersionRepository;
     @Mock private PenalizationPolicyService penalizationPolicyService;
+    @Mock private LeaveBalanceRepository leaveBalanceRepository;
+    @Mock private LeaveCarryForwardTransferRepository leaveCarryForwardTransferRepository;
+    @Mock private LeaveYearEndRunLineRepository leaveYearEndRunLineRepository;
+    @Mock private ApprovalDelegationRepository approvalDelegationRepository;
 
     @InjectMocks private AuditTargetResolver resolver;
 
@@ -237,5 +248,114 @@ class AuditTargetResolverTest {
         // "Affected User" is already fully covered by resolve()'s targetLabel.
         assertTrue(resolver.resolveAffectedUsers("EMPLOYEE_UPDATED", UUID.randomUUID()).isEmpty());
         verifyNoInteractions(penalizationPolicyVersionRepository, penalizationPolicyService);
+    }
+
+    // ── Leave actions whose target_id is a balance / request / setting rather than the employee ──
+
+    @Test
+    void resolve_leaveBalanceAdjusted_resolvesTheBalancesEmployee() {
+        UUID balanceId = UUID.randomUUID();
+        UUID employeeId = UUID.randomUUID();
+        when(leaveBalanceRepository.findById(balanceId)).thenReturn(Optional.of(
+                LeaveBalance.builder().id(balanceId).employeeUserId(employeeId).build()));
+        when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(
+                Employee.builder().userId(employeeId).fullName("Neha Joshi").employeeCode("NF-00042").build()));
+
+        assertEquals("Neha Joshi", resolver.resolve("LEAVE_BALANCE_ADJUSTED", balanceId));
+        assertEquals("NF-00042", resolver.resolveEmployeeCode("LEAVE_BALANCE_ADJUSTED", balanceId));
+    }
+
+    @Test
+    void resolve_leaveCancellation_resolvesTheRequestsEmployee() {
+        UUID requestId = UUID.randomUUID();
+        UUID employeeId = UUID.randomUUID();
+        when(leaveRequestRepository.findById(requestId)).thenReturn(Optional.of(
+                LeaveRequest.builder().id(requestId).employeeUserId(employeeId).build()));
+        when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(
+                Employee.builder().userId(employeeId).fullName("Karan Shah").build()));
+
+        assertEquals("Karan Shah", resolver.resolve("LEAVE_CANCELLATION_APPROVED", requestId));
+    }
+
+    @Test
+    void resolve_approvalDelegation_resolvesTheDelegator() {
+        UUID delegationId = UUID.randomUUID();
+        UUID delegatorId = UUID.randomUUID();
+        when(approvalDelegationRepository.findById(delegationId)).thenReturn(Optional.of(
+                ApprovalDelegation.builder().id(delegationId).delegatorUserId(delegatorId).build()));
+        when(employeeRepository.findById(delegatorId)).thenReturn(Optional.of(
+                Employee.builder().userId(delegatorId).fullName("Ravi Kumar").build()));
+
+        assertEquals("Ravi Kumar", resolver.resolve("APPROVAL_DELEGATION_CREATED", delegationId));
+    }
+
+    @Test
+    void resolve_leaveConfigurationActions_haveNoAffectedUser_neverARawId() {
+        UUID settingId = UUID.randomUUID();
+        for (String action : List.of("LEAVE_TYPE_CREATED", "LEAVE_PLAN_UPDATED", "LEAVE_PLAN_ALLOCATION_BULK_ASSIGNED",
+                "LEAVE_YEAR_END_RUN_CONFIRMED", "OPTIONAL_HOLIDAY_SETTINGS_UPDATED")) {
+            assertEquals("—", resolver.resolve(action, settingId), action);
+            assertEquals("", resolver.resolveEmployeeCode(action, settingId), action);
+        }
+        verifyNoInteractions(employeeRepository, userRepository);
+    }
+
+    @Test
+    void affectedUsers_leavePlanChange_listsTheRecordedEmployeesByName_withTheirEmployeeNumbers() {
+        UUID zoya = UUID.randomUUID(), aman = UUID.randomUUID(), gone = UUID.randomUUID();
+        when(employeeRepository.findAllById(List.of(zoya, aman, gone))).thenReturn(List.of(
+                Employee.builder().userId(zoya).fullName("Zoya Khan").employeeCode("NF-00002").build(),
+                Employee.builder().userId(aman).fullName("aman Gupta").employeeCode("NF-00001").build()));
+        String after = "{\"plan\":\"Full-time\",\"affectedEmployeeIds\":[\"" + zoya + "\",\"" + aman + "\",\"" + gone + "\",\"" + zoya + "\"]}";
+
+        List<AffectedUserDto> affected = resolver.affectedUsers("LEAVE_PLAN_VERSION_SAVED", UUID.randomUUID(), after);
+
+        assertEquals(List.of(aman, zoya, gone), affected.stream().map(AffectedUserDto::getUserId).toList());
+        assertEquals("NF-00001", affected.get(0).getEmployeeCode());
+        assertNull(affected.get(2).getFullName()); // no longer an employee record: still counted
+        assertEquals("3 employees", AuditTargetResolver.countLabel(affected.size()));
+    }
+
+    @Test
+    void affectedUsers_bulkPlanAssign_usesTheEmployeesItSucceededFor() {
+        UUID a = UUID.randomUUID();
+        when(employeeRepository.findAllById(List.of(a))).thenReturn(List.of(
+                Employee.builder().userId(a).fullName("Divya Iyer").employeeCode("NF-00007").build()));
+        String after = "{\"employeeCount\":1,\"succeededEmployeeIds\":[\"" + a + "\"],\"failed\":[]}";
+
+        assertEquals(1, resolver.affectedUsers("LEAVE_PLAN_ALLOCATION_BULK_ASSIGNED", UUID.randomUUID(), after).size());
+        assertEquals("1 employee", AuditTargetResolver.countLabel(1));
+    }
+
+    @Test
+    void affectedUsers_leavePlanChangeLoggedBeforeEmployeesWereRecorded_isNull_andOtherActionsToo() {
+        assertNull(resolver.affectedUsers("LEAVE_PLAN_UPDATED", UUID.randomUUID(), "{\"name\":\"Full-time\"}"));
+        assertNull(resolver.affectedUsers("LEAVE_PLAN_UPDATED", UUID.randomUUID(), null));
+        assertNull(resolver.affectedUsers("LEAVE_TYPE_UPDATED", UUID.randomUUID(), "{\"affectedEmployeeIds\":[]}"));
+        assertNull(resolver.affectedUsers("EMPLOYEE_UPDATED", UUID.randomUUID(), null));
+        verifyNoInteractions(employeeRepository);
+    }
+
+    @Test
+    void affectedUsers_noEmployeesOnThePlan_isAnEmptyList() {
+        assertEquals(List.of(), resolver.affectedUsers("LEAVE_PLAN_STATUS_CHANGED", UUID.randomUUID(), "{\"affectedEmployeeIds\":[]}"));
+    }
+
+    @Test
+    void withoutRecordedIds_dropsTheIdListsOnly() {
+        String stripped = AuditTargetResolver.withoutRecordedIds(
+                "{\"plan\":\"Full-time\",\"version\":2,\"affectedEmployeeIds\":[\"x\"],\"succeededEmployeeIds\":[\"y\"]}");
+        assertEquals("{\"plan\":\"Full-time\",\"version\":2}", stripped);
+        assertEquals("{\"plan\":\"Full-time\"}", AuditTargetResolver.withoutRecordedIds("{\"plan\":\"Full-time\"}"));
+        assertNull(AuditTargetResolver.withoutRecordedIds(null));
+    }
+
+    @Test
+    void resolve_leavePlanAllocationAssigned_stillResolvesTheEmployeeDirectly() {
+        UUID employeeId = UUID.randomUUID();
+        when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(
+                Employee.builder().userId(employeeId).fullName("Divya Iyer").build()));
+
+        assertEquals("Divya Iyer", resolver.resolve("LEAVE_PLAN_ALLOCATION_ASSIGNED", employeeId));
     }
 }

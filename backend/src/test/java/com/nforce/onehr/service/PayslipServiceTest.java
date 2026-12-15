@@ -11,12 +11,23 @@ import com.nforce.onehr.entity.PayrollRunStatus;
 import com.nforce.onehr.entity.Payslip;
 import com.nforce.onehr.entity.PayslipLineItem;
 import com.nforce.onehr.entity.Role;
+import com.nforce.onehr.entity.SalaryComponent;
 import com.nforce.onehr.entity.SalaryComponentType;
 import com.nforce.onehr.entity.User;
+import com.nforce.onehr.entity.Arrears;
+import com.nforce.onehr.entity.ArrearsSourceType;
+import com.nforce.onehr.entity.ArrearsStatus;
+import com.nforce.onehr.entity.LeaveBalance;
+import com.nforce.onehr.entity.LeaveType;
+import com.nforce.onehr.repository.ArrearsRepository;
 import com.nforce.onehr.repository.EmployeeRepository;
+import com.nforce.onehr.entity.PayslipSettings;
+import com.nforce.onehr.repository.LeaveBalanceRepository;
 import com.nforce.onehr.repository.PayGroupRepository;
 import com.nforce.onehr.repository.PayslipLineItemRepository;
 import com.nforce.onehr.repository.PayslipRepository;
+import com.nforce.onehr.repository.PayslipSettingsRepository;
+import com.nforce.onehr.repository.SalaryComponentRepository;
 import com.nforce.onehr.repository.UserRepository;
 import com.nforce.onehr.service.PayslipService.PayslipFile;
 import org.junit.jupiter.api.BeforeEach;
@@ -52,11 +63,26 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class PayslipServiceTest {
 
+    /** payroll:VIEW:ALL for Super Admin and a custom "PAYROLL_TEAM" role; nobody else. */
+    private static final com.nforce.onehr.security.EffectivePermissionService PAYROLL_PERMISSIONS =
+            new com.nforce.onehr.security.EffectivePermissionService(org.mockito.Mockito.mock(com.nforce.onehr.repository.RolePermissionRepository.class)) {
+                @Override
+                public boolean hasAuthority(User user, String authority) {
+                    return "payroll:VIEW:ALL".equals(authority) && user.getRoles().stream()
+                            .anyMatch(r -> java.util.Set.of("SUPER_ADMIN", "PAYROLL_TEAM").contains(r.getCode()));
+                }
+            };
+
     @Mock private PayslipRepository payslipRepository;
     @Mock private PayslipLineItemRepository lineItemRepository;
     @Mock private EmployeeRepository employeeRepository;
     @Mock private PayGroupRepository payGroupRepository;
     @Mock private UserRepository userRepository;
+    @Mock private PayslipSettingsRepository payslipSettingsRepository;
+    @Mock private SalaryComponentRepository salaryComponentRepository;
+    @Mock private LeaveBalanceRepository leaveBalanceRepository;
+    @Mock private ArrearsRepository arrearsRepository;
+    @Mock private EmailService emailService;
 
     private PayslipService service;
 
@@ -66,7 +92,9 @@ class PayslipServiceTest {
     @BeforeEach
     void setUp() {
         service = new PayslipService(payslipRepository, lineItemRepository, employeeRepository, payGroupRepository,
-                userRepository, new PayslipAccessPolicy(), new PayslipPdfService());
+                userRepository, new PayslipAccessPolicy(PAYROLL_PERMISSIONS), new PayslipPdfService(), payslipSettingsRepository,
+                salaryComponentRepository, leaveBalanceRepository, arrearsRepository, emailService, 4);
+        lenient().when(payslipSettingsRepository.findById(any())).thenReturn(Optional.empty());
     }
 
     // ── access matrix ──
@@ -81,15 +109,53 @@ class PayslipServiceTest {
         assertEquals("application/pdf", file.contentType());
         assertEquals("payslip-EMP001-2026-11.pdf", file.fileName());
         assertEquals("%PDF", new String(file.data(), 0, 4));
-        assertTrue(text(file.data()).contains("Asha Rao"));
+        assertTrue(text(file.data()).contains("ASHA RAO"));
     }
 
     @Test
-    void hrAdmin_canDownloadAnotherEmployeesPayslip() {
-        stubUser("hr@x.com", UUID.randomUUID(), "HR_ADMIN");
+    void payrollViewer_canDownloadAnotherEmployeesPayslip() {
+        stubUser("hr@x.com", UUID.randomUUID(), "PAYROLL_TEAM");
         stubPayslip();
 
         assertDoesNotThrow(() -> service.getPayslipPdf("hr@x.com", employeeId, "2026-11"));
+    }
+
+    @Test
+    void sendPayslipEmail_rendersAndEmailsTheSamePdf_toTheEmployeesAddressOnFile() {
+        stubUser("hr@x.com", UUID.randomUUID(), "PAYROLL_TEAM");
+        stubPayslip();
+        Employee employee = employeeRepository.findById(employeeId).orElseThrow();
+        User employeeUser = new User();
+        employeeUser.setEmail("asha.rao@x.com");
+        employee.setUser(employeeUser);
+        when(emailService.sendPayslipEmail(any(), any(), any(), any(), any()))
+                .thenReturn(java.util.concurrent.CompletableFuture.completedFuture(true));
+
+        boolean sent = service.sendPayslipEmail("hr@x.com", employeeId, "2026-11");
+
+        assertTrue(sent);
+        ArgumentCaptor<byte[]> pdfCaptor = ArgumentCaptor.forClass(byte[].class);
+        verify(emailService).sendPayslipEmail(eq("asha.rao@x.com"), eq("Asha Rao"), eq("November 2026"),
+                pdfCaptor.capture(), eq("payslip-EMP001-2026-11.pdf"));
+        assertEquals("%PDF", new String(pdfCaptor.getValue(), 0, 4));
+    }
+
+    @Test
+    void sendPayslipEmail_employeeHasNoEmailOnFile_throws() {
+        stubUser("hr@x.com", UUID.randomUUID(), "PAYROLL_TEAM");
+        stubPayslip(); // Employee stubbed with no `user` set — no email address on file.
+
+        assertThrows(IllegalStateException.class, () -> service.sendPayslipEmail("hr@x.com", employeeId, "2026-11"));
+        verify(emailService, never()).sendPayslipEmail(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void hrAdminWithoutPayrollPermission_isRefused() {
+        // V275 took payroll away from HR Admin; the role name alone no longer opens payslips (V346).
+        stubUser("hradmin@x.com", UUID.randomUUID(), "HR_ADMIN");
+
+        assertThrows(AccessDeniedException.class, () -> service.getPayslipPdf("hradmin@x.com", employeeId, "2026-11"));
+        verifyNoInteractions(payslipRepository);
     }
 
     @Test
@@ -122,7 +188,7 @@ class PayslipServiceTest {
     // ── visibility and lookup ──
 
     @Test
-    void onlyApprovedAndDisbursedRunsAreEverQueried() {
+    void onlyLockedRunsAreEverQueried() {
         stubUser("emp@x.com", employeeId, "EMPLOYEE");
         stubPayslip();
 
@@ -130,8 +196,8 @@ class PayslipServiceTest {
 
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Collection<String>> statuses = ArgumentCaptor.forClass(Collection.class);
-        verify(payslipRepository).findVisibleForEmployeeBetween(eq(employeeId), any(), any(), statuses.capture());
-        assertEquals(Set.of(PayrollRunStatus.APPROVED, PayrollRunStatus.DISBURSED), Set.copyOf(statuses.getValue()));
+        verify(payslipRepository).findReleasedForEmployeeBetween(eq(employeeId), any(), any(), statuses.capture());
+        assertEquals(Set.of(PayrollRunStatus.LOCKED), Set.copyOf(statuses.getValue()));
     }
 
     @Test
@@ -141,17 +207,30 @@ class PayslipServiceTest {
 
         service.getMyPayslipPdf("emp@x.com", "2026-11");
 
-        verify(payslipRepository).findVisibleForEmployeeBetween(eq(employeeId),
+        verify(payslipRepository).findReleasedForEmployeeBetween(eq(employeeId),
                 eq(LocalDate.of(2026, 11, 1)), eq(LocalDate.of(2026, 11, 30)), anyCollection());
     }
 
     @Test
     void noPayslipForThePeriod_isNotFound() {
         stubUser("emp@x.com", employeeId, "EMPLOYEE");
-        when(payslipRepository.findVisibleForEmployeeBetween(eq(employeeId), any(), any(), anyCollection()))
+        when(payslipRepository.findReleasedForEmployeeBetween(eq(employeeId), any(), any(), anyCollection()))
                 .thenReturn(List.of());
 
         assertThrows(NoSuchElementException.class, () -> service.getMyPayslipPdf("emp@x.com", "2026-11"));
+    }
+
+    @Test
+    void self_cannotSeeOwnPayslip_beforeHrDistributesIt() {
+        // The run is Approved (so findVisibleForEmployeeBetween — the admin-view path — would find
+        // it), but HR hasn't run "Distribute Payslips" with Portal checked yet, so the self-service
+        // released-gated query returns nothing.
+        stubUser("emp@x.com", employeeId, "EMPLOYEE");
+        when(payslipRepository.findReleasedForEmployeeBetween(eq(employeeId), any(), any(), anyCollection()))
+                .thenReturn(List.of());
+
+        assertThrows(NoSuchElementException.class, () -> service.getMyPayslipPdf("emp@x.com", "2026-11"));
+        verifyNoInteractions(employeeRepository);
     }
 
     @Test
@@ -180,9 +259,119 @@ class PayslipServiceTest {
     }
 
     @Test
+    void componentMarkedNotShownOnPayslip_isDroppedFromTheRenderedPdf() throws IOException {
+        stubUser("emp@x.com", employeeId, "EMPLOYEE");
+        PayslipLineItem basic = item("Basic", SalaryComponentType.EARNING, "50000.00");
+        PayslipLineItem internalRecovery = item("Asset Damage Recovery", SalaryComponentType.DEDUCTION, "500.00");
+        stubPayslip(basic, internalRecovery);
+        when(salaryComponentRepository.findAllById(anyCollection())).thenReturn(List.of(
+                component(basic.getComponentId(), true, 0),
+                component(internalRecovery.getComponentId(), false, 0)));
+
+        PayslipFile file = service.getMyPayslipPdf("emp@x.com", "2026-11");
+
+        String text = text(file.data());
+        assertTrue(text.contains("Basic"), text);
+        assertFalse(text.contains("Asset Damage Recovery"), text);
+    }
+
+    @Test
+    void componentsPrint_inTheTemplateSequence_evenWhenTheCatalogOrderDiffers() throws IOException {
+        stubUser("emp@x.com", employeeId, "EMPLOYEE");
+        PayslipLineItem basic = item("Basic", SalaryComponentType.EARNING, "50000.00");
+        PayslipLineItem hra = item("House Rent Allowance", SalaryComponentType.EARNING, "20000.00");
+        stubPayslip(basic, hra);
+        when(salaryComponentRepository.findAllById(anyCollection())).thenReturn(List.of(
+                component(basic.getComponentId(), true, 1),
+                component(hra.getComponentId(), true, 0)));
+
+        PayslipFile file = service.getMyPayslipPdf("emp@x.com", "2026-11");
+
+        String text = text(file.data());
+        // Catalog puts HRA first, but the payslip template always starts with Basic.
+        assertTrue(text.indexOf("Basic") < text.indexOf("House Rent Allowance"), text);
+    }
+
+    @Test
+    void payslipSettings_customHeaderAndFooterText_reachTheRenderedPdf() throws IOException {
+        stubUser("emp@x.com", employeeId, "EMPLOYEE");
+        stubPayslip();
+        when(payslipSettingsRepository.findById(payGroupId)).thenReturn(Optional.of(
+                PayslipSettings.builder().payGroupId(payGroupId).documentHeaderText("PAYSLIP").footerText("Custom footer.").build()));
+
+        PayslipFile file = service.getMyPayslipPdf("emp@x.com", "2026-11");
+
+        String text = text(file.data());
+        assertTrue(text.contains("PAYSLIP NOV 2026"), text);
+        assertTrue(text.contains("Custom footer."), text);
+    }
+
+    @Test
+    void payslipSettings_passwordProtected_encryptsWithTheEmployeesOwnPanUppercased() {
+        stubUser("emp@x.com", employeeId, "EMPLOYEE");
+        Payslip payslip = stubPayslip();
+        Employee employee = employeeRepository.findById(employeeId).orElseThrow();
+        employee.setPanNumber("abcde1234f");
+        when(payslipSettingsRepository.findById(payGroupId)).thenReturn(Optional.of(
+                PayslipSettings.builder().payGroupId(payGroupId).passwordProtected(true).build()));
+
+        PayslipFile file = service.getMyPayslipPdf("emp@x.com", "2026-11");
+
+        assertThrows(Exception.class, () -> new PdfReader(file.data()));
+        assertDoesNotThrow(() -> new PdfReader(file.data(), "ABCDE1234F".getBytes()));
+        assertNotNull(payslip);
+    }
+
+    @Test
+    void payslipSettings_includeLeaveSummaryOn_stillPrintsNoLeaveSection() throws IOException {
+        stubUser("emp@x.com", employeeId, "EMPLOYEE");
+        stubPayslip();
+        when(payslipSettingsRepository.findById(payGroupId)).thenReturn(Optional.of(
+                PayslipSettings.builder().payGroupId(payGroupId).includeLeaveSummary(true).build()));
+
+        PayslipFile file = service.getMyPayslipPdf("emp@x.com", "2026-11");
+
+        assertFalse(text(file.data()).contains("LEAVE SUMMARY"));
+        verifyNoInteractions(leaveBalanceRepository);
+    }
+
+    @Test
+    void payslipSettings_leaveSummaryOff_neverCallsTheLeaveBalanceRepository() {
+        stubUser("emp@x.com", employeeId, "EMPLOYEE");
+        stubPayslip();
+        when(payslipSettingsRepository.findById(payGroupId)).thenReturn(Optional.of(
+                PayslipSettings.builder().payGroupId(payGroupId).includeLeaveSummary(false).build()));
+
+        service.getMyPayslipPdf("emp@x.com", "2026-11");
+
+        verifyNoInteractions(leaveBalanceRepository);
+    }
+
+    @Test
+    void payslipSettings_includeArrearBreakup_pullsArrearsAppliedToThisRun() throws IOException {
+        stubUser("emp@x.com", employeeId, "EMPLOYEE");
+        Payslip payslip = stubPayslip();
+        when(payslipSettingsRepository.findById(payGroupId)).thenReturn(Optional.of(
+                PayslipSettings.builder().payGroupId(payGroupId).includeArrearBreakup(true).build()));
+        Arrears arrears = Arrears.builder().employeeId(employeeId).payGroupId(payGroupId)
+                .amount(new BigDecimal("5000.00")).reason("Backdated salary revision")
+                .sourceType(ArrearsSourceType.SALARY_REVISION).status(ArrearsStatus.APPLIED)
+                .sourceCycleStart(LocalDate.of(2026, 9, 26)).sourceCycleEnd(LocalDate.of(2026, 10, 25))
+                .appliedToRunId(payslip.getPayrollRun().getId()).createdBy(employeeId).build();
+        when(arrearsRepository.findByEmployeeIdAndAppliedToRunId(eq(employeeId), any())).thenReturn(List.of(arrears));
+
+        PayslipFile file = service.getMyPayslipPdf("emp@x.com", "2026-11");
+
+        String text = text(file.data());
+        assertTrue(text.contains("ARREARS BREAKUP"), text);
+        assertTrue(text.contains("Backdated salary revision"), text);
+        assertTrue(text.contains("5,000.00"), text);
+    }
+
+    @Test
     void listMyPeriods_isNewestFirstAndDistinct() {
         stubUser("emp@x.com", employeeId, "EMPLOYEE");
-        when(payslipRepository.findVisibleForEmployee(eq(employeeId), anyCollection())).thenReturn(List.of(
+        when(payslipRepository.findReleasedForEmployee(eq(employeeId), anyCollection())).thenReturn(List.of(
                 payslipEndingOn(LocalDate.of(2026, 11, 25)),
                 payslipEndingOn(LocalDate.of(2026, 10, 25)),
                 payslipEndingOn(LocalDate.of(2026, 10, 25))));
@@ -205,7 +394,13 @@ class PayslipServiceTest {
 
     private Payslip stubPayslip(PayslipLineItem... items) {
         Payslip payslip = payslipEndingOn(LocalDate.of(2026, 11, 25));
-        when(payslipRepository.findVisibleForEmployeeBetween(eq(employeeId), any(), any(), anyCollection()))
+        // Stubbed for both the admin-view path (findVisibleForEmployeeBetween, ungated on released)
+        // and the self-service path (findReleasedForEmployeeBetween) — lenient since any one test
+        // only exercises one of the two, depending on whether the caller is viewing their own
+        // payslip or someone else's (see PayslipService#renderForEmployee).
+        lenient().when(payslipRepository.findVisibleForEmployeeBetween(eq(employeeId), any(), any(), anyCollection()))
+                .thenReturn(List.of(payslip));
+        lenient().when(payslipRepository.findReleasedForEmployeeBetween(eq(employeeId), any(), any(), anyCollection()))
                 .thenReturn(List.of(payslip));
         Employee employee = new Employee();
         employee.setUserId(employeeId);
@@ -224,7 +419,7 @@ class PayslipServiceTest {
 
     private Payslip payslipEndingOn(LocalDate cycleEnd) {
         PayrollRun run = PayrollRun.builder().payGroupId(payGroupId).cycleStart(cycleEnd.minusDays(30))
-                .cycleEnd(cycleEnd).status(PayrollRunStatus.APPROVED).build();
+                .cycleEnd(cycleEnd).status(PayrollRunStatus.LOCKED).build();
         return Payslip.builder().id(UUID.randomUUID()).payrollRun(run).employeeId(employeeId)
                 .ctc(new BigDecimal("1200000")).cycleDays(31).employedDays(31).lopDays(BigDecimal.ZERO)
                 .prorationFactor(BigDecimal.ONE).grossPay(new BigDecimal("100.00"))
@@ -234,6 +429,10 @@ class PayslipServiceTest {
     private PayslipLineItem item(String name, String type, String amount) {
         return PayslipLineItem.builder().componentId(UUID.randomUUID()).componentName(name)
                 .componentType(type).amount(new BigDecimal(amount)).build();
+    }
+
+    private SalaryComponent component(UUID id, boolean shownOnPayslip, int displayOrder) {
+        return SalaryComponent.builder().id(id).shownOnPayslip(shownOnPayslip).displayOrder(displayOrder).build();
     }
 
     private static String text(byte[] pdf) throws IOException {

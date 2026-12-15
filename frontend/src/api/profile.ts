@@ -1,3 +1,4 @@
+import type { ProbationStatus } from './probation';
 import { API_ORIGIN } from './config';
 const BASE = `${API_ORIGIN}/api/profile`;
 
@@ -45,11 +46,31 @@ export interface ProfileData {
   bankName: string | null;
   bankIfsc: string | null;
   nationalId: string | null;            // masked
+  panNumber: string | null;             // masked
+  uanNumber: string | null;             // masked
+  esiNumber: string | null;             // masked
+  accountHolderName: string | null;
+  pfEnabled: boolean;
+  pfNumber: string | null;              // masked
+  pfRegistrationDate: string | null;
+  nameAsPerPf: string | null;
+  esiEnabled: boolean;
+  professionalTaxNumber: string | null; // masked
+  /** True when the viewer lacks employee_sensitive:VIEW, so sensitive fields were masked or removed. */
+  sensitiveRestricted?: boolean;
+  /** True while this employee's own bank / government-ID edit is waiting for HR approval. */
+  pendingSensitiveChange?: boolean;
 
   // Job tab — read-only, HR-managed
   jobCode: string | null;
   probationEndDate: string | null;
+  /** An approved exit is being served (notice period started, last working day set). */
+  exitInProgress?: boolean;
+  exitLastWorkingDay?: string | null;
   confirmationDate: string | null;
+  /** NOT_APPLICABLE | ON_PROBATION | EXTENDED | OVERDUE | CONFIRMED, as of today. */
+  probationStatus?: ProbationStatus;
+  probationExtensionCount?: number;
   businessUnitName: string | null;
   shiftName: string | null;
   weeklyOffPolicyName: string | null;
@@ -89,6 +110,16 @@ export interface UpdateProfilePayload {
   bankName?: string;
   bankIfsc?: string;
   nationalId?: string;
+  panNumber?: string;
+  uanNumber?: string;
+  esiNumber?: string;
+  accountHolderName?: string;
+  pfEnabled?: boolean;
+  pfNumber?: string;
+  pfRegistrationDate?: string;
+  nameAsPerPf?: string;
+  esiEnabled?: boolean;
+  professionalTaxNumber?: string;
 }
 
 export interface EducationEntry {
@@ -126,13 +157,31 @@ async function handle<T>(res: Response): Promise<T> {
   return body as T;
 }
 
+/** The caller's own values that the profile shows masked, unmasked. Fetched on demand by the eye button; audit-logged server-side. */
+export interface OwnSensitiveProfile { bankAccountNumber: string | null; nationalId: string | null; passportNumber: string | null; bankIfsc: string | null; }
+
 export const profileApi = {
+  /** Own bank account number, national ID, passport number and IFSC in full (recorded in the audit log). */
+  sensitive: (token: string) =>
+    fetch(`${BASE}/sensitive`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(handle<OwnSensitiveProfile>),
+
   get: (token: string) =>
     fetch(BASE, { headers: { Authorization: `Bearer ${token}` } })
       .then(handle<ProfileData>),
 
   update: (token: string, payload: UpdateProfilePayload) =>
     fetch(BASE, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(payload),
+    }).then(handle<ProfileData>),
+
+  /** HR corrects another employee's name, date of birth, gender or marital status (blank / null clears it). */
+  updateForEmployee: (token: string, userId: string, payload: {
+    firstName: string; middleName: string; lastName: string; dateOfBirth: string | null; gender: string | null; maritalStatus: string | null;
+  }) =>
+    fetch(`${BASE}/${userId}/personal-details`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify(payload),

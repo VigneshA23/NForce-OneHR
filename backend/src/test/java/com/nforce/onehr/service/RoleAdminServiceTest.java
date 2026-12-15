@@ -1,5 +1,7 @@
 package com.nforce.onehr.service;
 
+import com.nforce.onehr.dto.roles.RoleDtos.CatalogueAction;
+import com.nforce.onehr.dto.roles.RoleDtos.CatalogueNode;
 import com.nforce.onehr.dto.roles.RoleDtos.CreateRoleRequest;
 import com.nforce.onehr.dto.roles.RoleDtos.Grant;
 import com.nforce.onehr.dto.roles.RoleDtos.UpdateRoleRequest;
@@ -43,8 +45,13 @@ class RoleAdminServiceTest {
     @Mock private AuditSnapshotSerializer auditSnapshot;
     @Mock private com.nforce.onehr.security.ForceLogoutBroadcaster forceLogoutBroadcaster;
     @Mock private AuditLogRepository auditLogRepository;
+    @Mock private com.nforce.onehr.repository.RoleVersionRepository roleVersionRepository;
     @Spy private com.fasterxml.jackson.databind.ObjectMapper objectMapper = new com.fasterxml.jackson.databind.ObjectMapper();
 
+    // The real catalogue file: scope validation must be exercised against what production loads.
+    @Spy private com.nforce.onehr.security.PermissionCatalogue permissionCatalogue = com.nforce.onehr.security.PermissionCatalogue.loaded();
+
+    @Mock private com.nforce.onehr.service.GovernanceGuard governanceGuard;
     @InjectMocks private RoleAdminService service;
 
     private final PermissionFixture f = new PermissionFixture();
@@ -183,7 +190,7 @@ class RoleAdminServiceTest {
         // Same path as Manage Roles: guards, sign-out and ROLE_CHANGED audit per holder.
         order.verify(userManagementService).setUserRoles(eq(holder.getId()),
                 argThat(ids -> ids.containsAll(List.of(f.employee.getId(), f.manager.getId())) && !ids.contains(custom.getId())),
-                eq("sa@test.com"));
+                isNull(), isNull(), eq("sa@test.com"));
         order.verify(roleRepository).delete(custom);
     }
 
@@ -211,7 +218,7 @@ class RoleAdminServiceTest {
     @Test
     void unregisteredPermission_isRejected() {
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
-                () -> service.setPermissions(custom.getId(), List.of(new Grant("payroll", "VIEW", "ALL")), 0, "sa@test.com"));
+                () -> service.setPermissions(custom.getId(), List.of(new Grant("compensation", "VIEW", "ALL")), 0, "sa@test.com"));
         assertTrue(e.getMessage().contains("Unknown permission"));
     }
 
@@ -262,8 +269,68 @@ class RoleAdminServiceTest {
     }
 
     @Test
+    void grantsOutsideTheCatalogueScopeRange_areRefused_evenWhenTheActorHoldsThePermission() {
+        // DEPARTMENT / LOCATION are never evaluated, and user_management is organisation-wide only:
+        // a grant there would silently do nothing, so it is refused up front.
+        for (Grant g : List.of(new Grant("employees", "VIEW", "DEPARTMENT"), new Grant("employees", "VIEW", "LOCATION"),
+                new Grant("user_management", "VIEW", "TEAM"), new Grant("user_management", "VIEW", "OWN"))) {
+            IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                    () -> service.setPermissions(custom.getId(), List.of(g), 0, "ua@test.com"), g.toString());
+            assertTrue(e.getMessage().contains("not supported") || e.getMessage().contains("Invalid scope"), e.getMessage());
+        }
+        verify(rolePermissionRepository, never()).saveAll(any());
+    }
+
+    @Test
+    void catalogueTree_isModuleSubmoduleSection_withScopeRanges_andReadOnlyForUnconfigurableNodes() {
+        List<CatalogueNode> tree = service.catalogueTree();
+
+        CatalogueNode attendance = tree.stream().filter(n -> n.code().equals("mod.attendance")).findFirst().orElseThrow();
+        assertEquals("MODULE", attendance.type());
+        assertTrue(attendance.actions().isEmpty(), "a module holds no grants");
+        CatalogueNode requests = attendance.children().stream().filter(n -> n.code().equals("sub.attendance_requests")).findFirst().orElseThrow();
+        assertEquals("SUBMODULE", requests.type());
+        CatalogueNode regularization = requests.children().stream().filter(n -> n.code().equals("regularization")).findFirst().orElseThrow();
+        assertEquals("SECTION", regularization.type());
+        // The fixture registers no regularization permission, so the node shows read-only with no actions
+        // rather than offering grants the database would not accept.
+        assertTrue(regularization.actions().isEmpty());
+        assertFalse(regularization.configurable());
+
+        CatalogueNode leave = tree.stream().filter(n -> n.code().equals("mod.leave")).findFirst().orElseThrow()
+                .children().stream().filter(n -> n.code().equals("leave")).findFirst().orElseThrow();
+        assertEquals("SUBMODULE", leave.type());
+        assertEquals(new CatalogueAction("APPROVE", "TEAM", "ALL"),
+                leave.actions().stream().filter(a -> a.action().equals("APPROVE")).findFirst().orElseThrow());
+    }
+
+    @Test
+    void changesOnAHighSensitivityNode_areFlaggedInTheAuditEntry_ordinaryOnesAreNot() {
+        // A realistic repository: saved grants become visible to the next read (so the diff is real).
+        when(rolePermissionRepository.saveAll(any())).thenAnswer(inv -> {
+            List<RolePermission> saved = inv.getArgument(0);
+            saved.stream().filter(rp -> rp.getId() == null).forEach(f.rows::add);
+            return saved;
+        });
+        service.setPermissions(custom.getId(), List.of(new Grant("user_management", "VIEW", "ALL")), 0, "ua@test.com");
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<Map<String, Object>> snapshots =
+                (org.mockito.ArgumentCaptor<Map<String, Object>>) (org.mockito.ArgumentCaptor<?>) org.mockito.ArgumentCaptor.forClass(Map.class);
+        verify(auditSnapshot, atLeastOnce()).toJson(snapshots.capture());
+        assertTrue(snapshots.getAllValues().stream().anyMatch(m -> m.get("highImpact") instanceof List<?> l
+                        && l.contains("user_management:VIEW:ALL")),
+                "user_management is HIGH sensitivity: the change must be flagged");
+
+        clearInvocations(auditSnapshot);
+        service.setPermissions(custom.getId(), List.of(new Grant("employees", "VIEW", "TEAM")), 0, "ua@test.com");
+        verify(auditSnapshot, atLeastOnce()).toJson(snapshots.capture());
+        assertTrue(snapshots.getAllValues().stream().noneMatch(m -> m.get("highImpact") instanceof List<?> l
+                && l.contains("employees:VIEW:TEAM")));
+    }
+
+    @Test
     void canGrantWithinOwnCeiling_atANarrowerScope() {
-        service.setPermissions(custom.getId(), List.of(new Grant("user_management", "VIEW", "TEAM")), 0, "ua@test.com");
+        service.setPermissions(custom.getId(), List.of(new Grant("employees", "VIEW", "TEAM")), 0, "ua@test.com");
 
         List<RolePermission> saved = captureSaved();
         assertEquals(1, saved.size());
@@ -301,7 +368,7 @@ class RoleAdminServiceTest {
             return saved;
         });
 
-        service.setPermissions(custom.getId(), List.of(new Grant("user_management", "VIEW", "TEAM")), 0, "ua@test.com");
+        service.setPermissions(custom.getId(), List.of(new Grant("employees", "VIEW", "TEAM")), 0, "ua@test.com");
 
         verify(forceLogoutBroadcaster).permissionsChanged(List.of(holder1.getId(), holder2.getId()));
     }
@@ -392,7 +459,7 @@ class RoleAdminServiceTest {
 
         service.addMember(custom.getId(), target.getId(), "sa@test.com");
 
-        verify(userManagementService).setUserRoles(target.getId(), new LinkedHashSet<>(List.of(f.employee.getId(), custom.getId())), "sa@test.com");
+        verify(userManagementService).setUserRoles(eq(target.getId()), eq(new LinkedHashSet<>(List.of(f.employee.getId(), custom.getId()))), isNull(), isNull(), eq("sa@test.com"));
     }
 
     // ─── History, reverse lookup, bulk membership ──────────────────────────────
@@ -402,26 +469,173 @@ class RoleAdminServiceTest {
                 .beforeState(before).afterState(after).occurredAt(java.time.Instant.parse("2026-11-10T10:00:00Z")).build();
     }
 
+    private final UUID versionActor = UUID.randomUUID();
+
+    private com.nforce.onehr.entity.RoleVersion version(int no, String changeType, String name, java.util.List<String> perms,
+                                                        String createdAt, String reason) {
+        return com.nforce.onehr.entity.RoleVersion.builder().id(100L + no).roleId(custom.getId()).versionNo(no)
+                .changeType(changeType).actorId(versionActor).name(name).active(true).permissions(perms).reason(reason)
+                .createdAt(java.time.Instant.parse(createdAt)).build();
+    }
+
+    /** The fixture's table only answers reads; make the repository mock apply saveAll/deleteAll so a change is visible to the next read. */
+    @SuppressWarnings("unchecked")
+    private void persistGrantChanges() {
+        lenient().when(rolePermissionRepository.saveAll(any())).thenAnswer(inv -> {
+            for (RolePermission rp : (Iterable<RolePermission>) inv.getArgument(0)) if (!f.rows.contains(rp)) f.rows.add(rp);
+            return List.of();
+        });
+        lenient().doAnswer(inv -> {
+            ((Iterable<RolePermission>) inv.getArgument(0)).forEach(f.rows::remove);
+            return null;
+        }).when(rolePermissionRepository).deleteAll(any());
+    }
+
+    private com.nforce.onehr.entity.RoleVersion savedVersion() {
+        ArgumentCaptor<com.nforce.onehr.entity.RoleVersion> c = ArgumentCaptor.forClass(com.nforce.onehr.entity.RoleVersion.class);
+        verify(roleVersionRepository).save(c.capture());
+        return c.getValue();
+    }
+
     @Test
-    void history_expandsPermissionEdits_intoAddedAndRemoved_andOnlyForThisRole() {
-        UUID actor = UUID.randomUUID();
-        when(employeeRepository.findNamesByUserIds(any())).thenReturn(List.<Object[]>of(new Object[]{actor, "Asha Rao"}));
+    void history_isBuiltFromVersions_eachDiffedAgainstTheOneBefore_withMembershipChangesMergedIn() {
+        UUID actor = versionActor;
+        UUID member = UUID.randomUUID();
+        when(employeeRepository.findNamesByUserIds(any())).thenReturn(List.<Object[]>of(
+                new Object[]{actor, "Asha Rao"}, new Object[]{member, "Casey Lee"}));
+        when(roleVersionRepository.findByRoleIdOrderByVersionNoDesc(eq(custom.getId()), any())).thenReturn(List.of(
+                version(3, "PERMISSIONS", "Payroll", List.of("employees:VIEW:ALL", "roles:VIEW:ALL"), "2026-11-12T10:00:00Z", "Audit follow-up"),
+                version(2, "UPDATED", "Payroll", List.of("employees:VIEW:ALL", "leave:VIEW:ALL"), "2026-11-02T10:00:00Z", null),
+                version(1, "BASELINE", "Old", List.of("employees:VIEW:ALL", "leave:VIEW:ALL"), "2026-11-01T10:00:00Z", null)));
         when(auditLogRepository.findByActionInOrderByOccurredAtDesc(any(), any())).thenReturn(List.of(
-                audit(3, "ROLE_PERMISSIONS_UPDATED", actor,
-                        "{\"role\":\"CUSTOM_PAYROLL\",\"permissions\":[\"employees:VIEW:ALL\",\"leave:VIEW:ALL\"]}",
-                        "{\"role\":\"CUSTOM_PAYROLL\",\"permissions\":[\"employees:VIEW:ALL\",\"roles:VIEW:ALL\"]}"),
-                audit(2, "ROLE_PERMISSIONS_UPDATED", actor, "{\"role\":\"CUSTOM_OTHER\",\"permissions\":[]}",
-                        "{\"role\":\"CUSTOM_OTHER\",\"permissions\":[\"leave:VIEW:ALL\"]}"),
-                audit(1, "ROLE_UPDATED", actor, "{\"name\":\"Old\",\"description\":null}",
-                        "{\"role\":\"CUSTOM_PAYROLL\",\"name\":\"Payroll\",\"description\":null}")));
+                com.nforce.onehr.entity.AuditLog.builder().id(7L).action("ROLE_CHANGED").actorId(actor).targetId(member)
+                        .beforeState("{\"roles\":[\"EMPLOYEE\"]}").afterState("{\"roles\":[\"EMPLOYEE\",\"CUSTOM_PAYROLL\"]}")
+                        .occurredAt(java.time.Instant.parse("2026-11-10T10:00:00Z")).build(),
+                com.nforce.onehr.entity.AuditLog.builder().id(6L).action("ROLE_CHANGED").actorId(actor).targetId(member)
+                        .beforeState("{\"roles\":[\"EMPLOYEE\"]}").afterState("{\"roles\":[\"EMPLOYEE\",\"CUSTOM_OTHER\"]}")
+                        .occurredAt(java.time.Instant.parse("2026-11-09T10:00:00Z")).build()));
 
         var history = service.history(custom.getId());
 
-        assertEquals(2, history.size(), "another role's change must not leak in");
+        assertEquals(4, history.size(), "another role's membership change must not leak in");
+        // newest first: v3, the membership change, v2, v1
+        assertEquals(3, history.get(0).versionNo());
         assertEquals(List.of("roles:VIEW:ALL"), history.get(0).added());
         assertEquals(List.of("leave:VIEW:ALL"), history.get(0).removed());
+        assertEquals("Audit follow-up", history.get(0).reason());
         assertEquals("Asha Rao", history.get(0).actorName());
-        assertTrue(history.get(1).summary().contains("renamed"));
+        assertFalse(history.get(0).restorable(), "restoring the current state would be a no-op");
+        assertEquals("Member added: Casey Lee", history.get(1).summary());
+        assertNull(history.get(1).versionNo());
+        assertFalse(history.get(1).restorable(), "membership is audited, never restored");
+        assertTrue(history.get(2).summary().contains("renamed"));
+        assertTrue(history.get(2).restorable());
+        assertTrue(history.get(3).summary().startsWith("Baseline"));
+        assertEquals(List.of("employees:VIEW:ALL", "leave:VIEW:ALL"), history.get(3).added());
+    }
+
+    @Test
+    void aPermissionChange_isSavedAsANewVersion_withItsReason() {
+        persistGrantChanges();
+        when(roleVersionRepository.findTopByRoleIdOrderByVersionNoDesc(custom.getId()))
+                .thenReturn(Optional.of(version(3, "PERMISSIONS", "Payroll", List.of(), "2026-11-01T10:00:00Z", null)));
+
+        service.setPermissions(custom.getId(), List.of(new Grant("employees", "VIEW", "ALL")), 0, "Needed for payroll audit", "sa@test.com");
+
+        var saved = savedVersion();
+        assertEquals(4, saved.getVersionNo());
+        assertEquals("PERMISSIONS", saved.getChangeType());
+        assertEquals("Needed for payroll audit", saved.getReason());
+        assertEquals(List.of("employees:VIEW:ALL"), saved.getPermissions());
+        verify(auditService).log(any(), eq("ROLE_PERMISSIONS_UPDATED"), isNull(), anyString(), anyString());
+    }
+
+    @Test
+    void aChangeThatChangesNothing_savesNoVersion() {
+        persistGrantChanges();
+
+        service.setPermissions(custom.getId(), List.of(), 0, "no-op", "sa@test.com");
+
+        verify(roleVersionRepository, never()).save(any());
+    }
+
+    @Test
+    void restore_putsThePermissionsBack_andIsItselfANewAuditedVersion() {
+        persistGrantChanges();
+        f.grant(custom, "employees", "VIEW", "ALL");
+        f.grant(custom, "roles", "VIEW", "ALL"); // granted later; the restore must remove it
+        when(roleVersionRepository.findByRoleIdAndVersionNo(custom.getId(), 1)).thenReturn(Optional.of(
+                version(1, "BASELINE", "Payroll", List.of("employees:VIEW:ALL"), "2026-11-01T10:00:00Z", null)));
+        when(roleVersionRepository.findTopByRoleIdOrderByVersionNoDesc(custom.getId()))
+                .thenReturn(Optional.of(version(2, "PERMISSIONS", "Payroll", List.of("employees:VIEW:ALL", "roles:VIEW:ALL"), "2026-11-02T10:00:00Z", null)));
+
+        var result = service.restore(custom.getId(), 1, 0, "Rolling back a bad change", "sa@test.com");
+
+        assertTrue(result.skipped().isEmpty());
+        var saved = savedVersion();
+        assertEquals(3, saved.getVersionNo(), "a restore is a new version, history is never rewritten");
+        assertEquals("RESTORED", saved.getChangeType());
+        assertEquals(1, saved.getRestoredFromVersion());
+        assertEquals(List.of("employees:VIEW:ALL"), saved.getPermissions());
+        assertEquals("Rolling back a bad change", saved.getReason());
+        verify(auditService).log(any(), eq("ROLE_RESTORED"), isNull(), anyString(), anyString());
+        verify(auditService, never()).log(any(), eq("ROLE_PERMISSIONS_UPDATED"), any(), any(), any());
+    }
+
+    @Test
+    void restore_reportsGrantsThatNoLongerExist_andStillRestoresTheRest() {
+        persistGrantChanges();
+        when(roleVersionRepository.findByRoleIdAndVersionNo(custom.getId(), 1)).thenReturn(Optional.of(
+                version(1, "BASELINE", "Payroll", List.of("employees:VIEW:ALL", "retired_module:VIEW:ALL"), "2026-11-01T10:00:00Z", null)));
+        when(roleVersionRepository.findTopByRoleIdOrderByVersionNoDesc(custom.getId())).thenReturn(Optional.empty());
+
+        var result = service.restore(custom.getId(), 1, 0, null, "sa@test.com");
+
+        assertEquals(List.of("retired_module:VIEW:ALL"), result.skipped());
+        assertEquals(List.of("employees:VIEW:ALL"), savedVersion().getPermissions());
+    }
+
+    @Test
+    void restore_isSuperAdminOnly_evenForSomeoneWhoCanConfigureRoles() {
+        assertThrows(IllegalArgumentException.class, () -> service.restore(custom.getId(), 1, 0, null, "ua@test.com"));
+
+        verify(roleVersionRepository, never()).save(any());
+        verify(rolePermissionRepository, never()).saveAll(any());
+    }
+
+    @Test
+    void restore_toTheStateTheRoleAlreadyHas_isRefused_soNoEmptyVersionIsCreated() {
+        f.grant(custom, "employees", "VIEW", "ALL");
+        when(roleVersionRepository.findByRoleIdAndVersionNo(custom.getId(), 1)).thenReturn(Optional.of(
+                version(1, "BASELINE", "Payroll", List.of("employees:VIEW:ALL"), "2026-11-01T10:00:00Z", null)));
+
+        assertThrows(IllegalArgumentException.class, () -> service.restore(custom.getId(), 1, 0, null, "sa@test.com"));
+        verify(roleVersionRepository, never()).save(any());
+    }
+
+    @Test
+    void restore_withAStaleRoleVersion_isRejected() {
+        custom.setVersion(3);
+
+        assertThrows(IllegalStateException.class, () -> service.restore(custom.getId(), 1, 2, null, "sa@test.com"));
+        verify(roleVersionRepository, never()).save(any());
+    }
+
+    @Test
+    void restore_ofAnUnknownVersion_isRejected() {
+        when(roleVersionRepository.findByRoleIdAndVersionNo(custom.getId(), 9)).thenReturn(Optional.empty());
+
+        assertThrows(IllegalArgumentException.class, () -> service.restore(custom.getId(), 9, 0, null, "sa@test.com"));
+    }
+
+    @Test
+    void restore_cannotTouchSuperAdmin() {
+        when(roleVersionRepository.findByRoleIdAndVersionNo(f.superAdmin.getId(), 1)).thenReturn(Optional.of(
+                com.nforce.onehr.entity.RoleVersion.builder().roleId(f.superAdmin.getId()).versionNo(1).name("Super Admin")
+                        .active(true).permissions(List.of()).changeType("BASELINE").createdAt(java.time.Instant.now()).build()));
+
+        assertThrows(IllegalArgumentException.class, () -> service.restore(f.superAdmin.getId(), 1, 0, null, "sa@test.com"));
+        verify(roleVersionRepository, never()).save(any());
     }
 
     @Test
@@ -459,7 +673,7 @@ class RoleAdminServiceTest {
         when(employeeRepository.findNamesByUserIds(any())).thenReturn(List.<Object[]>of(
                 new Object[]{ok.getId(), "Ok"}, new Object[]{refused.getId(), "Refused"}, new Object[]{already.getId(), "Already"}));
         lenient().doThrow(new IllegalArgumentException("You can only assign or remove roles whose permissions you hold yourself."))
-                .when(userManagementService).setUserRoles(eq(refused.getId()), any(), eq("ua@test.com"));
+                .when(userManagementService).setUserRoles(eq(refused.getId()), any(), any(), any(), eq("ua@test.com"));
 
         var results = service.bulkMembers(custom.getId(), List.of(ok.getId(), refused.getId(), already.getId(), ok.getId()), false, "ua@test.com");
 
@@ -470,7 +684,7 @@ class RoleAdminServiceTest {
         assertTrue(results.get(1).message().contains("permissions you hold"));
         assertTrue(results.get(2).ok());
         assertEquals("Already held this role", results.get(2).message());
-        verify(userManagementService, times(2)).setUserRoles(any(), any(), eq("ua@test.com"));
+        verify(userManagementService, times(2)).setUserRoles(any(), any(), any(), any(), eq("ua@test.com"));
     }
 
     @Test
@@ -481,7 +695,7 @@ class RoleAdminServiceTest {
 
         var results = service.bulkMembers(custom.getId(), List.of(holder.getId()), true, "ua@test.com");
         assertEquals("Removed", results.get(0).message());
-        verify(userManagementService).setUserRoles(eq(holder.getId()), eq(new LinkedHashSet<Integer>()), eq("ua@test.com"));
+        verify(userManagementService).setUserRoles(eq(holder.getId()), eq(new LinkedHashSet<Integer>()), any(), any(), eq("ua@test.com"));
 
         assertThrows(IllegalArgumentException.class,
                 () -> service.bulkMembers(f.employee.getId(), List.of(holder.getId()), false, "ua@test.com"));

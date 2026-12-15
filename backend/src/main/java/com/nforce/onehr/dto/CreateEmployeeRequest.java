@@ -36,6 +36,12 @@ public class CreateEmployeeRequest {
 
     private UUID managerId;
 
+    // Probation (V355): an explicit last day of probation (on or after joiningDate), or
+    // noProbation=true for none. Both omitted = the probation policy's default for the
+    // employment type — see ProbationService#applyOnCreate.
+    private LocalDate probationEndDate;
+    private Boolean noProbation;
+
     // Code-review corrective pass, finding 10: optional, added so this path can support the same
     // initial Shift assignment UserManagementService#createUser already offers — omitting it
     // (the pre-existing behavior for every caller before this field existed) still leaves the

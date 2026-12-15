@@ -3,6 +3,7 @@ package com.nforce.onehr.config;
 
 import com.nforce.onehr.security.CustomUserDetailsService;
 import com.nforce.onehr.security.JwtAuthenticationFilter;
+import com.nforce.onehr.security.UnauthenticatedEntryPoint;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -35,9 +36,13 @@ import java.util.List;
 public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthFilter;
+    private final com.nforce.onehr.repository.EmployeeRepository employeeRepository;
+    private final com.nforce.onehr.service.ExitAccessService exitAccessService;
     private final CustomUserDetailsService userDetailsService;
+    private final UnauthenticatedEntryPoint unauthenticatedEntryPoint;
 
-    @Value("${CORS_ALLOWED_ORIGINS:http://localhost:5173}")
+    /** Same property EmailService reads; application.yml defaults it (5180/5173/3000) and still honours the CORS_ALLOWED_ORIGINS env var. */
+    @Value("${app.cors.allowed-origins}")
     private String allowedOrigins;
 
     @Bean
@@ -56,8 +61,14 @@ public class SecurityConfig {
                 .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                 .anyRequest().authenticated()
             )
+            // Not signed in / invalid token → 401 (a signed-in user lacking a permission stays 403).
+            .exceptionHandling(eh -> eh.authenticationEntryPoint(unauthenticatedEntryPoint))
             .authenticationProvider(authenticationProvider())
-            .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);
+            .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class)
+            // US-E13: ex-employees reach only payslips, tax forms and exit documents.
+            .addFilterAfter(new com.nforce.onehr.security.ExEmployeeAccessFilter(employeeRepository, exitAccessService),
+                    UsernamePasswordAuthenticationFilter.class);
+
 
         return http.build();
     }

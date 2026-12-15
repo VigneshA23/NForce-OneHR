@@ -3,13 +3,15 @@ import { EmpCode } from '../components/EmpCode';
 import { usePaged } from '../components/usePaged';
 import { TablePagination } from '../components/TablePagination';
 import PageTitleBlock from '../components/PageTitleBlock';
-import { useNavigate } from 'react-router-dom';
-import { Archive, Check, ExternalLink, Paperclip, Plus, Package, Repeat, Search, Trash2, Undo2, UserPlus } from 'lucide-react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Archive, Check, ExternalLink, FileSpreadsheet, Paperclip, Plus, Package, Repeat, Search, Trash2, Undo2, UserPlus } from 'lucide-react';
 import { PersonAvatar } from '../components/PersonCell';
 import { ActionDock } from '../components/ActionDock';
 import { TabBar } from '../components/TabBar';
+import { RecentChangesButton, useRecordRevert } from '../components/revert/RevertActions';
 import { useAuthStore } from '../store/authStore';
 import { assetsExpensesView } from '../lib/permissions';
+import { useCan } from '../lib/access';
 import { useToast } from '../context/ToastContext';
 import {
   assetsApi,
@@ -37,6 +39,7 @@ import {
 } from './assets/shared';
 import { useEmployeeAssetsData } from './assets/useEmployeeAssetsData';
 import { RequestAssetModal } from './assets/RequestAssetModal';
+import { BulkAddAssetsModal } from './assets/BulkAddAssetsModal';
 
 export function todayIsoDate(): string {
   const d = new Date();
@@ -51,6 +54,19 @@ export function isExpenseDateInFuture(dateStr: string, todayStr: string = todayI
   return dateStr > todayStr;
 }
 
+/** Oldest claimable expense date — 1 year back; mirrors ExpenseService.MAX_CLAIM_AGE_DAYS. */
+export const EXPENSE_MAX_AGE_DAYS = 365;
+export function minExpenseIsoDate(todayStr: string = todayIsoDate()): string {
+  const d = new Date(`${todayStr}T00:00:00`);
+  d.setDate(d.getDate() - EXPENSE_MAX_AGE_DAYS);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+/** Also catches malformed years (e.g. 1380, or a 5-digit year typed into the picker). */
+export function isExpenseDateTooOld(dateStr: string, todayStr: string = todayIsoDate()): boolean {
+  if (!dateStr) return false;
+  return !/^\d{4}-\d{2}-\d{2}$/.test(dateStr) || dateStr < minExpenseIsoDate(todayStr);
+}
+
 // ══════════════════════════════════════════════════════════
 // EMPLOYEE VIEW
 // ══════════════════════════════════════════════════════════
@@ -63,7 +79,11 @@ function EmployeeView({ token }: { token: string }) {
   const [expCategories, setExpCategories] = useState<ExpenseCategory[]>([]);
   const [showRequestModal, setShowRequestModal] = useState(false);
   const [showExpModal, setShowExpModal] = useState(false);
-  const [activeTab, setActiveTab] = useState<'assets' | 'requests' | 'claims'>('assets');
+  const [searchParams] = useSearchParams();
+  const tabParam = searchParams.get('tab');
+  const [activeTab, setActiveTab] = useState<'assets' | 'requests' | 'claims'>(tabParam === 'claims' ? 'claims' : 'assets');
+  // Notification links (/assets?tab=claims) can land while this page is already mounted.
+  useEffect(() => { if (tabParam === 'claims') setActiveTab('claims'); }, [tabParam]);
   const [ackConfirmId, setAckConfirmId] = useState<number | null>(null);
   const [assetCatFilter, setAssetCatFilter] = useState('');
   const [reqStatusFilter, setReqStatusFilter] = useState('');
@@ -373,11 +393,17 @@ export function SubmitExpenseModal({ categories: propCategories, token, onClose,
   const receiptRequired = selectedCat != null && amountNum > selectedCat.requiresReceiptAbove;
   const maxDate = todayIsoDate();
   const isFutureDate = isExpenseDateInFuture(expenseDate, maxDate);
+  const minDate = minExpenseIsoDate(maxDate);
+  const isTooOld = isExpenseDateTooOld(expenseDate, maxDate);
 
   async function submit() {
     if (!categoryId || !amount || !expenseDate || !businessPurpose.trim()) return;
     if (isFutureDate) {
       showToast('error', 'Expense date cannot be in the future');
+      return;
+    }
+    if (isTooOld) {
+      showToast('error', `Expense date must be on or after ${fmtDate(minDate)}`);
       return;
     }
     if (receiptRequired && !receiptFile) { showToast('error', `Receipt required for ${selectedCat!.name} amounts above ${fmtCurrency(selectedCat!.requiresReceiptAbove)}`); return; }
@@ -416,17 +442,23 @@ export function SubmitExpenseModal({ categories: propCategories, token, onClose,
         <label style={labelStyle}>Expense Date *</label>
         <input
           type="date"
+          min={minDate}
           max={maxDate}
           value={expenseDate}
           onChange={e => setExpenseDate(e.target.value)}
           style={{
             ...inputStyle,
-            borderColor: isFutureDate ? '#E4373D' : undefined,
+            borderColor: isFutureDate || isTooOld ? '#E4373D' : undefined,
           }}
         />
         {isFutureDate && (
           <div style={{ fontSize: 11, color: '#E4373D', marginTop: 4 }}>
             Expense date cannot be in the future.
+          </div>
+        )}
+        {isTooOld && (
+          <div style={{ fontSize: 11, color: '#E4373D', marginTop: 4 }}>
+            Expense date must be on or after {fmtDate(minDate)}.
           </div>
         )}
       </FormRow>
@@ -445,7 +477,7 @@ export function SubmitExpenseModal({ categories: propCategories, token, onClose,
       </FormRow>
       <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
         <BtnGhost onClick={onClose}>Cancel</BtnGhost>
-        <BtnPrimary onClick={submit} disabled={!categoryId || !amount || !expenseDate || isFutureDate || !businessPurpose.trim() || (receiptRequired && !receiptFile) || submitting}>{submitting ? 'Submitting…' : 'Submit Claim'}</BtnPrimary>
+        <BtnPrimary onClick={submit} disabled={!categoryId || !amount || !expenseDate || isFutureDate || isTooOld || !businessPurpose.trim() || (receiptRequired && !receiptFile) || submitting}>{submitting ? 'Submitting…' : 'Submit Claim'}</BtnPrimary>
       </div>
     </Modal>
   );
@@ -662,6 +694,11 @@ export function HRView({ token, hideTiles }: { token: string; hideTiles?: boolea
   const navigate = useNavigate();
   const { showToast } = useToast();
   const assetRequestsRef = useRef<HTMLDivElement>(null);
+  const can = useCan();
+  const canCreateAsset = can('assets', 'CREATE');
+  const canEditAsset = can('assets', 'EDIT');
+  const canConfigExpenses = can('expenses', 'CONFIGURE');
+  const canPayExpenses = can('expenses', 'APPROVE');
 
   const [hrTiles, setHrTiles] = useState<AssetTileHR | null>(null);
   const [hrExpTiles, setHrExpTiles] = useState<ExpenseTileHR | null>(null);
@@ -677,6 +714,7 @@ export function HRView({ token, hideTiles }: { token: string; hideTiles?: boolea
   const [activeTab, setActiveTab] = useState<'inventory' | 'requests' | 'categories' | 'payroll'>('inventory');
 
   const [showAddAsset, setShowAddAsset] = useState(false);
+  const [showBulkAdd, setShowBulkAdd] = useState(false);
   const [showAssignModal, setShowAssignModal] = useState<AssetResponse | null>(null);
   const [showReassignModal, setShowReassignModal] = useState<AssetResponse | null>(null);
   const [showReturnModal, setShowReturnModal] = useState<AssetResponse | null>(null);
@@ -707,6 +745,8 @@ export function HRView({ token, hideTiles }: { token: string; hideTiles?: boolea
   const catPaged = usePaged(expCategories);
   const filteredPayroll = payrollClaims.filter(c => !payrollSearch || c.employeeName.toLowerCase().includes(payrollSearch.toLowerCase()));
   const payPaged = usePaged(filteredPayroll, [payrollSearch]);
+  // HR Revert (expenses:REVERT:ALL): a cleared claim's final decision can go back to its approval stage.
+  const claimRevert = useRecordRevert('expenses', 'EXPENSE_CLAIM', payPaged.pageRows.map(c => c.id), reload);
 
   async function handleRetire(assetId: number) {
     try {
@@ -769,11 +809,16 @@ This can only be done for an asset that was never assigned. An asset with assign
       {activeTab === 'inventory' && (<div>
         <SectionHead
           title="Company Asset Inventory"
-          action={
-            <button onClick={() => setShowAddAsset(true)} style={{ display: 'flex', alignItems: 'center', gap: 5, background: 'linear-gradient(135deg, var(--brand), color-mix(in srgb, var(--brand) 70%, #000))', boxShadow: '0 6px 14px color-mix(in srgb, var(--brand) 30%, transparent)', color: '#fff', border: 'none', borderRadius: 10, padding: '9px 18px', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
-              <Plus size={13} /> Add Asset
-            </button>
-          }
+          action={!canCreateAsset ? undefined : (
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button onClick={() => setShowBulkAdd(true)} style={{ display: 'flex', alignItems: 'center', gap: 5, background: 'var(--panel)', color: 'var(--brand)', border: '1px solid color-mix(in srgb, var(--brand) 40%, var(--line2))', borderRadius: 10, padding: '9px 16px', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
+                <FileSpreadsheet size={13} /> Bulk Add
+              </button>
+              <button onClick={() => setShowAddAsset(true)} style={{ display: 'flex', alignItems: 'center', gap: 5, background: 'linear-gradient(135deg, var(--brand), color-mix(in srgb, var(--brand) 70%, #000))', boxShadow: '0 6px 14px color-mix(in srgb, var(--brand) 30%, transparent)', color: '#fff', border: 'none', borderRadius: 10, padding: '9px 18px', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
+                <Plus size={13} /> Add Asset
+              </button>
+            </div>
+          )}
         />
         <div className="nf-filterbar">
           <label className="nf-filter-search">
@@ -814,7 +859,7 @@ This can only be done for an asset that was never assigned. An asset with assign
                       )}
                     </td>
                     <td style={{ ...tdStyle, padding: '8px 12px' }}>
-                      <ActionDock items={[
+                      {canEditAsset && <ActionDock items={[
                         ...(a.status === 'AVAILABLE' ? [{ label: 'Assign', icon: UserPlus, onClick: () => setShowAssignModal(a) }] : []),
                         ...(a.status === 'ASSIGNED' ? [
                           { label: 'Reassign', icon: Repeat, onClick: () => setShowReassignModal(a) },
@@ -822,7 +867,7 @@ This can only be done for an asset that was never assigned. An asset with assign
                         ] : []),
                         ...(a.status !== 'RETIRED' ? [{ label: 'Retire', icon: Archive, onClick: () => handleRetire(a.id), danger: true }] : []),
                         { label: 'Delete', icon: Trash2, onClick: () => handleDeleteAsset(a), danger: true },
-                      ]} />
+                      ]} />}
                     </td>
                   </tr>
                 ))}
@@ -859,7 +904,7 @@ This can only be done for an asset that was never assigned. An asset with assign
                     <td style={tdStyle}><StatusBadge status={r.status} /></td>
                     <td style={tdStyle}>{fmtDate(r.createdAt)}</td>
                     <td style={{ ...tdStyle, padding: '8px 10px' }}>
-                      {r.status === 'APPROVED' && (
+                      {canEditAsset && r.status === 'APPROVED' && (
                         <button type="button" className="nf-act-btn nf-act-btn--primary" onClick={() => setShowFulfillModal(r)}>
                           Fulfill
                         </button>
@@ -876,9 +921,9 @@ This can only be done for an asset that was never assigned. An asset with assign
 
       {/* Categories tab */}
       {activeTab === 'categories' && (<div>
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 10 }}>
+        {canConfigExpenses && <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 10 }}>
           <button onClick={() => setShowCatModal('new')} style={{ display: 'flex', alignItems: 'center', gap: 5, background: 'var(--brand)', color: '#fff', border: 'none', borderRadius: 7, padding: '7px 14px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}><Plus size={13} /> Add Category</button>
-        </div>
+        </div>}
         <div style={panelStyle}>
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
@@ -893,7 +938,7 @@ This can only be done for an asset that was never assigned. An asset with assign
                     <td style={tdStyle}>{c.dailyLimit ? fmtCurrency(c.dailyLimit) : '–'}</td>
                     <td style={tdStyle}>{c.secondApprovalAbove ? fmtCurrency(c.secondApprovalAbove) : '–'}</td>
                     <td style={{ ...tdStyle, padding: '8px 10px' }}>
-                      <button type="button" className="nf-act-btn" onClick={() => setShowCatModal(c)}>Edit</button>
+                      {canConfigExpenses && <button type="button" className="nf-act-btn" onClick={() => setShowCatModal(c)}>Edit</button>}
                     </td>
                   </tr>
                 ))}
@@ -906,8 +951,9 @@ This can only be done for an asset that was never assigned. An asset with assign
 
       {/* Payroll-Ready Claims tab */}
       {activeTab === 'payroll' && (<div>
-        <div style={{ marginBottom: 10 }}>
+        <div style={{ marginBottom: 10, display: 'flex', gap: 10, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
           <input value={payrollSearch} onChange={e => setPayrollSearch(e.target.value)} placeholder="Search employee…" style={{ ...inputStyle, width: 200, fontSize: 12, padding: '6px 10px' }} />
+          <RecentChangesButton module="expenses" title="Recent expense decisions" onChanged={reload} />
         </div>
         <div style={{ ...panelStyle, padding: '14px 18px', marginBottom: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
           <div style={{ fontSize: 13, color: 'var(--txt-dim)' }}>
@@ -949,9 +995,18 @@ This can only be done for an asset that was never assigned. An asset with assign
                       )}
                     </td>
                     <td style={{ ...tdStyle, padding: '8px 10px' }}>
-                      <button type="button" className="nf-act-btn nf-act-btn--primary" onClick={() => handleMarkPaid(c.id)}>
-                        Mark as Paid
-                      </button>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        {canPayExpenses && (
+                          <button type="button" className="nf-act-btn nf-act-btn--primary" onClick={() => handleMarkPaid(c.id)}>
+                            Mark as Paid
+                          </button>
+                        )}
+                        {claimRevert.has(c.id) && (
+                          <button type="button" className="nf-act-btn" onClick={() => claimRevert.open(c.id, `${c.employeeName} · ${c.categoryName} · ${fmtCurrency(c.amount)}`)}>
+                            <Undo2 size={12} style={{ verticalAlign: -2, marginRight: 4 }} />Revert…
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -960,10 +1015,12 @@ This can only be done for an asset that was never assigned. An asset with assign
           </div>
           <TablePagination {...payPaged.pagerProps} noun="claims" />
         </div>
+        {claimRevert.modal}
       </div>)}
 
       {/* Modals — always rendered regardless of active tab */}
       {showAddAsset && <AddAssetModal token={token} onClose={() => setShowAddAsset(false)} onCreated={a => { setInventory(prev => [a, ...prev]); showToast('success', 'Asset added'); }} />}
+      {showBulkAdd && <BulkAddAssetsModal token={token} onClose={() => setShowBulkAdd(false)} onImported={() => reload()} />}
       {showAssignModal && <AssignAssetModal asset={showAssignModal} token={token} mode="assign" onClose={() => setShowAssignModal(null)} onDone={a => { setInventory(prev => prev.map(x => x.id === a.id ? a : x)); reload(); showToast('success', 'Asset assigned'); setShowAssignModal(null); }} />}
       {showReassignModal && <AssignAssetModal asset={showReassignModal} token={token} mode="reassign" onClose={() => setShowReassignModal(null)} onDone={a => { setInventory(prev => prev.map(x => x.id === a.id ? a : x)); reload(); showToast('success', 'Asset reassigned'); setShowReassignModal(null); }} />}
       {showReturnModal && <MarkReturnedModal asset={showReturnModal} token={token} onClose={() => setShowReturnModal(null)} onDone={a => { setInventory(prev => prev.map(x => x.id === a.id ? a : x)); reload(); setShowReturnModal(null); showToast('success', 'Asset marked returned'); }} />}

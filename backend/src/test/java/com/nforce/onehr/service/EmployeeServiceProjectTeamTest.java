@@ -52,6 +52,10 @@ class EmployeeServiceProjectTeamTest {
     @Mock private DesignationRepository designationRepository;
     @Mock private LocationRepository locationRepository;
 
+    @Mock com.nforce.onehr.service.revert.RevertJournal revertJournal;
+
+    @Mock ProbationService probationService;
+
     @InjectMocks private EmployeeService employeeService;
 
     private final UUID selfId = UUID.randomUUID();

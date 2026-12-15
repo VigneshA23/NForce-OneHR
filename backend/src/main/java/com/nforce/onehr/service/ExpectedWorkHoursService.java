@@ -60,6 +60,12 @@ public class ExpectedWorkHoursService {
      * using the exact same rollover rule already established elsewhere for this purpose (see
      * {@link ShiftDayPolicy#shiftEndAt}): when the end is not after the start, it falls on the
      * next calendar day, so the elapsed span wraps forward by 24h instead of going negative.
+     *
+     * <p>Effective hours: the version's allowed break ({@code breakMinutes}) is taken off the
+     * start-to-end span — a 09:00-18:00 shift with a 60-minute break is 480 minutes (8 h) of
+     * expected work. Every consumer (attendance status/stats, Work Hours Shortage, penalties, and
+     * leave's hours-to-days conversion via {@link LeaveShiftHours}) sees this same figure, as does
+     * Overtime's own scheduled minutes ({@link OtCalculationService#scheduledMinutes}).
      */
     public Long shiftMinutes(Employee employee, LocalDate date) {
         if (employee == null) {
@@ -76,6 +82,9 @@ public class ExpectedWorkHoursService {
         long minutes = Duration.between(start, end).toMinutes();
         if (!end.isAfter(start)) {
             minutes += 24 * 60;
+        }
+        if (version.getBreakMinutes() != null && version.getBreakMinutes() > 0) {
+            minutes -= version.getBreakMinutes();
         }
         return minutes > 0 ? minutes : null;
     }

@@ -33,6 +33,14 @@ public interface AttendanceRequestRepository extends JpaRepository<AttendanceReq
     List<AttendanceRequest> findByEmployeeUserIdAndRequestTypeAndRequestDate(
             UUID employeeUserId, String requestType, LocalDate requestDate);
 
+    // WFH-04: the Approval Center's withdrawn / cancelled list, and the approved requests HR can still cancel.
+    List<AttendanceRequest> findByStatusAndCancelledAtAfter(String status, java.time.LocalDateTime since);
+
+    List<AttendanceRequest> findByRequestDateGreaterThanEqualAndStatus(LocalDate from, String status);
+
+    // WFH-03: every day of one multi-day request.
+    List<AttendanceRequest> findByRequestGroupId(java.util.UUID requestGroupId);
+
     // Backs the "Partial Day Requests" / "Working Remotely (WFH/OD) Requests" report cards
     // (ONEHR-109) — a manager's team, one request type, over a date range.
     List<AttendanceRequest> findByEmployeeUserIdInAndRequestTypeAndRequestDateBetween(
@@ -45,4 +53,9 @@ public interface AttendanceRequestRepository extends JpaRepository<AttendanceReq
     // The AI assistant's organisation-wide "who is working from home" for HR/Super Admin.
     List<AttendanceRequest> findByRequestTypeAndStatusAndRequestDateBetween(
             String requestType, String status, LocalDate from, LocalDate to);
+
+    /** HR Revert: the request row locked for the rest of the transaction. */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("SELECT r FROM AttendanceRequest r WHERE r.id = :id")
+    java.util.Optional<AttendanceRequest> findLockedById(@org.springframework.data.repository.query.Param("id") java.util.UUID id);
 }

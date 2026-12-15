@@ -60,6 +60,7 @@ class HelpContentServiceTest {
             "CUSTOM_CONTENT_VIEWER", java.util.Map.of("hr_help_content:VIEW", "ALL"),
             "CUSTOM_TEAM_APPROVER", java.util.Map.of("hr_help_content:APPROVE", "TEAM"),
             "CUSTOM_OTHER", java.util.Map.of("helpdesk:VIEW", "ALL")));
+    @Mock private com.nforce.onehr.service.revert.RevertJournal revertJournal;
     @InjectMocks private HelpContentService service;
 
     private final UUID employeeId = UUID.randomUUID();

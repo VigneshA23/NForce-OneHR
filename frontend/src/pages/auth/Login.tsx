@@ -5,6 +5,8 @@ import { authApi, LoginLockedError } from '../../api/auth';
 import { useAuthStore } from '../../store/authStore';
 import { consumeSessionMessage } from '../../lib/authFetch';
 import wordmarkUrl from '../../assets/nforce-wordmark.png';
+import { SignInConfetti } from './SignInConfetti';
+import { refreshIfStale } from '../../lib/versionCheck';
 import '../login.css';
 
 // "NForce One" in the surrounding text colour, "HR" in brand red.
@@ -69,7 +71,7 @@ export default function Login() {
   // message here for this exact banner to pick up on first render.
   const [error,      setError]      = useState<string | null>(() => consumeSessionMessage());
   const [submitting, setSubmitting] = useState(false);
-  // Brief "signed in" confirmation (green tick) shown on the button before moving on to the app.
+  // Brief "signed in" confirmation (green tick + confetti) shown on the button before moving on to the app.
   const [signedIn, setSignedIn] = useState(false);
   const [lock,       setLock]       = useState<StoredLock | null>(() => readStoredLock());
   const emailRef = useRef<HTMLInputElement>(null);
@@ -138,7 +140,9 @@ export default function Login() {
         role: data.role,
       }, rememberMe);
       setSignedIn(true);
-      await new Promise((resolve) => window.setTimeout(resolve, 950));
+      await new Promise((resolve) => window.setTimeout(resolve, 1300));
+      // If a newer build was deployed since this tab loaded, open the next page with the latest code.
+      if (await refreshIfStale(data.mustChangePassword ? '/change-password' : '/dashboard')) return;
       if (data.mustChangePassword) {
         // Not `replace: true` — keeps /login in history so the browser back
         // button can return the user to sign-in from the password-setup page.
@@ -277,6 +281,7 @@ export default function Login() {
               <span>Remember me</span>
             </label>
 
+            <div className="nf-lg-btnwrap">
             <button type="submit" className={`nf-lg-submit${signedIn ? ' is-done' : ''}`} disabled={submitting || locked || signedIn}>
               {signedIn ? (
                 <>
@@ -295,6 +300,8 @@ export default function Login() {
                 <>Sign in <ArrowRight size={16} aria-hidden="true" /></>
               )}
             </button>
+            {signedIn && <SignInConfetti />}
+            </div>
           </form>
 
           <div className="nf-lg-help">

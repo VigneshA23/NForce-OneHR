@@ -29,6 +29,7 @@ class SalaryHoldServiceTest {
     @Mock private EmployeeRepository employeeRepository;
     @Mock private UserRepository userRepository;
     @Mock private AuditService auditService;
+    @Mock private PayrollRunStepService stepService;
     @Mock private AuditSnapshotSerializer auditSnapshot;
 
     private SalaryHoldService service;
@@ -40,7 +41,7 @@ class SalaryHoldServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new SalaryHoldService(salaryHoldRepository, payrollRunRepository, payslipRepository, employeeRepository, userRepository, auditService, auditSnapshot);
+        service = new SalaryHoldService(salaryHoldRepository, payrollRunRepository, payslipRepository, employeeRepository, userRepository, auditService, stepService, auditSnapshot);
 
         User actor = User.builder().id(actorId).email(actorEmail).build();
         lenient().when(userRepository.findByEmail(actorEmail)).thenReturn(Optional.of(actor));
@@ -56,7 +57,7 @@ class SalaryHoldServiceTest {
     }
 
     private PayrollRun draftRun() {
-        return PayrollRun.builder().id(runId).status(PayrollRunStatus.DRAFT).build();
+        return PayrollRun.builder().id(runId).status(PayrollRunStatus.OPEN).build();
     }
 
     private CreateSalaryHoldRequest req() {
@@ -89,7 +90,7 @@ class SalaryHoldServiceTest {
 
     @Test
     void create_runNotDraft_rejected() {
-        PayrollRun submitted = PayrollRun.builder().id(runId).status(PayrollRunStatus.SUBMITTED).build();
+        PayrollRun submitted = PayrollRun.builder().id(runId).status(PayrollRunStatus.LOCKED).build();
         when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(submitted));
 
         assertThrows(IllegalStateException.class, () -> service.create(runId, req(), actorEmail));
@@ -113,7 +114,7 @@ class SalaryHoldServiceTest {
 
     @Test
     void create_payoutHold_onApprovedRun_succeeds() {
-        when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(run(PayrollRunStatus.APPROVED)));
+        when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(run(PayrollRunStatus.PROCESSED)));
         when(salaryHoldRepository.existsByPayrollRunIdAndEmployeeIdAndStatus(runId, employeeId, SalaryHoldStatus.ACTIVE)).thenReturn(false);
 
         SalaryHoldResponse resp = service.create(runId, req(SalaryHoldType.PAYOUT), actorEmail);
@@ -124,7 +125,7 @@ class SalaryHoldServiceTest {
 
     @Test
     void create_payoutHold_onDisbursedRun_rejected() {
-        when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(run(PayrollRunStatus.DISBURSED)));
+        when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(run(PayrollRunStatus.LOCKED)));
 
         assertThrows(IllegalStateException.class, () -> service.create(runId, req(SalaryHoldType.PAYOUT), actorEmail));
     }
@@ -145,7 +146,7 @@ class SalaryHoldServiceTest {
 
     @Test
     void release_processingHold_runNotDraft_rejected() {
-        PayrollRun approved = run(PayrollRunStatus.APPROVED);
+        PayrollRun approved = run(PayrollRunStatus.LOCKED);
         when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(approved));
         UUID holdId = UUID.randomUUID();
         SalaryHold hold = SalaryHold.builder().id(holdId).payrollRun(approved).employeeId(employeeId)
@@ -157,7 +158,7 @@ class SalaryHoldServiceTest {
 
     @Test
     void release_payoutHold_onDisbursedRun_paysEmployeeNow() {
-        PayrollRun disbursedRun = run(PayrollRunStatus.DISBURSED);
+        PayrollRun disbursedRun = run(PayrollRunStatus.LOCKED);
         when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(disbursedRun));
         UUID holdId = UUID.randomUUID();
         SalaryHold hold = SalaryHold.builder().id(holdId).payrollRun(disbursedRun).employeeId(employeeId)
@@ -176,9 +177,9 @@ class SalaryHoldServiceTest {
 
     @Test
     void release_payoutHold_beforeDisbursement_succeedsWithoutTouchingPayslip() {
-        when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(run(PayrollRunStatus.APPROVED)));
+        when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(run(PayrollRunStatus.PROCESSED)));
         UUID holdId = UUID.randomUUID();
-        SalaryHold hold = SalaryHold.builder().id(holdId).payrollRun(run(PayrollRunStatus.APPROVED)).employeeId(employeeId)
+        SalaryHold hold = SalaryHold.builder().id(holdId).payrollRun(run(PayrollRunStatus.PROCESSED)).employeeId(employeeId)
                 .reason("test").status(SalaryHoldStatus.ACTIVE).holdType(SalaryHoldType.PAYOUT).createdBy(actorId).build();
         when(salaryHoldRepository.findById(holdId)).thenReturn(Optional.of(hold));
 
@@ -192,7 +193,7 @@ class SalaryHoldServiceTest {
     void release_holdBelongsToDifferentRun_rejected() {
         when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(draftRun()));
         UUID holdId = UUID.randomUUID();
-        PayrollRun otherRun = PayrollRun.builder().id(UUID.randomUUID()).status(PayrollRunStatus.DRAFT).build();
+        PayrollRun otherRun = PayrollRun.builder().id(UUID.randomUUID()).status(PayrollRunStatus.OPEN).build();
         SalaryHold hold = SalaryHold.builder().id(holdId).payrollRun(otherRun).employeeId(employeeId)
                 .reason("test").status(SalaryHoldStatus.ACTIVE).createdBy(actorId).build();
         when(salaryHoldRepository.findById(holdId)).thenReturn(Optional.of(hold));

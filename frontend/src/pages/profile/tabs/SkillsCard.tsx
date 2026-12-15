@@ -152,10 +152,10 @@ export function SkillsCard({ token }: { token: string }) {
 
   const staleReminder = useMemo(() => {
     if (loading) return null;
-    if (skills.length === 0) return "You haven't added any skills yet — add one so HR and managers can find you for relevant work.";
+    if (skills.length === 0) return "You haven't added any skills yet. Add one so HR and managers can find you for relevant work.";
     const mostRecentUpdate = Math.max(...skills.map(s => new Date(s.updatedAt).getTime()));
     if (daysSince(new Date(mostRecentUpdate).toISOString()) >= STALE_AFTER_DAYS) {
-      return `It's been ${STALE_AFTER_DAYS}+ days since you updated your skills — take a moment to review them.`;
+      return `It's been ${STALE_AFTER_DAYS}+ days since you updated your skills. Take a moment to review them.`;
     }
     return null;
   }, [skills, loading]);
@@ -303,6 +303,7 @@ export function SkillsCard({ token }: { token: string }) {
         <SkillModal
           token={token}
           existing={modalTarget === 'new' ? null : modalTarget}
+          listed={skills}
           onClose={() => setModalTarget(null)}
           onSaved={saved => {
             setSkills(prev => {

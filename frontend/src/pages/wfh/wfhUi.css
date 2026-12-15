@@ -1,0 +1,71 @@
+/*
+ * Work From Home lists (policies, employees, history). One grid per row, so the header and every row share the
+ * same columns and line up exactly. Below ~720px of container width the header goes and each row becomes a
+ * tidy two-line item; nothing depends on the viewport, so it holds at any zoom.
+ */
+.wfh-list { container-type: inline-size; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); overflow: hidden; }
+.wfh-row { display: grid; grid-template-columns: var(--cols); column-gap: 16px; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); min-width: 0; transition: background .12s ease; }
+.wfh-row:last-child { border-bottom: 0; }
+.wfh-row > * { min-width: 0; }
+.wfh-row--head { background: var(--raised); padding-top: 9px; padding-bottom: 9px; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--txt-dim); }
+.wfh-row--item:hover { background: color-mix(in srgb, var(--brand) 4%, var(--panel)); }
+.wfh-row--item.is-default { box-shadow: inset 3px 0 0 var(--brand); }
+.wfh-row--item.is-selected { background: color-mix(in srgb, var(--brand) 8%, var(--panel)); }
+.wfh-empty { padding: 28px 16px; text-align: center; color: var(--txt-dim); font-size: 13px; }
+
+.wfh-name { font-size: 13.5px; font-weight: 650; color: var(--txt); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.wfh-sub { font-size: 12px; color: var(--txt-dim); margin-top: 2px; }
+.wfh-cell { font-size: 12.5px; color: var(--txt-mut); overflow-wrap: anywhere; }
+.wfh-cell strong { color: var(--txt); font-weight: 600; }
+.wfh-narrow-only { display: none; }
+.wfh-lbl { display: none; font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--txt-dim); margin-right: 6px; }
+
+/* the "what it allows" facts, as small labelled chips */
+.wfh-facts { display: flex; flex-wrap: wrap; gap: 6px; }
+.wfh-fact { display: inline-flex; align-items: baseline; gap: 5px; padding: 3px 9px; border-radius: 999px; background: var(--raised); border: 1px solid var(--line2); font-size: 12px; color: var(--txt); white-space: nowrap; }
+.wfh-fact span { font-size: 10.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--txt-dim); }
+
+.wfh-actions { display: flex; gap: 6px; justify-content: flex-end; align-items: center; position: relative; }
+.wfh-btn { padding: 6px 13px; border-radius: 8px; font-size: 12.5px; font-weight: 600; cursor: pointer; border: 1px solid var(--line2); background: var(--raised); color: var(--txt); white-space: nowrap; transition: border-color .12s, background .12s, color .12s; }
+.wfh-btn:hover:not(:disabled) { border-color: var(--brand); color: var(--brand); }
+.wfh-btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.wfh-btn:disabled { opacity: .55; cursor: not-allowed; }
+.wfh-btn--primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+.wfh-btn--primary:hover:not(:disabled) { color: #fff; filter: brightness(1.06); }
+.wfh-more { width: 32px; padding: 6px 0; font-size: 16px; line-height: 1; }
+.wfh-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; min-width: 170px; padding: 6px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 14px 30px -12px rgba(0,0,0,.35); display: flex; flex-direction: column; }
+.wfh-menu button { text-align: left; padding: 8px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--txt); font-size: 12.5px; cursor: pointer; }
+.wfh-menu button:hover { background: var(--raised); }
+.wfh-menu button.is-danger { color: var(--risk); }
+
+.wfh-toolbar { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.wfh-toolbar .grow { flex: 1 1 260px; min-width: 0; }
+.wfh-toolbar .wfh-intro { margin: 0; font-size: 13px; line-height: 1.55; color: var(--txt-mut); }
+
+/* ---- layouts: wide, then narrow ---- */
+.wfh-list--policies { --cols: minmax(170px, 1.1fr) 92px minmax(260px, 2.6fr) 124px; }
+.wfh-list--employees { --cols: 28px minmax(170px, 1.3fr) minmax(110px, 1fr) minmax(130px, 1.1fr) 120px minmax(110px, 1fr) 176px; }
+.wfh-list--history { --cols: minmax(150px, 1.4fr) 110px 110px 100px 128px; }
+.wfh-list--rules { --cols: minmax(150px, 1.4fr) minmax(130px, 1.2fr) 110px 110px; }
+
+@container (max-width: 760px) {
+  .wfh-row--head { display: none; }
+  .wfh-lbl { display: inline; }
+  .wfh-list--policies .wfh-row--item { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'name actions' 'count count' 'facts facts'; row-gap: 8px; }
+  .wfh-list--policies .c-name { grid-area: name; } .wfh-list--policies .c-count { grid-area: count; }
+  .wfh-list--policies .c-facts { grid-area: facts; } .wfh-list--policies .c-actions { grid-area: actions; }
+
+  .wfh-list--employees .wfh-row--item { grid-template-columns: 24px minmax(0, 1fr) auto; grid-template-areas: 'pick name actions' '. dept dept' '. policy policy' '. up up'; row-gap: 4px; }
+  .wfh-list--employees .c-pick { grid-area: pick; } .wfh-list--employees .c-name { grid-area: name; } .wfh-list--employees .c-actions { grid-area: actions; }
+  .wfh-list--employees .c-dept { grid-area: dept; } .wfh-list--employees .c-loc { display: none; }
+  .wfh-list--employees .c-policy { grid-area: policy; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; } .wfh-list--employees .c-up { grid-area: up; } .wfh-list--employees .c-up.is-none { display: none; }
+
+  .wfh-list--history .wfh-row--item { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'name status' 'dates dates' 'actions actions'; row-gap: 6px; }
+  .wfh-list--history .c-name { grid-area: name; } .wfh-list--history .c-status { grid-area: status; }
+  .wfh-list--history .c-from { grid-area: dates; } .wfh-list--history .c-until { display: none; }
+  .wfh-narrow-only { display: inline; }
+  .wfh-list--history .c-actions { grid-area: actions; justify-content: flex-start; }
+}
+@container (max-width: 420px) {
+  .wfh-actions .wfh-btn { padding: 6px 10px; }
+}

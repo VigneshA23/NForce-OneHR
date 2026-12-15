@@ -1,26 +1,41 @@
 package com.nforce.onehr.service;
 
 import com.nforce.onehr.dto.audit.AffectedUserDto;
+import com.nforce.onehr.entity.ApprovalDelegation;
 import com.nforce.onehr.entity.Attendance;
 import com.nforce.onehr.entity.Employee;
 import com.nforce.onehr.entity.ExpenseClaim;
+import com.nforce.onehr.entity.LeaveBalance;
+import com.nforce.onehr.entity.LeaveCarryForwardTransfer;
 import com.nforce.onehr.entity.LeaveRequest;
+import com.nforce.onehr.entity.LeaveYearEndRunLine;
 import com.nforce.onehr.entity.PenalizationPolicyVersion;
+import com.nforce.onehr.repository.ApprovalDelegationRepository;
 import com.nforce.onehr.repository.AttendanceRepository;
 import com.nforce.onehr.repository.EmployeeRepository;
 import com.nforce.onehr.repository.ExpenseClaimRepository;
+import com.nforce.onehr.repository.LeaveBalanceRepository;
+import com.nforce.onehr.repository.LeaveCarryForwardTransferRepository;
 import com.nforce.onehr.repository.LeaveRequestRepository;
+import com.nforce.onehr.repository.LeaveYearEndRunLineRepository;
 import com.nforce.onehr.repository.PenalizationPolicyVersionRepository;
 import com.nforce.onehr.repository.RegularizationRequestRepository;
 import com.nforce.onehr.repository.UserRepository;
 import com.nforce.onehr.repository.WebClockInRequestRepository;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -63,6 +78,22 @@ public class AuditTargetResolver {
     private final RegularizationRequestRepository regularizationRequestRepository;
     private final PenalizationPolicyVersionRepository penalizationPolicyVersionRepository;
     private final PenalizationPolicyService penalizationPolicyService;
+    private final LeaveBalanceRepository leaveBalanceRepository;
+    private final LeaveCarryForwardTransferRepository leaveCarryForwardTransferRepository;
+    private final LeaveYearEndRunLineRepository leaveYearEndRunLineRepository;
+    private final ApprovalDelegationRepository approvalDelegationRepository;
+
+    /**
+     * Leave configuration actions whose {@code target_id} is a leave type, leave plan, year-end run or location:
+     * a setting, not a person. They have no affected user, so the label is "—" rather than a shortened raw id.
+     * (The per-employee plan allocations ASSIGNED / UPDATED / REMOVED do pass the employee's id.)
+     */
+    private boolean hasNoAffectedUser(String action) {
+        if (action == null) return false;
+        if (action.startsWith("LEAVE_PLAN_ALLOCATION_")) return action.startsWith("LEAVE_PLAN_ALLOCATION_BULK_");
+        return action.startsWith("LEAVE_TYPE_") || action.startsWith("LEAVE_PLAN_")
+                || action.startsWith("LEAVE_YEAR_END_RUN_") || action.equals("OPTIONAL_HOLIDAY_SETTINGS_UPDATED");
+    }
 
     /**
      * Actions whose {@code target_id} is a domain-record id (a {@link PenalizationPolicyVersion})
@@ -76,13 +107,98 @@ public class AuditTargetResolver {
                 && (action.equals("PENALIZATION_POLICY_CREATED") || action.equals("PENALIZATION_POLICY_UPDATED"));
     }
 
+    /** After-state key holding the user ids of the employees a leave plan change affected, recorded when it was made. */
+    public static final String AFFECTED_EMPLOYEE_IDS = "affectedEmployeeIds";
+    /** The same for a bulk plan assign / remove (the employees it succeeded for). */
+    private static final String SUCCEEDED_EMPLOYEE_IDS = "succeededEmployeeIds";
+
+    /** Leave plan changes whose affected employees are recorded in the after-state. */
+    private static final Set<String> RECORDED_SET_ACTIONS = Set.of(
+            "LEAVE_PLAN_UPDATED", "LEAVE_PLAN_VERSION_SAVED", "LEAVE_PLAN_VERSION_DELETED", "LEAVE_PLAN_STATUS_CHANGED",
+            "LEAVE_PLAN_SET_AS_DEFAULT", "LEAVE_PLAN_ALLOCATION_BULK_ASSIGNED", "LEAVE_PLAN_ALLOCATION_BULK_REMOVED");
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    /** "1 employee", "12 employees". */
+    public static String countLabel(int count) {
+        return count == 1 ? "1 employee" : count + " employees";
+    }
+
+    /**
+     * The employees affected by a row whose "affected user" is a set of employees, sorted by name, each with their
+     * employee number; null for any other row. A leave plan change lists the employees recorded when it was made
+     * ({@link #AFFECTED_EMPLOYEE_IDS}); one logged before they were recorded is null too (it keeps its "—"). A
+     * penalization policy change lists the policy's employees now ({@link #resolveAffectedUsers}). Never throws.
+     */
+    public List<AffectedUserDto> affectedUsers(String action, UUID targetId, String afterState) {
+        if (isMultiEmployeeAction(action)) return resolveAffectedUsers(action, targetId);
+        if (action == null || !RECORDED_SET_ACTIONS.contains(action)) return null;
+        List<UUID> ids = recordedIds(afterState);
+        if (ids == null) return null;
+        try {
+            Map<UUID, Employee> byId = ids.isEmpty() ? Map.of()
+                    : employeeRepository.findAllById(ids).stream().collect(Collectors.toMap(Employee::getUserId, Function.identity(), (a, b) -> a));
+            List<AffectedUserDto> out = new ArrayList<>();
+            for (UUID id : ids) {
+                Employee e = byId.get(id);
+                out.add(AffectedUserDto.builder().userId(id)
+                        .fullName(e != null ? e.getFullName() : null)
+                        .employeeCode(e != null ? e.getEmployeeCode() : null).build());
+            }
+            out.sort(BY_NAME);
+            return out;
+        } catch (Exception e) {
+            log.warn("Failed to resolve recorded affected users for action={} targetId={}", action, targetId, e);
+            return null;
+        }
+    }
+
+    private static final Comparator<AffectedUserDto> BY_NAME =
+            Comparator.comparing(AffectedUserDto::getFullName, Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER));
+
+    /** The recorded employee ids of a leave plan change's after-state; null when none were recorded. */
+    static List<UUID> recordedIds(String afterState) {
+        if (afterState == null || afterState.isBlank()) return null;
+        try {
+            JsonNode root = JSON.readTree(afterState);
+            JsonNode ids = root.has(AFFECTED_EMPLOYEE_IDS) ? root.get(AFFECTED_EMPLOYEE_IDS) : root.get(SUCCEEDED_EMPLOYEE_IDS);
+            if (ids == null || !ids.isArray()) return null;
+            List<UUID> out = new ArrayList<>();
+            Set<UUID> seen = new HashSet<>();
+            for (JsonNode n : ids) {
+                UUID id = UUID.fromString(n.asText());
+                if (seen.add(id)) out.add(id);
+            }
+            return out;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * The after-state without the recorded id lists: the employees are sent as the row's affected users, so the raw
+     * ids (hundreds of them for a plan everyone is on) need not travel twice, nor show up as "what changed".
+     */
+    public static String withoutRecordedIds(String afterState) {
+        if (afterState == null || (!afterState.contains(AFFECTED_EMPLOYEE_IDS) && !afterState.contains(SUCCEEDED_EMPLOYEE_IDS))) {
+            return afterState;
+        }
+        try {
+            JsonNode root = JSON.readTree(afterState);
+            if (!(root instanceof ObjectNode o)) return afterState;
+            o.remove(AFFECTED_EMPLOYEE_IDS);
+            o.remove(SUCCEEDED_EMPLOYEE_IDS);
+            return JSON.writeValueAsString(o);
+        } catch (Exception e) {
+            return afterState;
+        }
+    }
+
     /** Best-effort human label for the affected user, given the action that produced the row. Never throws. */
     public String resolve(String action, UUID targetId) {
         if (targetId == null) return "—";
-        if (isMultiEmployeeAction(action)) {
-            int count = resolveAffectedUsers(action, targetId).size();
-            return count == 1 ? "1 employee" : count + " employees";
-        }
+        if (isMultiEmployeeAction(action)) return countLabel(resolveAffectedUsers(action, targetId).size());
+        if (hasNoAffectedUser(action)) return "—";
         try {
             UUID affectedUserId = resolveAffectedUserId(action, targetId);
             return employeeNameOrEmail(affectedUserId).orElseGet(() -> shortId(affectedUserId));
@@ -106,8 +222,9 @@ public class AuditTargetResolver {
                     .map(PenalizationPolicyVersion::getPolicyId).orElse(null);
             if (policyId == null) return List.of();
             return penalizationPolicyService.resolveAffectedEmployees(policyId).stream()
-                    .map(e -> AffectedUserDto.builder().userId(e.getUserId()).fullName(e.getFullName()).build())
-                    .sorted(Comparator.comparing(AffectedUserDto::getFullName, Comparator.nullsLast(Comparator.naturalOrder())))
+                    .map(e -> AffectedUserDto.builder().userId(e.getUserId()).fullName(e.getFullName())
+                            .employeeCode(e.getEmployeeCode()).build())
+                    .sorted(BY_NAME)
                     .toList();
         } catch (Exception e) {
             log.warn("Failed to resolve affected users for action={} targetId={}", action, targetId, e);
@@ -120,7 +237,7 @@ public class AuditTargetResolver {
      * export, which must never show a raw UUID. Empty string (never a UUID) when unresolvable.
      */
     public String resolveEmployeeCode(String action, UUID targetId) {
-        if (targetId == null) return "";
+        if (targetId == null || hasNoAffectedUser(action)) return "";
         try {
             UUID affectedUserId = resolveAffectedUserId(action, targetId);
             return employeeRepository.findById(affectedUserId).map(Employee::getEmployeeCode).orElse("");
@@ -140,6 +257,29 @@ public class AuditTargetResolver {
         if (action.startsWith("LEAVE_REQUEST_")) {
             return leaveRequestRepository.findById(targetId)
                     .map(LeaveRequest::getEmployeeUserId).orElse(targetId);
+        }
+        // Leave actions whose target_id is a leave request, though not named LEAVE_REQUEST_*.
+        if (action.startsWith("LEAVE_CANCELLATION_") || action.startsWith("LEAVE_APPROVAL_")) {
+            return leaveRequestRepository.findById(targetId)
+                    .map(LeaveRequest::getEmployeeUserId).orElse(targetId);
+        }
+        // target_id is the employee's leave balance (manual / bulk / opening-balance adjustments, expiries).
+        if (action.equals("LEAVE_BALANCE_ADJUSTED") || action.equals("LEAVE_CARRY_FORWARD_EXPIRED")) {
+            return leaveBalanceRepository.findById(targetId)
+                    .map(LeaveBalance::getEmployeeUserId).orElse(targetId);
+        }
+        if (action.equals("LEAVE_CARRY_FORWARD_TOPPED_UP")) {
+            return leaveCarryForwardTransferRepository.findById(targetId)
+                    .map(LeaveCarryForwardTransfer::getEmployeeUserId).orElse(targetId);
+        }
+        if (action.equals("LEAVE_YEAR_END_LINE_ADJUSTED")) {
+            return leaveYearEndRunLineRepository.findById(targetId)
+                    .map(LeaveYearEndRunLine::getEmployeeUserId).orElse(targetId);
+        }
+        // The approver whose leave approvals were handed over.
+        if (action.startsWith("APPROVAL_DELEGATION_")) {
+            return approvalDelegationRepository.findById(targetId)
+                    .map(ApprovalDelegation::getDelegatorUserId).orElse(targetId);
         }
         if (action.startsWith("EXPENSE_")) {
             return expenseClaimRepository.findById(targetId)

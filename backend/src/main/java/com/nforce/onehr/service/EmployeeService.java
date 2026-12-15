@@ -47,6 +47,7 @@ public class EmployeeService {
     private final AuditSnapshotSerializer auditSnapshot;
     private final EmailService emailService;
     private final LeaveService leaveService;
+    private final ProbationService probationService;
     private final EmployeeCodeGenerator employeeCodeGenerator;
     // Only for createEmployee's initial EmployeeShiftAssignment (effective the admin's own chosen
     // Effective From date, when a Shift is explicitly chosen at creation) — mirrors
@@ -56,6 +57,8 @@ public class EmployeeService {
     // Only for the "Effective From cannot be in the past" check below — the org-wide business-day
     // clock (see AttendanceProperties.zone's own Javadoc), never the JVM default (UTC on Railway).
     private final AttendanceProperties attendanceProperties;
+    private final org.springframework.context.ApplicationEventPublisher applicationEventPublisher; // PN-04
+    private final com.nforce.onehr.service.revert.RevertJournal revertJournal;
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -178,7 +181,10 @@ public class EmployeeService {
             emp.setShift(shift);
             selectedShift = shift;
         }
+        probationService.applyOnCreate(emp, req.getProbationEndDate(), req.getNoProbation());
         emp = employeeRepository.save(emp);
+        probationService.recordCreated(emp, actor.getId());
+        applicationEventPublisher.publishEvent(new com.nforce.onehr.service.assignment.EmployeeAttributesChangedEvent(emp.getUserId())); // PN-04
         leaveService.initializeDefaultBalances(newUser.getId());
 
         if (selectedShift != null) {
@@ -229,6 +235,18 @@ public class EmployeeService {
                 .collect(Collectors.toList());
     }
 
+    /** As {@link #listEmployees()}, limited to {@code userIds} (callers resolve the ids from the actor's scope first). */
+    @Transactional(readOnly = true)
+    public List<EmployeeResponse> listEmployees(java.util.Collection<UUID> userIds) {
+        if (userIds.isEmpty()) return List.of();
+        List<Employee> staff = employeeRepository.findAllById(userIds).stream()
+                .filter(e -> e.getUser() == null || e.getUser().getDeletedAt() == null).toList();
+        Map<UUID, EmployeeResponse.ManagerRef> managers =
+                findCurrentManagersBulk(staff.stream().map(Employee::getUserId).toList());
+        return staff.stream().map(e -> toResponse(e, managers.get(e.getUserId()), e.getUser(), null))
+                .collect(Collectors.toList());
+    }
+
     /**
      * HR Admin + Super Admin. Server-side searched/paginated EMPLOYEE-role staff who don't yet
      * have an onboarding checklist — backs OnboardingService#eligibleEmployeesPaged (the
@@ -275,6 +293,9 @@ public class EmployeeService {
         }
 
         String before = auditSnapshot.toJson(employeeSnapshot(emp));
+        UUID managerId = historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(userId)
+                .map(EmployeeManagerHistory::getManagerUserId).orElse(null);
+        Map<String, Object> revertBefore = com.nforce.onehr.service.revert.EmployeeRevertHandler.fields(emp, emp.getUser(), managerId);
 
         if (req.getFullName() != null && !req.getFullName().isBlank())
             emp.setFullName(req.getFullName().trim());
@@ -329,8 +350,19 @@ public class EmployeeService {
         }
 
         emp = employeeRepository.save(emp);
+        applicationEventPublisher.publishEvent(new com.nforce.onehr.service.assignment.EmployeeAttributesChangedEvent(emp.getUserId())); // PN-04
         String after = auditSnapshot.toJson(employeeSnapshot(emp));
         auditService.log(actor.getId(), "EMPLOYEE_UPDATED", userId, before, after);
+        // HR Revert (employees:REVERT): the fields this edit actually changed, with their prior values.
+        List<Map<String, Object>> diff = com.nforce.onehr.service.revert.EmployeeRevertHandler.changed(revertBefore,
+                com.nforce.onehr.service.revert.EmployeeRevertHandler.fields(emp, emp.getUser(), managerId));
+        if (!diff.get(0).isEmpty()) {
+            revertJournal.record(com.nforce.onehr.service.revert.RevertJournal.entry("employees",
+                            com.nforce.onehr.service.revert.EmployeeRevertHandler.FIELDS_UPDATED, "EMPLOYEE", userId)
+                    .subject(userId).actor(actor.getId())
+                    .summary(emp.getFullName() + ": " + String.join(", ", diff.get(1).keySet()) + " changed")
+                    .before(diff.get(0)).after(diff.get(1)).redoable(true));
+        }
         return toResponse(emp, findCurrentManager(userId), emp.getUser(), null);
     }
 

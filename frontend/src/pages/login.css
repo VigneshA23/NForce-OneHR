@@ -111,9 +111,17 @@
 .nf-lg-card form > :nth-child(4) { animation-delay: .36s; }
 @media (prefers-reduced-motion: reduce) { .nf-lg-card > *, .nf-lg-card form > * { animation: none; } }
 
-/* signed in: the button turns green and draws a tick */
+/* signed in: the button turns green and draws a tick, and confetti bursts out of it */
+.nf-lg-btnwrap { position: relative; }
 .nf-lg-submit.is-done { opacity: 1 !important; cursor: default; transform: none; background: linear-gradient(180deg, #22b35e 0%, #15803d 100%); box-shadow: 0 8px 20px rgba(21, 128, 61, .35); animation: nf-lg-pop .35s ease; }
 @keyframes nf-lg-pop { 0% { transform: scale(.97); } 60% { transform: scale(1.025); } 100% { transform: scale(1); } }
 .nf-lg-tick-ring { stroke-dasharray: 63; stroke-dashoffset: 63; animation: nf-lg-draw .45s ease forwards; }
 .nf-lg-tick-mark { stroke-dasharray: 20; stroke-dashoffset: 20; animation: nf-lg-draw .3s .32s ease forwards; }
 @keyframes nf-lg-draw { to { stroke-dashoffset: 0; } }
+.nf-lg-confetti { position: absolute; top: 50%; left: 50%; border-radius: 50%; pointer-events: none; opacity: 0; animation: nf-lg-confetti .65s ease-out forwards; }
+@keyframes nf-lg-confetti {
+  0% { transform: translate(-50%, -50%) scale(0); opacity: 1; }
+  55% { opacity: .85; }
+  100% { transform: translate(calc(-50% + var(--dx, 0px)), calc(-50% + var(--dy, 0px))) scale(1); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .nf-lg-confetti { display: none; } }

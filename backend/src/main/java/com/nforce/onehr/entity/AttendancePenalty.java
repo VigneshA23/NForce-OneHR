@@ -86,6 +86,11 @@ public class AttendancePenalty {
     @Column(name = "cancellation_reason", columnDefinition = "TEXT")
     private String cancellationReason;
 
+    // Null until the employee has been emailed about this penalty. Set only by
+    // PenaltyEmailService (the nightly job's paced email step), so a refused send is retried.
+    @Column(name = "notified_at")
+    private LocalDateTime notifiedAt;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

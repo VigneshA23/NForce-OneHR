@@ -3,6 +3,7 @@ import { Download, Filter, UsersRound, UserCheck } from 'lucide-react';
 import { usePaged } from '../../components/usePaged';
 import { TablePagination } from '../../components/TablePagination';
 import * as XLSX from 'xlsx';
+import { autoSizeColumns } from '../../lib/xlsxColumns';
 import { benchApi, BENCH_REASON_LABELS, CLOSE_REASON_LABELS, type AgingConfig, type AllocationOption, type BenchCloseReason, type BenchListRow } from '../../api/bench';
 import { skillsApi, type Skill } from '../../api/skills';
 import { toExportRows } from './benchExport';
@@ -23,6 +24,7 @@ function EndBenchPanel({ token, row, onDone, onCancel }: { token: string; row: B
   async function submit() {
     setError('');
     if (!allocationId && !closeReason) { setError('Link an allocation, or choose a reason for closing without one'); return; }
+    if (!allocationId && closeReason === 'OTHER' && !note.trim()) { setError('Add a note explaining why bench is ending (required when the reason is Other)'); return; }
     setSaving(true);
     try {
       await benchApi.end(token, row.id, allocationId
@@ -57,7 +59,7 @@ function EndBenchPanel({ token, row, onDone, onCancel }: { token: string; row: B
           </select>
         </div>
         <div>
-          <label style={labelStyle}>Note (optional)</label>
+          <label style={labelStyle}>{!allocationId && closeReason === 'OTHER' ? 'Note (required)' : 'Note (optional)'}</label>
           <input value={note} onChange={e => setNote(e.target.value)} maxLength={500} style={inputStyle} />
         </div>
       </div>
@@ -76,6 +78,7 @@ export default function BenchListSection({ token }: { token: string }) {
   const [taxonomy, setTaxonomy] = useState<Skill[]>([]);
   const [bucket, setBucket] = useState('');
   const [skillIds, setSkillIds] = useState<string[]>([]);
+  const [skillQuery, setSkillQuery] = useState('');
   const [mode, setMode] = useState<'AND' | 'OR'>('OR');
   const [rows, setRows] = useState<BenchListRow[] | null>(null);
   const benchPaged = usePaged(rows ?? []);
@@ -95,6 +98,9 @@ export default function BenchListSection({ token }: { token: string }) {
 
   useEffect(load, [load]);
 
+  const q = skillQuery.trim().toLowerCase();
+  const visibleSkills = taxonomy.filter(s => skillIds.includes(s.id) || s.skill.toLowerCase().includes(q));
+
   function toggleSkill(id: string) {
     setSkillIds(prev => (prev.includes(id) ? prev.filter(s => s !== id) : [...prev, id]));
   }
@@ -102,7 +108,9 @@ export default function BenchListSection({ token }: { token: string }) {
   function exportXlsx() {
     const sheet = toExportRows(rows ?? [], skillIds.length);
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sheet), 'Bench');
+    const ws = XLSX.utils.json_to_sheet(sheet);
+    if (sheet.length > 0) autoSizeColumns(ws, sheet, Object.keys(sheet[0])); // ONEHR-731: no truncated columns
+    XLSX.utils.book_append_sheet(wb, ws, 'Bench');
     XLSX.writeFile(wb, `bench-list-${todayLocal()}.xlsx`);
   }
 
@@ -120,9 +128,11 @@ export default function BenchListSection({ token }: { token: string }) {
           </div>
           <div style={{ flex: 1, minWidth: 260 }}>
             <label style={labelStyle}>Skills ({skillIds.length} selected)</label>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <input value={skillQuery} onChange={e => setSkillQuery(e.target.value)} placeholder="Search skills…" aria-label="Search skills" style={{ ...inputStyle, marginBottom: 8 }} />
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', maxHeight: 140, overflowY: 'auto' }}>
               {taxonomy.length === 0 && <span style={{ fontSize: 12, color: 'var(--txt-dim)' }}>No skills in the taxonomy yet. Add some in Settings.</span>}
-              {taxonomy.map(s => (
+              {taxonomy.length > 0 && visibleSkills.length === 0 && <span style={{ fontSize: 12, color: 'var(--txt-dim)' }}>No skill matches "{skillQuery}".</span>}
+              {visibleSkills.map(s => (
                 <button key={s.id} type="button" onClick={() => toggleSkill(s.id)} aria-pressed={skillIds.includes(s.id)}
                   className={skillIds.includes(s.id) ? 'nf-bn-chip is-on' : 'nf-bn-chip'}>
                   {s.skill}

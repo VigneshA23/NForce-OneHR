@@ -1,4 +1,5 @@
 import { API_ORIGIN } from './config';
+import type { EmployeeRecord } from './employees';
 
 function authHeaders(token: string) {
   return { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
@@ -87,6 +88,10 @@ export const projectsApi = {
     fetch(`${API_ORIGIN}/api/projects/${id}`, { method: 'PUT', headers: authHeaders(token), body: JSON.stringify(payload) })
       .then(handle<ProjectRecord>),
 
+  /** Only people the server accepts as project owner (hold projects:VIEW:TEAM). */
+  eligibleOwners: (token: string): Promise<{ userId: string; fullName: string }[]> =>
+    fetch(`${API_ORIGIN}/api/projects/eligible-owners`, { headers: authHeaders(token) }).then(handle<{ userId: string; fullName: string }[]>),
+
   listClients: (token: string): Promise<ClientRecord[]> =>
     fetch(`${API_ORIGIN}/api/projects/clients`, { headers: authHeaders(token) }).then(handle<ClientRecord[]>),
 
@@ -105,7 +110,33 @@ export interface EmployeeCapacity {
   allocations: { projectId: string; projectName: string | null; capacityPercent: number; startDate: string; endDate: string }[];
 }
 
+/** US-B08: one of the caller's own allocations — mirrors dto/allocation/MyAllocationResponse (read-only). */
+export type MyAllocationStatus = 'CURRENT' | 'UPCOMING';
+
+export interface MyAllocation {
+  id: string;
+  /** Null when the project is missing — the UI shows a placeholder. */
+  projectName: string | null;
+  /** Null when the project has no client tag. */
+  clientName: string | null;
+  capacityPercent: number;
+  startDate: string;
+  /** Effective end: the actual end date when released early, else the planned one. */
+  endDate: string;
+  /** The project's status as shown today (an ACTIVE project past its end date counts as CLOSED). Null if the project row is missing. */
+  projectStatus: ProjectStatus | null;
+  status: MyAllocationStatus;
+}
+
 export const projectAllocationsApi = {
+  /** US-B08: the signed-in employee's own current and upcoming allocations. The server resolves who "me" is. */
+  mine: (token: string): Promise<MyAllocation[]> =>
+    fetch(`${API_ORIGIN}/api/allocations/me`, { headers: authHeaders(token) }).then(handle<MyAllocation[]>),
+
+  /** Employees the caller may allocate (server-scoped: direct reports for Team, everyone for Organization). */
+  employees: (token: string): Promise<EmployeeRecord[]> =>
+    fetch(`${API_ORIGIN}/api/allocations/employees`, { headers: authHeaders(token) }).then(handle<EmployeeRecord[]>),
+
   /** US-B05/B13: Manager sees own direct reports only (server-scoped); HR/Super Admin: everyone. Filters AND together. */
   capacity: (token: string, filters: { departmentId?: string; projectId?: string } = {}): Promise<EmployeeCapacity[]> => {
     const qs = new URLSearchParams(Object.entries(filters).filter(([, v]) => v) as [string, string][]).toString();

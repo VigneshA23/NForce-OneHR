@@ -16,4 +16,27 @@ public class MyPermissionsResponse {
     // (curated per system role), so this is how a custom role's grants surface extra nav items
     // without reshaping any system role's curated nav — see frontend permissions.ts.
     Map<String, Map<String, Set<String>>> customRolePermissions;
+    /** True for an active Account Owner (V346): unlocks the Governance page. */
+    boolean accountOwner;
+    /** Every "module:ACTION" an Account Owner fence governs (for the Roles editor's "Fenced" badge). */
+    List<String> fencedPermissions;
+    /** Fenced "module:ACTION" -> the widest scope this user may assign to others (delegation grants). */
+    Map<String, String> delegablePermissions;
+
+    public MyPermissionsResponse(String primaryRole, List<String> roles, Map<String, Map<String, Set<String>>> permissions,
+                                 Map<String, Map<String, Set<String>>> customRolePermissions) {
+        this(primaryRole, roles, permissions, customRolePermissions, false, List.of(), Map.of());
+    }
+
+    public MyPermissionsResponse(String primaryRole, List<String> roles, Map<String, Map<String, Set<String>>> permissions,
+                                 Map<String, Map<String, Set<String>>> customRolePermissions, boolean accountOwner,
+                                 List<String> fencedPermissions, Map<String, String> delegablePermissions) {
+        this.primaryRole = primaryRole;
+        this.roles = roles;
+        this.permissions = permissions;
+        this.customRolePermissions = customRolePermissions;
+        this.accountOwner = accountOwner;
+        this.fencedPermissions = fencedPermissions;
+        this.delegablePermissions = delegablePermissions;
+    }
 }

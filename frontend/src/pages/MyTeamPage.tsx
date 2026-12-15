@@ -2,12 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useSearchParams } from 'react-router-dom';
 import * as XLSX from 'xlsx';
-import { ChevronDown, ChevronUp, Search, Check, X, AlertTriangle, Users, CheckCircle2, Clock, Home, MapPin, Mail, Sparkles, Award, BookOpen, Target, ExternalLink, LayoutGrid, ClipboardCheck, Hourglass, Laptop, Repeat, LogIn, CalendarCheck, Timer, CalendarClock, ArrowUpRight, FileBarChart } from 'lucide-react';
+import { autoSizeColumns } from '../lib/xlsxColumns';
+import { ChevronDown, ChevronUp, Search, Check, X, AlertTriangle, Users, CheckCircle2, Clock, Home, MapPin, Mail, Sparkles, Award, BookOpen, Target, ExternalLink, LayoutGrid, ClipboardCheck, Hourglass, Laptop, Repeat, LogIn, CalendarCheck, Timer, CalendarClock, ArrowUpRight, FileBarChart, UsersRound, Gauge, ShieldAlert, Ban, Gavel, Coffee, Turtle, Clock3, Layers } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import { toShellRole } from '../lib/nav.config';
 import { hasPermission } from '../lib/permissions';
+import { useCan } from '../lib/access';
 import { useToast } from '../context/ToastContext';
+import PenaltyDisputesPanel from './my-team/PenaltyDisputesPanel';
+import PenaltyAnalyticsTab from './my-team/PenaltyAnalyticsTab';
 import { dashboardApi, type DirectReport } from '../api/dashboard';
 import {
   attendanceApi, regularizationApi, penaltiesApi, type AttendanceRecord,
@@ -17,6 +21,7 @@ import {
   type PenaltyRow, type PenaltyFilters, type AttendancePenaltyStatus, type RegularizationRecord,
 } from '../api/attendance';
 import { KebabMenu } from '../components/KebabMenu';
+import { RecentChangesButton, useRecordRevert } from '../components/revert/RevertActions';
 import { TablePagination, PAGE_SIZE_OPTIONS, clampPage, paginate } from '../components/TablePagination';
 import { leaveApi, type LeaveBalance, type LeaveRequestRecord } from '../api/leave';
 import { attendanceRequestApi, type AttendanceRequestRecord } from '../api/attendanceRequests';
@@ -31,9 +36,13 @@ import { reportsApi, type AttendanceRequestReportType, type AttendanceRequestRep
 import { orgApi, type DepartmentRow, type LocationRow } from '../api/org';
 import { directoryApi, type DirectoryEntry } from '../api/directory';
 import { kudosApi } from '../api/kudos';
-import { projectAllocationsApi } from '../api/projectAllocations';
+import { projectAllocationsApi, projectsApi } from '../api/projectAllocations';
 import TeamCapacityTab from './my-team/TeamCapacityTab';
 import { StatusBadge, inactiveDimStyle } from '../components/EmployeeStatus';
+import DashTile from '../components/DashTile';
+import { roundDays, hasYearlyQuota, yearlyQuota, viewableBalanceYears, leaveYearLabel } from '../utils/leaveDays';
+import { useLeaveYear } from '../hooks/useLeaveYear';
+import './myTeamTabs.css';
 import { EmployeeAvatar } from '../components/EmployeeAvatar';
 import { TypeBadge, groupRequestsByType, TYPE_LABELS } from '../components/TypeBadge';
 import './myTeamAttention.css';
@@ -45,12 +54,14 @@ import { teamGrowthApi, type TeamGrowthSummary } from '../api/teamGrowth';
 import { DetailModalShell } from '../components/TeamGrowthModal';
 import { ChipGroup, TabBar } from '../components/TabBar';
 import type { CertificateEntry, LearningEntry } from '../api/profile';
+import WfhRosterTab from './wfh/WfhRosterTab';
 import {
   MyTeamHero, TeamStatusCard, AttendanceSummaryCard, QuickActionsCard, TeamCalendarPanel,
   MemberGridSection, MemberGrid, MemberCard, Pill, prettyEmploymentType,
   buildDayContext, summarizeMonth, buildQuickActions,
   type MemberRow, type TeamMetrics, type AvatarRenderer,
 } from './my-team/MyTeamRedesign';
+import { openPicker } from '../utils/openPicker';
 
 /* ── Date helpers (local to this page, matching the codebase's per-page convention) ── */
 function todayIsoDate(): string {
@@ -86,7 +97,7 @@ function toISO(d: Date): string {
 }
 // Backend LocalDateTime strings are naive wall-clock digits already in the record's own
 // resolved zone (browser-reported at Check-In/Web Clock-In, see AttendanceService.resolveZone)
-// — there is nothing left to convert. Parsing with 'Z' and formatting with timeZone: 'UTC' reads
+// - there is nothing left to convert. Parsing with 'Z' and formatting with timeZone: 'UTC' reads
 // those digits back out verbatim, regardless of the *viewer's* own browser timezone. Previously
 // this appended '+05:30' (assumed IST) and let toLocaleTimeString re-project into the viewer's
 // local zone, mislabeling and re-shifting any non-IST employee's recorded time.
@@ -97,7 +108,7 @@ function fmtTime(iso?: string | null) {
   return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'UTC' });
 }
 // Shift start/end are plain LocalTime strings (e.g. "20:30:00") with no date/zone component at
-// all — they represent the employee's own configured LOCAL shift time, not an instant to
+// all - they represent the employee's own configured LOCAL shift time, not an instant to
 // convert. Formatted directly, deliberately without any Date()/timezone math, so a viewer in a
 // different zone (e.g. India HR looking at a US employee's shift) sees the employee's actual
 // configured hours rather than having them silently reprojected into the viewer's own zone.
@@ -113,12 +124,12 @@ function fmtDateShort(iso?: string | null) {
   if (!iso) return '-';
   return new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 }
-/** "Sep 16, 2026" — full date incl. year, for Effective From displays (a scheduled date can be far enough out that the bare day/month above would be ambiguous). */
+/** "Sep 16, 2026" - full date incl. year, for Effective From displays (a scheduled date can be far enough out that the bare day/month above would be ambiguous). */
 function fmtEffectiveDate(iso: string) {
   return new Date(iso + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 const WEEK_CHIPS = ['M', 'T', 'W', 'T', 'F'];
-// Team calendar rows per page — a full month's daily indicators makes each row wide, so a large
+// Team calendar rows per page - a full month's daily indicators makes each row wide, so a large
 // team (30+ direct reports) otherwise turns the calendar into an unbroken multi-screen scroll.
 const TEAM_CALENDAR_PAGE_SIZE = 15;
 
@@ -127,10 +138,19 @@ const overlayStyle: React.CSSProperties = { position: 'fixed', inset: 0, backgro
 const modalStyle: React.CSSProperties = { background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 12, width: '94vw', maxWidth: 480, maxHeight: '90vh', overflowY: 'auto', boxShadow: '0 24px 64px rgba(0,0,0,.55)' };
 const labelStyle: React.CSSProperties = { display: 'block', fontSize: 11, fontWeight: 600, color: 'var(--txt-mut)', marginBottom: 5, textTransform: 'uppercase', letterSpacing: '.06em' };
 const inputStyle: React.CSSProperties = { width: '100%', background: 'var(--shell)', border: '1px solid var(--line2)', borderRadius: 6, padding: '9px 11px', color: 'var(--txt)', fontSize: 13, boxSizing: 'border-box', outline: 'none' };
-const panelStyle: React.CSSProperties = { background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 10, overflow: 'hidden' };
-const panelHeadStyle: React.CSSProperties = { padding: '14px 18px', borderBottom: '1px solid var(--line)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 };
-const panelTitleStyle: React.CSSProperties = { fontFamily: 'Inter, sans-serif', fontWeight: 700, fontSize: 14, color: 'var(--txt)' };
-const panelCountStyle: React.CSSProperties = { fontSize: 11, fontWeight: 700, color: 'var(--txt-mut)', background: 'var(--raised2)', padding: '2px 8px', borderRadius: 20 };
+const panelStyle: React.CSSProperties = { background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 18, overflow: 'hidden', boxShadow: '0 4px 14px rgba(16, 24, 40, .05)' };
+const panelHeadStyle: React.CSSProperties = { padding: '15px 20px', borderBottom: '1px solid var(--line)', background: 'linear-gradient(135deg, color-mix(in srgb, var(--brand) 9%, var(--panel)), var(--panel))', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 };
+const panelTitleStyle: React.CSSProperties = { fontFamily: '"Space Grotesk", Inter, sans-serif', fontWeight: 700, fontSize: 15, letterSpacing: '-.01em', color: 'var(--txt)' };
+const panelCountStyle: React.CSSProperties = { fontSize: 11, fontWeight: 700, color: 'var(--brand)', background: 'color-mix(in srgb, var(--brand) 11%, var(--panel))', border: '1px solid color-mix(in srgb, var(--brand) 24%, var(--line))', padding: '3px 10px', borderRadius: 20 };
+
+/** Summary tiles shown at the top of each My Team tab (same DashTile every other page uses). */
+function TabTiles({ items }: { items: { icon: React.ReactNode; label: string; value: string | number; sub?: string; accent: string }[] }) {
+  return (
+    <div className="nf-dash-row" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12 }}>
+      {items.map(t => <DashTile key={t.label} icon={t.icon} label={t.label} value={String(t.value)} sub={t.sub} accent={t.accent} />)}
+    </div>
+  );
+}
 
 function Avatar({ userId, name, size = 34 }: { userId?: string | null; name: string; size?: number }) {
   return (
@@ -258,7 +278,7 @@ function AttentionQueueItem({ item, token, onDone }: { item: ApprovalItem; token
 }
 
 /* ── Needs your attention: the pending queue. The list scrolls inside the card (so the page itself
- *  stays short), and the type chips only narrow what is shown — they never change what is pending. ── */
+ *  stays short), and the type chips only narrow what is shown - they never change what is pending. ── */
 export function AttentionPanel({ items, token, onDone }: { items: ApprovalItem[]; token: string; onDone: (id: string) => void }) {
   const [filter, setFilter] = useState<RequestType | 'ALL'>('ALL');
   const order: RequestType[] = ['LEAVE', 'REGULARIZATION', 'EXPENSE', 'ASSET_REQUEST'];
@@ -376,12 +396,12 @@ export function EmployeeDetailModal({ row, onClose }: { row: RosterRow; onClose:
 }
 
 /**
- * Employment details for one employee — what clicking an avatar in either "Not in yet today"
+ * Employment details for one employee - what clicking an avatar in either "Not in yet today"
  * card opens instead of EmployeeDetailModal's attendance/requests view. No personal fields (DOB,
- * personal email, address, emergency contact) — employment info only, same field set as the
+ * personal email, address, emergency contact) - employment info only, same field set as the
  * Directory tab's own detail panel (DirectoryPage.tsx), and available for any employee since
  * DirectoryEntry itself already comes from the org-wide, unrestricted "/employees/directory" and
- * "/employees/my-peers" endpoints — no manager-only gating needed.
+ * "/employees/my-peers" endpoints - no manager-only gating needed.
  */
 export function EmployeeDetailsModal({ entry, onClose }: { entry: DirectoryEntry; onClose: () => void }) {
   return createPortal(
@@ -423,7 +443,7 @@ function Row({ label, value }: { label: string; value: string }) {
 }
 
 /**
- * Full "Not in yet today" roster — the card itself only previews a handful of avatars, this is
+ * Full "Not in yet today" roster - the card itself only previews a handful of avatars, this is
  * what "View employees" opens so a 100+-person team stays scrollable instead of growing the
  * card (or this modal) without bound. Reuses the same overlay/modal chrome and Avatar as
  * EmployeeDetailModal rather than introducing a second list/modal system.
@@ -459,7 +479,7 @@ export function NotInYetListModal({ people, onSelect, onClose }: {
   );
 }
 
-/* ── Tooltip (hover/focus-only, portal-rendered) — same minimal pattern as AttendancePage's
+/* ── Tooltip (hover/focus-only, portal-rendered) - same minimal pattern as AttendancePage's
  * local Tooltip (no shared tooltip component exists yet in this project, and no UI library is
  * installed); duplicated here rather than extracted/shared to keep this change scoped to this
  * page. Rendered through a portal so it always sits above the KPI card's own stacking context. */
@@ -519,7 +539,7 @@ function Tooltip({ content, children }: { content: React.ReactNode; children: Re
 }
 
 /**
- * Generic "employees behind this KPI" modal — every employee-related KPI card opens this
+ * Generic "employees behind this KPI" modal - every employee-related KPI card opens this
  * instead of ever printing a name directly on the card (ONEHR-334). Reuses the same overlay/
  * modal chrome and Avatar as the other My Team modals (NotInYetListModal, EmployeeDetailModal)
  * rather than introducing a new modal system. Long names ellipsis instead of wrapping/pushing
@@ -527,9 +547,9 @@ function Tooltip({ content, children }: { content: React.ReactNode; children: Re
  * modal itself never grows unbounded.
  */
 /** One row's worth of `KpiEmployeesModal` data. `active` defaults to true (attendance-derived
- * KPIs have no inactive-employee concept today); `badge` is an optional trailing element — e.g.
+ * KPIs have no inactive-employee concept today); `badge` is an optional trailing element - e.g.
  * "Needs your attention" uses it for the LEAVE/REGULARIZATION TypeBadge, since that KPI's count
- * is pending *requests* (an employee with two open requests appears twice, by design — see the
+ * is pending *requests* (an employee with two open requests appears twice, by design - see the
  * KpiCard call sites) rather than unique employees. */
 interface KpiPerson {
   userId: string;
@@ -571,30 +591,22 @@ function KpiEmployeesModal({ title, description, people, onClose }: {
   );
 }
 
-/* ── KPI card — `onClick` (only passed when the count is > 0) makes the whole card a button
+/* ── KPI card - `onClick` (only passed when the count is > 0) makes the whole card a button
  * that opens KpiEmployeesModal, with a "Click to view employees" tooltip as the hover/focus
  * affordance; cards with no employee-level drilldown (e.g. Team size, Needs your attention)
  * stay static, exactly as before. ── */
 export function KpiCard({ icon, iconColor, label, value, note, onClick }: { icon: React.ReactNode; iconColor: string; label: string; value: React.ReactNode; note: string; onClick?: () => void }) {
+  // Shared dashboard tile (accent bar, tinted fade, icon box) so these match every other page's tiles.
+  const accent = iconColor === 'var(--txt-mut)' ? 'var(--brand)' : iconColor;
   const card = (
-    <div
-      className={onClick ? 'nf-mk is-click' : 'nf-mk'}
-      style={{ ['--mk' as string]: iconColor }}
-      {...(onClick ? {
-        role: 'button' as const,
-        tabIndex: 0,
-        onClick,
-        onKeyDown: (e: React.KeyboardEvent<HTMLDivElement>) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } },
-        'aria-label': `${label}, click to view employees`,
-      } : {})}
-    >
-      <div className="nf-mk-top">
-        <span className="nf-mk-ico">{icon}</span>
-        <span className="nf-mk-label">{label}</span>
-      </div>
-      <div className="nf-mk-val">{value}</div>
-      <div className="nf-mk-note">{note}</div>
-    </div>
+    <DashTile
+      icon={icon}
+      label={label}
+      value={String(value)}
+      sub={note}
+      accent={accent}
+      onClick={onClick}
+    />
   );
   return onClick ? <Tooltip content="Click to view employees">{card}</Tooltip> : card;
 }
@@ -712,26 +724,43 @@ function formatDays(n: number): string {
   return Number.isInteger(v) ? String(v) : v.toFixed(1);
 }
 
-/** Roster card's current-year leave balance, one entry per paid leave type (`null` = loading). */
-function LeaveBalanceLine({ balances }: { balances: LeaveBalance[] | null }) {
-  const labelStyle: React.CSSProperties = { fontSize: 10, fontWeight: 700, color: 'var(--txt-dim)', textTransform: 'uppercase', letterSpacing: '.05em' };
+/** What is left of a balance: credited days left, or for a year that hasn't started, the expected days left (YE-04). */
+function daysLeft(b: LeaveBalance): number {
+  return b.expected ? Number(b.availableToApplyDays ?? 0) : Number(b.remainingDays ?? 0);
+}
+
+/** Roster card's leave balance (current year, or `year` = next year's expected view), one entry per paid type (`null` = loading). */
+export function LeaveBalanceLine({ balances, year }: { balances: LeaveBalance[] | null; year?: number }) {
+  // One compact line (total days left); the per-type breakdown opens on click so the card stays short.
+  const muted: React.CSSProperties = { fontSize: 11.5, color: 'var(--txt-dim)' };
+  const label = year != null ? `${leaveYearLabel(year)} leave balance` : 'Leave balance';
+  if (balances === null) return <div style={muted}>{label}: Loading…</div>;
+  if (balances.filter(hasYearlyQuota).length === 0) return <div style={muted}>{label}: none on file</div>;
+  // Same rule as the Dashboard tile and the Leave page: types with no quota are left out and a
+  // negative remaining balance counts as 0, so the numbers never disagree across pages.
+  const quota = balances.filter(hasYearlyQuota);
+  const left = roundDays(quota.reduce((a, b) => a + Math.max(0, daysLeft(b)), 0));
+  const expected = quota.some(b => b.expected);
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-      <span style={labelStyle}>Leave balance</span>
-      {balances === null ? (
-        <span style={{ fontSize: 11.5, color: 'var(--txt-dim)' }}>Loading…</span>
-      ) : balances.length === 0 ? (
-        <span style={{ fontSize: 11.5, color: 'var(--txt-dim)' }}>No balance on file</span>
-      ) : balances.map(b => (
-        <span key={b.leaveTypeCode} style={{ fontSize: 11.5, color: 'var(--txt-mut)' }}>
-          {b.leaveTypeName}: <strong style={{ color: 'var(--txt)' }}>{formatDays(b.remainingDays)}</strong> of {formatDays(b.totalDays)} days remaining
-        </span>
-      ))}
-    </div>
+    <details className="nf-mt-lb">
+      <summary>
+        <span className="nf-mt-lb-k">{label}</span>
+        <span className="nf-mt-lb-v"><strong>{formatDays(left)}</strong> days {expected ? 'expected' : 'left'}</span>
+        <ChevronDown size={13} className="nf-mt-lb-chev" />
+      </summary>
+      <div className="nf-mt-lb-list">
+        {quota.map(b => (
+          <div key={b.leaveTypeCode}>
+            <span>{b.leaveTypeName}</span>
+            <span><strong>{formatDays(daysLeft(b))}</strong> / {formatDays(yearlyQuota(b))}</span>
+          </div>
+        ))}
+      </div>
+    </details>
   );
 }
 
-/** `${employeeUserId}:${requestDate}` keys for approved WFH requests — calendar day-cell lookup. */
+/** `${employeeUserId}:${requestDate}` keys for approved WFH requests - calendar day-cell lookup. */
 function wfhDayKeysFrom(requests: AttendanceRequestRecord[]): Set<string> {
   return new Set(requests
     .filter(r => r.status === 'APPROVED' && r.requestType === 'WFH')
@@ -743,9 +772,9 @@ function DateRangeControl({ from, to, onFrom, onTo }: { from: string; to: string
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 18px', borderBottom: '1px solid var(--line)', flexWrap: 'wrap' }}>
       <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--txt-mut)' }}>Date range</span>
-      <input type="date" value={from} max={to} onChange={e => onFrom(e.target.value)} style={{ ...inputStyle, width: 'auto', padding: '6px 9px' }} />
+      <input type="date" onClick={openPicker} value={from} max={to} onChange={e => onFrom(e.target.value)} style={{ ...inputStyle, width: 'auto', padding: '6px 9px' }} />
       <span style={{ color: 'var(--txt-dim)', fontSize: 12 }}>to</span>
-      <input type="date" value={to} min={from} max={todayIsoDate()} onChange={e => onTo(e.target.value)} style={{ ...inputStyle, width: 'auto', padding: '6px 9px' }} />
+      <input type="date" onClick={openPicker} value={to} min={from} max={todayIsoDate()} onChange={e => onTo(e.target.value)} style={{ ...inputStyle, width: 'auto', padding: '6px 9px' }} />
     </div>
   );
 }
@@ -783,8 +812,8 @@ function EffortRow({ entry }: { entry: TeamEffortEntry }) {
         <div style={{ fontSize: 11, color: 'var(--txt-mut)' }}>{entry.designationName ?? '-'}</div>
       </div>
       <div style={{ flex: 1, minWidth: 100 }}>
-        <div style={{ height: 6, borderRadius: 4, background: 'var(--raised2)', overflow: 'hidden' }}>
-          <div style={{ height: '100%', width: `${fillPct}%`, borderRadius: 4, background: 'var(--brand-bright)' }} />
+        <div style={{ height: 8, borderRadius: 999, background: 'var(--raised2)', overflow: 'hidden' }}>
+          <div style={{ height: '100%', width: `${fillPct}%`, borderRadius: 999, background: 'linear-gradient(90deg, color-mix(in srgb, var(--brand-bright) 60%, #fff), var(--brand-bright))' }} />
         </div>
       </div>
       <div style={{ fontSize: 11.5, color: 'var(--txt-mut)', whiteSpace: 'nowrap' }}>
@@ -794,7 +823,7 @@ function EffortRow({ entry }: { entry: TeamEffortEntry }) {
   );
 }
 
-/* ══ Team Punctuality / On-Time Leaderboard — "on time" == attendance.status PRESENT ══ */
+/* ══ Team Punctuality / On-Time Leaderboard - "on time" == attendance.status PRESENT ══ */
 function PunctualityRow({ entry }: { entry: PunctualityLeaderboardEntry }) {
   const fillPct = Math.min(100, entry.percentage);
   return (
@@ -805,8 +834,8 @@ function PunctualityRow({ entry }: { entry: PunctualityLeaderboardEntry }) {
         <div style={{ fontSize: 11, color: 'var(--txt-mut)' }}>{entry.designationName ?? '-'}</div>
       </div>
       <div style={{ flex: 1, minWidth: 100 }}>
-        <div style={{ height: 6, borderRadius: 4, background: 'var(--raised2)', overflow: 'hidden' }}>
-          <div style={{ height: '100%', width: `${fillPct}%`, borderRadius: 4, background: 'var(--ok)' }} />
+        <div style={{ height: 8, borderRadius: 999, background: 'var(--raised2)', overflow: 'hidden' }}>
+          <div style={{ height: '100%', width: `${fillPct}%`, borderRadius: 999, background: 'linear-gradient(90deg, color-mix(in srgb, var(--ok) 60%, #fff), var(--ok))' }} />
         </div>
       </div>
       <div style={{ fontSize: 11.5, color: 'var(--txt-mut)', whiteSpace: 'nowrap' }}>
@@ -872,7 +901,7 @@ function PunctualitySection({ from, to, token }: { from: string; to: string; tok
   );
 }
 
-function EffortTab({ token }: { token: string }) {
+export function EffortTab({ token }: { token: string }) {
   const { showToast } = useToast();
   const { from, setFrom, to, setTo } = useTeamDateRange(7);
   const [entries, setEntries] = useState<TeamEffortEntry[]>([]);
@@ -887,8 +916,20 @@ function EffortTab({ token }: { token: string }) {
       .finally(() => setLoading(false));
   }, [token, from, to]);
 
+  const avgHrs = entries.length ? entries.reduce((a, e) => a + e.avgHoursPerDay, 0) / entries.length : 0;
+  const totalHrs = entries.reduce((a, e) => a + e.hoursWorked, 0);
+  const metExpected = entries.filter(e => e.hoursWorked >= e.expectedHours).length;
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+    <div className="nf-mt-tab" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {!loading && entries.length > 0 && (
+        <TabTiles items={[
+          { icon: <UsersRound size={18} />, label: 'Employees tracked', value: entries.length, sub: 'In this date range', accent: 'var(--brand)' },
+          { icon: <Gauge size={18} />, label: 'Avg. hours / day', value: avgHrs.toFixed(1), sub: 'Across the team', accent: 'var(--info)' },
+          { icon: <Clock3 size={18} />, label: 'Hours worked', value: totalHrs.toFixed(0), sub: 'Team total', accent: 'var(--ok)' },
+          { icon: <CheckCircle2 size={18} />, label: 'Met expected hours', value: metExpected, sub: `of ${entries.length} employees`, accent: 'var(--warn)' },
+        ]} />
+      )}
       <div style={panelStyle}>
         <div style={panelHeadStyle}>
           <span style={panelTitleStyle}>Avg. Work Hours Leaderboard</span>
@@ -1030,7 +1071,7 @@ function BreaksTrend({ data }: { data: { date: string; avgBreaks: number }[] }) 
   );
 }
 
-function NegligenceTab({ token }: { token: string }) {
+export function NegligenceTab({ token }: { token: string }) {
   const { showToast } = useToast();
   const { from, setFrom, to, setTo } = useTeamDateRange(7);
   const [data, setData] = useState<TeamNegligenceResponse | null>(null);
@@ -1049,7 +1090,12 @@ function NegligenceTab({ token }: { token: string }) {
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+    <div className="nf-mt-tab" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <TabTiles items={[
+        { icon: <Turtle size={18} />, label: 'Late arrivals', value: data.lateArrivals.length, sub: 'Employees flagged', accent: 'var(--warn)' },
+        { icon: <Timer size={18} />, label: 'Least hours worked', value: data.leastHoursWorked.length, sub: 'Employees flagged', accent: 'var(--risk)' },
+        { icon: <Coffee size={18} />, label: 'Frequent breaks', value: data.frequentBreaks.length, sub: 'Employees flagged', accent: 'var(--info)' },
+      ]} />
       <div style={panelStyle}>
         <div style={panelHeadStyle}>
           <span style={panelTitleStyle}>Late Arrivals</span>
@@ -1105,7 +1151,7 @@ function NegligenceTab({ token }: { token: string }) {
   );
 }
 
-/* ══ ONEHR-108: Bulk-Edit Team Shift, Weekly Off & Penalisation Policy Assignments ══ */
+/* ══ ONEHR-108: Bulk-Edit Team Shift, Weekly Off & Penalization Policy Assignments ══ */
 function BulkButton({ label, disabled, onClick }: { label: string; disabled: boolean; onClick: () => void }) {
   return (
     <button onClick={onClick} disabled={disabled} style={{
@@ -1125,7 +1171,7 @@ interface AssignmentActionResult {
   failures: { label: string; reason: string }[];
 }
 
-function AssignmentsTab({ token }: { token: string }) {
+export function AssignmentsTab({ token }: { token: string }) {
   const { showToast } = useToast();
   const [lookups, setLookups] = useState<AssignmentLookups | null>(null);
   const [rows, setRows] = useState<EmployeeAssignmentRow[]>([]);
@@ -1135,8 +1181,8 @@ function AssignmentsTab({ token }: { token: string }) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkModal, setBulkModal] = useState<null | 'shift' | 'weeklyOff' | 'penalisation'>(null);
   const [bulkPickerValue, setBulkPickerValue] = useState('');
-  // Shift and (as of Phase 3) weeklyOff — defaults to today in the org's BUSINESS timezone (see
-  // businessTodayIsoDate's own doc comment — matches the backend's own "cannot be in the past"
+  // Shift and (as of Phase 3) weeklyOff - defaults to today in the org's BUSINESS timezone (see
+  // businessTodayIsoDate's own doc comment - matches the backend's own "cannot be in the past"
   // validation of this exact field, unlike the plain UTC-derived todayIsoDate() this page uses
   // for unrelated date ranges elsewhere). A genuinely valid, final choice, never auto-advanced to
   // "the next working day". Still ignored by the penalisation modal, which has no date picker of
@@ -1177,9 +1223,9 @@ function AssignmentsTab({ token }: { token: string }) {
 
   async function applyBulk() {
     if (!bulkModal || !bulkPickerValue || selected.size === 0) return;
-    // Shift and weeklyOff: Effective From is required, today or any future date — never a past
+    // Shift and weeklyOff: Effective From is required, today or any future date - never a past
     // one. Defense-in-depth: the date input's own `min` already keeps this from happening through
-    // normal use — the backend independently rejects it too regardless.
+    // normal use - the backend independently rejects it too regardless.
     if ((bulkModal === 'shift' || bulkModal === 'weeklyOff') && (!bulkEffectiveFrom || bulkEffectiveFrom < businessTodayIsoDate())) {
       showToast('error', 'Effective From is required and cannot be in the past.');
       return;
@@ -1237,7 +1283,17 @@ function AssignmentsTab({ token }: { token: string }) {
     : bulkModal === 'weeklyOff' ? lookups?.weeklyOffPolicies
     : lookups?.penalisationPolicies;
 
+  const withShift = rows.filter(r => r.shiftId).length;
   return (
+    <div className="nf-mt-tab" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {!loading && (
+        <TabTiles items={[
+          { icon: <UsersRound size={18} />, label: 'Team members', value: rows.length, sub: 'Matching these filters', accent: 'var(--brand)' },
+          { icon: <Clock3 size={18} />, label: 'Shift assigned', value: withShift, sub: 'Have a shift', accent: 'var(--ok)' },
+          { icon: <AlertTriangle size={18} />, label: 'No shift', value: rows.length - withShift, sub: 'Need an assignment', accent: 'var(--warn)' },
+          { icon: <Layers size={18} />, label: 'Selected', value: selected.size, sub: 'For a bulk update', accent: 'var(--info)' },
+        ]} />
+      )}
     <div style={panelStyle}>
       <div style={panelHeadStyle}>
         <span style={panelTitleStyle}>Time Assignments</span>
@@ -1260,7 +1316,7 @@ function AssignmentsTab({ token }: { token: string }) {
           </select>
         </div>
         <div>
-          <label style={labelStyle}>Penalisation policy</label>
+          <label style={labelStyle}>Penalization policy</label>
           <select value={filters.penalisationPolicyId ?? ''} onChange={e => setFilters(f => ({ ...f, penalisationPolicyId: e.target.value || undefined }))} style={{ ...inputStyle, width: 'auto' }}>
             <option value="">All policies</option>
             {lookups?.penalisationPolicies.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
@@ -1289,7 +1345,7 @@ function AssignmentsTab({ token }: { token: string }) {
       <div style={{ padding: '10px 18px', borderBottom: '1px solid var(--line)', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
         <BulkButton label="Update Shift" disabled={selected.size === 0} onClick={() => { setBulkModal('shift'); setBulkPickerValue(''); setBulkEffectiveFrom(businessTodayIsoDate()); }} />
         <BulkButton label="Update Weekly Off" disabled={selected.size === 0} onClick={() => { setBulkModal('weeklyOff'); setBulkPickerValue(''); setBulkEffectiveFrom(businessTodayIsoDate()); }} />
-        <BulkButton label="Update Penalisation Policy" disabled={selected.size === 0} onClick={() => { setBulkModal('penalisation'); setBulkPickerValue(''); }} />
+        <BulkButton label="Update Penalization Policy" disabled={selected.size === 0} onClick={() => { setBulkModal('penalisation'); setBulkPickerValue(''); }} />
         <span style={{ fontSize: 11.5, color: 'var(--txt-mut)' }}>
           Total: <b style={{ color: 'var(--txt)' }}>{rows.length}</b>{selected.size > 0 && <> · {selected.size} selected</>}
         </span>
@@ -1321,7 +1377,7 @@ function AssignmentsTab({ token }: { token: string }) {
               <th style={{ padding: '8px 12px', textAlign: 'left' }}>
                 <input type="checkbox" checked={rows.length > 0 && selected.size === rows.length} onChange={toggleSelectAll} />
               </th>
-              {['Employee', 'Employee number', 'Department', 'Location', 'Shift type', 'Weekly off', 'Penalisation policy'].map(h => (
+              {['Employee', 'Employee number', 'Department', 'Location', 'Shift type', 'Weekly off', 'Penalization policy'].map(h => (
                 <th key={h} style={{ padding: '8px 12px', textAlign: 'left', fontSize: 10.5, fontWeight: 700, color: 'var(--txt-dim)', textTransform: 'uppercase', borderBottom: '1px solid var(--line)', whiteSpace: 'nowrap' }}>{h}</th>
               ))}
             </tr>
@@ -1391,7 +1447,7 @@ function AssignmentsTab({ token }: { token: string }) {
         <div style={overlayStyle} onClick={() => !bulkBusy && setBulkModal(null)}>
           <div style={{ ...modalStyle, maxWidth: 380 }} onClick={e => e.stopPropagation()}>
             <div style={{ padding: 18, borderBottom: '1px solid var(--line)', fontWeight: 700, fontFamily: 'Inter, sans-serif', color: 'var(--txt)' }}>
-              {bulkModal === 'shift' ? 'Update Shift' : bulkModal === 'weeklyOff' ? 'Update Weekly Off' : 'Update Penalisation Policy'}
+              {bulkModal === 'shift' ? 'Update Shift' : bulkModal === 'weeklyOff' ? 'Update Weekly Off' : 'Update Penalization Policy'}
             </div>
             <div style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 14 }}>
               <div>
@@ -1403,9 +1459,9 @@ function AssignmentsTab({ token }: { token: string }) {
               </div>
               {(bulkModal === 'shift' || bulkModal === 'weeklyOff') && (
                 <div>
-                  <label style={labelStyle}>Effective From *</label>
+                  <label style={labelStyle}>Effective From (required)</label>
                   <input
-                    type="date"
+                    type="date" onClick={openPicker}
                     style={inputStyle}
                     value={bulkEffectiveFrom}
                     min={businessTodayIsoDate()}
@@ -1455,6 +1511,7 @@ function AssignmentsTab({ token }: { token: string }) {
         </div>
       )}
     </div>
+    </div>
   );
 }
 
@@ -1467,7 +1524,7 @@ interface ReportCardDef {
   // backed by an existing, already-implemented team endpoint (no new backend work needed).
   kind?: 'attendance-request' | 'attendance' | 'punctuality' | 'negligence';
   reportType?: AttendanceRequestReportType; // present only for the attendance-request cards with real data
-  blockedReason?: string; // present only for the stubbed cards — never silently empty (AC #5)
+  blockedReason?: string; // present only for the stubbed cards - never silently empty (AC #5)
 }
 
 const REPORT_CARDS: ReportCardDef[] = [
@@ -1477,15 +1534,15 @@ const REPORT_CARDS: ReportCardDef[] = [
   { key: 'partial-day', title: 'Partial Day Requests', description: 'Summary of partial day requests made by employees.', reportType: 'PARTIAL_DAY' },
   { key: 'remote-summary', title: 'Remote Clock-in Requests Summary', description: 'Summary of remote clock-ins and outs requests made by employees.', reportType: 'WEB_CLOCK_IN' },
   // Reuses Web Clock-In data (there is no separate remote/GPS punch entity), but its promised
-  // lat/long coordinates don't exist anywhere in the backend — Coming Soon rather than
+  // lat/long coordinates don't exist anywhere in the backend - Coming Soon rather than
   // misrepresenting Web Clock-In rows as location punches.
   { key: 'remote-clockins', title: 'Remote Clock-ins', description: "Details of employees' remote punch (In/Out) along with coordinates.", blockedReason: 'Requires GPS/coordinate tracking on remote punches, not yet built.' },
   { key: 'shift-weeklyoff', title: 'Shift & Weekly Off Requests', description: 'Summary of shift/weekly off requests made by employees.', blockedReason: 'Requires Shift & Weekly Off as a request workflow, not yet built (see the Employee Assignments tab for static assignments).' },
-  // No IP address is ever captured for a web clock-in (see WebClockInRequest) — description kept
+  // No IP address is ever captured for a web clock-in (see WebClockInRequest) - description kept
   // to only what the report actually contains.
   { key: 'web-clockins', title: 'Web Clock-ins', description: "Details of employees' web clock-ins.", reportType: 'WEB_CLOCK_IN' },
   { key: 'web-clockins-forgot', title: 'Web Clock-ins (includes Forgot ID requests)', description: 'Summary of web clock-ins done by employees.', blockedReason: 'Requires a Forgot ID flag on web clock-ins, not yet built.' },
-  // There is no "OD" (on-duty) request type anywhere in the schema — only WFH is backed by real
+  // There is no "OD" (on-duty) request type anywhere in the schema - only WFH is backed by real
   // data, distinguished per row by its Full Day / First Half / Second Half mode.
   { key: 'wfh-od', title: 'Working Remotely (WFH/OD) Requests', description: 'Summary of WFH requests made by employees (no separate OD workflow exists today).', reportType: 'WFH_OD' },
 ];
@@ -1518,33 +1575,13 @@ function reportFilename(title: string, from: string, to: string): string {
   return `${slug}_${from}_to_${to}.xlsx`;
 }
 
-// SheetJS has no autofit — columns default to a fixed narrow width, truncating headers/content
-// (names, dates, reasons) until the user manually resizes. Width is derived from the longest of
-// the header and each row's value for that column (in characters), padded for readability and
-// capped so a long free-text Reason/Remarks value can't blow out the whole sheet.
-export function autoSizeColumns(ws: XLSX.WorkSheet, rows: Record<string, unknown>[], headers: string[]) {
-  const MIN_WIDTH = 8;
-  const MAX_WIDTH = 50;
-  const PADDING = 2;
-  ws['!cols'] = headers.map(header => {
-    let longest = header.length;
-    for (const row of rows) {
-      const value = row[header];
-      if (value == null) continue;
-      const len = String(value).length;
-      if (len > longest) longest = len;
-    }
-    return { wch: Math.min(Math.max(longest + PADDING, MIN_WIDTH), MAX_WIDTH) };
-  });
-}
-
 function downloadExcel(sheets: { name: string; rows: Record<string, unknown>[] }[], filename: string) {
   const wb = XLSX.utils.book_new();
   for (const sheet of sheets) {
     const ws = XLSX.utils.json_to_sheet(sheet.rows);
     if (sheet.rows.length > 0) autoSizeColumns(ws, sheet.rows, Object.keys(sheet.rows[0]));
     // Excel sheet names can't contain : \ / ? * [ ] (XLSX.utils.book_append_sheet throws
-    // otherwise) — "Working Remotely (WFH/OD) Requests" has a "/", so this can't just slice(0, 31).
+    // otherwise) - "Working Remotely (WFH/OD) Requests" has a "/", so this can't just slice(0, 31).
     const safeName = sheet.name.replace(/[:\\/?*[\]]/g, '-').slice(0, 31);
     XLSX.utils.book_append_sheet(wb, ws, safeName);
   }
@@ -1572,7 +1609,7 @@ interface ReportColumn {
 }
 
 export const REPORT_COLUMN_SETS: Record<string, ReportColumn[]> = {
-  // No OT start/end clock time is ever captured — the overtime request modal only takes a date
+  // No OT start/end clock time is ever captured - the overtime request modal only takes a date
   // range + hh:mm duration, and requestedStart/requestedEnd are a midnight-anchored placeholder
   // span sized to that duration (see AttendancePage.tsx OvertimeRequestModal.handleSubmit), not
   // real clock times. Showing them here previously surfaced fake "12:00 AM"/"2:00 AM" columns.
@@ -1637,7 +1674,7 @@ function ReportRunModal({ card, token, onClose }: { card: ReportCardDef; token: 
     setExporting(true);
     try {
       // rows already holds the complete result set for the applied from/to range (no client
-      // pagination on this table) — the export always matches what Run just fetched.
+      // pagination on this table) - the export always matches what Run just fetched.
       const sheetRows = rows.map(r => {
         const record: Record<string, unknown> = {};
         for (const col of columns) record[col.header] = col.exportValue(r);
@@ -1666,8 +1703,8 @@ function ReportRunModal({ card, token, onClose }: { card: ReportCardDef; token: 
           <button type="button" className="nf-rm-x" aria-label="Close" onClick={onClose}><X size={16} /></button>
         </div>
         <div className="nf-rm-bar">
-          <label className="nf-rm-field"><span>From</span><input type="date" value={from} max={to} onChange={e => setFrom(e.target.value)} /></label>
-          <label className="nf-rm-field"><span>To</span><input type="date" value={to} min={from} max={todayIsoDate()} onChange={e => setTo(e.target.value)} /></label>
+          <label className="nf-rm-field"><span>From</span><input type="date" onClick={openPicker} value={from} max={to} onChange={e => setFrom(e.target.value)} /></label>
+          <label className="nf-rm-field"><span>To</span><input type="date" onClick={openPicker} value={to} min={from} max={todayIsoDate()} onChange={e => setTo(e.target.value)} /></label>
           <button type="button" onClick={run} disabled={loading} className="nf-rm-run">
             {loading ? 'Running…' : 'Run'}
           </button>
@@ -1708,7 +1745,7 @@ function ReportRunModal({ card, token, onClose }: { card: ReportCardDef; token: 
   );
 }
 
-/** Team Attendance Report — reuses attendanceApi.teamMonth (the same query backing the My Team calendar), no separate attendance calculation. */
+/** Team Attendance Report - reuses attendanceApi.teamMonth (the same query backing the My Team calendar), no separate attendance calculation. */
 function AttendanceReportModal({ card, token, onClose }: { card: ReportCardDef; token: string; onClose: () => void }) {
   const { showToast } = useToast();
   const { from, setFrom, to, setTo } = useTeamDateRange(30);
@@ -1759,8 +1796,8 @@ function AttendanceReportModal({ card, token, onClose }: { card: ReportCardDef; 
           <button type="button" className="nf-rm-x" aria-label="Close" onClick={onClose}><X size={16} /></button>
         </div>
         <div className="nf-rm-bar">
-          <label className="nf-rm-field"><span>From</span><input type="date" value={from} max={to} onChange={e => setFrom(e.target.value)} /></label>
-          <label className="nf-rm-field"><span>To</span><input type="date" value={to} min={from} max={todayIsoDate()} onChange={e => setTo(e.target.value)} /></label>
+          <label className="nf-rm-field"><span>From</span><input type="date" onClick={openPicker} value={from} max={to} onChange={e => setFrom(e.target.value)} /></label>
+          <label className="nf-rm-field"><span>To</span><input type="date" onClick={openPicker} value={to} min={from} max={todayIsoDate()} onChange={e => setTo(e.target.value)} /></label>
           <button type="button" onClick={run} disabled={loading} className="nf-rm-run">
             {loading ? 'Running…' : 'Run'}
           </button>
@@ -1804,7 +1841,7 @@ function AttendanceReportModal({ card, token, onClose }: { card: ReportCardDef; 
   );
 }
 
-/** Team Punctuality Report — reuses attendanceApi.teamPunctuality's leaderboard (same calculation as the Efforts / Punctuality tab). */
+/** Team Punctuality Report - reuses attendanceApi.teamPunctuality's leaderboard (same calculation as the Efforts / Punctuality tab). */
 function PunctualityReportModal({ card, token, onClose }: { card: ReportCardDef; token: string; onClose: () => void }) {
   const { showToast } = useToast();
   const { from, setFrom, to, setTo } = useTeamDateRange(30);
@@ -1855,8 +1892,8 @@ function PunctualityReportModal({ card, token, onClose }: { card: ReportCardDef;
           <button type="button" className="nf-rm-x" aria-label="Close" onClick={onClose}><X size={16} /></button>
         </div>
         <div className="nf-rm-bar">
-          <label className="nf-rm-field"><span>From</span><input type="date" value={from} max={to} onChange={e => setFrom(e.target.value)} /></label>
-          <label className="nf-rm-field"><span>To</span><input type="date" value={to} min={from} max={todayIsoDate()} onChange={e => setTo(e.target.value)} /></label>
+          <label className="nf-rm-field"><span>From</span><input type="date" onClick={openPicker} value={from} max={to} onChange={e => setFrom(e.target.value)} /></label>
+          <label className="nf-rm-field"><span>To</span><input type="date" onClick={openPicker} value={to} min={from} max={todayIsoDate()} onChange={e => setTo(e.target.value)} /></label>
           <button type="button" onClick={run} disabled={loading} className="nf-rm-run">
             {loading ? 'Running…' : 'Run'}
           </button>
@@ -1899,7 +1936,7 @@ function PunctualityReportModal({ card, token, onClose }: { card: ReportCardDef;
   );
 }
 
-/** Team Negligence Report — reuses attendanceApi.teamNegligence's three panels (same calculation as the Negligence tab); no second negligence calculation. */
+/** Team Negligence Report - reuses attendanceApi.teamNegligence's three panels (same calculation as the Negligence tab); no second negligence calculation. */
 function NegligenceReportModal({ card, token, onClose }: { card: ReportCardDef; token: string; onClose: () => void }) {
   const { showToast } = useToast();
   const { from, setFrom, to, setTo } = useTeamDateRange(30);
@@ -1968,8 +2005,8 @@ function NegligenceReportModal({ card, token, onClose }: { card: ReportCardDef; 
           <button type="button" className="nf-rm-x" aria-label="Close" onClick={onClose}><X size={16} /></button>
         </div>
         <div className="nf-rm-bar">
-          <label className="nf-rm-field"><span>From</span><input type="date" value={from} max={to} onChange={e => setFrom(e.target.value)} /></label>
-          <label className="nf-rm-field"><span>To</span><input type="date" value={to} min={from} max={todayIsoDate()} onChange={e => setTo(e.target.value)} /></label>
+          <label className="nf-rm-field"><span>From</span><input type="date" onClick={openPicker} value={from} max={to} onChange={e => setFrom(e.target.value)} /></label>
+          <label className="nf-rm-field"><span>To</span><input type="date" onClick={openPicker} value={to} min={from} max={todayIsoDate()} onChange={e => setTo(e.target.value)} /></label>
           <button type="button" onClick={run} disabled={loading} className="nf-rm-run">
             {loading ? 'Running…' : 'Run'}
           </button>
@@ -2041,7 +2078,7 @@ const CATEGORY_ICONS: Record<string, LucideIcon> = {
 export function ReportsTab({ token }: { token: string }) {
   const { showToast } = useToast();
   // ?category=… opens straight into a specific report library (ONEHR - My Team AI access), the
-  // same deep-link pattern MyTeamPage's own ?tab= already uses — falls back to the original
+  // same deep-link pattern MyTeamPage's own ?tab= already uses - falls back to the original
   // default when absent or unrecognised, so an ordinary /my-team?tab=reports visit is unaffected.
   const [searchParams] = useSearchParams();
   const [category, setCategory] = useState(() => {
@@ -2218,7 +2255,7 @@ export function KudosModal({ target, token, onClose }: { target: KudosTarget | n
  * share the caller's manager, not direct reports. Self-contained: fetches its own data so it
  * doesn't disturb MyTeamPage's existing (manager-facing) state below. */
 function PeersView({ token }: { token: string }) {
-  // Business-zone date (not the UTC-derived todayIsoDate) — the backend roster is keyed on the
+  // Business-zone date (not the UTC-derived todayIsoDate) - the backend roster is keyed on the
   // org business day, and a UTC date is still "yesterday" before 05:30 IST.
   const today = businessTodayIsoDate();
   const user = useAuthStore(s => s.user);
@@ -2233,7 +2270,7 @@ function PeersView({ token }: { token: string }) {
   const [monthAttendance, setMonthAttendance] = useState<AttendanceRecord[]>([]);
   const [monthLeave, setMonthLeave] = useState<LeaveRequestRecord[]>([]);
   const [holidays, setHolidays] = useState<HolidayRow[]>([]);
-  // See the manager-facing Team calendar's own note on TEAM_CALENDAR_PAGE_SIZE — same reasoning,
+  // See the manager-facing Team calendar's own note on TEAM_CALENDAR_PAGE_SIZE - same reasoning,
   // just for the project-team roster instead of direct reports.
   const [calendarPage, setCalendarPage] = useState(0);
 
@@ -2249,7 +2286,7 @@ function PeersView({ token }: { token: string }) {
   useEffect(() => {
     directoryApi.myPeers(token).then(setPeers).catch(() => setPeers([]));
     directoryApi.myManager(token)
-      // No manager comes back as an empty 200 body (→ {}), not just 204/null — hence `m?.userId`.
+      // No manager comes back as an empty 200 body (→ {}), not just 204/null - hence `m?.userId`.
       .then(m => setManager(m?.userId ? { userId: m.userId, name: m.fullName } : null))
       .catch(() => setManager(null));
   }, [token]);
@@ -2296,7 +2333,7 @@ function PeersView({ token }: { token: string }) {
 
   const notInYet = peerRows.filter(r => r.status === 'NOT_IN_YET');
   const onLeaveList = peerRows.filter(r => r.status === 'LEAVE');
-  // Employee lists first, counts derived from their length — so a KPI card's modal can never
+  // Employee lists first, counts derived from their length - so a KPI card's modal can never
   // show a different set of people than the number printed on the card (ONEHR-334).
   const onTimeEmployees = useMemo(() => todayRecords.filter(r => r.status === 'PRESENT').map(r => ({ userId: r.employeeUserId, fullName: r.fullName })), [todayRecords]);
   const lateEmployees = useMemo(() => todayRecords.filter(r => r.status === 'LATE').map(r => ({ userId: r.employeeUserId, fullName: r.fullName })), [todayRecords]);
@@ -2317,7 +2354,7 @@ function PeersView({ token }: { token: string }) {
 
   const OVERFLOW_LIMIT = 6;
 
-  // ── Redesigned presentation (UI only) — derived from the same state/data as above ──
+  // ── Redesigned presentation (UI only) - derived from the same state/data as above ──
   const members: MemberRow[] = useMemo(() => peerRows.map(r => ({
     userId: r.peer.userId, fullName: r.peer.fullName, designation: r.peer.designationName,
     department: r.peer.departmentName, active: r.peer.active, status: r.status,
@@ -2344,7 +2381,7 @@ function PeersView({ token }: { token: string }) {
         subtitle="Here's a quick overview of your project team's attendance and activity today." />
 
 
-      {/* Reporting manager — "Appreciate your lead" */}
+      {/* Reporting manager - "Appreciate your lead" */}
       {manager && (
         <div style={{ ...panelStyle, marginBottom: 20, padding: '14px 18px', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
           <Avatar userId={manager.userId} name={manager.name} size={38} />
@@ -2410,7 +2447,7 @@ function PeersView({ token }: { token: string }) {
       </MemberGridSection>
 
 
-      {/* KPI row — fixed 4-column grid (not auto-fit) so 4 cards always fill one row evenly,
+      {/* KPI row - fixed 4-column grid (not auto-fit) so 4 cards always fill one row evenly,
        * instead of auto-fit computing more tracks than there are cards and leaving a gap.
        * On mobile (see .nf-kpi-scroll in index.css) this becomes a horizontally scrollable
        * row of fixed-width cards instead of squeezing all 4 into the narrow viewport. */}
@@ -2492,12 +2529,12 @@ function PenaltyStatusBadge({ status }: { status: AttendancePenaltyStatus }) {
   );
 }
 
-// Discrepancy identifiers (ExceptionType constants). Late Arrival, Early Departure and Missing
-// Punch rows also appear un-penalized (status NOT_PENALIZED) — see AttendancePenaltyService#list.
-const DISCREPANCY_TYPE_OPTIONS = ['NO_ATTENDANCE', 'WORK_HOURS_SHORTAGE', 'LATE_ARRIVAL', 'EARLY_DEPARTURE', 'MISSING_PUNCH'];
+// Discrepancy identifiers (ExceptionType constants). Late Arrival, Early Going, Excess Break and Missing
+// Punch rows also appear un-penalized (status NOT_PENALIZED) - see AttendancePenaltyService#list.
+const DISCREPANCY_TYPE_OPTIONS = ['NO_ATTENDANCE', 'WORK_HOURS_SHORTAGE', 'LATE_ARRIVAL', 'EARLY_DEPARTURE', 'EXCESS_BREAK', 'MISSING_PUNCH'];
 const DISCREPANCY_TYPE_LABEL: Record<string, string> = {
   NO_ATTENDANCE: 'No Attendance', WORK_HOURS_SHORTAGE: 'Work Hours Shortage', LATE_ARRIVAL: 'Late Arrival',
-  EARLY_DEPARTURE: 'Early Departure', MISSING_PUNCH: 'Missing Punch',
+  EARLY_DEPARTURE: 'Early Going', EXCESS_BREAK: 'Excess Break', MISSING_PUNCH: 'Missing Punch',
 };
 
 function fmtDateTimeShort(iso?: string | null) {
@@ -2505,7 +2542,7 @@ function fmtDateTimeShort(iso?: string | null) {
   return new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
 
-/** Read-only — reuses the same regularization data every other approval screen shows. */
+/** Read-only - reuses the same regularization data every other approval screen shows. */
 function RegularizationHistoryModal({ employeeUserId, employeeName, attendanceDate, token, onClose }: {
   employeeUserId: string; employeeName: string; attendanceDate: string; token: string; onClose: () => void;
 }) {
@@ -2553,7 +2590,7 @@ function RegularizationHistoryModal({ employeeUserId, employeeName, attendanceDa
   );
 }
 
-function PenaltiesTab({ token }: { token: string }) {
+export function PenaltiesTab({ token }: { token: string }) {
   const { showToast } = useToast();
   const { from, setFrom, to, setTo } = useTeamDateRange(30);
   const [rows, setRows] = useState<PenaltyRow[]>([]);
@@ -2569,12 +2606,12 @@ function PenaltiesTab({ token }: { token: string }) {
   const [cancelBusy, setCancelBusy] = useState(false);
   const [lastResult, setLastResult] = useState<{ succeeded: number; failures: { label: string; reason: string }[] } | null>(null);
   const [historyFor, setHistoryFor] = useState<PenaltyRow | null>(null);
-  // Cancelling is a write — POST /attendance/penalties/cancel needs attendance:EDIT:TEAM (V234),
+  // Cancelling is a write - POST /attendance/penalties/cancel needs attendance:EDIT:TEAM (V234),
   // seeded to the same Manager/HR Admin/Super Admin holders as viewing, so only a custom role
   // granted view-only loses the action.
   const canCancel = hasPermission(useAuthStore(s => s.permissions), 'attendance', 'EDIT', 'TEAM');
 
-  // Department/location option lists — sourced from the Org master data (Super Admin
+  // Department/location option lists - sourced from the Org master data (Super Admin
   // configuration), same as SuperAdminRegularizationPage/PenalizationPolicyAllocationSection,
   // rather than the manager-scoped Employee Assignments lookups endpoint, so HR Admin/Manager
   // see every active configured department/location, not just those on the manager's current
@@ -2605,6 +2642,9 @@ function PenaltiesTab({ token }: { token: string }) {
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { reload(); }, [token, filters]);
+
+  // HR Revert (penalization:REVERT:ALL): waive an applied penalty / reinstate a cancelled one, from its recorded state.
+  const penaltyRevert = useRecordRevert('penalization', 'PENALTY', rows.map(r => r.id), () => { void reload(); });
 
   function toggleSelect(id: string) {
     setSelected(prev => {
@@ -2641,7 +2681,18 @@ function PenaltiesTab({ token }: { token: string }) {
     }
   }
 
+  const cntBy = (st: AttendancePenaltyStatus) => rows.filter(r => r.status === st).length;
   return (
+    <div className="nf-mt-tab" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <PenaltyDisputesPanel />
+      {!loading && (
+        <TabTiles items={[
+          { icon: <Gavel size={18} />, label: 'Total records', value: rows.length, sub: 'For these filters', accent: 'var(--brand)' },
+          { icon: <Hourglass size={18} />, label: 'Pending review', value: cntBy('PENDING_REVIEW'), sub: 'Awaiting action', accent: 'var(--warn)' },
+          { icon: <ShieldAlert size={18} />, label: 'Applied', value: cntBy('APPLIED'), sub: 'Penalty deducted', accent: 'var(--risk)' },
+          { icon: <Ban size={18} />, label: 'Cancelled', value: cntBy('CANCELLED') + cntBy('REVERSED'), sub: 'Cancelled or reversed', accent: 'var(--ok)' },
+        ]} />
+      )}
     <div style={panelStyle}>
       <div style={panelHeadStyle}>
         <span style={panelTitleStyle}>Regularize &amp; Cancel Penalties</span>
@@ -2690,6 +2741,7 @@ function PenaltiesTab({ token }: { token: string }) {
         <span style={{ fontSize: 11.5, color: 'var(--txt-mut)' }}>
           Total: <b style={{ color: 'var(--txt)' }}>{rows.length}</b>{selected.size > 0 && <> · {selected.size} selected</>}
         </span>
+        <RecentChangesButton module="penalization" title="Recent penalty changes" onChanged={() => { void reload(); }} style={{ marginLeft: 'auto' }} />
       </div>
 
       {lastResult && (
@@ -2745,7 +2797,8 @@ function PenaltiesTab({ token }: { token: string }) {
                 <td style={assignmentCellStyle}>{r.departmentName ?? '-'}</td>
                 <td style={assignmentCellStyle}>{DISCREPANCY_TYPE_LABEL[r.discrepancyType] ?? r.discrepancyType}</td>
                 <td style={{ padding: '4px 8px', borderBottom: '1px solid var(--line)', textAlign: 'right' }}>
-                  <KebabMenu items={[{ label: 'View Regularization History', onClick: () => setHistoryFor(r) }]} />
+                  <KebabMenu items={[{ label: 'View Regularization History', onClick: () => setHistoryFor(r) },
+                    ...[penaltyRevert.item(r.id, `${r.fullName} · ${fmtDateShort(r.incidentDate)}`)].filter((i): i is NonNullable<typeof i> => i !== null)]} />
                 </td>
               </tr>
             ))}
@@ -2783,6 +2836,7 @@ function PenaltiesTab({ token }: { token: string }) {
         </div>
       )}
 
+      {penaltyRevert.modal}
       {historyFor && (
         <RegularizationHistoryModal
           employeeUserId={historyFor.employeeUserId}
@@ -2792,6 +2846,7 @@ function PenaltiesTab({ token }: { token: string }) {
           onClose={() => setHistoryFor(null)}
         />
       )}
+    </div>
     </div>
   );
 }
@@ -3065,9 +3120,9 @@ function TeamGrowthRow({ row }: { row: TeamGrowthSummary }) {
 }
 
 // Read-only window into each direct report's own Skills & Expertise / Certificates / Learning &
-// Development — surfaced inline per row (chips + a per-row expand/collapse) instead of behind a
+// Development - surfaced inline per row (chips + a per-row expand/collapse) instead of behind a
 // click-through modal, so the roster itself carries the information rather than empty space.
-function SkillsGrowthTab({ token }: { token: string }) {
+export function SkillsGrowthTab({ token }: { token: string }) {
   const { showToast } = useToast();
   const [rows, setRows] = useState<TeamGrowthSummary[]>([]);
   const [loading, setLoading] = useState(true);
@@ -3089,7 +3144,13 @@ function SkillsGrowthTab({ token }: { token: string }) {
     : rows;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <div className="nf-mt-tab" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <TabTiles items={[
+        { icon: <UsersRound size={18} />, label: 'Employees', value: rows.length, sub: 'Direct reports', accent: 'var(--brand)' },
+        { icon: <Target size={18} />, label: 'Skills', value: rows.reduce((a, r) => a + r.skills.length, 0), sub: 'Rated across the team', accent: 'var(--info)' },
+        { icon: <Award size={18} />, label: 'Certificates', value: rows.reduce((a, r) => a + r.certificates.length, 0), sub: 'Held by the team', accent: 'var(--ok)' },
+        { icon: <BookOpen size={18} />, label: 'Learning', value: rows.reduce((a, r) => a + r.learningEntries.length, 0), sub: 'Courses and trainings', accent: 'var(--warn)' },
+      ]} />
       <div className="nf-filter-search" style={{ maxWidth: 360 }}>
         <Search size={13} />
         <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search employee by name or code…"  />
@@ -3103,27 +3164,41 @@ function SkillsGrowthTab({ token }: { token: string }) {
   );
 }
 
-type MyTeamTab = 'overview' | 'effort' | 'negligence' | 'penalties' | 'assignments' | 'reports' | 'growth' | 'capacity';
-const ALL_MY_TEAM_TABS: readonly MyTeamTab[] = ['overview', 'effort', 'negligence', 'penalties', 'assignments', 'growth', 'capacity', 'reports'];
-const HR_MY_TEAM_TABS: readonly MyTeamTab[] = ['overview', 'reports'];
+type MyTeamTab = 'overview' | 'effort' | 'negligence' | 'penalties' | 'penalty-analytics' | 'assignments' | 'reports' | 'growth' | 'capacity' | 'hybrid';
+const ALL_MY_TEAM_TABS: readonly MyTeamTab[] = ['overview', 'effort', 'negligence', 'penalties', 'penalty-analytics', 'assignments', 'growth', 'capacity', 'hybrid', 'reports'];
 
 export default function MyTeamPage() {
   const token = useAuthStore(s => s.token)!;
   const user = useAuthStore(s => s.user);
   const role = toShellRole(user?.role);
-  const permissions = useAuthStore(s => s.permissions);
-  // "Employee" here means "no direct-reports view": the roster/calendar below is built on
-  // /attendance/team + /attendance/team-month, which require attendance:VIEW:TEAM — seeded to
-  // exactly Manager/HR Admin/Super Admin, the non-Employee roles. Until permissions have loaded,
-  // fall back to the role so viewMode's one-time initializer below doesn't lock a manager into Peers.
-  const isEmployee = permissions ? !hasPermission(permissions, 'attendance', 'VIEW', 'TEAM') : role === 'Employee';
-  // Efforts/Punctuality, Negligence, Penalties and Employee Assignments are manager tools for
-  // monitoring one's own reports — not part of HR Admin's My Team view. Reports stays: HR relies
-  // on its org-wide Overtime/WFH/Partial Day request reports (see ReportsService), which have no
-  // other home in the app.
-  const allowedTabs: readonly MyTeamTab[] = role === 'HR Admin' ? HR_MY_TEAM_TABS : ALL_MY_TEAM_TABS;
+  const can = useCan();
+  // "Employee" here means "no team responsibility": the roster/calendar below is built on
+  // /attendance/team + /attendance/team-month, which require attendance:VIEW:TEAM.
+  const isEmployee = !can('attendance', 'VIEW', 'TEAM');
+  // Each tab is offered only when the user holds the permission that backs it.
+  const canAtt = can('attendance', 'VIEW', 'TEAM');
+  const canAttEdit = can('attendance', 'EDIT', 'TEAM');
+  const canAssign = can('employee_assignments', 'VIEW', 'TEAM');
+  const canPerf = can('skill_ratings', 'VIEW', 'TEAM');
+  const canCap = can('project_allocations', 'VIEW', 'TEAM');
+  const canReports = can('reports', 'VIEW', 'TEAM');
+  // WFH-05: the hybrid roster is for whoever approves attendance requests for a team.
+  const canHybrid = can('attendance_requests', 'APPROVE', 'TEAM');
+  const allowedTabs = useMemo<readonly MyTeamTab[]>(() => ALL_MY_TEAM_TABS.filter(t => {
+    switch (t) {
+      // Same permission as the endpoint behind it (attendance:VIEW:TEAM); the server picks org or team scope.
+      case 'effort': case 'negligence': case 'penalty-analytics': return canAtt;
+      case 'penalties': return canAttEdit;
+      case 'assignments': return canAssign;
+      case 'growth': return canPerf;
+      case 'capacity': return canCap;
+      case 'reports': return canReports;
+      case 'hybrid': return canHybrid;
+      default: return true;
+    }
+  }), [canAtt, canAttEdit, canAssign, canPerf, canCap, canReports, canHybrid]);
 
-  // Business-zone date (not the UTC-derived todayIsoDate) — the backend roster is keyed on the
+  // Business-zone date (not the UTC-derived todayIsoDate) - the backend roster is keyed on the
   // org business day, and a UTC date is still "yesterday" before 05:30 IST.
   const today = businessTodayIsoDate();
   const [searchParams] = useSearchParams();
@@ -3141,7 +3216,7 @@ export default function MyTeamPage() {
     return 'overview';
   });
   // A ?tab= link or a tab remembered from another role's session can name a tab this role
-  // doesn't get — fall back to Overview rather than render a hidden tab's content.
+  // doesn't get - fall back to Overview rather than render a hidden tab's content.
   const tab: MyTeamTab = allowedTabs.includes(tabState) ? tabState : 'overview';
 
   const setTab = useCallback((newTab: MyTeamTab) => {
@@ -3161,7 +3236,7 @@ export default function MyTeamPage() {
   const [viewDate, setViewDate] = useState(() => { const t = new Date(); return new Date(t.getFullYear(), t.getMonth(), 1); });
   const [monthAttendance, setMonthAttendance] = useState<AttendanceRecord[]>([]);
   const [monthLeave, setMonthLeave] = useState<LeaveRequestRecord[]>([]);
-  // Team calendar pagination — a large team's calendar (one row per report, one column per day of
+  // Team calendar pagination - a large team's calendar (one row per report, one column per day of
   // the month) otherwise renders every report at once with no way to jump to a specific person
   // without scrolling past dozens of rows first.
   const [calendarPage, setCalendarPage] = useState(0);
@@ -3182,12 +3257,18 @@ export default function MyTeamPage() {
   const [todayWfh, setTodayWfh] = useState<AttendanceRequestRecord[]>([]);
   const [monthWfh, setMonthWfh] = useState<AttendanceRequestRecord[]>([]);
   const [teamBalances, setTeamBalances] = useState<LeaveBalance[] | null>(null);
-  // Separate from `viewing`/EmployeeDetailModal (the main roster's "View" button, unchanged) —
+  // YE-04: same balance-year switcher as the Leave page (next year from 1 November, expected view).
+  // YE-06: the server's leave years (the configured start month); the January rule until they arrive.
+  const leaveYear = useLeaveYear(token);
+  const balanceYears = useMemo(() => leaveYear ? leaveYear.viewable.map(y => y.year) : viewableBalanceYears(), [leaveYear]);
+  const [teamBalanceYear, setTeamBalanceYear] = useState(balanceYears[0]);
+  useEffect(() => { setTeamBalanceYear(balanceYears[0]); }, [balanceYears]);
+  // Separate from `viewing`/EmployeeDetailModal (the main roster's "View" button, unchanged) -
   // avatars inside the "Not in yet today" card open employment details instead.
   const [viewingEmployeeDetails, setViewingEmployeeDetails] = useState<DirectoryEntry | null>(null);
   const [directory, setDirectory] = useState<DirectoryEntry[]>([]);
 
-  // Direct Reports / Peers toggle (ONEHR-73) — employees always view Peers (Project Team);
+  // Direct Reports / Peers toggle (ONEHR-73) - employees always view Peers (Project Team);
   // managers default to Direct Reports unless peers is explicitly selected or they have no reports.
   const [viewMode, setViewModeState] = useState<'direct' | 'peers'>(() => {
     if (isEmployee) return 'peers';
@@ -3203,7 +3284,7 @@ export default function MyTeamPage() {
 
   const autoSwitched = useRef(false);
 
-  // Landed here via a dashboard link (e.g. "On Leave" KPI) — scroll straight to the roster
+  // Landed here via a dashboard link (e.g. "On Leave" KPI) - scroll straight to the roster
   // instead of leaving the pre-applied filter buried further down the page.
   useEffect(() => {
     if (searchParams.get('status') === 'LEAVE') rosterRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -3215,7 +3296,7 @@ export default function MyTeamPage() {
     dashboardApi.managerDashboard(token)
       .then(d => {
         // Keep inactive direct reports visible (dimmed + badge, see RosterRow render) instead of
-        // silently filtering them out — a deactivated report should still read as "no longer
+        // silently filtering them out - a deactivated report should still read as "no longer
         // active" rather than simply vanishing from the manager's team.
         setDirectReports(d.directReports);
         setDirectReportCount(d.directReportCount);
@@ -3228,7 +3309,7 @@ export default function MyTeamPage() {
       .catch(() => {});
   }, [token, isEmployee, setViewMode]);
 
-  // Re-fetched whenever the tab regains focus, not only on mount — a manager who keeps My Team
+  // Re-fetched whenever the tab regains focus, not only on mount - a manager who keeps My Team
   // open would otherwise keep seeing a report as "Not in yet" long after they checked in.
   useEffect(() => {
     if (isEmployee) return;
@@ -3237,7 +3318,7 @@ export default function MyTeamPage() {
     return refetchOnFocus(load);
   }, [token, today, isEmployee]);
 
-  // Org-wide directory (same unrestricted endpoint the Directory tab itself uses) — backs the
+  // Org-wide directory (same unrestricted endpoint the Directory tab itself uses) - backs the
   // "Not in yet today" card's employment-details click-through, since DirectReport itself only
   // carries name/code/designation/department, not location/work mode/employment type/manager.
   useEffect(() => {
@@ -3264,14 +3345,28 @@ export default function MyTeamPage() {
         names.set(a.projectId, a.projectName ?? 'Unnamed project');
       }));
       setProjectsByEmployee(byEmp);
-      setProjectOptions([...names].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name)));
+      setProjectOptions(prev => {
+        const byId = new Map(prev.map(p => [p.id, p]));
+        names.forEach((name, id) => byId.set(id, { id, name }));
+        return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
+      });
+    }).catch(() => {});
+    // Also offer the projects this manager owns, so the filter is populated before anyone is allocated.
+    projectsApi.list(token).then(list => {
+      setProjectOptions(prev => {
+        const byId = new Map(prev.map(p => [p.id, p]));
+        list.filter(p => p.status === 'ACTIVE').forEach(p => { if (!byId.has(p.id)) byId.set(p.id, { id: p.id, name: p.name }); });
+        return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
+      });
     }).catch(() => {});
   }, [token, isEmployee]);
 
   useEffect(() => {
     if (isEmployee) return;
-    leaveApi.listTeamBalances(token).then(setTeamBalances).catch(() => setTeamBalances([]));
-  }, [token, isEmployee]);
+    setTeamBalances(null);
+    leaveApi.listTeamBalances(token, teamBalanceYear === balanceYears[0] ? undefined : teamBalanceYear)
+      .then(setTeamBalances).catch(() => setTeamBalances([]));
+  }, [token, isEmployee, teamBalanceYear, balanceYears]);
 
   const weekStart = useMemo(() => mondayOf(new Date()), []);
   const weekEnd = useMemo(() => addDays(weekStart, 4), [weekStart]);
@@ -3338,10 +3433,10 @@ export default function MyTeamPage() {
 
   const notInYet = rosterRows.filter(r => r.status === 'NOT_IN_YET');
   // Leave-based widgets ("Who's on leave today", "Out this week") key off LeaveRequestRecord,
-  // not DirectReport — this maps a leave record's employeeUserId back to whether that direct
+  // not DirectReport - this maps a leave record's employeeUserId back to whether that direct
   // report is still active, for the same dim + Inactive badge treatment as the roster above.
   const directReportsById = useMemo(() => new Map(directReports.map(dr => [dr.userId, dr])), [directReports]);
-  // Employee lists first, counts derived from their length — so a KPI card's modal can never
+  // Employee lists first, counts derived from their length - so a KPI card's modal can never
   // show a different set of people than the number printed on the card (ONEHR-334).
   const onTimeEmployees = useMemo(() => todayRecords.filter(r => r.status === 'PRESENT').map(r => ({ userId: r.employeeUserId, fullName: r.fullName })), [todayRecords]);
   const lateEmployees = useMemo(() => todayRecords.filter(r => r.status === 'LATE').map(r => ({ userId: r.employeeUserId, fullName: r.fullName })), [todayRecords]);
@@ -3355,7 +3450,7 @@ export default function MyTeamPage() {
   // calendar below), so its modal carries the same Inactive badge those already show.
   const teamSizeEmployees: KpiPerson[] = useMemo(() => directReports.map(dr => ({ userId: dr.userId, fullName: dr.fullName, active: dr.active })), [directReports]);
   // "Needs your attention" counts pending REQUESTS, not unique employees (see attentionItems'
-  // own definition above) — one row per item, so an employee with two open requests appears
+  // own definition above) - one row per item, so an employee with two open requests appears
   // twice here too, keeping the modal's row count identical to the number on the card.
   const attentionEmployees: KpiPerson[] = useMemo(() => attentionItems.map(item => ({
     userId: item.employeeUserId,
@@ -3381,14 +3476,14 @@ export default function MyTeamPage() {
   // ── Out this week ──
   const weekDayDates = [0, 1, 2, 3, 4].map(i => addDays(weekStart, i));
 
-  // Team calendar pagination — clamped rather than reset outright, so switching months doesn't
+  // Team calendar pagination - clamped rather than reset outright, so switching months doesn't
   // quietly bounce someone mid-team back to page 1; it only steps back when the current page no
   // longer exists at all (e.g. the team shrank).
   const calendarTotalPages = Math.max(1, Math.ceil(directReports.length / TEAM_CALENDAR_PAGE_SIZE));
   const calendarPageSafe = Math.min(calendarPage, calendarTotalPages - 1);
 
 
-  // ── Redesigned presentation (UI only) — derived from the same state/data as above ──
+  // ── Redesigned presentation (UI only) - derived from the same state/data as above ──
   const members: MemberRow[] = useMemo(() => rosterRows.map(r => ({
     userId: r.dr.userId, fullName: r.dr.fullName, designation: r.dr.designationName, department: r.dr.departmentName,
     active: r.dr.active, joiningDate: r.dr.joiningDate, status: r.status,
@@ -3424,7 +3519,7 @@ export default function MyTeamPage() {
           </PageTitleBlock>
         ) : <span />}
         {!isEmployee && directReportCount > 0 && (
-          // A view toggle (whose team), not page navigation — so a chip group, not tabs.
+          // A view toggle (whose team), not page navigation - so a chip group, not tabs.
           <ChipGroup
             ariaLabel="My Team view"
             style={{ flexShrink: 0 }}
@@ -3442,9 +3537,10 @@ export default function MyTeamPage() {
         <PeersView token={token} />
       ) : (
       <>
-      {/* Sub-tabs — Overview is the original page; the rest are ONEHR-106/107/108/109. */}
+      {/* Sub-tabs - Overview is the original page; the rest are ONEHR-106/107/108/109. */}
       <TabBar
         ariaLabel="My Team sections"
+        className="nf-tabs-card"
         style={{ marginBottom: 20 }}
         active={tab}
         onChange={setTab}
@@ -3453,9 +3549,11 @@ export default function MyTeamPage() {
           { key: 'effort', label: 'Efforts / Punctuality' },
           { key: 'negligence', label: 'Negligence' },
           { key: 'penalties', label: 'Regularize & Cancel Penalties' },
+          { key: 'penalty-analytics', label: 'Penalty Analytics' },
           { key: 'assignments', label: 'Employee Assignments' },
           { key: 'growth', label: 'Performance' },
           { key: 'capacity', label: 'Capacity' },
+          { key: 'hybrid', label: 'Hybrid Roster' },
           { key: 'reports', label: 'Reports' },
         ] satisfies { key: MyTeamTab; label: string }[]).filter(t => allowedTabs.includes(t.key))}
       />
@@ -3502,6 +3600,14 @@ export default function MyTeamPage() {
                   { key: 'LEAVE', label: 'On leave' },
                 ]}
               />
+              {balanceYears.length > 1 && (
+                <ChipGroup
+                  ariaLabel="Leave balance year"
+                  value={String(teamBalanceYear)}
+                  onChange={v => setTeamBalanceYear(Number(v))}
+                  options={balanceYears.map(y => ({ key: String(y), label: `Balances ${leaveYearLabel(y)}` }))}
+                />
+              )}
             </>)}
           >
             <MemberGrid scroll empty={loading ? 'Loading…' : filteredRoster.length === 0 ? 'No one matches this filter.' : undefined}>
@@ -3520,7 +3626,7 @@ export default function MyTeamPage() {
                     </>}
                     extras={<>
                       <div style={{ color: 'var(--txt-dim)', fontSize: 10.5, fontFamily: 'Inter, sans-serif', marginTop: -4 }}>{row.dr.employeeCode}</div>
-                      <LeaveBalanceLine balances={teamBalances === null ? null : balancesByEmployee.get(row.dr.userId) ?? []} />
+                      <LeaveBalanceLine balances={teamBalances === null ? null : balancesByEmployee.get(row.dr.userId) ?? []} year={teamBalanceYear === balanceYears[0] ? undefined : teamBalanceYear} />
                       {row.requests.length > 0 && (
                         <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
                           {groupRequestsByType(row.requests).map(({ type, count }) => (
@@ -3580,7 +3686,7 @@ export default function MyTeamPage() {
         </div>
       </div>
 
-      {/* KPI row — fixed 6-column grid (not auto-fit) so all 6 cards always fill one row evenly;
+      {/* KPI row - fixed 6-column grid (not auto-fit) so all 6 cards always fill one row evenly;
        * auto-fit was computing 5 tracks (fit for the viewport), so the 6th card wrapped alone
        * onto its own row and left the rest of that row empty.
        * On mobile (see .nf-kpi-scroll in index.css) this becomes a horizontally scrollable
@@ -3659,9 +3765,11 @@ export default function MyTeamPage() {
       {tab === 'effort' && <EffortTab token={token} />}
       {tab === 'negligence' && <NegligenceTab token={token} />}
       {tab === 'penalties' && <PenaltiesTab token={token} />}
+      {tab === 'penalty-analytics' && <PenaltyAnalyticsTab token={token} />}
       {tab === 'assignments' && <AssignmentsTab token={token} />}
       {tab === 'growth' && <SkillsGrowthTab token={token} />}
       {tab === 'capacity' && <TeamCapacityTab token={token} />}
+      {tab === 'hybrid' && <WfhRosterTab token={token} />}
       {tab === 'reports' && <ReportsTab token={token} />}
       </>
       )}

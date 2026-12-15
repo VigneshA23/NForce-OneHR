@@ -35,17 +35,18 @@ public class SalaryHoldService {
     private final EmployeeRepository employeeRepository;
     private final UserRepository userRepository;
     private final AuditService auditService;
+    private final PayrollRunStepService stepService;
     private final AuditSnapshotSerializer auditSnapshot;
 
     @Transactional
     public SalaryHoldResponse create(UUID runId, CreateSalaryHoldRequest req, String actorEmail) {
         PayrollRun run = requireRun(runId);
         if (SalaryHoldType.PROCESSING.equals(req.getType())) {
-            if (!PayrollRunStatus.DRAFT.equals(run.getStatus())) {
-                throw new IllegalStateException("A PROCESSING hold can only be created while the run is DRAFT (currently " + run.getStatus() + ")");
+            if (!PayrollRunStatus.isEditable(run.getStatus())) {
+                throw new IllegalStateException("A PROCESSING hold can only be created while the run is not LOCKED (currently " + run.getStatus() + ")");
             }
-        } else if (PayrollRunStatus.DISBURSED.equals(run.getStatus())) {
-            throw new IllegalStateException("A PAYOUT hold must be created before the run is disbursed (currently DISBURSED)");
+        } else if (PayrollRunStatus.LOCKED.equals(run.getStatus())) {
+            throw new IllegalStateException("A PAYOUT hold must be created before the run is locked (currently LOCKED)");
         }
 
         if (!employeeRepository.existsById(req.getEmployeeId())) {
@@ -64,6 +65,7 @@ public class SalaryHoldService {
                 .createdBy(actor.getId())
                 .build());
 
+        stepService.touch(runId, PayrollRunStep.HOLDS_ARREARS, actor.getId());
         auditService.log(actor.getId(), "PAYROLL_SALARY_HOLD_CREATED", hold.getId(), null, auditSnapshot.toJson(holdSnapshot(hold)));
         return toResponse(hold);
     }
@@ -81,8 +83,8 @@ public class SalaryHoldService {
         }
         // PROCESSING only ever affects a future regenerate, so (like creating one) it only makes
         // sense while the run is still DRAFT — unlike PAYOUT, which is designed to outlive DRAFT.
-        if (SalaryHoldType.PROCESSING.equals(hold.getHoldType()) && !PayrollRunStatus.DRAFT.equals(run.getStatus())) {
-            throw new IllegalStateException("A PROCESSING hold can only be released while the run is DRAFT (currently " + run.getStatus() + ")");
+        if (SalaryHoldType.PROCESSING.equals(hold.getHoldType()) && !PayrollRunStatus.isEditable(run.getStatus())) {
+            throw new IllegalStateException("A PROCESSING hold can only be released while the run is not LOCKED (currently " + run.getStatus() + ")");
         }
 
         User actor = requireActor(actorEmail);
@@ -95,11 +97,12 @@ public class SalaryHoldService {
         // US-C26 "Hold payout": if the run was already disbursed with this employee's payment
         // withheld, releasing the hold pays them now — flip the already-built payslip's flag
         // rather than waiting on some later run that may never come.
-        if (SalaryHoldType.PAYOUT.equals(hold.getHoldType()) && PayrollRunStatus.DISBURSED.equals(run.getStatus())) {
+        if (SalaryHoldType.PAYOUT.equals(hold.getHoldType()) && PayrollRunStatus.LOCKED.equals(run.getStatus())) {
             payslipRepository.findByPayrollRunIdAndEmployeeId(runId, hold.getEmployeeId())
                     .ifPresent(p -> { p.setPaymentWithheld(false); payslipRepository.save(p); });
         }
 
+        stepService.touch(runId, PayrollRunStep.HOLDS_ARREARS, actor.getId());
         auditService.log(actor.getId(), "PAYROLL_SALARY_HOLD_RELEASED", hold.getId(), before, auditSnapshot.toJson(holdSnapshot(hold)));
         return toResponse(hold);
     }

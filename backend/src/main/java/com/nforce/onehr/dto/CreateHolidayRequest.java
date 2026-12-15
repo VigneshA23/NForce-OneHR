@@ -28,4 +28,7 @@ public class CreateHolidayRequest {
 
     @NotNull
     private UUID locationId;
+
+    /** LV-14: an optional (restricted) holiday — employees choose up to their location's yearly allowance. Null = no. */
+    private Boolean optional;
 }

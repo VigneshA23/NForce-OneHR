@@ -23,6 +23,8 @@ import org.springframework.stereotype.Component;
 public class PenaltyEvaluationScheduler {
 
     private final ExceptionService exceptionService;
+    private final EarlyWarningService earlyWarningService;
+    private final PenaltyEmailService penaltyEmailService;
 
     @Value("${app.attendance.penalty-evaluation.lookback-days:60}")
     private int lookbackDays;
@@ -49,6 +51,20 @@ public class PenaltyEvaluationScheduler {
             exceptionService.notifyUnnotifiedExceptions();
         } catch (Exception e) {
             log.error("Scheduled attendance exception notification failed", e);
+        }
+        // Penalty emails, paced and one per employee (see PenaltyEmailService). After evaluation, so
+        // tonight's penalties go out tonight; own try/catch like the steps around it.
+        try {
+            penaltyEmailService.sendPending();
+        } catch (Exception e) {
+            log.error("Scheduled penalty email run failed", e);
+        }
+        // PN-03: after detection, so the counts are current. Its own try/catch - a warning failure
+        // must never affect penalties or exception emails above.
+        try {
+            earlyWarningService.runNightly();
+        } catch (Exception e) {
+            log.error("Scheduled early-warning run failed", e);
         }
     }
 }

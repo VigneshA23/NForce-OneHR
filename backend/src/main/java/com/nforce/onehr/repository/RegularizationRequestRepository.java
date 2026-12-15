@@ -43,8 +43,8 @@ public interface RegularizationRequestRepository extends JpaRepository<Regulariz
 
     boolean existsByEmployeeUserIdAndAttendanceDateAndStatus(UUID employeeUserId, LocalDate attendanceDate, String status);
 
-    /** Backs the monthly submission-limit check — counts every request regardless of status. */
-    long countByEmployeeUserIdAndCreatedAtBetween(UUID employeeUserId, LocalDateTime start, LocalDateTime end);
+    /** Backs the monthly submission-limit check — counts every request except those of the given status (REJECTED does not consume a slot). */
+    long countByEmployeeUserIdAndStatusNotAndCreatedAtBetween(UUID employeeUserId, String status, LocalDateTime start, LocalDateTime end);
 
     // Backs the "Attendance Regularizations Summary" report card (ONEHR-109) — a manager's
     // team, scoped by caller, over a date range.
@@ -55,4 +55,9 @@ public interface RegularizationRequestRepository extends JpaRepository<Regulariz
     // filed for one employee/date, newest first.
     List<RegularizationRequest> findByEmployeeUserIdAndAttendanceDateOrderByCreatedAtDesc(
             UUID employeeUserId, LocalDate attendanceDate);
+
+    /** HR Revert: the request row locked for the rest of the transaction. */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("SELECT r FROM RegularizationRequest r WHERE r.id = :id")
+    java.util.Optional<RegularizationRequest> findLockedById(@org.springframework.data.repository.query.Param("id") java.util.UUID id);
 }

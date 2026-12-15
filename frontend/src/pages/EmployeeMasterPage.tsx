@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { PersonCell } from '../components/PersonCell';
+import { PersonCell, PersonAvatar } from '../components/PersonCell';
+import { createPortal } from 'react-dom';
+import './employeeEdit.css';
 import PageTitleBlock from '../components/PageTitleBlock';
-import { X, ChevronDown, ChevronUp, Search, Users, AlertCircle, Contact } from 'lucide-react';
-import { KebabMenu } from '../components/KebabMenu';
+import { X, ChevronDown, ChevronUp, Search, Users, AlertCircle, Contact, UserCog, User, Building2, Briefcase, MapPin, Lock, Info } from 'lucide-react';
+import { KebabMenu, type KebabItem } from '../components/KebabMenu';
+import { RecentChangesButton, useRecordRevert } from '../components/revert/RevertActions';
 import { useAuthStore } from '../store/authStore';
+import { useCan } from '../lib/access';
 import { employeesApi, type EmployeeRecord, type UpdateEmployeePayload } from '../api/employees';
 import { orgApi } from '../api/org';
 import { inactiveDimStyle, InactiveEditBanner, InactiveFieldsConfirm } from '../components/EmployeeStatus';
@@ -11,23 +15,7 @@ import { inactiveDimStyle, InactiveEditBanner, InactiveFieldsConfirm } from '../
 const EMPLOYMENT_TYPES = ['FULL_TIME', 'PART_TIME', 'CONTRACT', 'INTERN'];
 const WORK_MODES = ['ONSITE', 'HYBRID', 'REMOTE'];
 
-const overlayStyle: React.CSSProperties = { position: 'fixed', inset: 0, background: 'rgba(0,0,0,.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 500 };
-const modalStyle: React.CSSProperties = { background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 12, width: '94vw', maxWidth: 480, maxHeight: '92vh', overflowY: 'auto', boxShadow: '0 20px 60px rgba(0,0,0,.5)' };
 const inputStyle: React.CSSProperties = { width: '100%', background: 'var(--shell)', border: '1px solid var(--line2)', borderRadius: 6, padding: '9px 11px', color: 'var(--txt)', fontSize: 13, boxSizing: 'border-box', outline: 'none' };
-const labelStyle: React.CSSProperties = { display: 'block', fontSize: 11, fontWeight: 600, color: 'var(--txt-mut)', marginBottom: 5, textTransform: 'uppercase', letterSpacing: '.06em' };
-
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return <div><label style={labelStyle}>{label}</label>{children}</div>;
-}
-
-function ModalHeader({ title, onClose }: { title: string; onClose: () => void }) {
-  return (
-    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 20px', borderBottom: '1px solid var(--line)' }}>
-      <span style={{ fontFamily: '"Space Grotesk", sans-serif', fontWeight: 700, fontSize: 15, color: 'var(--txt)' }}>{title}</span>
-      <button onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--txt-dim)', padding: 4, borderRadius: 4, display: 'flex', alignItems: 'center' }}><X size={16} /></button>
-    </div>
-  );
-}
 
 // Page-local, purely presentational restyle of the Active/Inactive pill — same `active` input
 // and same Active/Inactive wording as the shared EmployeeStatus.StatusBadge.
@@ -63,7 +51,7 @@ interface Location { id: string; name: string; active?: boolean; }
 // Picks from existing, already-created Locations only — a new Location needs a Timezone
 // (required, and constrained to a fixed supported set — see OrgService.SUPPORTED_TIMEZONES on
 // the backend), which doesn't fit this inline assignment picker, so location CREATION happens
-// exclusively via Organization Masters → Locations (see OrgSetupPage). `token` is accepted for
+// exclusively via Organization Masters, Locations (see OrgSetupPage). `token` is accepted for
 // signature compatibility with call sites, even though this component no longer calls the API.
 function CreatableLocationSelect({
   locations, value, onChange, disabled,
@@ -130,7 +118,8 @@ function CreatableLocationSelect({
             onMouseDown={() => { onChange(undefined); setQuery(''); setOpen(false); }}
             style={{ padding: '9px 14px', fontSize: 12, color: 'var(--txt-dim)', borderTop: '1px solid var(--line)', cursor: 'pointer' }}
           >
-            – Clear - </div>
+            Clear
+          </div>
         </div>
       )}
     </div>
@@ -138,7 +127,7 @@ function CreatableLocationSelect({
 }
 
 // ─── Edit Modal ───────────────────────────────────────────────────────────────
-function EditModal({ emp, onClose, onUpdated, token }: { emp: EmployeeRecord; onClose: () => void; onUpdated: (e: EmployeeRecord) => void; token: string }) {
+export function EditModal({ emp, onClose, onUpdated, token }: { emp: EmployeeRecord; onClose: () => void; onUpdated: (e: EmployeeRecord) => void; token: string }) {
   const [form, setForm] = useState<UpdateEmployeePayload>({
     fullName: emp.fullName,
     businessUnitId: emp.businessUnitId ?? undefined,
@@ -172,74 +161,123 @@ function EditModal({ emp, onClose, onUpdated, token }: { emp: EmployeeRecord; on
     } finally { setSubmitting(false); }
   }
 
-  return (
-    <div style={overlayStyle}>
-      <div style={{ ...modalStyle, maxWidth: 540 }}>
-        <ModalHeader title={`Edit - ${emp.fullName}`} onClose={onClose} />
-        <form onSubmit={handleSubmit} className="nf-grid-2col-collapse" style={{ padding: 24, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-          {error && <div style={{ gridColumn: '1/-1', color: 'var(--risk)', fontSize: 13, padding: '10px 14px', background: 'rgba(228,55,61,.08)', border: '1px solid rgba(228,55,61,.2)', borderRadius: 6 }}>{error}</div>}
-          {isInactive && <InactiveEditBanner />}
-          <div style={{ gridColumn: '1/-1' }}>
-            <Field label="Full Name">
-              <input style={inputStyle} value={form.fullName ?? ''} onChange={e => setForm(f => ({ ...f, fullName: e.target.value }))} />
-            </Field>
+  const canSave = !(submitting || employmentFieldsLocked);
+
+  return createPortal(
+    <div className="nf-ee-overlay" role="presentation">
+      <div className="nf-ee-modal" role="dialog" aria-modal="true" aria-label={`Edit ${emp.fullName}`}>
+        <div className="nf-ee-head">
+          <span className="nf-ee-head-ico"><UserCog size={20} /></span>
+          <div className="nf-ee-head-txt">
+            <div className="nf-ee-title">Edit Employee</div>
+            <div className="nf-ee-sub">Update organisation and employment details.</div>
           </div>
-          <Field label="Business Unit">
-            <select style={inputStyle} value={form.businessUnitId ?? ''} onChange={e => setForm(f => ({ ...f, businessUnitId: e.target.value || undefined }))}>
-              <option value="">– None –</option>
-              {opts.businessUnits.map((b: any) => <option key={b.id} value={b.id}>{b.name}</option>)}
-            </select>
-          </Field>
-          <Field label="Department">
-            <select style={inputStyle} disabled={employmentFieldsLocked} value={form.departmentId ?? ''} onChange={e => setForm(f => ({ ...f, departmentId: e.target.value || undefined }))}>
-              <option value="">– None –</option>
-              {assignableOptions(opts.departments, form.departmentId).map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}
-            </select>
-          </Field>
-          <Field label="Designation">
-            <select style={inputStyle} disabled={employmentFieldsLocked} value={form.designationId ?? ''} onChange={e => setForm(f => ({ ...f, designationId: e.target.value || undefined }))}>
-              <option value="">– None –</option>
-              {assignableOptions(opts.designations, form.designationId).map((d: any) => <option key={d.id} value={d.id}>{d.title}</option>)}
-            </select>
-          </Field>
-          <Field label="Employment Type">
-            <select style={inputStyle} disabled={employmentFieldsLocked} value={form.employmentType ?? 'FULL_TIME'} onChange={e => setForm(f => ({ ...f, employmentType: e.target.value }))}>
-              {EMPLOYMENT_TYPES.map(t => <option key={t} value={t}>{t.replace('_', ' ')}</option>)}
-            </select>
-          </Field>
-          <Field label="Work Mode">
-            <select style={inputStyle} value={form.workMode ?? 'ONSITE'} onChange={e => setForm(f => ({ ...f, workMode: e.target.value }))}>
-              {WORK_MODES.map(m => <option key={m} value={m}>{m.charAt(0) + m.slice(1).toLowerCase()}</option>)}
-            </select>
-          </Field>
-          <div style={{ gridColumn: '1/-1' }}>
-            <Field label="Location">
-              <CreatableLocationSelect
-                locations={opts.locations}
-                value={form.locationId}
-                onChange={id => setForm(f => ({ ...f, locationId: id }))}
-                token={token}
-                disabled
-              />
-              <div style={{ fontSize: 11, color: 'var(--txt-mut)', marginTop: 4 }}>
-                Location changes are currently unavailable when updating an employee. Contact an administrator.
+          <button type="button" className="nf-ee-x" onClick={onClose} aria-label="Close"><X size={16} /></button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="nf-ee-form">
+          <div className="nf-ee-body">
+            <div className="nf-ee-who">
+              <PersonAvatar userId={emp.userId} name={emp.fullName} size={44} />
+              <div className="nf-ee-who-txt">
+                <div className="nf-ee-who-name">{emp.fullName}</div>
+                <div className="nf-ee-who-meta">{emp.employeeCode} · {emp.email}</div>
               </div>
-            </Field>
+              <span className={`nf-ee-pill ${emp.active ? 'ok' : 'off'}`}>{emp.active ? 'Active' : 'Inactive'}</span>
+            </div>
+
+            {error && <div className="nf-ee-error" role="alert"><AlertCircle size={15} /><span>{error}</span></div>}
+            {isInactive && <InactiveEditBanner />}
+
+            <section className="nf-ee-sec">
+              <div className="nf-ee-sec-h"><span className="nf-ee-sec-ico"><User size={14} /></span>Personal</div>
+              <div className="nf-ee-grid">
+                <div className="nf-ee-f full">
+                  <label className="nf-ee-l">Full name</label>
+                  <input className="nf-ee-in" value={form.fullName ?? ''} onChange={e => setForm(f => ({ ...f, fullName: e.target.value }))} />
+                </div>
+              </div>
+            </section>
+
+            <section className="nf-ee-sec">
+              <div className="nf-ee-sec-h"><span className="nf-ee-sec-ico"><Building2 size={14} /></span>Organisation</div>
+              <div className="nf-ee-grid">
+                <div className="nf-ee-f">
+                  <label className="nf-ee-l">Business unit</label>
+                  <select className="nf-ee-in" value={form.businessUnitId ?? ''} onChange={e => setForm(f => ({ ...f, businessUnitId: e.target.value || undefined }))}>
+                    <option value="">None</option>
+                    {opts.businessUnits.map((b: any) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                  </select>
+                </div>
+                <div className="nf-ee-f">
+                  <label className="nf-ee-l">Department</label>
+                  <select className="nf-ee-in" disabled={employmentFieldsLocked} value={form.departmentId ?? ''} onChange={e => setForm(f => ({ ...f, departmentId: e.target.value || undefined }))}>
+                    <option value="">None</option>
+                    {assignableOptions(opts.departments, form.departmentId).map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                  </select>
+                </div>
+                <div className="nf-ee-f full">
+                  <label className="nf-ee-l">Designation</label>
+                  <select className="nf-ee-in" disabled={employmentFieldsLocked} value={form.designationId ?? ''} onChange={e => setForm(f => ({ ...f, designationId: e.target.value || undefined }))}>
+                    <option value="">None</option>
+                    {assignableOptions(opts.designations, form.designationId).map((d: any) => <option key={d.id} value={d.id}>{d.title}</option>)}
+                  </select>
+                </div>
+              </div>
+            </section>
+
+            <section className="nf-ee-sec">
+              <div className="nf-ee-sec-h"><span className="nf-ee-sec-ico"><Briefcase size={14} /></span>Employment</div>
+              <div className="nf-ee-grid">
+                <div className="nf-ee-f">
+                  <label className="nf-ee-l">Employment type</label>
+                  <select className="nf-ee-in" disabled={employmentFieldsLocked} value={form.employmentType ?? 'FULL_TIME'} onChange={e => setForm(f => ({ ...f, employmentType: e.target.value }))}>
+                    {EMPLOYMENT_TYPES.map(t => <option key={t} value={t}>{t.replace('_', ' ')}</option>)}
+                  </select>
+                </div>
+                <div className="nf-ee-f">
+                  <label className="nf-ee-l">Work mode</label>
+                  <select className="nf-ee-in" value={form.workMode ?? 'ONSITE'} onChange={e => setForm(f => ({ ...f, workMode: e.target.value }))}>
+                    {WORK_MODES.map(m => <option key={m} value={m}>{m.charAt(0) + m.slice(1).toLowerCase()}</option>)}
+                  </select>
+                </div>
+              </div>
+            </section>
+
+            <section className="nf-ee-sec">
+              <div className="nf-ee-sec-h"><span className="nf-ee-sec-ico"><MapPin size={14} /></span>Location<span className="nf-ee-lock"><Lock size={11} /> Locked</span></div>
+              <div className="nf-ee-f">
+                <CreatableLocationSelect
+                  locations={opts.locations}
+                  value={form.locationId}
+                  onChange={id => setForm(f => ({ ...f, locationId: id }))}
+                  token={token}
+                  disabled
+                />
+                <div className="nf-ee-hint">
+                  Location changes are currently unavailable when updating an employee. Contact an administrator.
+                </div>
+              </div>
+            </section>
+
+            <div className="nf-ee-note">
+              <Info size={14} />
+              <span>Manager and Role are managed by Super Admin only. Attendance timezone is derived automatically from Location. See the Locations tab under Organization Masters.</span>
+            </div>
+
+            {isInactive && (
+              <InactiveFieldsConfirm checked={confirmInactiveEdit} onChange={setConfirmInactiveEdit} fields="Department, Designation, or Employment Type" />
+            )}
           </div>
-          <div style={{ gridColumn: '1/-1', fontSize: 11, color: 'var(--txt-dim)' }}>
-            Manager &amp; Role are managed by Super Admin only. Attendance timezone is derived
-            automatically from Location - see the Locations tab under Organization Masters.
-          </div>
-          {isInactive && (
-            <InactiveFieldsConfirm checked={confirmInactiveEdit} onChange={setConfirmInactiveEdit} fields="Department, Designation, or Employment Type" />
-          )}
-          <div style={{ gridColumn: '1/-1', display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
-            <button type="button" onClick={onClose} style={{ background: 'var(--raised2)', color: 'var(--txt-mut)', border: '1px solid var(--line2)', borderRadius: 7, padding: '9px 18px', fontSize: 13, cursor: 'pointer' }}>Cancel</button>
-            <button type="submit" disabled={submitting || employmentFieldsLocked} style={{ background: 'var(--brand)', color: '#fff', border: 'none', borderRadius: 7, padding: '9px 20px', fontSize: 13, fontWeight: 600, cursor: (submitting || employmentFieldsLocked) ? 'not-allowed' : 'pointer', opacity: (submitting || employmentFieldsLocked) ? 0.7 : 1 }}>{submitting ? 'Saving…' : 'Save Changes'}</button>
+
+          <div className="nf-ee-foot">
+            <button type="button" className="nf-ee-cancel" onClick={onClose}>Cancel</button>
+            <button type="submit" className="nf-ee-save" disabled={!canSave}>{submitting ? 'Saving…' : 'Save Changes'}</button>
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -247,6 +285,7 @@ function EditModal({ emp, onClose, onUpdated, token }: { emp: EmployeeRecord; on
 // ─── Main Page ────────────────────────────────────────────────────────────────
 export default function EmployeeMasterPage() {
   const token = useAuthStore(s => s.token)!;
+  const can = useCan();
   const [employees, setEmployees] = useState<EmployeeRecord[]>([]);
   const [loading, setLoading] = useState(true);
   // Set when the real employeesApi.list call fails — drives the error panel + Retry below.
@@ -313,10 +352,13 @@ export default function EmployeeMasterPage() {
 
   const totalPages = Math.max(1, Math.ceil(sorted.length / PAGE_SIZE));
   const paginated = sorted.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  // HR Revert (employees:REVERT:ALL): rows with a recorded edit / deactivation to revert or redo; deleted employees
+  // are reached through "Recent changes".
+  const employeeRevert = useRecordRevert('employees', 'EMPLOYEE', paginated.map(e => e.userId), loadEmployees);
 
   useEffect(() => { setPage(1); }, [search, deptFilter, modeFilter, statusFilter]);
 
-  const thStyle: React.CSSProperties = { padding: '10px 14px', textAlign: 'left', fontSize: 11, fontWeight: 700, color: 'var(--txt-mut)', textTransform: 'uppercase', letterSpacing: '.07em', borderBottom: '1px solid var(--line)', whiteSpace: 'nowrap' };
+  const thStyle: React.CSSProperties = { padding: '10px 14px', textAlign: 'left', fontSize: 11, fontWeight: 800, color: 'var(--brand)', textTransform: 'uppercase', letterSpacing: '.09em', borderBottom: '1px solid color-mix(in srgb, var(--brand) 22%, var(--line))', whiteSpace: 'nowrap', background: 'color-mix(in srgb, var(--brand) 7%, var(--raised))' };
   const sortableThStyle: React.CSSProperties = { ...thStyle, cursor: 'pointer', userSelect: 'none' };
   const tdStyle: React.CSSProperties = { padding: '12px 14px', fontSize: 13, color: 'var(--txt-mut)', borderBottom: '1px solid var(--line)', verticalAlign: 'middle' };
   const filterSelect: React.CSSProperties = { background: 'var(--raised)', border: '1px solid var(--line2)', borderRadius: 6, padding: '7px 10px', color: 'var(--txt-mut)', fontSize: 12, cursor: 'pointer', outline: 'none' };
@@ -331,9 +373,10 @@ export default function EmployeeMasterPage() {
               ? 'Loading employees…'
               : loadError
                 ? "Couldn't load employees"
-                : `${employees.length} employee${employees.length !== 1 ? 's' : ''}`} · New hires, role and access are added from Super Admin → User Management.
+                : `${employees.length} employee${employees.length !== 1 ? 's' : ''}`} · New hires, role and access are added from Super Admin, User Management.
           </p>
         </PageTitleBlock>
+        <RecentChangesButton module="employees" title="Recent Employee Master changes" onChanged={loadEmployees} />
       </div>
 
       {/* Search + Filters */}
@@ -385,7 +428,7 @@ export default function EmployeeMasterPage() {
             <Users size={28} style={{ color: 'var(--txt-dim)', marginBottom: 10 }} />
             <div style={{ fontSize: 15, color: 'var(--txt-mut)', marginBottom: 8 }}>{employees.length === 0 ? 'No employees yet' : 'No results'}</div>
             <div style={{ fontSize: 13, color: 'var(--txt-dim)' }}>
-              {employees.length === 0 ? 'New hires are added from Super Admin → User Management.' : 'Try adjusting search or filters.'}
+              {employees.length === 0 ? 'New hires are added from Super Admin, User Management.' : 'Try adjusting search or filters.'}
             </div>
           </div>
         ) : (
@@ -428,15 +471,15 @@ export default function EmployeeMasterPage() {
                   ) : paginated.map(emp => (
                     <tr key={emp.userId}
                       style={inactiveDimStyle(emp.active)}
-                      onMouseEnter={e => (e.currentTarget as HTMLTableRowElement).style.background = 'var(--raised)'}
+                      onMouseEnter={e => (e.currentTarget as HTMLTableRowElement).style.background = 'color-mix(in srgb, var(--brand) 5%, var(--panel))'}
                       onMouseLeave={e => (e.currentTarget as HTMLTableRowElement).style.background = 'transparent'}>
                       <td style={tdStyle}>
                         <PersonCell userId={emp.userId} name={emp.fullName} code={emp.employeeCode} extra={emp.email} />
                       </td>
-                      <td style={tdStyle}>{emp.departmentName ?? <span style={{ color: 'var(--txt-dim)' }}>–</span>}</td>
-                      <td style={tdStyle}>{emp.designationName ?? <span style={{ color: 'var(--txt-dim)' }}>–</span>}</td>
-                      <td style={tdStyle}>{emp.currentManager ? emp.currentManager.fullName : <span style={{ color: 'var(--txt-dim)' }}>–</span>}</td>
-                      <td style={tdStyle}>{emp.locationName ?? <span style={{ color: 'var(--txt-dim)' }}>–</span>}</td>
+                      <td style={tdStyle}>{emp.departmentName ?? <span style={{ color: 'var(--txt-dim)' }}>-</span>}</td>
+                      <td style={tdStyle}>{emp.designationName ?? <span style={{ color: 'var(--txt-dim)' }}>-</span>}</td>
+                      <td style={tdStyle}>{emp.currentManager ? emp.currentManager.fullName : <span style={{ color: 'var(--txt-dim)' }}>-</span>}</td>
+                      <td style={tdStyle}>{emp.locationName ?? <span style={{ color: 'var(--txt-dim)' }}>-</span>}</td>
                       <td style={tdStyle}>
                         <span style={{ fontSize: 11, fontWeight: 600, color: emp.workMode === 'REMOTE' ? '#4C8DD6' : emp.workMode === 'HYBRID' ? '#E0A93B' : '#9BA1AC', background: 'var(--raised)', border: '1px solid var(--line)', borderRadius: 4, padding: '2px 7px' }}>
                           {emp.workMode ?? 'ONSITE'}
@@ -445,7 +488,8 @@ export default function EmployeeMasterPage() {
                       <td style={tdStyle}><StatusBadge active={emp.active} /></td>
                       <td style={{ ...tdStyle, padding: '8px 12px', width: 44 }}>
                         <KebabMenu items={[
-                          { label: 'Edit', onClick: () => setEditing(emp) },
+                          ...(can('employees', 'EDIT') ? [{ label: 'Edit', onClick: () => setEditing(emp) }] : []),
+                          ...[employeeRevert.item(emp.userId, `Changes to ${emp.fullName}`)].filter((i): i is KebabItem => i !== null),
                         ]} />
                       </td>
                     </tr>
@@ -462,7 +506,7 @@ export default function EmployeeMasterPage() {
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   <button onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page === 1}
                     style={{ background: 'var(--raised)', border: '1px solid var(--line2)', borderRadius: 5, padding: '5px 12px', fontSize: 12, color: page === 1 ? 'var(--txt-dim)' : 'var(--txt-mut)', cursor: page === 1 ? 'not-allowed' : 'pointer' }}>
-                    ← Prev
+                    Prev
                   </button>
                   {Array.from({ length: Math.min(5, totalPages) }, (_, i) => {
                     const start = Math.max(1, Math.min(page - 2, totalPages - 4));
@@ -476,7 +520,7 @@ export default function EmployeeMasterPage() {
                   })}
                   <button onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={page === totalPages}
                     style={{ background: 'var(--raised)', border: '1px solid var(--line2)', borderRadius: 5, padding: '5px 12px', fontSize: 12, color: page === totalPages ? 'var(--txt-dim)' : 'var(--txt-mut)', cursor: page === totalPages ? 'not-allowed' : 'pointer' }}>
-                    Next →
+                    Next
                   </button>
                 </div>
               </div>

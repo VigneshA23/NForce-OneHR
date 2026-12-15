@@ -40,4 +40,8 @@ public interface AttendanceExceptionRepository extends JpaRepository<AttendanceE
     // row doesn't retry forever and old history isn't mass-emailed.
     List<AttendanceException> findByExceptionTypeInAndNotifiedAtIsNullAndExceptionDateGreaterThanEqual(
             List<String> exceptionTypes, LocalDate notBefore);
+
+    // The nightly job's buffer re-check: this employee's occurrences whose penalty was held back for
+    // the policy's buffer period and is now due (see AttendanceException#penaltyDueOn).
+    List<AttendanceException> findByEmployeeUserIdAndPenaltyDueOnLessThanEqual(UUID employeeUserId, LocalDate today);
 }

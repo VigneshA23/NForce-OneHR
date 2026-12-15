@@ -24,7 +24,7 @@ import java.util.UUID;
  * US-C17 — Year-to-Date earnings/deductions for ONE employee over the current fiscal year.
  *
  * <p>Same aggregation idea as the run-level reconciliation ({@code sumAmountByComponentType}), but
- * scoped to one employee and a fiscal-year window. Only payslips of APPROVED/DISBURSED runs count,
+ * scoped to one employee and a fiscal-year window. Only payslips of LOCKED runs count,
  * enforced in the query itself, and a payslip belongs to the fiscal year its pay cycle ENDS in (so a
  * 26 Mar – 25 Apr cycle is the first month of an April-start year).
  *

@@ -1,4 +1,6 @@
-import { Briefcase, Building2 } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Briefcase, Building2, Hourglass } from 'lucide-react';
+import { probationApi, type DefaultEndDate } from '../../../api/probation';
 import { Field, Section, inputStyle, ManagerApprovalWarning } from '../formPrimitives';
 import { CreatableLocationSelect } from '../SharedControls';
 import { ROLES, EMPLOYMENT_TYPES, WORK_MODES, getDepartmentOptions, getDesignationOptions, getLocationOptions, getManagersForRole, type OrgOptions } from '../orgOptionsHelpers';
@@ -23,6 +25,21 @@ interface EmploymentStepProps {
 // can't be filtered/validated until a later step picks Role — so both stay together here.
 export function EmploymentStep({ form, setForm, opts, token, employeeCodeConflict, fetchingNewId, onGetNewId, previewLoading }: EmploymentStepProps) {
   const set = (key: keyof CreateUserPayload, val: any) => setForm(f => ({ ...f, [key]: val || undefined }));
+
+  // Probation: the policy default for this joining date / employment type. It is only shown — the
+  // payload carries probationEndDate only when HR picks a different date, so the backend applies
+  // the very same default (ProbationService#applyOnCreate) and nothing can drift between the two.
+  const [probationDefault, setProbationDefault] = useState<DefaultEndDate | null>(null);
+  useEffect(() => {
+    if (!form.joiningDate) { setProbationDefault(null); return; }
+    let cancelled = false;
+    probationApi.defaultEndDate(form.joiningDate, form.employmentType, token)
+      .then(d => { if (!cancelled) setProbationDefault(d); })
+      .catch(() => { if (!cancelled) setProbationDefault(null); });
+    return () => { cancelled = true; };
+  }, [form.joiningDate, form.employmentType, token]);
+  const onProbation = !form.noProbation;
+  const shownEndDate = form.probationEndDate ?? probationDefault?.probationEndDate ?? '';
 
   return (
     <div className="nf-ce-stack">
@@ -75,6 +92,34 @@ export function EmploymentStep({ form, setForm, opts, token, employeeCodeConflic
           {WORK_MODES.map(m => <option key={m} value={m}>{m.charAt(0) + m.slice(1).toLowerCase()}</option>)}
         </select>
       </Field>
+      </Section>
+      <Section icon={Hourglass} title="Probation" hint="Leave rules and notice period follow the probation dates. HR can confirm or extend it later from the employee's profile.">
+      <Field label="Probation">
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--txt)', padding: '10px 0' }}>
+          <input type="checkbox" checked={onProbation}
+            onChange={e => setForm(f => ({ ...f, noProbation: e.target.checked ? undefined : true, probationEndDate: e.target.checked ? f.probationEndDate : undefined }))} />
+          Employee joins on probation
+        </label>
+      </Field>
+      {onProbation && (
+        <Field label="Probation end date">
+          <input type="date" style={inputStyle} value={shownEndDate} min={form.joiningDate || undefined}
+            onChange={e => setForm(f => ({ ...f, probationEndDate: e.target.value || undefined }))} />
+          <div style={{ fontSize: 11.5, color: 'var(--txt-mut)', marginTop: 4 }}>
+            {form.probationEndDate
+              ? <>Set by hand.{' '}
+                  <button type="button" onClick={() => setForm(f => ({ ...f, probationEndDate: undefined }))}
+                    style={{ background: 'none', border: 'none', padding: 0, font: 'inherit', color: 'var(--brand)', textDecoration: 'underline', cursor: 'pointer' }}>
+                    Use policy default
+                  </button></>
+              : !form.joiningDate ? 'Pick the joining date first.'
+              : probationDefault && !probationDefault.enabled ? 'Probation is switched off in the probation policy — pick a date to put this employee on probation.'
+              : probationDefault && !probationDefault.probationEndDate ? 'The probation policy gives this employment type no probation — pick a date to set one.'
+              : probationDefault ? `Policy default: ${probationDefault.months} month(s) from the joining date.`
+              : ''}
+          </div>
+        </Field>
+      )}
       </Section>
       <Section icon={Building2} title="Organisation" hint="Where the employee sits and who they report to.">
       <Field label="Business Unit">

@@ -68,4 +68,15 @@ public class Policy {
 
     @Column(name = "attachment_data", columnDefinition = "BYTEA")
     private byte[] attachmentData;
+
+    // V349 / D7: DELETE archives instead of removing the row. Archived rows (and their acknowledgments) are kept;
+    // every list query filters them out, and HR Revert can unarchive.
+    @Column(name = "archived_at", columnDefinition = "TIMESTAMPTZ")
+    private Instant archivedAt;
+
+    @Column(name = "archived_by")
+    private UUID archivedBy;
+
+    @Column(name = "archive_reason", columnDefinition = "TEXT")
+    private String archiveReason;
 }

@@ -24,10 +24,11 @@ async function handleEmpty(res: Response): Promise<void> {
 
 export type AllocationStatus = 'CURRENT' | 'FUTURE' | 'HISTORICAL';
 // ALLOCATION_REQUIRED: no allocation and no legacy assignment exist, and the REQUIRE_ALLOCATION
-// fallback strategy means no org default is consulted either — resolvedPolicyId is null. Any UI
+// fallback strategy means no org default is consulted either - resolvedPolicyId is null. Any UI
 // switching on this union must handle it explicitly rather than falling through to a default case
 // that assumes a policy always resolves.
-export type ResolvedPolicySource = 'ALLOCATION' | 'LEGACY' | 'DEFAULT' | 'ALLOCATION_REQUIRED';
+/** RULE (PN-04): assigned automatically by an auto-assignment rule. */
+export type ResolvedPolicySource = 'ALLOCATION' | 'RULE' | 'LEGACY' | 'DEFAULT' | 'ALLOCATION_REQUIRED';
 
 export interface AllocationDto {
   id: string;
@@ -60,6 +61,8 @@ export interface EmployeeAllocationRow {
   resolvedPolicyId: string | null;
   resolvedPolicyName: string | null;
   resolvedPolicySource: ResolvedPolicySource;
+  /** PN-04: the rule that produced the resolved policy, when resolvedPolicySource is RULE. */
+  resolvedByRuleName?: string | null;
   currentAllocation: AllocationDto | null;
   upcomingAllocation: AllocationDto | null;
 }
@@ -90,7 +93,7 @@ export interface EmployeeAllocationDetailResponse {
   history: AllocationDto[];
 }
 
-/** Section 21: "which policy applies to employee X on date Y" — for any date, not just today. */
+/** Section 21: "which policy applies to employee X on date Y" - for any date, not just today. */
 export interface PolicyResolutionDetail {
   employeeUserId: string;
   date: string;
@@ -102,8 +105,17 @@ export interface PolicyResolutionDetail {
   policyVersion: number | null;
   versionEffectiveFrom: string | null;
   currentAllocation: AllocationDto | null;
-  /** Populated only when resolvedPolicyId is null — why nothing resolved. */
+  /** Populated only when resolvedPolicyId is null - why nothing resolved. */
   reason: string | null;
+  // PN-04: which rule or allocation applied, and why
+  ruleId?: string | null;
+  ruleName?: string | null;
+  rulePriority?: number | null;
+  ruleCriteria?: string | null;
+  ruleTargetPolicyName?: string | null;
+  ruleEffectiveFrom?: string | null;
+  /** One plain-language sentence explaining the outcome. */
+  explanation?: string | null;
 }
 
 export interface AllocationBulkResult {
@@ -119,7 +131,7 @@ export interface SearchFilters {
   search?: string;
   page?: number;
   size?: number;
-  /** Returns every matching employee in one response, ignoring page/size — used by the main
+  /** Returns every matching employee in one response, ignoring page/size - used by the main
    * Allocation table, which shows all employees with no pagination. The Add Employees modal
    * omits this and keeps its own paginated fetch unchanged. */
   all?: boolean;
@@ -170,7 +182,7 @@ export const penalizationPolicyAllocationApi = {
     fetch(`${BASE}/bulk-remove`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify({ employeeUserIds }) }).then(handle<AllocationBulkResult>),
 
   // Gap-016: pre-submit preview of the same overlap check allocate/bulkAllocate enforce at write
-  // time — lets the modal warn about a conflict before the admin submits, not just after.
+  // time - lets the modal warn about a conflict before the admin submits, not just after.
   checkConflicts: (token: string, payload: { employeeUserIds: string[]; effectiveFrom: string; effectiveTo?: string | null; excludeAllocationId?: string }): Promise<Record<string, AllocationDto>> =>
     fetch(`${BASE}/check-conflicts`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify(payload) }).then(handle<Record<string, AllocationDto>>),
 };

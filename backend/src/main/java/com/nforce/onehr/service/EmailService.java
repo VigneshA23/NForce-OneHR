@@ -8,6 +8,7 @@ import org.springframework.web.util.HtmlUtils;
 
 import java.math.BigDecimal;
 import java.net.URI;
+import java.util.Base64;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -21,14 +22,15 @@ import java.util.concurrent.CompletableFuture;
 @Slf4j
 public class EmailService {
 
-    private static final String RESEND_URL = "https://api.resend.com/emails";
+    /** A 429's Retry-After is honoured up to this cap — the scheduled job joins on each send, so an unbounded wait would stall it. */
+    private static final long MAX_RETRY_AFTER_SECONDS = 10;
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("d MMM yyyy");
     private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("h:mm a");
 
-    /** Served as a static asset (frontend/public/nforce-logo.png, same source BrandMark.tsx uses)
+    /** The header image is served as a static asset (frontend/public/email-header.jpg)
      * and linked by URL rather than inlined as base64 — most mail clients (Gmail, Outlook) strip
      * or refuse to render data: URI images in the message body, so a fetchable URL is required
-     * for the logo to actually show up in a delivered email. Requires the resolved base URL to be
+     * for the header to actually show up in a delivered email. Requires the resolved base URL to be
      * reachable from wherever the recipient opens the email — a local dev base-url won't render
      * for real recipients outside that machine's network. */
     @Value("${resend.api-key}")
@@ -36,6 +38,9 @@ public class EmailService {
 
     @Value("${resend.from}")
     private String fromAddress;
+
+    @Value("${resend.url:https://api.resend.com/emails}")
+    private String resendUrl;
 
     @Value("${app.base-url:http://localhost:5180}")
     private String baseUrl;
@@ -155,12 +160,173 @@ public class EmailService {
 
     /** ccEmail (the employee's current manager) is optional — omitted if there is none on file.
      * deductionDays/lopDays/leaveDeductionDays are whichever of the penalty's already-computed
-     * amounts are non-null/non-zero — see AttendancePenaltyEvaluationService, the sole caller. */
-    public void sendPenaltyEmail(String toEmail, String ccEmail, String fullName, LocalDate date, String reason,
+     * amounts are non-null/non-zero — see PenaltyEmailService, the sole caller. Completes {@code true}
+     * once Resend accepted it. */
+    public CompletableFuture<Boolean> sendPenaltyEmail(String toEmail, String ccEmail, String fullName, LocalDate date, String reason,
                                   BigDecimal deductionDays, BigDecimal lopDays, BigDecimal leaveDeductionDays) {
         String subject = "Attendance Penalty Applied: " + DATE_FMT.format(date);
         String html = buildPenaltyHtml(fullName, date, reason, deductionDays, lopDays, leaveDeductionDays);
-        sendAsync(toEmail, ccEmail, subject, html);
+        return sendAsync(toEmail, ccEmail, subject, html);
+    }
+
+    /** One penalty in a summary email. Amounts as on the penalty row (null or zero = not applicable). */
+    public record PenaltyLine(LocalDate date, String reason, BigDecimal deductionDays, BigDecimal lopDays,
+                              BigDecimal leaveDeductionDays) {}
+
+    /** Several penalties for one employee in one email (a catch-up, or two on the same night) instead
+     * of one email each. Completes {@code true} once Resend accepted it. */
+    public CompletableFuture<Boolean> sendPenaltySummaryEmail(String toEmail, String ccEmail, String fullName,
+                                                              java.util.List<PenaltyLine> penalties) {
+        String subject = "Attendance Penalties Applied: " + penalties.size() + " date(s)";
+        java.util.List<String> rows = new java.util.ArrayList<>();
+        for (PenaltyLine p : penalties) {
+            rows.add(DATE_FMT.format(p.date()));
+            rows.add(esc(p.reason()) + " &middot; " + penaltyAmount(p.deductionDays(), p.lopDays(), p.leaveDeductionDays()));
+        }
+        String html = layout("Attendance penalties applied",
+                "Hi " + esc(fullName) + ", attendance penalties have been applied to your record for the following "
+                        + penalties.size() + " dates.",
+                details(rows.toArray(String[]::new)),
+                null, null,
+                "If you believe any of these is incorrect, you can submit an Attendance Regularization request for that date, or contact your manager or HR administrator.");
+        return sendAsync(toEmail, ccEmail, subject, html);
+    }
+
+    private static String penaltyAmount(BigDecimal deductionDays, BigDecimal lopDays, BigDecimal leaveDeductionDays) {
+        java.util.List<String> parts = new java.util.ArrayList<>();
+        if (lopDays != null && lopDays.signum() > 0) {
+            parts.add(lopDays.stripTrailingZeros().toPlainString() + " day(s) Loss of Pay");
+        }
+        if (leaveDeductionDays != null && leaveDeductionDays.signum() > 0) {
+            parts.add(leaveDeductionDays.stripTrailingZeros().toPlainString() + " day(s) from leave balance");
+        }
+        if (parts.isEmpty()) {
+            parts.add((deductionDays != null ? deductionDays.stripTrailingZeros().toPlainString() : "0") + " day(s)");
+        }
+        return String.join(", ", parts);
+    }
+
+    /**
+     * YE-05: a leave year-end notice (unused-leave reminder, new year's balance, or a manager's digest).
+     * {@code lines} are plain text, one per paragraph; a "Open Leave" button links to {@code linkPath}.
+     */
+    public CompletableFuture<Boolean> sendLeaveNoticeEmail(String toEmail, String fullName, String subject, String heading,
+                                                           java.util.List<String> lines, String linkPath) {
+        StringBuilder content = new StringBuilder();
+        for (String line : lines) {
+            content.append("<p style=\"margin:0 0 14px;font-size:15px;color:#334155;line-height:1.6;\">").append(esc(line)).append("</p>");
+        }
+        String html = layout(esc(heading), "Hi " + esc(fullName) + ",", content.toString(),
+                "Open Leave", baseUrl + linkPath, "This is an automated notice from NForce OneHR.");
+        return sendAsync(toEmail, null, subject, html);
+    }
+
+    /**
+     * PN-03: heads-up that the employee is one step from an attendance penalty. {@code rows} are
+     * alternating label/value pairs shown in the details card (escaped here).
+     */
+    public void sendEarlyWarningEmail(String toEmail, String fullName, String heading, String message, String... rows) {
+        String[] escaped = new String[rows.length];
+        for (int i = 0; i < rows.length; i++) escaped[i] = esc(rows[i]);
+        String html = layout(esc(heading),
+                "Hi " + esc(fullName) + ", " + esc(message.isEmpty() ? message : Character.toLowerCase(message.charAt(0)) + message.substring(1)),
+                details(escaped),
+                null, null,
+                "This is an early warning only - no deduction has been made. You can review your record under Attendance → My Penalties.");
+        sendAsync(toEmail, "Heads-up: attendance penalty ahead", html);
+    }
+
+    /** US-E15: an exit notification (approval, reminder, F&amp;F finalized ...). {@code rows} are label/value pairs. */
+    public void sendExitEmail(String toEmail, String fullName, String subject, String heading, String message, String... rows) {
+        String[] escaped = new String[rows.length];
+        for (int i = 0; i < rows.length; i++) escaped[i] = esc(rows[i]);
+        String html = layout(esc(heading), "Hi " + esc(fullName) + ", " + esc(message), details(escaped), null, null,
+                "You are receiving this because of your exit process in OneHR.");
+        sendAsync(toEmail, subject, html);
+    }
+
+    /** US-E12: relieving / experience letters and the F&amp;F statement, attached as PDFs to the employee's personal email. */
+    public CompletableFuture<Boolean> sendExitDocumentsEmail(String toEmail, String fullName, java.util.Map<String, byte[]> files) {
+        String subject = "Your exit documents";
+        String html = layout("Your exit documents are ready",
+                "Hi " + esc(fullName) + ", your exit documents are attached to this email as PDFs. You can also download them any time by signing in to OneHR and opening Exit → Documents.",
+                "", null, null, "Keep these documents safe - you will need them for your next employer.");
+        StringBuilder attachments = new StringBuilder();
+        for (java.util.Map.Entry<String, byte[]> f : files.entrySet()) {
+            if (attachments.length() > 0) attachments.append(',');
+            attachments.append("{\"filename\": ").append(jsonString(f.getKey())).append(", \"content\": \"")
+                    .append(Base64.getEncoder().encodeToString(f.getValue())).append("\"}");
+        }
+        String body = "{\"from\": \"" + fromAddress + "\", \"to\": [\"" + toEmail + "\"], \"subject\": " + jsonString(subject)
+                + ", \"html\": " + jsonString(html) + ", \"attachments\": [" + attachments + "]}";
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(resendUrl))
+                .header("Authorization", "Bearer " + apiKey)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body))
+                .timeout(Duration.ofSeconds(30))
+                .build();
+        return httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString())
+                .thenApply(res -> {
+                    if (res.statusCode() >= 200 && res.statusCode() < 300) return true;
+                    log.error("Resend API error sending exit documents to {}: status={} body={}", toEmail, res.statusCode(), res.body());
+                    return false;
+                })
+                .exceptionally(ex -> {
+                    log.error("Failed to email exit documents to {}: {}", toEmail, ex.getMessage());
+                    return false;
+                });
+    }
+
+
+
+    /** Admin-triggered "Email Payslip" action — attaches the already-rendered PDF (password
+     * protection, if any, was already baked in by PayslipPdfService before this is called) rather
+     * than linking back into the app, since payslips are routinely shared outside it (personal
+     * email, accountants). Resend's attachments field takes raw base64, no further escaping. */
+    public CompletableFuture<Boolean> sendPayslipEmail(String toEmail, String fullName, String periodLabel, byte[] pdfBytes, String fileName) {
+        String subject = "Your payslip for " + periodLabel;
+        String html = buildPayslipHtml(fullName, periodLabel);
+        String base64 = Base64.getEncoder().encodeToString(pdfBytes);
+        String body = """
+                {
+                  "from": "%s",
+                  "to": ["%s"],
+                  "subject": %s,
+                  "html": %s,
+                  "attachments": [{"filename": %s, "content": "%s"}]
+                }
+                """.formatted(fromAddress, toEmail, jsonString(subject), jsonString(html), jsonString(fileName), base64);
+
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(resendUrl))
+                .header("Authorization", "Bearer " + apiKey)
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body))
+                .timeout(Duration.ofSeconds(20))
+                .build();
+
+        return httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString())
+                .thenApply(res -> {
+                    if (res.statusCode() >= 200 && res.statusCode() < 300) {
+                        log.info("Payslip email sent to {} (period: {})", toEmail, periodLabel);
+                        return true;
+                    }
+                    log.error("Resend API error sending payslip to {}: status={} body={}", toEmail, res.statusCode(), res.body());
+                    return false;
+                })
+                .exceptionally(ex -> {
+                    log.error("Failed to email payslip to {} — underlying action was not affected: {}", toEmail, ex.getMessage());
+                    return false;
+                });
+    }
+
+    private String buildPayslipHtml(String fullName, String periodLabel) {
+        return layout("Your payslip is ready",
+                "Hi " + esc(fullName) + ", your payslip for " + esc(periodLabel) + " is attached to this email as a PDF.",
+                "",
+                null, null,
+                "If your payslip is password protected, use your PAN (in capitals) to open it. Contact your HR administrator with any questions.");
     }
 
     private void sendAsync(String to, String subject, String html) {
@@ -183,27 +349,60 @@ public class EmailService {
                 }
                 """.formatted(fromAddress, to, ccField, subject, jsonString(html));
 
+        // Idempotency-Key = hash of the exact payload: if Resend accepted a send but our reply timed out,
+        // re-sending the identical email within Resend's 24h window is a no-op instead of a duplicate.
         HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create(RESEND_URL))
+                .uri(URI.create(resendUrl))
                 .header("Authorization", "Bearer " + apiKey)
                 .header("Content-Type", "application/json")
+                .header("Idempotency-Key", "onehr-" + sha256Hex(body))
                 .POST(HttpRequest.BodyPublishers.ofString(body))
                 .timeout(Duration.ofSeconds(10))
                 .build();
 
-        return httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString())
-                .thenApply(res -> {
-                    if (res.statusCode() >= 200 && res.statusCode() < 300) {
-                        log.info("Email sent to {} cc {} (subject: {})", to, cc, subject);
-                        return true;
-                    }
-                    log.error("Resend API error: status={} body={}", res.statusCode(), res.body());
-                    return false;
-                })
+        return post(request, to, cc, subject, true)
                 .exceptionally(ex -> {
                     log.error("Failed to send email to {} — underlying action was not affected: {}", to, ex.getMessage());
                     return false;
                 });
+    }
+
+    /** One POST to Resend. A 429 (rate limit) is retried once after the Retry-After Resend sends
+     * (capped, see MAX_RETRY_AFTER_SECONDS) so a single burst doesn't push the email to the next
+     * nightly run; every other refusal is final. */
+    private CompletableFuture<Boolean> post(HttpRequest request, String to, String cc, String subject, boolean mayRetry) {
+        return httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString())
+                .thenCompose(res -> {
+                    if (res.statusCode() >= 200 && res.statusCode() < 300) {
+                        log.info("Email sent to {} cc {} (subject: {})", to, cc, subject);
+                        return CompletableFuture.completedFuture(true);
+                    }
+                    if (res.statusCode() == 429 && mayRetry) {
+                        long waitMs = retryAfterMillis(res);
+                        log.warn("Resend rate limit hit sending to {}; retrying once in {} ms", to, waitMs);
+                        return CompletableFuture.supplyAsync(() -> null, CompletableFuture.delayedExecutor(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS))
+                                .thenCompose(ignored -> post(request, to, cc, subject, false));
+                    }
+                    log.error("Resend API error: status={} body={}", res.statusCode(), res.body());
+                    return CompletableFuture.completedFuture(false);
+                });
+    }
+
+    /** Retry-After header (seconds) clamped to 0..MAX_RETRY_AFTER_SECONDS; 1s when absent or unparseable. */
+    private static long retryAfterMillis(HttpResponse<?> res) {
+        long seconds = res.headers().firstValue("retry-after").map(v -> {
+            try { return Long.parseLong(v.trim()); } catch (NumberFormatException e) { return 1L; }
+        }).orElse(1L);
+        return Math.max(0, Math.min(seconds, MAX_RETRY_AFTER_SECONDS)) * 1000;
+    }
+
+    private static String sha256Hex(String s) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(s.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e); // SHA-256 is mandatory in every JRE
+        }
     }
 
     // ── HTML templates ───────────────────────────────────────────────────────────────────────
@@ -227,16 +426,15 @@ public class EmailService {
                 <!DOCTYPE html>
                 <html lang="en">
                 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
-                <body style="margin:0;padding:0;background:#F1F5F9;font-family:Inter,Arial,sans-serif;">
-                  <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="background:#F1F5F9;padding:40px 16px;">
+                <body style="margin:0;padding:0;background:#F8FAFC;font-family:Inter,Arial,sans-serif;">
+                  <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="background:#F8FAFC;padding:40px 16px;">
                     <tr><td align="center">
-                      <table width="560" cellpadding="0" cellspacing="0" role="presentation" style="width:100%;max-width:560px;background:#ffffff;border-radius:16px;overflow:hidden;">
-                        <tr><td align="center" style="background:#B11116;padding:34px 36px 30px;">
-                          <div style="font-family:'Space Grotesk',Arial,sans-serif;font-size:24px;font-weight:700;color:#ffffff;letter-spacing:-0.02em;line-height:1.2;">NForce OneHR</div>
-                          <div style="font-family:Inter,Arial,sans-serif;font-size:14px;color:#F3C4C6;margin-top:6px;">Your people. One platform.</div>
+                      <table width="560" cellpadding="0" cellspacing="0" role="presentation" style="width:100%;max-width:560px;background:#ffffff;border:1px solid #CBD5E1;border-radius:16px;overflow:hidden;box-shadow:0 8px 24px rgba(15,23,42,.08);">
+                        <tr><td style="padding:0;font-size:0;line-height:0;">
+                          <img src="{{header}}" width="560" alt="NForce OneHR" style="display:block;width:100%;max-width:100%;height:auto;border:0;">
                         </td></tr>
                         <tr><td style="padding:40px 40px 32px;">
-                          <h1 style="font-family:'Space Grotesk',Arial,sans-serif;font-size:26px;font-weight:700;color:#111827;margin:0 0 10px;letter-spacing:-0.01em;">{{heading}}</h1>
+                          <h1 style="font-family:'Space Grotesk',Arial,sans-serif;font-size:26px;font-weight:700;color:#0F172A;margin:0 0 10px;letter-spacing:-0.01em;">{{heading}}</h1>
                           <p style="font-size:15px;line-height:1.75;color:#6B7280;margin:0 0 32px;">{{intro}}</p>
                           {{content}}
                           {{button}}
@@ -251,6 +449,7 @@ public class EmailService {
                 </body>
                 </html>
                 """
+                .replace("{{header}}", baseUrl + "/email-header.jpg")
                 .replace("{{heading}}", heading)
                 .replace("{{intro}}", intro)
                 .replace("{{content}}", content)

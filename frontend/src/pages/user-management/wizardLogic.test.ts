@@ -81,6 +81,12 @@ describe('validateStep2', () => {
   it('passes when all required fields are present', () => {
     expect(validateStep2(valid)).toBeNull();
   });
+
+  it('rejects a probation end date before joining, unless the employee is not on probation', () => {
+    expect(validateStep2({ ...valid, probationEndDate: '2026-11-09' })).toBe('Probation end date cannot be before the joining date.');
+    expect(validateStep2({ ...valid, probationEndDate: '2026-11-09', noProbation: true })).toBeNull();
+    expect(validateStep2({ ...valid, probationEndDate: '2027-05-09' })).toBeNull();
+  });
 });
 
 describe('validateStep3', () => {
