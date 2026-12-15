@@ -1,0 +1,43 @@
+
+name: Deploy OneHR Backend to QA
+
+on:
+  push:
+    branches:
+      - aws-dev
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qa-backend-deployment
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build and Deploy Backend
+    runs-on: [self-hosted, linux, x64, qa-deploy]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: corretto
+          java-version: '17'
+
+      - name: Build backend
+        run: |
+          cd backend
+          mvn clean package -DskipTests
+
+      - name: Stage deployment artifact
+        run: |
+          cp backend/target/onehr-0.0.1-SNAPSHOT.jar \
+            /var/tmp/onehr-deploy/app.jar
+
+      - name: Deploy to QA
+        run: |
+          sudo -n /usr/local/bin/deploy-onehr-qa.sh
