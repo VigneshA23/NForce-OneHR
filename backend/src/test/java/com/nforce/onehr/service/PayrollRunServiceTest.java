@@ -377,8 +377,9 @@ class PayrollRunServiceTest {
         PayslipLineItem basicItem = captor.getAllValues().stream().filter(i -> i.getComponentName().equals("Basic")).findFirst().orElseThrow();
         PayslipLineItem conveyanceItem = captor.getAllValues().stream().filter(i -> i.getComponentName().equals("Conveyance Allowance")).findFirst().orElseThrow();
 
-        // Basic: 28,000 * 0.9286 (26/28 rounded to 4dp) = 26,000.80; Conveyance untouched (prorateOnLop=false).
-        assertEquals(0, new BigDecimal("26000.80").compareTo(basicItem.getAmount()));
+        // Basic: 28,000 * 0.9286 (26/28 rounded to 4dp) = 26,000.80 -> whole rupees 26,001.00;
+        // Conveyance untouched (prorateOnLop=false).
+        assertEquals(0, new BigDecimal("26001.00").compareTo(basicItem.getAmount()));
         assertEquals(0, new BigDecimal("1600.00").compareTo(conveyanceItem.getAmount()));
     }
 
@@ -410,8 +411,8 @@ class PayrollRunServiceTest {
 
         assertFalse(bonusItem.isProrated());
         assertEquals(0, new BigDecimal("5000.00").compareTo(bonusItem.getAmount()));
-        // Basic: 28,000 * (26/28 rounded) = 26,000.80 (prorated); + 5,000.00 ad-hoc (not prorated).
-        assertEquals(0, new BigDecimal("31000.80").compareTo(resp.getTotalGross()));
+        // Basic: 28,000 * (26/28 rounded) = 26,000.80 -> 26,001 (prorated, whole rupees); + 5,000.00 ad-hoc.
+        assertEquals(0, new BigDecimal("31001.00").compareTo(resp.getTotalGross()));
     }
 
     @Test

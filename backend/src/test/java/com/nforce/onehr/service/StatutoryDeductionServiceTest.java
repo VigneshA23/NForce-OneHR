@@ -79,11 +79,8 @@ class StatutoryDeductionServiceTest {
                 service.computeDeductions(employeeIn("India"), new BigDecimal("19058"), new BigDecimal("40000"), cycleStart, cycleEnd);
 
         assertEquals(1, result.size());
-        // 19,058 x 0.12 = 2,286.96 exactly (no third decimal to round away) — this class's own
-        // Javadoc casually writes the same real payslip figure as "-> 2,287" (whole-rupee display),
-        // but every stored amount in this codebase is HALF_UP to 2 decimals (Decision #10), so the
-        // precise, correctly-rounded value here is 2,286.96, not 2,287.00.
-        assertEquals(0, new BigDecimal("2286.96").compareTo(result.get(0).amount()));
+        // 19,058 x 0.12 = 2,286.96 -> whole rupees (CTC calculator / payslip template): 2,287.00.
+        assertEquals(0, new BigDecimal("2287.00").compareTo(result.get(0).amount()));
     }
 
     @Test

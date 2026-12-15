@@ -227,7 +227,8 @@ public class PayslipPdfService {
             try {
                 float size = extras.logoSize() > 0 ? extras.logoSize() : 70;
                 Image raw = Image.getInstance(m.logo());
-                Image image = "CIRCLE".equals(extras.logoShape()) ? circularCrop(writer, raw, size) : squareFit(raw, size);
+                // Template: circular logo, top right — regardless of the older alignment/shape settings.
+                Image image = circularCrop(writer, raw, size);
                 logoCell = new PdfPCell(image, false);
                 logoCell.setBorder(Rectangle.NO_BORDER);
                 logoCell.setPadding(0);
@@ -242,17 +243,10 @@ public class PayslipPdfService {
             t = new PdfPTable(1);
             t.addCell(textCell);
         } else {
-            boolean logoOnLeft = "LEFT".equals(extras.logoAlignment());
-            logoCell.setHorizontalAlignment(logoOnLeft ? Element.ALIGN_LEFT : Element.ALIGN_RIGHT);
-            if (logoOnLeft) {
-                t = new PdfPTable(new float[] {1.3f, 3f});
-                t.addCell(logoCell);
-                t.addCell(textCell);
-            } else {
-                t = new PdfPTable(new float[] {3f, 1.3f});
-                t.addCell(textCell);
-                t.addCell(logoCell);
-            }
+            logoCell.setHorizontalAlignment(Element.ALIGN_RIGHT);
+            t = new PdfPTable(new float[] {3f, 1.3f});
+            t.addCell(textCell);
+            t.addCell(logoCell);
         }
         t.setWidthPercentage(100);
         return t;
@@ -260,14 +254,18 @@ public class PayslipPdfService {
 
     // ---------------------------------------------------------------- identity + days grids
 
-    /** Employee Number always comes first; the rest follow the configured "Payslip Fields" order,
-     * four per row. "Exclude N/A Payslip Fields" drops a blank field instead of printing "-". */
+    /** Template order, always: Employee Number, Date Joined, Department, Designation, then
+     * Payment Mode, UAN, PAN Number (plus ESI Number when the pay group's Payslip Fields list it).
+     * A field with no value on file keeps its label with a blank value, so the layout never shifts. */
+    private static final List<String> TEMPLATE_FIELDS = List.of(
+            "dateOfJoining", "department", "designation", "paymentMode", "uan", "pan");
+
     private PdfPTable identityGrid(PayslipPdfModel m, PayslipExtras extras) {
-        List<String> keys = extras.identityFields() != null && !extras.identityFields().isEmpty()
-                ? extras.identityFields() : PayslipFields.DEFAULT_KEYS;
+        List<String> keys = new ArrayList<>(TEMPLATE_FIELDS);
+        if (extras.identityFields() != null && extras.identityFields().contains("esi")) keys.add("esi");
 
         List<String[]> pairs = new ArrayList<>();
-        pairs.add(new String[] {"Employee Number", m.employeeCode()});
+        pairs.add(new String[] {"Employee Number", blankIfNull(m.employeeCode())});
         for (String key : keys) {
             String value = switch (key) {
                 case "dateOfJoining" -> m.joiningDate() == null ? null : DATE.format(m.joiningDate());
@@ -279,8 +277,7 @@ public class PayslipPdfService {
                 case "paymentMode" -> extras.paymentMode();
                 default -> null;
             };
-            if (extras.excludeNaFields() && (value == null || value.isBlank())) continue;
-            pairs.add(new String[] {PayslipFields.LABEL.getOrDefault(key, key), value});
+            pairs.add(new String[] {PayslipFields.LABEL.getOrDefault(key, key), blankIfNull(value)});
         }
         return labelValueGrid(pairs);
     }
@@ -307,7 +304,7 @@ public class PayslipPdfService {
                 t.addCell(c);
             }
             for (int i = start; i < start + 4; i++) {
-                PdfPCell c = borderless(i < pairs.size() ? orDash(pairs.get(i)[1]) : "", VALUE);
+                PdfPCell c = borderless(i < pairs.size() && pairs.get(i)[1] != null ? pairs.get(i)[1] : "", VALUE);
                 c.setPaddingBottom(1);
                 t.addCell(c);
             }
@@ -501,12 +498,6 @@ public class PayslipPdfService {
         return c;
     }
 
-    /** Scaled to fit a {@code size}x{@code size} box, aspect ratio preserved. */
-    private Image squareFit(Image source, float size) {
-        source.scaleToFit(size, size);
-        return source;
-    }
-
     /** Fits {@code source} inside a circle inscribed in a {@code size}x{@code size} box, contain-fit,
      * on an isolated {@link PdfTemplate} so the clip never leaks into the page's content stream. */
     private Image circularCrop(PdfWriter writer, Image source, float size) throws DocumentException {
@@ -569,6 +560,10 @@ public class PayslipPdfService {
 
     private static String blankOr(String s, String fallback) {
         return s == null || s.isBlank() ? fallback : s.trim();
+    }
+
+    private static String blankIfNull(String s) {
+        return s == null || s.isBlank() ? "" : s;
     }
 
     private static String orDash(String s) {
