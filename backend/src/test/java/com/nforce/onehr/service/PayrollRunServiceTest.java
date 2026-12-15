@@ -83,7 +83,7 @@ class PayrollRunServiceTest {
                 statutoryDeductionService, arrearsService, salaryComponentRepository, employeeRepository,
                 userRepository, auditService, auditSnapshot, payslipService, payRegisterExcelService, eventService,
                 arrearsRepository, payrollRunReviewItemRepository, bankTransferExcelService, otCalculationRepository,
-                mock(LeaveEncashmentService.class));
+                mock(LeaveEncashmentService.class), mock(PayrollRunSettlementService.class));
 
         lenient().when(recurringAdHocPaymentRuleRepository.findActiveForPayGroup(any())).thenReturn(List.of());
 

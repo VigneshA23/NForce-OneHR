@@ -51,6 +51,13 @@ public class StatutoryDeductionService {
     private static final String PF = "PF";
     private static final String ESI = "ESI";
     private static final String PROFESSIONAL_TAX = "PROFESSIONAL_TAX";
+    /** PRK-05: entered by hand (no automatic calculation yet); the override IS the amount. */
+    public static final String TDS = "TDS";
+    public static final String LWF = "LWF";
+    static final String TDS_COMPONENT = "TDS";
+    static final String LWF_COMPONENT = "Labour Welfare Fund";
+    static final String EMPLOYER_ESI = "Employer ESI";
+    static final String EMPLOYER_LWF = "Employer LWF";
 
     private final StatutoryRuleRepository statutoryRuleRepository;
     private final StatutoryDeductionOverrideRepository statutoryDeductionOverrideRepository;
@@ -76,6 +83,8 @@ public class StatutoryDeductionService {
         computePf(employeeId, country, cycleStart, cycleEnd, basicAmount).ifPresent(deductions::add);
         computeEsi(employeeId, country, cycleStart, cycleEnd, grossPay).ifPresent(deductions::add);
         computeProfessionalTax(employeeId, country, cycleStart, cycleEnd).ifPresent(deductions::add);
+        computeManual(employeeId, TDS, TDS_COMPONENT, cycleStart, cycleEnd).ifPresent(deductions::add);
+        computeManual(employeeId, LWF, LWF_COMPONENT, cycleStart, cycleEnd).ifPresent(deductions::add);
         return deductions;
     }
 
@@ -88,23 +97,58 @@ public class StatutoryDeductionService {
      * itself isn't configured, same "nothing configured yet" steady state as every other
      * statutory computation here.
      */
-    public List<ComputedDeduction> computeEmployerContributions(Employee employee, BigDecimal basicAmount, LocalDate cycleEnd) {
+    public List<ComputedDeduction> computeEmployerContributions(Employee employee, BigDecimal basicAmount, BigDecimal grossPay, LocalDate cycleStart, LocalDate cycleEnd) {
         if (employee.getLocation() == null || employee.getLocation().getCountry() == null) {
             return List.of();
         }
         String country = employee.getLocation().getCountry();
-        return rule(country, PF, cycleEnd).flatMap(rule -> {
-            JsonNode slab = parse(rule);
-            if (!slab.has("employerRate")) {
-                return Optional.<ComputedDeduction>empty();
-            }
-            return component(EMPLOYER_PF).map(catalog -> {
-                BigDecimal rate = decimal(slab, "employerRate");
-                BigDecimal ceiling = decimal(slab, "wageCeiling");
-                BigDecimal base = basicAmount.min(ceiling);
-                return new ComputedDeduction(catalog, round(base.multiply(rate)));
-            });
-        }).filter(d -> d.amount().signum() > 0).map(List::of).orElseGet(List::of);
+        UUID employeeId = employee.getUserId();
+        List<ComputedDeduction> out = new ArrayList<>();
+        // PRK-05: an entered employer amount replaces the formula; otherwise the formula (when a rate is configured).
+        employerAmount(employeeId, PF, cycleStart, cycleEnd).or(() -> formulaEmployerPf(country, cycleEnd, basicAmount))
+                .flatMap(amount -> component(EMPLOYER_PF).map(c -> new ComputedDeduction(c, amount))).ifPresent(out::add);
+        employerAmount(employeeId, ESI, cycleStart, cycleEnd).or(() -> formulaEmployerEsi(country, cycleEnd, grossPay))
+                .flatMap(amount -> component(EMPLOYER_ESI).map(c -> new ComputedDeduction(c, amount))).ifPresent(out::add);
+        employerAmount(employeeId, LWF, cycleStart, cycleEnd)
+                .flatMap(amount -> component(EMPLOYER_LWF).map(c -> new ComputedDeduction(c, amount))).ifPresent(out::add);
+        return out.stream().filter(d -> d.amount().signum() > 0).toList();
+    }
+
+    /** The employer's PF share by formula; empty when no {@code employerRate} is configured on the PF rule. */
+    private Optional<BigDecimal> formulaEmployerPf(String country, LocalDate cycleEnd, BigDecimal basicAmount) {
+        return rule(country, PF, cycleEnd).map(this::parse).filter(slab -> slab.has("employerRate"))
+                .map(slab -> round(basicAmount.min(decimal(slab, "wageCeiling")).multiply(decimal(slab, "employerRate"))));
+    }
+
+    /** The employer's ESI share by formula; empty when no {@code employerRate} is configured or gross is over the ceiling. */
+    private Optional<BigDecimal> formulaEmployerEsi(String country, LocalDate cycleEnd, BigDecimal grossPay) {
+        return rule(country, ESI, cycleEnd).map(this::parse).filter(slab -> slab.has("employerRate"))
+                .filter(slab -> grossPay.compareTo(decimal(slab, "wageCeiling")) <= 0)
+                .map(slab -> round(grossPay.multiply(decimal(slab, "employerRate"))));
+    }
+
+    /** PRK-05: what the formula alone gives for the employer side (PF, ESI), for the override screen; empty for other types. */
+    public Optional<BigDecimal> previewEmployerFormulaAmount(String country, String ruleType, BigDecimal basicAmount, BigDecimal grossPay, LocalDate cycleEnd) {
+        return switch (ruleType) {
+            case PF -> formulaEmployerPf(country, cycleEnd, basicAmount);
+            case ESI -> formulaEmployerEsi(country, cycleEnd, grossPay);
+            default -> Optional.empty();
+        };
+    }
+
+    /** TDS / LWF: no formula yet, so the amount an admin entered for the cycle is the deduction (a line only when above zero).
+     *  Fails loudly when the catalog component is missing, rather than silently dropping money someone typed in. */
+    private Optional<ComputedDeduction> computeManual(UUID employeeId, String ruleType, String componentName, LocalDate cycleStart, LocalDate cycleEnd) {
+        return override(employeeId, ruleType, cycleStart, cycleEnd).filter(a -> a.signum() > 0).map(amount -> new ComputedDeduction(
+                component(componentName).orElseThrow(() -> new IllegalStateException(
+                        "The salary component \"" + componentName + "\" is missing or inactive, so the " + ruleType + " amount entered for this cycle cannot be deducted")),
+                amount));
+    }
+
+    private Optional<BigDecimal> employerAmount(UUID employeeId, String ruleType, LocalDate cycleStart, LocalDate cycleEnd) {
+        return statutoryDeductionOverrideRepository
+                .findByEmployeeIdAndRuleTypeAndCycleStartAndCycleEnd(employeeId, ruleType, cycleStart, cycleEnd)
+                .map(StatutoryDeductionOverride::getEmployerOverrideAmount);
     }
 
     private Optional<ComputedDeduction> computePf(UUID employeeId, String country, LocalDate cycleStart, LocalDate cycleEnd, BigDecimal basicAmount) {

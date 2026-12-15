@@ -11,5 +11,7 @@ import java.util.UUID;
 public interface ExitFnfRepository extends JpaRepository<ExitFnf, UUID> {
     Optional<ExitFnf> findByCaseId(UUID caseId);
 
+    List<ExitFnf> findByPayrollRunId(UUID payrollRunId);
+
     List<ExitFnf> findByCaseIdIn(Collection<UUID> caseIds);
 }

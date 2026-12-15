@@ -196,6 +196,8 @@ public class PayrollRunService {
     private final OtCalculationRepository otCalculationRepository;
     /** LV-05: confirmed year-end leave encashments are added to the next draft as ad-hoc payments. */
     private final LeaveEncashmentService leaveEncashmentService;
+    /** PRK-04: pay actions of joiners / leavers and finalised Full & Final settlements. */
+    private final PayrollRunSettlementService settlementService;
 
     /** Catalog component (V251) that automated overtime is posted under. */
     static final String OT_COMPONENT_NAME = "Over Time (OT)";
@@ -217,7 +219,7 @@ public class PayrollRunService {
      * PRK-01 — opens the run for the cycle containing {@code referenceDate}: creates it in OPEN status and
      * calculates nothing (no payslips). Idempotent — opening a month that already has a run returns it.
      */
-    @Transactional
+    @Transactional(timeout = 600)
     public PayrollRunResponse open(GenerateDraftRequest req, String actorEmail) {
         PayGroup payGroup = payGroupRepository.findById(req.getPayGroupId())
                 .orElseThrow(() -> new NoSuchElementException("Pay group not found: " + req.getPayGroupId()));
@@ -238,6 +240,8 @@ public class PayrollRunService {
                 .totalNet(BigDecimal.ZERO)
                 .build());
         eventService.record(run.getId(), PayrollRunEvent.OPENED, actor.getId(), null);
+        // PRK-03: the Leave & Attendance review items exist from the moment the run is opened.
+        payrollRunReviewService.generateItemsForRun(run, actorEmail);
         auditService.log(actor.getId(), "PAYROLL_RUN_OPENED", run.getId(), null, auditSnapshot.toJson(runSnapshot(run)));
         return toRunResponse(run);
     }
@@ -272,6 +276,8 @@ public class PayrollRunService {
 
         payslipLineItemRepository.deleteByPayrollRunId(run.getId());
         payslipRepository.deleteByPayrollRunId(run.getId());
+        // PRK-04: settlements are claimed again below, so only the ones finalised right now end up on this run.
+        settlementService.resetSettlements(run.getId());
         // US-C22/US-C23: review items are NOT wiped here — each included employee's review items are deleted
         // and recreated inside buildPayslip itself, AFTER that employee's LOP recompute has already read the
         // old ones (see PayrollRunReviewService#generateItemsForEmployee's own Javadoc for why the ordering
@@ -301,6 +307,9 @@ public class PayrollRunService {
         Map<UUID, Employee> employeesById = employeeRepository
                 .findAllById(compensations.stream().map(EmployeeCompensation::getEmployeeId).collect(Collectors.toList()))
                 .stream().collect(Collectors.toMap(Employee::getUserId, e -> e));
+        // PRK-04: "Hold salary" places a payout hold; "Pay as arrears next month" leaves the employee out of this run.
+        Set<UUID> deferredEmployeeIds = settlementService.applyPayActions(run, actorEmail);
+        List<EmployeeCompensation> deferredCompensations = new ArrayList<>();
         List<EmployeeCompensation> included = new ArrayList<>();
         Set<UUID> excludedByWindowIds = new HashSet<>();
         for (EmployeeCompensation comp : compensations) {
@@ -310,7 +319,9 @@ public class PayrollRunService {
             LocalDate exitDate = employee == null ? null : employee.getLastWorkingDay();
             boolean employedThroughWindow = employee != null
                     && !joiningDate.isAfter(window.end()) && (exitDate == null || !exitDate.isBefore(window.start()));
-            if (employedThroughWindow) {
+            if (employedThroughWindow && deferredEmployeeIds.contains(comp.getEmployeeId())) {
+                deferredCompensations.add(comp);
+            } else if (employedThroughWindow) {
                 included.add(comp);
             } else {
                 excludedByWindowIds.add(comp.getEmployeeId());
@@ -346,6 +357,12 @@ public class PayrollRunService {
             totalGross = totalGross.add(build.grossPay);
             totalDeductions = totalDeductions.add(build.totalDeductions);
         }
+
+        Map<UUID, BigDecimal> deferredNet = new HashMap<>();
+        for (EmployeeCompensation comp : deferredCompensations) {
+            deferredNet.put(comp.getEmployeeId(), deferredNetPay(comp, window, payGroup.getId(), run, actorEmail));
+        }
+        settlementService.settleDeferred(run, deferredNet, actorEmail);
 
         User actor = requireActor(actorEmail);
         String before = auditSnapshot.toJson(runSnapshot(run));
@@ -558,6 +575,7 @@ public class PayrollRunService {
                 .needsAttentionCount(needsAttentionDetails.size())
                 .needsAttentionDetails(needsAttentionDetails)
                 .variances(variances)
+                .draftSettlements(settlementService.draftSettlements(runId))
                 .build();
     }
 
@@ -1126,7 +1144,7 @@ public class PayrollRunService {
         // Employer-side contributions (e.g. Employer PF) — informational only, never subtracted
         // from gross/net pay; see StatutoryDeductionService#computeEmployerContributions for the
         // "nothing configured yet" silent-skip this shares with the employee-side loop above.
-        for (StatutoryDeductionService.ComputedDeduction contribution : statutoryDeductionService.computeEmployerContributions(employee, basicAmount, window.end())) {
+        for (StatutoryDeductionService.ComputedDeduction contribution : statutoryDeductionService.computeEmployerContributions(employee, basicAmount, grossPay, window.start(), window.end())) {
             SalaryComponent catalog = contribution.component();
             payslipLineItemRepository.save(PayslipLineItem.builder()
                     .payslip(payslip)
@@ -1136,6 +1154,20 @@ public class PayrollRunService {
                     .amount(contribution.amount())
                     .prorated(false)
                     .build());
+        }
+
+        // PRK-04: a leaver's finalised Full & Final settlement, as its own lines (final-month salary and statutory
+        // deductions are already in this payslip, so those two are not repeated).
+        for (PayrollRunSettlementService.Posting posting : settlementService.settlementPostings(run, comp.getEmployeeId())) {
+            payslipLineItemRepository.save(PayslipLineItem.builder()
+                    .payslip(payslip)
+                    .componentId(posting.component().getId())
+                    .componentName(posting.name())
+                    .componentType(posting.component().getType())
+                    .amount(posting.amount())
+                    .prorated(false)
+                    .build());
+            if (posting.earning()) grossPay = grossPay.add(posting.amount()); else totalDeductions = totalDeductions.add(posting.amount());
         }
 
         // Arrears — pick up anything PENDING for this employee (see Arrears' own doc comment for
@@ -1178,6 +1210,24 @@ public class PayrollRunService {
         result.grossPay = grossPay;
         result.totalDeductions = totalDeductions;
         return result;
+    }
+
+    /** PRK-04: what a deferred ("pay as arrears next month") employee would have been paid this cycle. */
+    private BigDecimal deferredNetPay(EmployeeCompensation comp, PayCycleWindow window, UUID payGroupId, PayrollRun run, String actorEmail) {
+        RecomputeLopRequest lopReq = new RecomputeLopRequest();
+        lopReq.setEmployeeId(comp.getEmployeeId());
+        lopReq.setPayGroupId(payGroupId);
+        lopReq.setReferenceDate(window.start());
+        lopReq.setRunId(run.getId());
+        BigDecimal lopDays = payrollLopCalculationService.recomputeWithDetails(lopReq, actorEmail).response().getEffectiveLopDays();
+        RecomputeProrationRequest proReq = new RecomputeProrationRequest();
+        proReq.setEmployeeId(comp.getEmployeeId());
+        proReq.setPayGroupId(payGroupId);
+        proReq.setReferenceDate(window.start());
+        PayrollProrationResponse pro = payrollProrationService.recompute(proReq, actorEmail);
+        BigDecimal factor = BigDecimal.valueOf(pro.getEmployedDays()).subtract(lopDays)
+                .divide(BigDecimal.valueOf(pro.getCycleDays()), 4, RoundingMode.HALF_UP).max(BigDecimal.ZERO);
+        return previewNetPay(comp, window.start(), window.end(), factor);
     }
 
     /**

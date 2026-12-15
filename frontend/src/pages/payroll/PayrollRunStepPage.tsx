@@ -12,7 +12,9 @@ import { CostReportTab } from './CostReportTab';
 import { LeaveAppliedReviewTab } from './LeaveAppliedReviewTab';
 import { NoAttendanceReviewTab } from './NoAttendanceReviewTab';
 import { PayableUnitsTab } from './PayableUnitsTab';
-import { JoinersExitsTab } from './JoinersExitsTab';
+import { LopSummaryTab } from './LopSummaryTab';
+import LopReversalPage from './LopReversalPage';
+import { NewJoineesTab, ExitsTab, FnfSettlementTab } from './JoinersExitsTab';
 import { AdHocPaymentsTab } from './AdHocPaymentsTab';
 import { BonusImportWizard } from './BonusImportWizard';
 import { SalaryRevisionTab } from './SalaryRevisionTab';
@@ -97,8 +99,12 @@ export default function PayrollRunStepPage() {
   switch (`${def.key}/${current.key}`) {
     case 'LEAVE_ATTENDANCE/leave-applied': body = <LeaveAppliedReviewTab runId={runId} canConfigure={canEdit} />; break;
     case 'LEAVE_ATTENDANCE/no-attendance': body = <NoAttendanceReviewTab runId={runId} canConfigure={canEdit} />; break;
+    case 'LEAVE_ATTENDANCE/lop-summary': body = <LopSummaryTab runId={runId} />; break;
+    case 'LEAVE_ATTENDANCE/lop-reversal': body = <LopReversalPage runId={runId} />; break;
     case 'LEAVE_ATTENDANCE/payable-units': body = <PayableUnitsTab runId={runId} />; break;
-    case 'JOINERS_EXITS/joiners-exits': body = <JoinersExitsTab runId={runId} />; break;
+    case 'JOINERS_EXITS/new-joinees': body = <NewJoineesTab runId={runId} canConfigure={canEdit} />; break;
+    case 'JOINERS_EXITS/exits': body = <ExitsTab runId={runId} canConfigure={canEdit} />; break;
+    case 'JOINERS_EXITS/fnf': body = <FnfSettlementTab runId={runId} />; break;
     case 'BONUS_REVISIONS_OT/bonus':
       body = (
         <AdHocPaymentsTab key={bonusRev} runId={runId} canConfigure={canEdit} kind="BONUS"
@@ -113,7 +119,11 @@ export default function PayrollRunStepPage() {
     case 'HOLDS_ARREARS/processing-hold': body = <SalaryHoldsTab runId={runId} holdType="PROCESSING" canConfigure={canEdit} />; break;
     case 'HOLDS_ARREARS/payout-hold': body = <SalaryHoldsTab runId={runId} holdType="PAYOUT" canConfigure={canEdit} />; break;
     case 'HOLDS_ARREARS/arrears': body = <ArrearsTab runId={runId} />; break;
-    case 'OVERRIDE/overrides': body = <StatutoryOverrideTab payGroupId={run.payGroupId} cycleStart={run.cycleStart} canConfigure={canEdit} onChanged={touch('OVERRIDE')} />; break;
+    case 'OVERRIDE/pt': body = <StatutoryOverrideTab runId={runId} ruleType="PROFESSIONAL_TAX" canConfigure={canEdit} />; break;
+    case 'OVERRIDE/esi': body = <StatutoryOverrideTab runId={runId} ruleType="ESI" canConfigure={canEdit} />; break;
+    case 'OVERRIDE/pf': body = <StatutoryOverrideTab runId={runId} ruleType="PF" canConfigure={canEdit} />; break;
+    case 'OVERRIDE/tds': body = <StatutoryOverrideTab runId={runId} ruleType="TDS" canConfigure={canEdit} />; break;
+    case 'OVERRIDE/lwf': body = <StatutoryOverrideTab runId={runId} ruleType="LWF" canConfigure={canEdit} />; break;
   }
 
   return (

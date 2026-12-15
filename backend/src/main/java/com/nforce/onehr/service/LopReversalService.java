@@ -83,6 +83,12 @@ public class LopReversalService {
     /** Processed-cycle LOP records, newest first. {@code q} matches employee code or name; {@code month} is any date in the month. */
     @Transactional(readOnly = true)
     public List<HistoricalLopRecord> history(String q, UUID employeeId, LocalDate month) {
+        return history(null, q, employeeId, month);
+    }
+
+    /** PRK-03: the same history limited to {@code scope} (the employees a payroll run covers); null = everyone. */
+    @Transactional(readOnly = true)
+    public List<HistoricalLopRecord> history(Collection<UUID> scope, String q, UUID employeeId, LocalDate month) {
         List<Employee> all = employeeRepository.findAllWithDetails();
         Map<UUID, Employee> byId = all.stream().collect(Collectors.toMap(Employee::getUserId, Function.identity(), (a, b) -> a));
         Set<UUID> ids = null;
@@ -91,6 +97,11 @@ public class LopReversalService {
         } else if (q != null && !q.isBlank()) {
             String needle = q.trim().toLowerCase();
             ids = all.stream().filter(e -> matches(e, needle)).map(Employee::getUserId).collect(Collectors.toSet());
+            if (ids.isEmpty()) return List.of();
+        }
+        if (scope != null) {
+            Set<UUID> allowed = new HashSet<>(scope);
+            ids = ids == null ? allowed : ids.stream().filter(allowed::contains).collect(Collectors.toSet());
             if (ids.isEmpty()) return List.of();
         }
         List<Payslip> slips = payslipRepository.findProcessedWithLop(ids != null, ids == null ? List.of(UUID.randomUUID()) : ids);

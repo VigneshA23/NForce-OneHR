@@ -222,4 +222,99 @@ class StatutoryDeductionServiceTest {
 
         assertTrue(result.isEmpty());
     }
+
+    // ------------------------------------------------------------------ PRK-05: employer overrides, TDS and LWF
+
+    private StatutoryDeductionOverride stored(String type, String employee, String employer) {
+        return StatutoryDeductionOverride.builder().ruleType(type)
+                .overrideAmount(employee == null ? null : new BigDecimal(employee))
+                .employerOverrideAmount(employer == null ? null : new BigDecimal(employer)).build();
+    }
+
+    private void override(Employee e, String type, StatutoryDeductionOverride row) {
+        lenient().when(statutoryDeductionOverrideRepository.findByEmployeeIdAndRuleTypeAndCycleStartAndCycleEnd(e.getUserId(), type, cycleStart, cycleEnd))
+                .thenReturn(Optional.of(row));
+    }
+
+    @Test
+    void tds_enteredByHand_becomesADeductionLine() {
+        Employee e = employeeIn("India");
+        stubPfAndEsiAbsent();
+        lenient().when(statutoryRuleRepository.findEffectiveAt(eq("India"), eq("PF"), any())).thenReturn(Optional.empty());
+        override(e, "TDS", stored("TDS", "4200", null));
+        when(salaryComponentRepository.findByNameIgnoreCase("TDS")).thenReturn(Optional.of(catalog("TDS")));
+
+        List<StatutoryDeductionService.ComputedDeduction> out = service.computeDeductions(e, new BigDecimal("20000"), new BigDecimal("40000"), cycleStart, cycleEnd);
+
+        assertEquals(1, out.size());
+        assertEquals("TDS", out.get(0).component().getName());
+        assertEquals(0, new BigDecimal("4200").compareTo(out.get(0).amount()));
+    }
+
+    @Test
+    void tds_andLwf_withNoEntry_areZero_andAZeroEntryAddsNoLine() {
+        Employee e = employeeIn("India");
+        stubPfAndEsiAbsent();
+        lenient().when(statutoryRuleRepository.findEffectiveAt(eq("India"), eq("PF"), any())).thenReturn(Optional.empty());
+        override(e, "LWF", stored("LWF", "0", null));
+
+        assertTrue(service.computeDeductions(e, BigDecimal.TEN, BigDecimal.TEN, cycleStart, cycleEnd).isEmpty());
+    }
+
+    @Test
+    void tds_enteredButCatalogComponentMissing_failsInsteadOfDroppingTheMoney() {
+        Employee e = employeeIn("India");
+        stubPfAndEsiAbsent();
+        lenient().when(statutoryRuleRepository.findEffectiveAt(eq("India"), eq("PF"), any())).thenReturn(Optional.empty());
+        override(e, "TDS", stored("TDS", "100", null));
+        when(salaryComponentRepository.findByNameIgnoreCase("TDS")).thenReturn(Optional.empty());
+
+        assertThrows(IllegalStateException.class, () -> service.computeDeductions(e, BigDecimal.TEN, BigDecimal.TEN, cycleStart, cycleEnd));
+    }
+
+    @Test
+    void employerOnlyPfOverride_keepsTheEmployeeSideOnTheFormula() {
+        Employee e = employeeIn("India");
+        stubPfAndEsiAbsent();
+        when(statutoryRuleRepository.findEffectiveAt("India", "PF", cycleEnd))
+                .thenReturn(Optional.of(rule("PF", "{\"employeeRate\":0.12,\"wageCeiling\":25000}")));
+        when(salaryComponentRepository.findByNameIgnoreCase("PF")).thenReturn(Optional.of(catalog("PF")));
+        override(e, "PF", stored("PF", null, "1500"));
+
+        List<StatutoryDeductionService.ComputedDeduction> out = service.computeDeductions(e, new BigDecimal("10000"), new BigDecimal("20000"), cycleStart, cycleEnd);
+
+        assertEquals(1, out.size());
+        assertEquals(0, new BigDecimal("1200.00").compareTo(out.get(0).amount())); // formula, not overridden
+    }
+
+    @Test
+    void employerContributions_useTheEnteredAmounts_forPfEsiAndLwf() {
+        Employee e = employeeIn("India");
+        lenient().when(statutoryRuleRepository.findEffectiveAt(eq("India"), any(), any())).thenReturn(Optional.empty());
+        override(e, "PF", stored("PF", null, "1800"));
+        override(e, "ESI", stored("ESI", null, "300"));
+        override(e, "LWF", stored("LWF", "20", "40"));
+        for (String n : List.of("Employer PF", "Employer ESI", "Employer LWF")) {
+            lenient().when(salaryComponentRepository.findByNameIgnoreCase(n)).thenReturn(Optional.of(catalog(n)));
+        }
+
+        List<StatutoryDeductionService.ComputedDeduction> out = service.computeEmployerContributions(e, new BigDecimal("10000"), new BigDecimal("20000"), cycleStart, cycleEnd);
+
+        assertEquals(List.of("Employer PF", "Employer ESI", "Employer LWF"), out.stream().map(d -> d.component().getName()).toList());
+        assertEquals(0, new BigDecimal("40").compareTo(out.get(2).amount()));
+    }
+
+    @Test
+    void employerPf_withoutAnOverride_stillComesFromTheConfiguredRate() {
+        Employee e = employeeIn("India");
+        lenient().when(statutoryRuleRepository.findEffectiveAt(eq("India"), eq("ESI"), any())).thenReturn(Optional.empty());
+        when(statutoryRuleRepository.findEffectiveAt("India", "PF", cycleEnd))
+                .thenReturn(Optional.of(rule("PF", "{\"employeeRate\":0.12,\"employerRate\":0.12,\"wageCeiling\":15000}")));
+        when(salaryComponentRepository.findByNameIgnoreCase("Employer PF")).thenReturn(Optional.of(catalog("Employer PF")));
+
+        List<StatutoryDeductionService.ComputedDeduction> out = service.computeEmployerContributions(e, new BigDecimal("30000"), new BigDecimal("50000"), cycleStart, cycleEnd);
+
+        assertEquals(1, out.size());
+        assertEquals(0, new BigDecimal("1800.00").compareTo(out.get(0).amount()));
+    }
 }
