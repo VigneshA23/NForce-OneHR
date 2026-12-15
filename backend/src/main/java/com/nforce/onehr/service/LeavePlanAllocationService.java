@@ -2,12 +2,17 @@ package com.nforce.onehr.service;
 
 import com.nforce.onehr.config.AttendanceProperties;
 import com.nforce.onehr.dto.LeavePlanDtos.AllocateRequest;
+import com.nforce.onehr.dto.LeavePlanDtos.AllocationPreview;
+import com.nforce.onehr.dto.LeavePlanDtos.AllocationPreviewRequest;
+import com.nforce.onehr.dto.LeavePlanDtos.BalanceChangeLine;
 import com.nforce.onehr.dto.LeavePlanDtos.AllocationDto;
 import com.nforce.onehr.dto.LeavePlanDtos.BulkAllocateRequest;
 import com.nforce.onehr.dto.LeavePlanDtos.BulkRemoveRequest;
 import com.nforce.onehr.dto.LeavePlanDtos.ConflictCheckRequest;
+import com.nforce.onehr.dto.LeavePlanDtos.EmployeeBalancePreview;
 import com.nforce.onehr.dto.LeavePlanDtos.EmployeePlanDetail;
 import com.nforce.onehr.dto.LeavePlanDtos.EmployeePlanRow;
+import com.nforce.onehr.dto.LeavePlanDtos.MonthChange;
 import com.nforce.onehr.dto.LeavePlanDtos.UpdateAllocationRequest;
 import com.nforce.onehr.dto.assignments.AssignmentBulkResultResponse;
 import com.nforce.onehr.dto.penalization.EmployeeAllocationProjection;
@@ -26,6 +31,7 @@ import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -218,6 +224,92 @@ public class LeavePlanAllocationService {
         for (UUID employeeUserId : req.employeeUserIds()) {
             findConflict(employeeUserId, req.effectiveFrom(), req.effectiveTo(), req.excludeAllocationId())
                     .ifPresent(c -> out.put(employeeUserId, dto(c, planName(c.getPlanId()), today)));
+        }
+        return out;
+    }
+
+    // ── Preview ─────────────────────────────────────────────────────────────────────────────────
+
+    /** Employees worked out per preview; the rest of a bulk selection is counted, not previewed. */
+    static final int PREVIEW_LIMIT = 25;
+
+    /**
+     * What assigning the plan would do to the employees' balances, without saving: the months already credited from
+     * "From" that are re-credited at once (as {@link #allocate} does), and the credits not given yet that the next
+     * crediting run would add differently (e.g. a leave type only the new plan has). Employees already assigned for
+     * these dates are skipped, as the assign skips them. A month goes by the plan in effect on its 1st.
+     */
+    @Transactional(readOnly = true)
+    public AllocationPreview preview(AllocationPreviewRequest req) {
+        LeavePlan plan = requirePlan(req.planId());
+        AllocationRanges.validate(req.effectiveFrom(), req.effectiveTo());
+        LocalDate today = today();
+        LocalDate from = req.effectiveFrom();
+        List<UUID> free = new ArrayList<>();
+        int skipped = 0;
+        for (UUID id : req.employeeUserIds().stream().distinct().toList()) {
+            if (findConflict(id, from, req.effectiveTo(), null).isPresent()) skipped++;
+            else free.add(id);
+        }
+        List<UUID> ids = free.size() > PREVIEW_LIMIT ? free.subList(0, PREVIEW_LIMIT) : free;
+
+        List<EmployeeBalancePreview> employees = new ArrayList<>();
+        if (!ids.isEmpty()) {
+            List<LeavePlanAllocation> proposed = ids.stream().map(id -> LeavePlanAllocation.builder()
+                    .employeeUserId(id).planId(plan.getId()).effectiveFrom(from).effectiveTo(req.effectiveTo()).build()).toList();
+            LeavePlanCatalog now = planRuleService.catalog(ids);
+            LeavePlanCatalog after = planRuleService.catalogWith(ids, proposed);
+            Map<UUID, List<BalanceChangeLine>> lines = new LinkedHashMap<>();
+            for (LeaveAccrualService.Recredit r : accrualService.recredits(after, ids, from, false)) {
+                lines.computeIfAbsent(r.balance().getEmployeeUserId(), k -> new ArrayList<>()).add(recreditLine(r));
+            }
+            for (UUID id : ids) {
+                List<BalanceChangeLine> next = nextRunLines(accrualService.dueCredits(now, id), accrualService.dueCredits(after, id));
+                if (!next.isEmpty()) lines.computeIfAbsent(id, k -> new ArrayList<>()).addAll(next);
+            }
+            Map<UUID, String> names = new LinkedHashMap<>(), codes = new LinkedHashMap<>();
+            if (!lines.isEmpty()) {
+                employeeRepository.findNamesByUserIds(lines.keySet()).forEach(r -> names.put((UUID) r[0], (String) r[1]));
+                employeeRepository.findCodesByUserIds(lines.keySet()).forEach(r -> codes.put((UUID) r[0], (String) r[1]));
+            }
+            for (UUID id : ids) {
+                List<BalanceChangeLine> l = lines.get(id);
+                if (l == null) continue;
+                l.sort(Comparator.comparing(BalanceChangeLine::leaveTypeName).thenComparing(BalanceChangeLine::yearLabel));
+                employees.add(new EmployeeBalancePreview(id, names.get(id), codes.get(id), l));
+            }
+        }
+        boolean midMonth = from.getDayOfMonth() != 1;
+        java.time.format.DateTimeFormatter mmm = java.time.format.DateTimeFormatter.ofPattern("MMM yyyy", java.util.Locale.ENGLISH);
+        return new AllocationPreview(plan.getName(), from, from.isBefore(today),
+                (midMonth ? from.withDayOfMonth(1).plusMonths(1) : from).format(mmm), midMonth ? from.format(mmm) : null,
+                req.effectiveTo() != null && req.effectiveTo().isBefore(today),
+                PREVIEW_LIMIT, ids.size(), skipped, free.size() - ids.size(), employees);
+    }
+
+    private static BalanceChangeLine recreditLine(LeaveAccrualService.Recredit r) {
+        BigDecimal used = r.balance().getUsedDays();
+        List<MonthChange> months = r.months().stream()
+                .filter(m -> m.before().compareTo(m.after()) != 0)
+                .map(m -> new MonthChange(LeaveAccrualService.monthLabel(r.year(), m.month()), m.before(), m.after())).toList();
+        return new BalanceChangeLine("RECREDIT", r.balance().getLeaveType().getId(), r.balance().getLeaveType().getName(),
+                LeaveYear.label(r.year()), r.creditedBefore(), r.creditedAfter(),
+                r.creditedBefore().subtract(used), r.creditedAfter().subtract(used), months, null, null);
+    }
+
+    /** The (type, year) credits the next run would add differently under the new plan than under the current one. */
+    static List<BalanceChangeLine> nextRunLines(List<LeaveAccrualService.DueCredit> now, List<LeaveAccrualService.DueCredit> after) {
+        Map<String, LeaveAccrualService.DueCredit[]> byKey = new LinkedHashMap<>();
+        for (LeaveAccrualService.DueCredit d : now) byKey.computeIfAbsent(d.type().getId() + "|" + d.year(), k -> new LeaveAccrualService.DueCredit[2])[0] = d;
+        for (LeaveAccrualService.DueCredit d : after) byKey.computeIfAbsent(d.type().getId() + "|" + d.year(), k -> new LeaveAccrualService.DueCredit[2])[1] = d;
+        List<BalanceChangeLine> out = new ArrayList<>();
+        for (LeaveAccrualService.DueCredit[] pair : byKey.values()) {
+            BigDecimal before = pair[0] == null ? BigDecimal.ZERO : pair[0].days();
+            BigDecimal afterDays = pair[1] == null ? BigDecimal.ZERO : pair[1].days();
+            if (before.compareTo(afterDays) == 0) continue;
+            LeaveAccrualService.DueCredit any = pair[1] != null ? pair[1] : pair[0];
+            out.add(new BalanceChangeLine("NEXT_RUN", any.type().getId(), any.type().getName(), LeaveYear.label(any.year()),
+                    null, null, null, null, List.of(), before, afterDays));
         }
         return out;
     }

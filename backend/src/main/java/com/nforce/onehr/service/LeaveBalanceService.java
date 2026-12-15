@@ -491,7 +491,11 @@ public class LeaveBalanceService {
                 .build());
     }
 
-    /** Paid days still available across every active regular paid type for {@code year} (the "use paid leave first" rule). */
+    /**
+     * Paid days still available across every active regular paid type for {@code year} (the "use paid leave first"
+     * rule). Deliberately not a net total: a type taken below zero counts as 0 and never offsets the days another
+     * type still has, so unpaid leave stays closed until every paid type is at or below zero.
+     */
     @Transactional
     public BigDecimal availablePaidDays(UUID employeeUserId, int year, UUID excludeRequestId) {
         return availablePaidDaysByType(employeeUserId, year, excludeRequestId).values().stream().reduce(ZERO, BigDecimal::add);

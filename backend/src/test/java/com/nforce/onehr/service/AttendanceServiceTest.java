@@ -1599,7 +1599,10 @@ class AttendanceServiceTest {
      */
     @Test
     void getToday_neverReportsANegativeBreakUsedMinutes_whenWebAndNormalSessionsOverlap() {
-        LocalDate workDate = currentShiftDay();
+        // Ask the service itself which day it treats as "today" (its real ShiftDayPolicy), rather
+        // than currentShiftDay()'s fixed 07:00 cut-off: the two disagree for a short window each
+        // morning, and the exact-date Web Clock-In stub below then fails as a stubbing mismatch.
+        LocalDate workDate = service.getToday(employeeEmail, null).getWorkDate();
         LocalDateTime systemCheckIn = LocalDateTime.of(workDate, LocalTime.of(22, 3));
         LocalDateTime systemCheckOut = LocalDateTime.of(workDate, LocalTime.of(22, 32));
         Attendance closed = Attendance.builder()

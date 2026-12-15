@@ -133,12 +133,12 @@ public class LeaveEncashmentService {
         return added.size();
     }
 
-    /** Why {@code e} can't be cancelled any more (its payroll run has moved past draft), or null. */
+    /** Why {@code e} can't be cancelled any more (its payroll run is locked), or null. */
     @Transactional(readOnly = true)
     public String blockingReason(LeaveEncashment e) {
         if (!LeaveEncashment.ADDED.equals(e.getStatus()) || e.getPayrollRunId() == null) return null;
         return payrollRunRepository.findById(e.getPayrollRunId())
-                .filter(r -> !PayrollRunStatus.DRAFT.equals(r.getStatus()))
+                .filter(r -> !PayrollRunStatus.isEditable(r.getStatus()))
                 .map(r -> "its encashment is already in a " + r.getStatus().toLowerCase() + " payroll run ("
                         + r.getCycleStart() + " to " + r.getCycleEnd() + ")")
                 .orElse(null);

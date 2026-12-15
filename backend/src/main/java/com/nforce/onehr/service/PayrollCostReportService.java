@@ -58,7 +58,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class PayrollCostReportService {
 
-    private static final Set<String> REPORTABLE_STATUSES = Set.of(PayrollRunStatus.APPROVED, PayrollRunStatus.DISBURSED);
+    private static final Set<String> REPORTABLE_STATUSES = Set.of(PayrollRunStatus.LOCKED);
     private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
     private static final int INTERNAL_SCALE = 10;
 

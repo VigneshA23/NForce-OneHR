@@ -97,7 +97,7 @@ class PayrollCostReportServiceTest {
 
     @Test
     void draftRun_isRejected() {
-        when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(run(PayrollRunStatus.DRAFT)));
+        when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(run(PayrollRunStatus.PROCESSED)));
 
         assertThrows(IllegalStateException.class, () -> service.buildReport(runId));
         verifyNoInteractions(payslipRepository);
@@ -105,14 +105,14 @@ class PayrollCostReportServiceTest {
 
     @Test
     void submittedRun_isRejected() {
-        when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(run(PayrollRunStatus.SUBMITTED)));
+        when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(run(PayrollRunStatus.PROCESSED)));
 
         assertThrows(IllegalStateException.class, () -> service.buildReport(runId));
     }
 
     @Test
     void approvedRun_isReportable() {
-        when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(run(PayrollRunStatus.APPROVED)));
+        when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(run(PayrollRunStatus.LOCKED)));
         when(payslipRepository.findByPayrollRunId(runId)).thenReturn(List.of());
         when(employeeRepository.findAllByIdWithDepartment(anyCollection())).thenReturn(List.of());
         when(projectAllocationRepository.findByEmployeeUserIdIn(anyCollection())).thenReturn(List.of());
@@ -123,7 +123,7 @@ class PayrollCostReportServiceTest {
 
     @Test
     void disbursedRun_isReportable() {
-        when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(run(PayrollRunStatus.DISBURSED)));
+        when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(run(PayrollRunStatus.LOCKED)));
         when(payslipRepository.findByPayrollRunId(runId)).thenReturn(List.of());
         when(employeeRepository.findAllByIdWithDepartment(anyCollection())).thenReturn(List.of());
         when(projectAllocationRepository.findByEmployeeUserIdIn(anyCollection())).thenReturn(List.of());
@@ -141,7 +141,7 @@ class PayrollCostReportServiceTest {
         UUID emp3 = UUID.randomUUID();
         Department engineering = department("Engineering");
 
-        when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(run(PayrollRunStatus.APPROVED)));
+        when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(run(PayrollRunStatus.LOCKED)));
         when(payslipRepository.findByPayrollRunId(runId)).thenReturn(List.of(
                 payslip(emp1, "1000.00", "100.00", "900.00"),
                 payslip(emp2, "2000.00", "200.00", "1800.00"),
@@ -170,7 +170,7 @@ class PayrollCostReportServiceTest {
         UUID emp1 = UUID.randomUUID();
         UUID emp2 = UUID.randomUUID();
 
-        when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(run(PayrollRunStatus.APPROVED)));
+        when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(run(PayrollRunStatus.LOCKED)));
         when(payslipRepository.findByPayrollRunId(runId)).thenReturn(List.of(
                 payslip(emp1, "1000.00", "100.00", "900.00"),
                 payslip(emp2, "2000.00", "200.00", "1800.00")));
@@ -192,7 +192,7 @@ class PayrollCostReportServiceTest {
     void noAllocationsAnywhere_entireRunLandsInUnallocated() {
         UUID emp1 = UUID.randomUUID();
 
-        when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(run(PayrollRunStatus.APPROVED)));
+        when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(run(PayrollRunStatus.LOCKED)));
         when(payslipRepository.findByPayrollRunId(runId)).thenReturn(List.of(payslip(emp1, "1000.00", "100.00", "900.00")));
         when(employeeRepository.findAllByIdWithDepartment(anyCollection())).thenReturn(List.of());
         when(projectAllocationRepository.findByEmployeeUserIdIn(anyCollection())).thenReturn(List.of());
@@ -216,7 +216,7 @@ class PayrollCostReportServiceTest {
         Project pa = Project.builder().id(projectA).code("PA").name("Project A").build();
         Project pb = Project.builder().id(projectB).code("PB").name("Project B").build();
 
-        when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(run(PayrollRunStatus.APPROVED)));
+        when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(run(PayrollRunStatus.LOCKED)));
         when(payslipRepository.findByPayrollRunId(runId)).thenReturn(List.of(payslip(emp1, "1000.00", "0.00", "1000.00")));
         when(employeeRepository.findAllByIdWithDepartment(anyCollection())).thenReturn(List.of());
         when(projectAllocationRepository.findByEmployeeUserIdIn(anyCollection())).thenReturn(List.of(
@@ -241,7 +241,7 @@ class PayrollCostReportServiceTest {
         UUID projectA = UUID.randomUUID();
         Project pa = Project.builder().id(projectA).code("PA").name("Project A").build();
 
-        when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(run(PayrollRunStatus.APPROVED)));
+        when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(run(PayrollRunStatus.LOCKED)));
         when(payslipRepository.findByPayrollRunId(runId)).thenReturn(List.of(payslip(emp1, "1000.00", "0.00", "1000.00")));
         when(employeeRepository.findAllByIdWithDepartment(anyCollection())).thenReturn(List.of());
         when(projectAllocationRepository.findByEmployeeUserIdIn(anyCollection())).thenReturn(List.of(
@@ -259,7 +259,7 @@ class PayrollCostReportServiceTest {
         UUID emp1 = UUID.randomUUID();
         UUID projectA = UUID.randomUUID();
 
-        when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(run(PayrollRunStatus.APPROVED)));
+        when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(run(PayrollRunStatus.LOCKED)));
         when(payslipRepository.findByPayrollRunId(runId)).thenReturn(List.of(payslip(emp1, "1000.00", "0.00", "1000.00")));
         when(employeeRepository.findAllByIdWithDepartment(anyCollection())).thenReturn(List.of());
         // Allocation ended well before this run's cycle starts — no overlap.

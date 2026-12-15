@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { EMPTY_ELIGIBILITY, appliesToSummary, sameEligibility } from './AppliesTo';
 import type { LeavePreview, LeaveRuleSummary, LeaveType, PlanTypeRule } from '../../api/leave';
 import {
-  DEFAULT_ACCRUAL, DEFAULT_YEAR_END, EMPTY_LIMITS, EMPTY_RULE_ELIGIBILITY, NO_LEAVE_TYPES, accrualSummary, attachmentProblem, extensionsOf, fileTypesOf, firstOfNextMonth, formsFor, HOURLY_MIN_HOURS, hourlyDays, isHalfHourStep, limitsPayload, modeFor, previewNotes, prorationExample, ruleLines, summaryOf, toPayload, yearEndPayload, yearEndSummary,
+  DEFAULT_ACCRUAL, DEFAULT_YEAR_END, EMPTY_LIMITS, EMPTY_RULE_ELIGIBILITY, NO_LEAVE_TYPES, accrualSummary, attachmentProblem, extensionsOf, fileTypesOf, firstOfNextMonth, formsFor, hourlyDays, isHalfHourStep, limitsPayload, modeFor, previewNotes, prorationExample, ruleLines, summaryOf, toPayload, yearEndPayload, yearEndSummary,
 } from './planRules';
 
 const paid: LeaveType = { id: 'p', code: 'PAID', name: 'Paid Leave', classification: 'PAID', entitlementBasis: 'ANNUAL', active: true };
@@ -63,17 +63,20 @@ describe('request rules (LV-02)', () => {
     });
   });
 
-  it('sends the ticked file types as extensions, no minimum hours without hourly leave, and drops a type blocking itself', () => {
+  it('sends the ticked file types as extensions, drops minimum hours without hourly leave, and a type blocking itself', () => {
     const l = limitsPayload(paid, {
-      ...EMPTY_LIMITS, attachmentFileTypes: ['IMAGE', 'PDF'], notNextToTypeIds: ['p', 'u'],
+      ...EMPTY_LIMITS, attachmentFileTypes: ['IMAGE', 'PDF'], minHours: '2', notNextToTypeIds: ['p', 'u'],
     }, 'QUOTA');
     expect(l).toMatchObject({ attachmentAllowedTypes: 'pdf,jpg,jpeg,png', minHours: null, notNextToTypeIds: ['u'] });
   });
 
-  it('leave by the hour always has a 0.5-hour minimum (not set per plan)', () => {
+  it('requires minimum hours, in 0.5-hour steps, when leave by the hour is allowed', () => {
     expect(limitsPayload(paid, { ...EMPTY_LIMITS, allowHourly: true }, 'QUOTA'))
-      .toMatchObject({ allowHourly: true, minHours: HOURLY_MIN_HOURS });
-    expect(HOURLY_MIN_HOURS).toBe(0.5);
+      .toBe('Paid Leave: set the minimum hours when leave by the hour is allowed');
+    expect(limitsPayload(paid, { ...EMPTY_LIMITS, allowHourly: true, minHours: '1.25' }, 'QUOTA'))
+      .toBe('Paid Leave: minimum hours must be in steps of 0.5 (e.g. 1, 1.5, 2)');
+    expect(limitsPayload(paid, { ...EMPTY_LIMITS, allowHourly: true, minHours: '1.5' }, 'QUOTA'))
+      .toMatchObject({ allowHourly: true, minHours: 1.5 });
   });
 
   it('counts hours in 0.5-hour steps', () => {
@@ -133,7 +136,7 @@ describe('request rules (LV-02)', () => {
       },
     };
     expect(formsFor(types, [saved])[0].limits).toMatchObject({
-      maxDaysPerRequest: '3', maxRequestsPerMonth: '2', noticeDays: '7', allowHalfDay: false, allowHourly: true,
+      maxDaysPerRequest: '3', maxRequestsPerMonth: '2', noticeDays: '7', allowHalfDay: false, allowHourly: true, minHours: '2',
       attachmentFileTypes: ['PDF'], notNextToTypeIds: ['u'],
     });
   });

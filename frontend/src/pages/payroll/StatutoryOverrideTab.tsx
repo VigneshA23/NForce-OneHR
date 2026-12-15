@@ -14,7 +14,7 @@ const RULE_TYPES = ['PF', 'ESI', 'PROFESSIONAL_TAX'];
 /** Keka's "Statutory Override" step - one employee's computed PF/ESI/Professional Tax amount for
  * one cycle. Stored independent of any specific run (see StatutoryDeductionOverride's own doc
  * comment), so it survives a regenerate the same way an LOP override does. */
-export function StatutoryOverrideTab({ payGroupId, cycleStart, canConfigure }: { payGroupId: string; cycleStart: string; canConfigure: boolean }) {
+export function StatutoryOverrideTab({ payGroupId, cycleStart, canConfigure, onChanged }: { payGroupId: string; cycleStart: string; canConfigure: boolean; onChanged?: () => void }) {
   const token = useAuthStore(s => s.token)!;
   const { showToast } = useToast();
   const { employees, nameFor } = useEmployeeDirectory();
@@ -59,6 +59,7 @@ export function StatutoryOverrideTab({ payGroupId, cycleStart, canConfigure }: {
       }, token);
       showToast('success', 'Override saved - regenerate the run to reflect it in the payslip');
       setOverrideAmount(''); setOverrideReason('');
+      onChanged?.();
       reload(employeeId);
     } catch (e) {
       showToast('error', e instanceof Error ? e.message : 'Failed to save override');
@@ -71,6 +72,7 @@ export function StatutoryOverrideTab({ payGroupId, cycleStart, canConfigure }: {
     try {
       await payrollApi.clearStatutoryOverride(o.employeeId, o.ruleType, payGroupId, o.cycleStart, token);
       showToast('success', 'Override cleared');
+      onChanged?.();
       reload(employeeId);
     } catch (e) {
       showToast('error', e instanceof Error ? e.message : 'Failed to clear override');

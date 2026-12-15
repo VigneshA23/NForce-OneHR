@@ -28,11 +28,22 @@ export interface AuditLogEntry {
   targetLabel: string;
   targetEmployeeCode: string | null; // affected employee's business id (e.g. "NF-00001"), for the Excel export — never a UUID
   // Populated only for actions where "affected user" is a set of employees rather than one
-  // (e.g. penalization policy content changes) — null/empty for every other action, where
+  // (penalization policy changes, leave plan changes) — null for every other action, where
   // targetLabel already covers it.
-  affectedUsers: { userId: string; fullName: string; employeeCode?: string | null }[] | null;
+  affectedUsers: AffectedUser[] | null;
+  // affectedUsers.length, or null when the affected user is one person (or, for a leave plan change logged before
+  // the employees were recorded, unknown). Shown as a clickable count.
+  affectedUserCount?: number | null;
   beforeState: string | null;
   afterState: string | null;
+}
+
+/** One employee an audit event affected (see AuditLogEntry.affectedUsers). */
+export interface AffectedUser {
+  userId: string;
+  /** null when the employee record no longer exists. */
+  fullName: string | null;
+  employeeCode?: string | null;
 }
 
 export interface PagedAuditLogs {

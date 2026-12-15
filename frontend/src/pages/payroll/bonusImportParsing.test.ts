@@ -10,8 +10,8 @@ describe('guessBonusColumnMapping', () => {
 
 describe('findRunForDate', () => {
   const runs: RunWindow[] = [
-    { runId: 'r1', cycleStart: '2026-10-25', cycleEnd: '2026-11-24', status: 'DRAFT' },
-    { runId: 'r2', cycleStart: '2026-11-25', cycleEnd: '2026-12-24', status: 'DRAFT' },
+    { runId: 'r1', cycleStart: '2026-10-25', cycleEnd: '2026-11-24', status: 'OPEN' },
+    { runId: 'r2', cycleStart: '2026-11-25', cycleEnd: '2026-12-24', status: 'OPEN' },
   ];
 
   it('finds the run whose cycle contains the date, inclusive of both ends', () => {
@@ -29,7 +29,7 @@ describe('findRunForDate', () => {
 describe('validateBonusRows', () => {
   const mapping = { employeeCode: 0, amount: 1, payoutDate: 2, reason: 3 };
   const employees = new Map<string, EmployeeLookup>([['nf-001', { userId: 'u1', fullName: 'Asha Rao' }]]);
-  const runs: RunWindow[] = [{ runId: 'r1', cycleStart: '2026-10-25', cycleEnd: '2026-11-24', status: 'DRAFT' }];
+  const runs: RunWindow[] = [{ runId: 'r1', cycleStart: '2026-10-25', cycleEnd: '2026-11-24', status: 'OPEN' }];
 
   it('resolves a valid row to its covering run', () => {
     const [row] = validateBonusRows([['NF-001', '10000', '2026-11-01', 'Diwali bonus']], mapping, employees, runs, 'Default reason');

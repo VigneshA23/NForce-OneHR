@@ -162,6 +162,10 @@ public enum AuditActionCategory {
             // intermediate stage clearing in a multi-stage chain, distinct from the final
             // SUBMITTED->APPROVED transition PAYROLL_RUN_TRANSITION already covers.
             "PAYROLL_RUN_DRAFT_GENERATED", "PAYROLL_RUN_TRANSITION", "PAYROLL_RUN_STAGE_APPROVED",
+            // PRK-01: open / process / lock / unlock of a payroll run (replace the DRAFT..DISBURSED transitions above, kept for history).
+            "PAYROLL_RUN_OPENED", "PAYROLL_RUN_PROCESSED", "PAYROLL_RUN_LOCKED", "PAYROLL_RUN_UNLOCKED",
+            // PRK-02: "Mark as Complete" on one of the run's six input steps.
+            "PAYROLL_RUN_STEP_COMPLETED",
             // AdHocPaymentService — US-C24: an HR Admin adding/removing a one-off payment on a
             // DRAFT run, same treatment.
             "PAYROLL_ADHOC_PAYMENT_ADDED", "PAYROLL_ADHOC_PAYMENT_REMOVED",

@@ -74,6 +74,26 @@ public class LeavePlanRuleService {
         return new LeavePlanCatalog(d.plans(), d.versionsByPlan(), d.rulesByVersion(), allocations, byRule, ids);
     }
 
+    /**
+     * {@link #catalog} as if {@code extra} (allocations not saved) were also assigned — what-if answers such as the
+     * assignment preview. Nothing is written; each extra allocation must belong to one of {@code employeeUserIds}.
+     */
+    @Transactional(readOnly = true)
+    public LeavePlanCatalog catalogWith(Collection<UUID> employeeUserIds, Collection<LeavePlanAllocation> extra) {
+        Definitions d = definitions();
+        Set<UUID> ids = new HashSet<>(employeeUserIds);
+        Map<UUID, List<LeavePlanAllocation>> allocations = new HashMap<>();
+        if (!ids.isEmpty()) {
+            allocationRepository.findByEmployeeUserIdIn(ids)
+                    .forEach(a -> allocations.computeIfAbsent(a.getEmployeeUserId(), k -> new ArrayList<>()).add(a));
+        }
+        extra.forEach(a -> allocations.computeIfAbsent(a.getEmployeeUserId(), k -> new ArrayList<>()).add(a));
+        Map<UUID, List<AssignmentRuleAssignment>> byRule = ids.isEmpty() ? Map.of()
+                : ruleAssignmentRepository.findByDomainAndEmployeeUserIdIn(AssignmentDomain.LEAVE_PLAN, ids).stream()
+                        .collect(Collectors.groupingBy(AssignmentRuleAssignment::getEmployeeUserId));
+        return new LeavePlanCatalog(d.plans(), d.versionsByPlan(), d.rulesByVersion(), allocations, byRule, ids);
+    }
+
     /** Catalog with every employee's assignments (batch jobs, bulk screens). */
     @Transactional(readOnly = true)
     public LeavePlanCatalog catalogForAll() {
@@ -170,7 +190,7 @@ public class LeavePlanRuleService {
                 // No yearly request cap and a fixed 10 MB attachment size, whatever an older version stored.
                 r.getMinDaysPerRequest(), r.getMaxDaysPerRequest(), r.getMaxRequestsPerMonth(), null,
                 r.getMaxConsecutiveDays(), r.getNoticeDays(), r.getNoticeAppliesOverDays(), r.isAllowHalfDay(), r.isAllowHourly(),
-                LeavePlanService.hourlyMinimum(r.isAllowHourly()), r.getAttachmentRequiredOverDays(), LeavePlanService.supportedExtensions(r.getAttachmentAllowedTypes()), null,
+                r.getMinHours(), r.getAttachmentRequiredOverDays(), LeavePlanService.supportedExtensions(r.getAttachmentAllowedTypes()), null,
                 Set.copyOf(clubbingBlocked), new LeavePlanCatalog.Sandwich(r.isSandwichEnabled(),
                         r.getSandwichAppliesTo() == null ? LeavePlanTypeRule.SANDWICH_BOTH : r.getSandwichAppliesTo(),
                         r.getSandwichMinDays(), r.isSandwichAcrossRequests()), r.getBackdateWindowDays(),

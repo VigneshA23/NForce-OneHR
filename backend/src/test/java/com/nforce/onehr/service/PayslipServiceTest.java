@@ -109,7 +109,7 @@ class PayslipServiceTest {
         assertEquals("application/pdf", file.contentType());
         assertEquals("payslip-EMP001-2026-11.pdf", file.fileName());
         assertEquals("%PDF", new String(file.data(), 0, 4));
-        assertTrue(text(file.data()).contains("Asha Rao"));
+        assertTrue(text(file.data()).contains("ASHA RAO"));
     }
 
     @Test
@@ -188,7 +188,7 @@ class PayslipServiceTest {
     // ── visibility and lookup ──
 
     @Test
-    void onlyApprovedAndDisbursedRunsAreEverQueried() {
+    void onlyLockedRunsAreEverQueried() {
         stubUser("emp@x.com", employeeId, "EMPLOYEE");
         stubPayslip();
 
@@ -197,7 +197,7 @@ class PayslipServiceTest {
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Collection<String>> statuses = ArgumentCaptor.forClass(Collection.class);
         verify(payslipRepository).findReleasedForEmployeeBetween(eq(employeeId), any(), any(), statuses.capture());
-        assertEquals(Set.of(PayrollRunStatus.APPROVED, PayrollRunStatus.DISBURSED), Set.copyOf(statuses.getValue()));
+        assertEquals(Set.of(PayrollRunStatus.LOCKED), Set.copyOf(statuses.getValue()));
     }
 
     @Test
@@ -276,7 +276,7 @@ class PayslipServiceTest {
     }
 
     @Test
-    void componentsPrint_inTheCatalogsDisplayOrder_notAlphabetically() throws IOException {
+    void componentsPrint_inTheTemplateSequence_evenWhenTheCatalogOrderDiffers() throws IOException {
         stubUser("emp@x.com", employeeId, "EMPLOYEE");
         PayslipLineItem basic = item("Basic", SalaryComponentType.EARNING, "50000.00");
         PayslipLineItem hra = item("House Rent Allowance", SalaryComponentType.EARNING, "20000.00");
@@ -288,7 +288,8 @@ class PayslipServiceTest {
         PayslipFile file = service.getMyPayslipPdf("emp@x.com", "2026-11");
 
         String text = text(file.data());
-        assertTrue(text.indexOf("House Rent Allowance") < text.indexOf("Basic"), text);
+        // Catalog puts HRA first, but the payslip template always starts with Basic.
+        assertTrue(text.indexOf("Basic") < text.indexOf("House Rent Allowance"), text);
     }
 
     @Test
@@ -301,7 +302,7 @@ class PayslipServiceTest {
         PayslipFile file = service.getMyPayslipPdf("emp@x.com", "2026-11");
 
         String text = text(file.data());
-        assertTrue(text.contains("PAYSLIP November 2026"), text);
+        assertTrue(text.contains("PAYSLIP NOV 2026"), text);
         assertTrue(text.contains("Custom footer."), text);
     }
 
@@ -322,22 +323,16 @@ class PayslipServiceTest {
     }
 
     @Test
-    void payslipSettings_includeLeaveSummary_pullsRealLeaveBalancesForTheCycleEndYear() throws IOException {
+    void payslipSettings_includeLeaveSummaryOn_stillPrintsNoLeaveSection() throws IOException {
         stubUser("emp@x.com", employeeId, "EMPLOYEE");
         stubPayslip();
         when(payslipSettingsRepository.findById(payGroupId)).thenReturn(Optional.of(
                 PayslipSettings.builder().payGroupId(payGroupId).includeLeaveSummary(true).build()));
-        LeaveType earned = LeaveType.builder().name("Earned Leave").build();
-        LeaveBalance balance = LeaveBalance.builder().employeeUserId(employeeId).leaveType(earned)
-                .totalDays(new BigDecimal("12")).usedDays(new BigDecimal("2")).build();
-        when(leaveBalanceRepository.findByEmployeeUserIdAndYear(employeeId, 2026)).thenReturn(List.of(balance));
 
         PayslipFile file = service.getMyPayslipPdf("emp@x.com", "2026-11");
 
-        String text = text(file.data());
-        assertTrue(text.contains("Leave Summary"), text);
-        assertTrue(text.contains("Earned Leave"), text);
-        assertTrue(text.contains("10"), text);
+        assertFalse(text(file.data()).contains("LEAVE SUMMARY"));
+        verifyNoInteractions(leaveBalanceRepository);
     }
 
     @Test
@@ -368,7 +363,7 @@ class PayslipServiceTest {
         PayslipFile file = service.getMyPayslipPdf("emp@x.com", "2026-11");
 
         String text = text(file.data());
-        assertTrue(text.contains("Arrears Breakup"), text);
+        assertTrue(text.contains("ARREARS BREAKUP"), text);
         assertTrue(text.contains("Backdated salary revision"), text);
         assertTrue(text.contains("5,000.00"), text);
     }
@@ -424,7 +419,7 @@ class PayslipServiceTest {
 
     private Payslip payslipEndingOn(LocalDate cycleEnd) {
         PayrollRun run = PayrollRun.builder().payGroupId(payGroupId).cycleStart(cycleEnd.minusDays(30))
-                .cycleEnd(cycleEnd).status(PayrollRunStatus.APPROVED).build();
+                .cycleEnd(cycleEnd).status(PayrollRunStatus.LOCKED).build();
         return Payslip.builder().id(UUID.randomUUID()).payrollRun(run).employeeId(employeeId)
                 .ctc(new BigDecimal("1200000")).cycleDays(31).employedDays(31).lopDays(BigDecimal.ZERO)
                 .prorationFactor(BigDecimal.ONE).grossPay(new BigDecimal("100.00"))

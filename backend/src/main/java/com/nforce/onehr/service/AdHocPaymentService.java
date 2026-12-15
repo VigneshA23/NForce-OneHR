@@ -32,7 +32,8 @@ public class AdHocPaymentService {
 
     private final AdHocPaymentRepository adHocPaymentRepository;
     private final PayrollRunRepository payrollRunRepository;
-    private final PayslipRepository payslipRepository;
+    private final PayrollRunEligibilityService eligibilityService;
+    private final PayrollRunStepService stepService;
     private final SalaryComponentRepository salaryComponentRepository;
     private final EmployeeRepository employeeRepository;
     private final UserRepository userRepository;
@@ -46,15 +47,17 @@ public class AdHocPaymentService {
         if (!employeeRepository.existsById(req.getEmployeeId())) {
             throw new NoSuchElementException("Employee not found: " + req.getEmployeeId());
         }
-        // The employee must actually be part of this run (i.e. have a payslip in it) — an ad-hoc
-        // payment for someone outside the run has nothing to attach to once buildPayslip runs.
-        if (payslipRepository.findByPayrollRunIdAndEmployeeId(runId, req.getEmployeeId()).isEmpty()) {
-            throw new IllegalArgumentException("Employee " + req.getEmployeeId() + " has no payslip in this run");
+        // The employee must actually be part of this run (compensation effective and employed in the cycle) —
+        // a payment for someone outside the run has nothing to attach to once the payroll is processed. Works on an
+        // OPEN run, which has no payslips yet.
+        if (!eligibilityService.eligibleEmployeeIds(run).contains(req.getEmployeeId())) {
+            throw new IllegalArgumentException("Employee " + req.getEmployeeId() + " is not part of this run");
         }
 
         SalaryComponent catalog = requireActiveAdHocEarning(req.getComponentName());
 
         User actor = requireActor(actorEmail);
+        String kind = kindOf(req.getKind());
         AdHocPayment payment = adHocPaymentRepository.save(AdHocPayment.builder()
                 .payrollRun(run)
                 .employeeId(req.getEmployeeId())
@@ -63,9 +66,11 @@ public class AdHocPaymentService {
                 .componentType(catalog.getType())
                 .amount(req.getAmount())
                 .reason(req.getReason().trim())
+                .paymentKind(kind)
                 .addedBy(actor.getId())
                 .build());
 
+        stepService.touch(runId, stepFor(kind), actor.getId());
         auditService.log(actor.getId(), "PAYROLL_ADHOC_PAYMENT_ADDED", payment.getId(), null, auditSnapshot.toJson(paymentSnapshot(payment)));
         return toResponse(payment);
     }
@@ -84,8 +89,8 @@ public class AdHocPaymentService {
         SalaryComponent catalog = requireActiveAdHocEarning(req.getComponentName());
         User actor = requireActor(actorEmail);
 
-        List<UUID> employeeIds = payslipRepository.findByPayrollRunId(runId).stream()
-                .map(Payslip::getEmployeeId).collect(Collectors.toList());
+        String kind = kindOf(req.getKind());
+        List<UUID> employeeIds = eligibilityService.eligibleEmployeeIds(run);
         Set<UUID> alreadyCovered = new HashSet<>(
                 adHocPaymentRepository.findEmployeeIdsByPayrollRunIdAndComponentName(runId, catalog.getName()));
 
@@ -101,11 +106,13 @@ public class AdHocPaymentService {
                     .componentType(catalog.getType())
                     .amount(req.getAmount())
                     .reason(req.getReason().trim())
+                    .paymentKind(kind)
                     .addedBy(actor.getId())
                     .addedAt(addedAt)
                     .build());
         }
         List<AdHocPayment> saved = adHocPaymentRepository.saveAll(toCreate);
+        if (!saved.isEmpty()) stepService.touch(runId, stepFor(kind), actor.getId());
 
         auditService.log(actor.getId(), "PAYROLL_ADHOC_PAYMENT_BULK_ADDED", runId, null,
                 auditSnapshot.toJson(Map.of("componentName", catalog.getName(), "amount", req.getAmount(),
@@ -129,19 +136,31 @@ public class AdHocPaymentService {
         User actor = requireActor(actorEmail);
         String before = auditSnapshot.toJson(paymentSnapshot(payment));
         adHocPaymentRepository.delete(payment);
+        stepService.touch(runId, stepFor(payment.getPaymentKind()), actor.getId());
         auditService.log(actor.getId(), "PAYROLL_ADHOC_PAYMENT_REMOVED", paymentId, before, null);
     }
 
     @Transactional(readOnly = true)
-    public List<AdHocPaymentResponse> list(UUID runId) {
+    public List<AdHocPaymentResponse> list(UUID runId, String kind) {
         requireRun(runId);
-        return toResponses(adHocPaymentRepository.findByPayrollRunId(runId));
+        return toResponses(kind == null || kind.isBlank()
+                ? adHocPaymentRepository.findByPayrollRunId(runId)
+                : adHocPaymentRepository.findByPayrollRunIdAndKind(runId, kindOf(kind)));
+    }
+
+    private static String kindOf(String kind) {
+        return kind == null || kind.isBlank() ? AdHocPayment.KIND_ADHOC : kind.toUpperCase();
+    }
+
+    /** Bonuses live under "Bonus, Salary Revisions & Overtime"; everything else under "Reimbursement, Adhoc Payment, Deduction". */
+    private static String stepFor(String kind) {
+        return AdHocPayment.KIND_BONUS.equals(kind) ? PayrollRunStep.BONUS_REVISIONS_OT : PayrollRunStep.REIMBURSEMENT_ADHOC;
     }
 
     private PayrollRun requireDraftRun(UUID runId) {
         PayrollRun run = requireRun(runId);
-        if (!PayrollRunStatus.DRAFT.equals(run.getStatus())) {
-            throw new IllegalStateException("Ad-hoc payments can only be added or removed while the run is DRAFT (currently " + run.getStatus() + ")");
+        if (!PayrollRunStatus.isEditable(run.getStatus())) {
+            throw new IllegalStateException("Ad-hoc payments can only be added or removed while the run is not LOCKED (currently " + run.getStatus() + ")");
         }
         return run;
     }
@@ -219,6 +238,7 @@ public class AdHocPaymentService {
                 .componentType(p.getComponentType())
                 .amount(p.getAmount())
                 .reason(p.getReason())
+                .kind(p.getPaymentKind())
                 .addedByName(addedByName)
                 .addedAt(p.getAddedAt())
                 .build();

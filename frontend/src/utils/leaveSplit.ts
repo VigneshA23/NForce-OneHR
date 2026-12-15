@@ -31,6 +31,15 @@ export function splitPartLabel(p: LeaveSplitPart): string {
   return `${from} – ${to}`;
 }
 
+/**
+ * Why Unpaid is refused: "You cannot apply for unpaid leave because you still have paid leave available:
+ * 1.25 days of Casual Leave, 2 days of Sick Leave. Use your paid leave first." (same text as LeaveService).
+ */
+export function unpaidBlockedMessage(left: { leaveTypeName: string; days: number }[]): string {
+  const list = left.map(l => `${daysText(l.days)} of ${l.leaveTypeName}`).join(', ');
+  return `You cannot apply for unpaid leave because you still have paid leave available: ${list}. Use your paid leave first.`;
+}
+
 /** The type the second request starts on: the first one that can take the days (Unpaid Leave unless it is refused). */
 export function defaultSplitOption(options: LeaveSplitOption[]): string | null {
   return options.find(o => !o.problem)?.leaveTypeCode ?? null;

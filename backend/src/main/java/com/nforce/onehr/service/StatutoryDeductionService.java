@@ -146,7 +146,8 @@ public class StatutoryDeductionService {
             JsonNode slab = parse(rule);
             BigDecimal rate = decimal(slab, "employeeRate");
             BigDecimal ceiling = decimal(slab, "wageCeiling");
-            if (grossPay.compareTo(ceiling) > 0) {
+            // CTC calculator: ESI applies only while monthly gross is BELOW the ceiling (< 21,000).
+            if (grossPay.compareTo(ceiling) >= 0) {
                 return Optional.empty(); // not eligible this cycle — ESI has no partial/capped amount, it's all-or-nothing
             }
             return Optional.of(new ComputedDeduction(catalog, round(grossPay.multiply(rate))));
@@ -211,7 +212,8 @@ public class StatutoryDeductionService {
         return new BigDecimal(value.asText());
     }
 
+    /** Whole rupees, as in the CTC calculator and on the payslip. */
     private BigDecimal round(BigDecimal amount) {
-        return amount.setScale(2, RoundingMode.HALF_UP);
+        return amount.setScale(0, RoundingMode.HALF_UP).setScale(2);
     }
 }

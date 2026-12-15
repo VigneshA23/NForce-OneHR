@@ -897,7 +897,7 @@ class LeaveServiceTest {
         LocalDate start = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
                 () -> leaveService.submitRequest(request("LOP", start, start.plusDays(2), false, "Unpaid trip"), employeeEmail));
-        assertEquals("You cannot apply for unpaid leave while you have an available paid leave balance.", ex.getMessage());
+        assertEquals("You cannot apply for unpaid leave because you still have paid leave available: 10 days of Annual Leave. Use your paid leave first.", ex.getMessage());
         verify(leaveRequestRepository, never()).save(any());
     }
 
@@ -938,6 +938,36 @@ class LeaveServiceTest {
         // suite runs on, so this 2-3 day range never lands on the Saturday/Sunday the Weekly Off
         // Policy default fallback now gates (Phase 4) — this test isn't about weekly-off at all,
         // it just needs "a few days in the future".
+        LocalDate start = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        LeaveRequestResponse resp = leaveService.submitRequest(
+                request("LOP", start, start.plusDays(2), false, "Unpaid trip"), employeeEmail);
+
+        assertEquals("PENDING", resp.getStatus());
+    }
+
+    @Test
+    void submitRequest_unpaidLeaveType_rejected_whileAnyPaidTypeHasDaysLeft_evenIfAnotherIsBelowZero() {
+        // Annual taken 3 days in advance, Casual still 1.25 (-1.75 in total): Casual must be used first.
+        when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
+        when(leaveTypeRepository.findByCode("LOP")).thenReturn(Optional.of(lossOfPay));
+        stubBalance(balanceOf(annual, new BigDecimal("12"), new BigDecimal("15")));
+        stubBalance(balanceOf(casual, new BigDecimal("1.25"), BigDecimal.ZERO));
+
+        LocalDate start = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> leaveService.submitRequest(request("LOP", start, start.plusDays(2), false, "Unpaid trip"), employeeEmail));
+        assertEquals("You cannot apply for unpaid leave because you still have paid leave available: 1.25 days of Casual Leave. Use your paid leave first.", ex.getMessage());
+        verify(leaveRequestRepository, never()).save(any());
+    }
+
+    @Test
+    void submitRequest_unpaidLeaveType_isAllowed_whenEveryPaidTypeIsAtOrBelowZero() {
+        when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
+        when(leaveTypeRepository.findByCode("LOP")).thenReturn(Optional.of(lossOfPay));
+        stubBalance(balanceOf(annual, new BigDecimal("12"), new BigDecimal("15")));
+        stubBalance(balanceOf(casual, new BigDecimal("3"), new BigDecimal("3")));
+        when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
+
         LocalDate start = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
         LeaveRequestResponse resp = leaveService.submitRequest(
                 request("LOP", start, start.plusDays(2), false, "Unpaid trip"), employeeEmail);
@@ -987,7 +1017,7 @@ class LeaveServiceTest {
         LocalDate start = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
                 () -> leaveService.submitRequest(request("LOP", start, start.plusDays(2), false, "Unpaid trip"), employeeEmail));
-        assertEquals("You cannot apply for unpaid leave while you have an available paid leave balance.", ex.getMessage());
+        assertEquals("You cannot apply for unpaid leave because you still have paid leave available: 15 days of Annual Leave. Use your paid leave first.", ex.getMessage());
         verify(leaveRequestRepository, never()).save(any());
     }
 
@@ -1005,7 +1035,7 @@ class LeaveServiceTest {
         LocalDate start = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
                 () -> leaveService.submitRequest(request("SABBATICAL", start, start.plusDays(1), false, "Career break"), employeeEmail));
-        assertEquals("You cannot apply for unpaid leave while you have an available paid leave balance.", ex.getMessage());
+        assertEquals("You cannot apply for unpaid leave because you still have paid leave available: 15 days of Annual Leave. Use your paid leave first.", ex.getMessage());
         verify(leaveRequestRepository, never()).save(any());
     }
 
@@ -1831,7 +1861,25 @@ class LeaveServiceTest {
         assertEquals("Updated reason", resp.getEmployeeReason());
         assertEquals(new BigDecimal("3"), resp.getTotalDays());
         assertEquals("PENDING", resp.getStatus());
+        assertNotNull(resp.getEditedAt(), "the lists show the edit date with an \"Updated\" tag");
         verify(auditService).log(eq(employeeId), eq("LEAVE_REQUEST_UPDATED"), eq(existing.getId()), any(), any());
+    }
+
+    @Test
+    void update_savedWithoutChanges_isNotMarkedAsEdited() {
+        LocalDate start = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        LeaveRequest existing = pendingRequest(start, start.plusDays(1), new BigDecimal("2"));
+        when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
+        when(leaveRequestRepository.findById(existing.getId())).thenReturn(Optional.of(existing));
+        when(leaveTypeRepository.findByCode("ANNUAL")).thenReturn(Optional.of(annual));
+        when(leaveBalanceRepository.findByEmployeeUserIdAndLeaveTypeIdAndYear(eq(employeeId), eq(annual.getId()), any()))
+                .thenReturn(Optional.of(balanceOf(new BigDecimal("20"), BigDecimal.ZERO)));
+        when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        LeaveRequestResponse resp = leaveService.update(existing.getId(),
+                request(start, start.plusDays(1), false, "  Original reason "), employeeEmail);
+
+        assertNull(resp.getEditedAt(), "nothing changed, so the list keeps showing the submission date only");
     }
 
     @Test
@@ -1880,6 +1928,7 @@ class LeaveServiceTest {
         LeaveRequestResponse resp = leaveService.update(existing.getId(), request(start, end, false, "Same dates, edited reason"), employeeEmail);
 
         assertEquals(new BigDecimal("5"), resp.getTotalDays());
+        assertNotNull(resp.getEditedAt(), "a changed reason is an edit too");
         verify(leaveRequestRepository).save(any(LeaveRequest.class));
     }
 
@@ -3406,6 +3455,20 @@ class LeaveServiceTest {
         split.options().forEach(o -> problems.put(o.leaveTypeCode(), String.valueOf(o.problem())));
         assertEquals("Use your remaining paid leave first: 3 days of Casual Leave.", problems.get("LOP"));
         assertEquals("null", problems.get("CASUAL"), "Casual Leave can take the remaining 2.5 days");
+    }
+
+    @Test
+    void preview_unpaidOptionRefused_whileAnotherPaidTypeHasBalance_evenIfOneIsBelowZero() {
+        LocalDate friday = stubHalfDayLeftForFridayToTuesday();
+        stubBalance(balanceOf(casual, new BigDecimal("3"), BigDecimal.ZERO));
+        stubBalance(balanceOf(sick, new BigDecimal("2"), new BigDecimal("6"))); // 4 below zero
+
+        com.nforce.onehr.dto.LeavePreviewResponse.Split split =
+                leaveService.preview(request(friday, friday.plusDays(4), false, "x"), null, employeeEmail).split();
+
+        Map<String, String> problems = new java.util.HashMap<>();
+        split.options().forEach(o -> problems.put(o.leaveTypeCode(), String.valueOf(o.problem())));
+        assertEquals("Use your remaining paid leave first: 3 days of Casual Leave.", problems.get("LOP"));
     }
 
     @Test

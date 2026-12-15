@@ -47,6 +47,7 @@ public class SalaryStructureResolutionService {
     // doesn't converge, so resolution fails fast instead of looping forever.
     private static final int MAX_ITERATIONS = 25;
     private static final BigDecimal CONVERGENCE_EPSILON = new BigDecimal("0.01");
+    private static final BigDecimal MONTHS = BigDecimal.valueOf(12);
 
     public Map<UUID, BigDecimal> resolveAnnualValues(List<SalaryStructureComponent> components, BigDecimal ctcAnnual) {
         BigDecimal contributionsTotal = BigDecimal.ZERO;
@@ -73,10 +74,10 @@ public class SalaryStructureResolutionService {
 
         for (SalaryStructureComponent sc : components) {
             switch (sc.getCalcType()) {
-                case SalaryCalculationType.FIXED -> resolved.put(sc.getId(), sc.getValue());
+                case SalaryCalculationType.FIXED -> resolved.put(sc.getId(), capped(sc, sc.getValue()));
                 case SalaryCalculationType.PERCENT_OF_COMPONENT -> percentOfComponent.add(sc);
-                case SalaryCalculationType.PERCENT_OF_GROSS -> resolved.put(sc.getId(),
-                        sc.getValue().divide(BigDecimal.valueOf(100), 6, RoundingMode.HALF_UP).multiply(grossAnnual));
+                case SalaryCalculationType.PERCENT_OF_GROSS -> resolved.put(sc.getId(), capped(sc,
+                        sc.getValue().divide(BigDecimal.valueOf(100), 6, RoundingMode.HALF_UP).multiply(grossAnnual)));
                 case SalaryCalculationType.BALANCING_REMAINDER -> balancingRemainder = sc;
                 default -> throw new IllegalStateException("Unknown calcType: " + sc.getCalcType());
             }
@@ -89,13 +90,22 @@ public class SalaryStructureResolutionService {
                 if (resolved.containsKey(sc.getId())) continue;
                 BigDecimal referenceValue = resolved.get(sc.getReferenceStructureComponentId());
                 if (referenceValue != null) {
-                    resolved.put(sc.getId(), sc.getValue().divide(BigDecimal.valueOf(100), 6, RoundingMode.HALF_UP).multiply(referenceValue));
+                    resolved.put(sc.getId(), capped(sc, sc.getValue().divide(BigDecimal.valueOf(100), 6, RoundingMode.HALF_UP).multiply(referenceValue)));
                     remaining--;
                     progressed = true;
                 }
             }
             if (!progressed) {
                 throw new IllegalStateException("Could not resolve PERCENT_OF_COMPONENT reference chain — circular reference in structure");
+            }
+        }
+
+        // CTC calculator: employer contributions are whole rupees per month (Gratuity is
+        // ROUND(Basic x 4.81%, 0)), and Gross is CTC minus exactly those rounded amounts.
+        for (SalaryStructureComponent sc : components) {
+            if (SalaryComponentType.CONTRIBUTION.equals(sc.getComponent().getType()) && resolved.get(sc.getId()) != null) {
+                resolved.put(sc.getId(), resolved.get(sc.getId())
+                        .divide(MONTHS, 6, RoundingMode.HALF_UP).setScale(0, RoundingMode.HALF_UP).multiply(MONTHS));
             }
         }
 
@@ -109,5 +119,12 @@ public class SalaryStructureResolutionService {
         }
 
         return resolved;
+    }
+
+    /** Applies the component's ceiling when "whichever is lower" is on — e.g. Employer PF capped at
+     * 36,000 a year (3,000 a month), as in the CTC calculator's IF(Basic &lt; 25000, Basic x 12%, 3000). */
+    private static BigDecimal capped(SalaryStructureComponent sc, BigDecimal value) {
+        if (value == null || sc.getCap() == null || !sc.isUseLowerOfCap()) return value;
+        return value.min(sc.getCap());
     }
 }

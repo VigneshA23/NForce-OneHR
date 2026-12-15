@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ExternalLink, Download, IndianRupee, Wallet, Trash2, Pencil, Upload, Paperclip } from 'lucide-react';
 import { type IncomeTax } from '../api/myPay';
 import {
-  CATEGORY_LABEL, selfTaxApi, type TaxApi, type DeclOverview, type DeclItem, type DeclCategory, type PrevGrid, type Filing, type Partner, type WindowView,
+  CATEGORY_LABEL, selfTaxApi, financeAdminApi, type TaxApi, type DeclOverview, type DeclItem, type DeclCategory, type PrevGrid, type Filing, type Partner, type WindowView,
 } from '../api/myTax';
 import { useLoad, Status } from './MyPayPanels';
 import { panelStyle, thStyle, tdStyle, inputStyle, fmtCurrency, fmtDate, SectionHead, StatTile, BtnPrimary, BtnGhost } from './payroll/payrollShared';
@@ -261,7 +261,8 @@ export function PreviousIncomePanel({ api, admin = false }: { api: TaxApi; admin
 export function FormsPanel({ token, api, admin = false }: { token: string; api: TaxApi; admin?: boolean }) {
   const [fy, setFy] = useState(currentFy());
   const [msg, setMsg] = useState<string | null>(null);
-  const pub = useLoad<{ published: boolean }>(() => (admin ? Promise.resolve({ published: true }) : selfTaxApi(token).form130Published(fy)), [token, fy, admin]);
+  const pub = useLoad<{ published: boolean; publishedOn?: string | null }>(
+    () => (admin ? financeAdminApi(token).form130Status(fy) : selfTaxApi(token).form130Published(fy)), [token, fy, admin]);
   const published = pub.data?.published ?? false;
   const go = async (fn: () => Promise<void>) => { setMsg(null); try { await fn(); } catch (e) { setMsg(e instanceof Error ? e.message : 'Download failed'); } };
   return (
@@ -271,7 +272,13 @@ export function FormsPanel({ token, api, admin = false }: { token: string; api: 
         <div style={muted}>Form 130 (formerly Form 16). The PDF password is your PAN in uppercase.</div>
         <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginTop: 12, flexWrap: 'wrap' }}>
           <BtnPrimary disabled={!published} onClick={() => go(() => api.form130(fy))}><Download size={14} style={{ marginRight: 6 }} />Download Form 130</BtnPrimary>
-          {!published && <span style={muted}>Not yet available</span>}
+          {pub.data && !published && (
+            <span style={muted} role="status">
+              Form 130 for {fyLabel(fy)} isn't available yet. It can be downloaded once Finance Admin publishes it{admin ? ' (Employee Finances → Configuration)' : ''}; employees are notified when it is.
+            </span>
+          )}
+          {pub.data && published && pub.data.publishedOn && <span style={muted}>Published on {fmtDate(pub.data.publishedOn)}.</span>}
+          {pub.error && <span style={muted}>Couldn't check availability: {pub.error}</span>}
           <a href="/myfinances/tax/tax-filing" style={{ color: 'var(--brand)', fontSize: 13 }}>File ITR</a>
         </div>
       </div>

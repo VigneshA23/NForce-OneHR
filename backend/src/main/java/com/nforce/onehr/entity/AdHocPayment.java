@@ -60,6 +60,14 @@ public class AdHocPayment {
     @Column(nullable = false, columnDefinition = "TEXT")
     private String reason;
 
+    // PRK-02: ADHOC (Reimbursement / Adhoc Payment step) or BONUS (own list under Bonus, Salary Revisions & Overtime).
+    public static final String KIND_ADHOC = "ADHOC";
+    public static final String KIND_BONUS = "BONUS";
+
+    @Column(name = "payment_kind", nullable = false, length = 10)
+    @Builder.Default
+    private String paymentKind = KIND_ADHOC;
+
     @Column(name = "added_by", nullable = false)
     private UUID addedBy;
 

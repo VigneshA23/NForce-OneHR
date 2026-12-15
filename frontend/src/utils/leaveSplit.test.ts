@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LeaveSplitOption, LeaveSplitPart } from '../api/leave';
-import { daysText, defaultSplitOption, shortDate, splitOptionLabel, splitPartLabel } from './leaveSplit';
+import { daysText, defaultSplitOption, shortDate, splitOptionLabel, splitPartLabel, unpaidBlockedMessage } from './leaveSplit';
 
 const part = (p: Partial<LeaveSplitPart>): LeaveSplitPart => ({
   startDate: '2026-12-11', endDate: '2026-12-11', halfDay: false, halfDaySession: null,
@@ -39,5 +39,12 @@ describe('leaveSplit', () => {
     expect(splitOptionLabel(option('UNPAID'))).toBe('Unpaid Leave · 2.5 days');
     expect(splitOptionLabel(option('STUDY', 'Not enough 2026 Study Leave: 0 days available, 2.5 requested.')))
       .toBe('Study Leave - Not enough 2026 Study Leave: 0 days available, 2.5 requested.');
+  });
+});
+
+describe('unpaidBlockedMessage', () => {
+  it('names each paid type that still has days left', () => {
+    expect(unpaidBlockedMessage([{ leaveTypeName: 'Casual Leave', days: 1.25 }, { leaveTypeName: 'Sick Leave', days: 1 }]))
+      .toBe('You cannot apply for unpaid leave because you still have paid leave available: 1.25 days of Casual Leave, 1 day of Sick Leave. Use your paid leave first.');
   });
 });

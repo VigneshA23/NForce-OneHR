@@ -107,6 +107,7 @@
 .apv-dates { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--txt); }
 .apv-reason { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .apv-submitted { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.apv-submitted-tag { margin-top: 5px; }
 
 .apv-status {
   display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 700;

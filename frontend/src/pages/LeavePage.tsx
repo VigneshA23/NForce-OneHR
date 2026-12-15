@@ -10,6 +10,7 @@ import { CancelLeaveDialog } from '../components/leave/CancelLeaveDialog';
 import { WithdrawLeaveDialog } from '../components/leave/WithdrawLeaveDialog';
 import { SplitLeaveDialog } from '../components/leave/SplitLeaveDialog';
 import { LedgerDialog } from '../components/leave/LedgerDialog';
+import { UpdatedTag, latestSubmitted } from '../components/leave/UpdatedTag';
 import { cancellationLine, ownActions, pendingCancellation, shownStatus } from '../utils/leaveCancel';
 import { approvalProgressLine, stepStatusText, stepWho } from '../utils/leaveApprovalChain';
 import './leaveModal.css';
@@ -19,6 +20,7 @@ import { leaveApi, type LeaveType, type LeaveBalance, type LeavePreview, type Le
 import { useToast } from '../context/ToastContext';
 import { subscribeToNewNotifications } from '../lib/notificationEvents';
 import { allowanceLine, approvalNote, choiceLabel, firstAvailable, isOptionalHolidayType } from '../utils/optionalHolidays';
+import { unpaidBlockedMessage } from '../utils/leaveSplit';
 import { advanceImpact, backdateEarliest, daysAsHours, daysByYear, fmtHours, halfDayEdgesLabel, leaveYearLabel, leaveYearOf, partialDayLabel, quarterDayHours, roundDays, viewableBalanceYears, withHalfDayEdges, yearBreakdownLabel } from '../utils/leaveDays';
 import { useLeaveYear } from '../hooks/useLeaveYear';
 import { ATTACHMENT_MAX_MB, attachmentProblem, hourlyDays, isHalfHourStep, previewNotes, ruleLines } from './leave-config/planRules';
@@ -494,9 +496,12 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
   // looks at the paid balances of the leave year the request STARTS in.
   const startYear = form.startDate ? leaveYearOf(form.startDate) : currentYear;
   const startYearBalances = balancesByYear[startYear];
-  const hasAnyPaidBalance = Array.isArray(startYearBalances)
-    && startYearBalances.some(b => isRegularPaid(b) && Number(b.remainingDays) > 0);
-  const blockedUnpaidWithPaidBalance = selectedType?.classification === 'UNPAID' && hasAnyPaidBalance;
+  const paidLeft = Array.isArray(startYearBalances)
+    ? startYearBalances.filter(b => isRegularPaid(b) && Number(b.remainingDays) > 0)
+      .map(b => ({ leaveTypeName: b.leaveTypeName, days: Number(b.remainingDays) }))
+    : [];
+  const blockedUnpaidWithPaidBalance = selectedType?.classification === 'UNPAID' && paidLeft.length > 0;
+  const unpaidBlockedText = unpaidBlockedMessage(paidLeft);
 
   function submitPayload(): SubmitLeaveRequestPayload {
     return { ...form, ...sessionFields, endDate: singleDay ? form.startDate : form.endDate, hours: hourly ? Number(form.hours) : null, quarterDay };
@@ -552,7 +557,7 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
       return;
     }
     if (blockedUnpaidWithPaidBalance) {
-      setError('You cannot apply for unpaid leave while you have an available paid leave balance.');
+      setError(unpaidBlockedText);
       return;
     }
     setSubmitting(true); setError(null);
@@ -651,9 +656,7 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
                 </div>
               ))}
               {blockedUnpaidWithPaidBalance && (
-                <div className="nf-lv-warn">
-                  You cannot apply for unpaid leave while you have an available paid leave balance.
-                </div>
+                <div className="nf-lv-warn" data-testid="leave-unpaid-blocked">{unpaidBlockedText}</div>
               )}
               {heldBack?.availabilityNote && (
                 <div className="nf-lv-warn" data-testid="leave-available-from">{heldBack.availabilityNote}</div>
@@ -833,6 +836,11 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
 // "Approved/Rejected By" column, e.g. "18 Aug 2026, 10:30 AM".
 function formatDecisionTimestamp(iso: string) {
   return new Date(iso).toLocaleString(undefined, { day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true });
+}
+
+/** The date a request was submitted, or last edited by the employee ("14 Dec 2026"). */
+function fmtSubmitted(iso: string) {
+  return new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
 function toISODate(year: number, month: number, day: number) {
@@ -1119,7 +1127,7 @@ export default function LeavePage({ optionalHolidayId, onOptionalHolidayHandled 
             <table className="nf-rep-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead>
                 <tr>
-                  {['Type', 'Dates', 'Days', 'Status', 'Reason', 'Approved/Rejected By', ...(showActions ? ['Actions'] : [])].map(h => <th key={h} style={thStyle}>{h}</th>)}
+                  {['Type', 'Dates', 'Days', 'Status', 'Reason', 'Submitted', 'Approved/Rejected By', ...(showActions ? ['Actions'] : [])].map(h => <th key={h} style={thStyle}>{h}</th>)}
                 </tr>
               </thead>
               <tbody>
@@ -1187,6 +1195,10 @@ export default function LeavePage({ optionalHolidayId, onOptionalHolidayHandled 
                           <Paperclip size={12} /> {r.attachmentName}
                         </button>
                       )}
+                    </td>
+                    <td style={{ ...tdStyle, whiteSpace: 'nowrap' }} data-testid="leave-submitted">
+                      <span style={{ color: 'var(--txt)', fontWeight: 600 }}>{fmtSubmitted(latestSubmitted(r))}</span>
+                      {r.editedAt && <div style={{ marginTop: 5 }}><UpdatedTag submittedOn={fmtSubmitted(r.createdAt)} /></div>}
                     </td>
                     <td style={{ ...tdStyle, maxWidth: 240 }}>
                       {r.status === 'PENDING' || r.status === 'WITHDRAWN' ? (

@@ -59,7 +59,7 @@ class PayrollYtdServiceTest {
     // ── fiscal-year window handed to the queries ──
 
     @Test
-    void queriesTheFiscalYearContainingToday_withOnlyApprovedAndDisbursedRuns() {
+    void queriesTheFiscalYearContainingToday_withOnlyLockedRuns() {
         stubRows(totals(0, null, null, null, null), List.of());
 
         serviceOn(LocalDate.of(2026, 11, 9), 4).ytd(employeeId, LocalDate.of(2026, 11, 9));
@@ -68,7 +68,7 @@ class PayrollYtdServiceTest {
         ArgumentCaptor<Collection<String>> statuses = ArgumentCaptor.forClass(Collection.class);
         verify(payslipRepository).summarizeForEmployee(eq(employeeId), eq(LocalDate.of(2026, 4, 1)),
                 eq(LocalDate.of(2027, 3, 31)), statuses.capture());
-        assertEquals(Set.of(PayrollRunStatus.APPROVED, PayrollRunStatus.DISBURSED), Set.copyOf(statuses.getValue()));
+        assertEquals(Set.of(PayrollRunStatus.LOCKED), Set.copyOf(statuses.getValue()));
         verify(lineItemRepository).sumByComponentForEmployee(eq(employeeId), eq(LocalDate.of(2026, 4, 1)),
                 eq(LocalDate.of(2027, 3, 31)), anyCollection());
     }

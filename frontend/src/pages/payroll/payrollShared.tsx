@@ -66,10 +66,9 @@ export function fmtDateTime(s?: string | null) {
 // and the C22/C23 review decisions (same badge component for both - they never appear in the same
 // column, so there's no ambiguity in sharing one map).
 const STATUS_TONE: Record<string, string> = {
-  DRAFT: 'var(--txt-dim)',
-  SUBMITTED: 'var(--warn)',
+  OPEN: 'var(--info)',
+  LOCKED: 'var(--ok)',
   APPROVED: 'var(--ok)',
-  DISBURSED: 'var(--ok)',
   PENDING: 'var(--warn)',
   REJECTED: 'var(--risk)',
   MARK_LOP: 'var(--ok)',

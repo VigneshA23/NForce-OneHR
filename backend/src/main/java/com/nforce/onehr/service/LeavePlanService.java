@@ -218,7 +218,9 @@ public class LeavePlanService {
         if (changed || prorationChanged) {
             planRepository.save(plan);
             planRuleService.invalidate();
-            auditService.log(actor.getId(), "LEAVE_PLAN_UPDATED", plan.getId(), before, auditSnapshot.toJson(planSnapshot(plan, null)));
+            Map<String, Object> after = planSnapshot(plan, null);
+            after.put(AuditTargetResolver.AFFECTED_EMPLOYEE_IDS, sortedIds(employeesOnPlan(plan.getId(), today(), today())));
+            auditService.log(actor.getId(), "LEAVE_PLAN_UPDATED", plan.getId(), before, auditSnapshot.toJson(after));
         }
         if (prorationChanged) {
             // Joining / exit months already credited this year follow the new proration (other months are unchanged).
@@ -254,12 +256,19 @@ public class LeavePlanService {
                     + "deactivated. Make another plan the default first.");
         }
         if (plan.isActive() != active) {
+            // Deactivating moves the plan's employees off it (so who is on it now); activating moves them on (so after).
+            Set<UUID> affected = active ? null : employeesOnPlan(plan.getId(), today(), today());
             plan.setStatus(active ? LeavePlan.ACTIVE : LeavePlan.INACTIVE);
             planRepository.save(plan);
             planRuleService.invalidate();
+            if (affected == null) affected = employeesOnPlan(plan.getId(), today(), today());
+            Map<String, Object> after = new LinkedHashMap<>();
+            after.put("name", plan.getName());
+            after.put("status", plan.getStatus());
+            after.put(AuditTargetResolver.AFFECTED_EMPLOYEE_IDS, sortedIds(affected));
             auditService.log(actor.getId(), "LEAVE_PLAN_STATUS_CHANGED", plan.getId(),
                     auditSnapshot.toJson(Map.of("name", plan.getName(), "status", active ? LeavePlan.INACTIVE : LeavePlan.ACTIVE)),
-                    auditSnapshot.toJson(Map.of("name", plan.getName(), "status", plan.getStatus())));
+                    auditSnapshot.toJson(after));
             accrualService.reconcile(null, today(), false);
         }
         return detail(planId);
@@ -274,6 +283,7 @@ public class LeavePlanService {
             throw new IllegalArgumentException("Only an active plan can be the organization default.");
         }
         if (!plan.isOrgDefault()) {
+            Set<UUID> onPlanBefore = employeesOnPlan(planId, today(), today());
             String previous = planRepository.findFirstByOrgDefaultTrue().map(LeavePlan::getName).orElse(null);
             planRepository.clearOrgDefault();
             plan = requirePlan(planId);
@@ -282,8 +292,14 @@ public class LeavePlanService {
             planRuleService.invalidate();
             Map<String, Object> before = new LinkedHashMap<>();
             before.put("defaultPlan", previous);
+            // Affected: the employees with no allocation or rule, who move onto this plan.
+            Set<UUID> moved = new HashSet<>(employeesOnPlan(planId, today(), today()));
+            moved.removeAll(onPlanBefore);
+            Map<String, Object> after = new LinkedHashMap<>();
+            after.put("defaultPlan", plan.getName());
+            after.put(AuditTargetResolver.AFFECTED_EMPLOYEE_IDS, sortedIds(moved));
             auditService.log(actor.getId(), "LEAVE_PLAN_SET_AS_DEFAULT", plan.getId(), auditSnapshot.toJson(before),
-                    auditSnapshot.toJson(Map.of("defaultPlan", plan.getName())));
+                    auditSnapshot.toJson(after));
             accrualService.reconcile(null, today(), false);
         }
         return detail(planId);
@@ -398,8 +414,25 @@ public class LeavePlanService {
             }
         }
         after.put("balancesUpdated", changedBalances);
+        after.put(AuditTargetResolver.AFFECTED_EMPLOYEE_IDS, sortedIds(employeesGovernedBy(p)));
         auditService.log(actor.getId(), "LEAVE_PLAN_VERSION_SAVED", p.plan().getId(), auditSnapshot.toJson(before), auditSnapshot.toJson(after));
         return detail(planId);
+    }
+
+    /**
+     * The employees a version save governs: those on the plan in the dates it covers, its own version's and on into
+     * later versions it is carried into (up to 12 months ahead when open-ended). The impact review counts these, and
+     * the audit entry records them as the affected employees.
+     */
+    private Set<UUID> employeesGovernedBy(SavePlan p) {
+        LocalDate to = p.anyLaterChange() ? null : p.to();
+        LocalDate checkUntil = to != null ? to : (p.from().isAfter(today()) ? p.from() : today()).plusMonths(12);
+        return employeesOnPlan(p.plan().getId(), p.from(), checkUntil);
+    }
+
+    /** Ids in a stable order for an audit snapshot. */
+    private static List<String> sortedIds(Set<UUID> ids) {
+        return ids.stream().map(UUID::toString).sorted().toList();
     }
 
     /** What {@link #saveVersion} would do with {@code req}, without saving anything. */
@@ -410,10 +443,8 @@ public class LeavePlanService {
                 l.version().getEffectiveFrom(), l.version().getEffectiveTo(), l.applied(), l.kept(), l.problem())).toList();
         long employees = 0, pending = 0, approved = 0;
         if (!p.nothingChanged()) {
-            // The dates the change governs: its own version's, and on into later versions it is carried into.
             LocalDate to = p.anyLaterChange() ? null : p.to();
-            LocalDate checkUntil = to != null ? to : (p.from().isAfter(today()) ? p.from() : today()).plusMonths(12);
-            Set<UUID> ids = employeesOnPlan(planId, p.from(), checkUntil);
+            Set<UUID> ids = employeesGovernedBy(p);
             employees = ids.size();
             if (!ids.isEmpty() && !p.changedTypeIds().isEmpty()) {
                 LocalDate until = to != null ? to : LocalDate.of(9999, 12, 31);
@@ -448,6 +479,7 @@ public class LeavePlanService {
         String before = auditSnapshot.toJson(Map.of("plan", plan.getName(), "version", v.getVersion(),
                 "effectiveFrom", v.getEffectiveFrom().toString(), "rules", rulesSnapshot(v.getId())));
         LocalDate end = v.getEffectiveTo();
+        Set<UUID> affected = employeesOnPlan(plan.getId(), v.getEffectiveFrom(), end != null ? end : v.getEffectiveFrom().plusMonths(12));
         versionRepository.delete(v); // its rules go with it (ON DELETE CASCADE)
         versionRepository.flush();
         previous.setEffectiveTo(end);
@@ -458,6 +490,7 @@ public class LeavePlanService {
         after.put("plan", plan.getName());
         after.put("extendedVersion", previous.getVersion());
         after.put("extendedTo", end == null ? null : end.toString());
+        after.put(AuditTargetResolver.AFFECTED_EMPLOYEE_IDS, sortedIds(affected));
         auditService.log(actor.getId(), "LEAVE_PLAN_VERSION_DELETED", plan.getId(), before, auditSnapshot.toJson(after));
         return detail(plan.getId());
     }
@@ -868,7 +901,7 @@ public class LeavePlanService {
                     .noticeAppliesOverDays(l.noticeDays() == null ? null : l.noticeAppliesOverDays())
                     .allowHalfDay(l.allowHalfDay() == null || l.allowHalfDay())
                     .allowHourly(l.allowHourly())
-                    .minHours(hourlyMinimum(l.allowHourly()))
+                    .minHours(l.allowHourly() ? l.minHours() : null)
                     .attachmentRequiredOverDays(l.attachmentRequiredOverDays())
                     .attachmentAllowedTypes(normalizedExtensions(l.attachmentAllowedTypes()))
                     .attachmentMaxMb(null) // always LeaveRuleValidator.ATTACHMENT_MAX_MB
@@ -926,17 +959,6 @@ public class LeavePlanService {
         return r.limits() == null ? RuleLimits.DEFAULTS : r.limits();
     }
 
-    /**
-     * Leave by the hour is at least half an hour, in 0.5-hour steps. Fixed, not set per plan: whatever minimum a
-     * request or an older version carries, the rule's minimum is this whenever hourly leave is allowed.
-     */
-    public static final BigDecimal HOURLY_MIN_HOURS = new BigDecimal("0.5");
-
-    /** The minimum hours of a rule that does (or doesn't) allow leave by the hour. */
-    static BigDecimal hourlyMinimum(boolean allowHourly) {
-        return allowHourly ? HOURLY_MIN_HOURS : null;
-    }
-
     /** 0.5, 1, 1.5, … (positive and a whole number of half hours). */
     static boolean isHalfHourStep(BigDecimal hours) {
         return hours.signum() > 0 && hours.multiply(BigDecimal.valueOf(2)).stripTrailingZeros().scale() <= 0;
@@ -950,6 +972,16 @@ public class LeavePlanService {
         }
         if (l.maxDaysPerRequest() != null && l.maxConsecutiveDays() != null && l.maxConsecutiveDays().compareTo(l.maxDaysPerRequest()) < 0) {
             throw new IllegalArgumentException(n + "the maximum days in a row can't be less than the maximum days per request.");
+        }
+        if (l.minHours() != null && !l.allowHourly()) {
+            throw new IllegalArgumentException(n + "minimum hours only applies when leave by the hour is allowed.");
+        }
+        // Leave by the hour always has a minimum, in 0.5-hour steps (requests are in 0.5-hour steps too).
+        if (l.allowHourly() && l.minHours() == null) {
+            throw new IllegalArgumentException(n + "set the minimum hours when leave by the hour is allowed.");
+        }
+        if (l.minHours() != null && !isHalfHourStep(l.minHours())) {
+            throw new IllegalArgumentException(n + "minimum hours must be at least 0.5 and in steps of 0.5 (e.g. 1, 1.5, 2).");
         }
         if (l.negativeBalanceLimitDays() != null && l.negativeBalanceLimitDays().signum() > 0
                 && (!type.isAnnualBalance() || !LeavePlanTypeRule.MODE_QUOTA.equals(modeOf(type, l)))) {
@@ -1013,7 +1045,7 @@ public class LeavePlanService {
     private RuleLimits limitsDto(LeavePlanTypeRule r) {
         return new RuleLimits(r.getEntitlementMode(), r.getMinDaysPerRequest(), r.getMaxDaysPerRequest(),
                 r.getMaxRequestsPerMonth(), null, r.getMaxConsecutiveDays(), r.getNoticeDays(),
-                r.getNoticeAppliesOverDays(), r.isAllowHalfDay(), r.isAllowHourly(), hourlyMinimum(r.isAllowHourly()),
+                r.getNoticeAppliesOverDays(), r.isAllowHalfDay(), r.isAllowHourly(), r.getMinHours(),
                 r.getAttachmentRequiredOverDays(), supportedExtensions(r.getAttachmentAllowedTypes()), null,
                 planRuleService.clubbingOf(r.getId()), r.isSandwichEnabled(),
                 r.getSandwichAppliesTo() == null ? LeavePlanTypeRule.SANDWICH_BOTH : r.getSandwichAppliesTo(),
@@ -1094,7 +1126,7 @@ public class LeavePlanService {
             m.put("noticeAppliesOverDays", l.noticeDays() == null ? null : plain(l.noticeAppliesOverDays()));
             m.put("allowHalfDay", l.allowHalfDay() == null || l.allowHalfDay());
             m.put("allowHourly", l.allowHourly());
-            m.put("minHours", plain(hourlyMinimum(l.allowHourly())));
+            m.put("minHours", l.allowHourly() ? plain(l.minHours()) : null);
             m.put("attachmentRequiredOverDays", plain(l.attachmentRequiredOverDays()));
             m.put("attachmentAllowedTypes", normalizedExtensions(l.attachmentAllowedTypes()));
             m.put("notNextTo", nullSafe(l.notNextToTypeIds()).stream().map(UUID::toString).distinct().sorted().toList());

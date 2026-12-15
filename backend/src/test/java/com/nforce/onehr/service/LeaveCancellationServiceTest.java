@@ -268,7 +268,7 @@ class LeaveCancellationServiceTest {
     void unpaidLeaveInAnApprovedPayrollRaisesArrears() {
         LeaveRequest r = approved(unpaid, today.minusDays(10), 2);
         PayrollRun run = PayrollRun.builder().id(UUID.randomUUID()).payGroupId(UUID.randomUUID())
-                .cycleStart(r.getStartDate().minusDays(5)).cycleEnd(r.getEndDate().plusDays(5)).status(PayrollRunStatus.APPROVED).build();
+                .cycleStart(r.getStartDate().minusDays(5)).cycleEnd(r.getEndDate().plusDays(5)).status(PayrollRunStatus.LOCKED).build();
         Payslip slip = Payslip.builder().payrollRun(run).cycleDays(30).grossPay(new BigDecimal("30000")).build();
         when(payslipRepository.findVisibleForEmployeeBetween(any(), any(), any(), any())).thenReturn(List.of(slip));
         Arrears arrears = Arrears.builder().id(UUID.randomUUID()).build();
@@ -287,29 +287,13 @@ class LeaveCancellationServiceTest {
     void paidLeaveInALockedPayrollIsFlaggedWithoutMoney() {
         LeaveRequest r = approved(paid, today.minusDays(10), 2);
         PayrollRun run = PayrollRun.builder().cycleStart(r.getStartDate().minusDays(5)).cycleEnd(r.getEndDate().plusDays(5))
-                .status(PayrollRunStatus.DISBURSED).build();
+                .status(PayrollRunStatus.LOCKED).build();
         when(payslipRepository.findVisibleForEmployeeBetween(any(), any(), any(), any()))
                 .thenReturn(List.of(Payslip.builder().payrollRun(run).cycleDays(30).grossPay(BigDecimal.TEN).build()));
 
         service.cancel(r.getId(), new CancelLeaveRequest(null, null, "Worked"), "hr@test.com");
 
         assertEquals(LeaveCancellation.PAYROLL_NO_PAY_CHANGE, savedCancellation().getPayrollFlag());
-        verifyNoInteractions(arrearsService);
-    }
-
-    @Test
-    void unpaidLeaveInASubmittedPayrollIsFlaggedForReview() {
-        LeaveRequest r = approved(unpaid, today.minusDays(10), 1);
-        PayrollRun run = PayrollRun.builder().cycleStart(r.getStartDate()).cycleEnd(r.getEndDate().plusDays(20))
-                .status(PayrollRunStatus.SUBMITTED).build();
-        when(payslipRepository.findVisibleForEmployeeBetween(any(), any(), any(), any()))
-                .thenReturn(List.of(Payslip.builder().payrollRun(run).cycleDays(30).grossPay(BigDecimal.TEN).build()));
-
-        service.cancel(r.getId(), new CancelLeaveRequest(null, null, "Worked"), "hr@test.com");
-
-        LeaveCancellation c = savedCancellation();
-        assertEquals(LeaveCancellation.PAYROLL_REVIEW, c.getPayrollFlag());
-        assertTrue(c.getPayrollNote().contains("roll the run back"));
         verifyNoInteractions(arrearsService);
     }
 

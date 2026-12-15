@@ -91,7 +91,8 @@ export interface PtRegisteredLocationResponse {
   signatoryFatherName: string | null;
 }
 
-export type PayrollRunStatus = 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'DISBURSED';
+/** PRK-01: OPEN (inputs editable, nothing calculated) → PROCESSED (can be re-run) → LOCKED (final; only Unlock reopens it). */
+export type PayrollRunStatus = 'OPEN' | 'PROCESSED' | 'LOCKED';
 
 export interface PayrollRunResponse {
   id: string;
@@ -103,9 +104,10 @@ export interface PayrollRunResponse {
   totalGross: number;
   totalDeductions: number;
   totalNet: number;
-  submittedAt: string | null;
-  approvedAt: string | null;
-  disbursedAt: string | null;
+  processedAt: string | null;
+  processedBy: string | null;
+  lockedAt: string | null;
+  lockedBy: string | null;
   lastRolledBackAt: string | null;
   lastRollbackReason: string | null;
   lastRolledBackBy: string | null;
@@ -114,11 +116,29 @@ export interface PayrollRunResponse {
   createdAt: string;
 }
 
-export interface PayrollRunRollbackResponse {
+export interface PayrollRunEventResponse {
   id: string;
-  reason: string;
-  rolledBackBy: string | null;
-  rolledBackAt: string;
+  eventType: 'OPENED' | 'PROCESSED' | 'STEP_COMPLETED' | 'LOCKED' | 'UNLOCKED';
+  actorId: string | null;
+  actorName: string | null;
+  note: string | null;
+  createdAt: string;
+}
+
+export interface PayrollRunSummaryResponse {
+  totalEmployees: number;
+  joinees: number;
+  exits: number;
+  calendarDays: number;
+  processedCount: number;
+  employeeDeposit: number;
+  totalDeductions: number;
+  totalContributions: number;
+  totalPayrollCost: number;
+  previousEmployeeDeposit: number | null;
+  previousTotalDeductions: number | null;
+  previousTotalContributions: number | null;
+  previousTotalPayrollCost: number | null;
 }
 
 export interface PeriodTotalsResponse {
@@ -252,8 +272,24 @@ export interface AdHocPaymentResponse {
   componentType: string;
   amount: number;
   reason: string;
+  kind: 'ADHOC' | 'BONUS';
   addedByName: string;
   addedAt: string;
+}
+
+export type PayrollStepKey = 'LEAVE_ATTENDANCE' | 'JOINERS_EXITS' | 'BONUS_REVISIONS_OT' | 'REIMBURSEMENT_ADHOC' | 'HOLDS_ARREARS' | 'OVERRIDE';
+
+/** PRK-02 - one card of the Run Payroll panel. lastChangedAt is null while nothing has changed in the step. */
+export interface PayrollRunStepResponse {
+  stepKey: PayrollStepKey;
+  label: string;
+  status: 'NOT_STARTED' | 'IN_PROGRESS' | 'COMPLETED';
+  lastChangedAt: string | null;
+  lastChangedBy: string | null;
+  lastChangedByName: string | null;
+  completedAt: string | null;
+  completedBy: string | null;
+  completedByName: string | null;
 }
 
 export interface AdHocDeductionResponse {
@@ -544,8 +580,9 @@ export const payrollApi = {
     fetch(`${BASE}/employee-compensation/me/history`, { headers: bearerOnly(token) }).then(handle<EmployeeCompensationResponse[]>),
 
   // Runs
-  generateDraft: (payload: { payGroupId: string; referenceDate?: string }, token: string) =>
-    fetch(`${BASE}/runs/generate`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify(payload) }).then(handle<PayrollRunResponse>),
+  /** PRK-01: opens the month (OPEN, nothing calculated); idempotent. */
+  openRun: (payload: { payGroupId: string; referenceDate?: string }, token: string) =>
+    fetch(`${BASE}/runs/open`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify(payload) }).then(handle<PayrollRunResponse>),
 
   listRuns: (payGroupId: string, token: string) =>
     fetch(`${BASE}/runs?${new URLSearchParams({ payGroupId }).toString()}`, { headers: bearerOnly(token) }).then(handle<PayrollRunResponse[]>),
@@ -553,20 +590,33 @@ export const payrollApi = {
   getRun: (runId: string, token: string) =>
     fetch(`${BASE}/runs/${runId}`, { headers: bearerOnly(token) }).then(handle<PayrollRunResponse>),
 
-  submit: (runId: string, token: string) =>
-    fetch(`${BASE}/runs/${runId}/submit`, { method: 'POST', headers: authHeaders(token) }).then(handle<PayrollRunResponse>),
+  processRun: (runId: string, token: string) =>
+    fetch(`${BASE}/runs/${runId}/process`, { method: 'POST', headers: authHeaders(token) }).then(handle<PayrollRunResponse>),
 
-  approve: (runId: string, token: string) =>
-    fetch(`${BASE}/runs/${runId}/approve`, { method: 'POST', headers: authHeaders(token) }).then(handle<PayrollRunResponse>),
+  lockRun: (runId: string, token: string) =>
+    fetch(`${BASE}/runs/${runId}/lock`, { method: 'POST', headers: authHeaders(token) }).then(handle<PayrollRunResponse>),
 
-  disburse: (runId: string, token: string) =>
-    fetch(`${BASE}/runs/${runId}/disburse`, { method: 'POST', headers: authHeaders(token) }).then(handle<PayrollRunResponse>),
+  unlockRun: (runId: string, reason: string, token: string) =>
+    fetch(`${BASE}/runs/${runId}/unlock`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify({ reason }) }).then(handle<PayrollRunResponse>),
 
-  rollbackRun: (runId: string, reason: string, token: string) =>
-    fetch(`${BASE}/runs/${runId}/rollback`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify({ reason }) }).then(handle<PayrollRunResponse>),
+  unlockHistory: (runId: string, token: string) =>
+    fetch(`${BASE}/runs/${runId}/unlock-history`, { headers: bearerOnly(token) }).then(handle<PayrollRunEventResponse[]>),
 
-  rollbackHistory: (runId: string, token: string) =>
-    fetch(`${BASE}/runs/${runId}/rollback-history`, { headers: bearerOnly(token) }).then(handle<PayrollRunRollbackResponse[]>),
+  runActivity: (runId: string, token: string) =>
+    fetch(`${BASE}/runs/${runId}/activity`, { headers: bearerOnly(token) }).then(handle<PayrollRunEventResponse[]>),
+
+  runSteps: (runId: string, token: string) =>
+    fetch(`${BASE}/runs/${runId}/steps`, { headers: bearerOnly(token) }).then(handle<PayrollRunStepResponse[]>),
+
+  completeRunStep: (runId: string, stepKey: PayrollStepKey, token: string) =>
+    fetch(`${BASE}/runs/${runId}/steps/${stepKey}/complete`, { method: 'POST', headers: authHeaders(token) }).then(handle<PayrollRunStepResponse>),
+
+  /** Records a change made inside a step whose backend isn't run-scoped (salary revision, deductions, claims, overrides). */
+  touchRunStep: (runId: string, stepKey: PayrollStepKey, token: string) =>
+    fetch(`${BASE}/runs/${runId}/steps/${stepKey}/touch`, { method: 'POST', headers: authHeaders(token) }).then(handle<void>),
+
+  runSummary: (runId: string, token: string) =>
+    fetch(`${BASE}/runs/${runId}/summary`, { headers: bearerOnly(token) }).then(handle<PayrollRunSummaryResponse>),
 
   preApprovalSummary: (runId: string, token: string) =>
     fetch(`${BASE}/runs/${runId}/pre-approval-summary`, { headers: bearerOnly(token) }).then(handle<PreApprovalSummaryResponse>),
@@ -674,13 +724,13 @@ export const payrollApi = {
     fetch(`${BASE}/runs/${runId}/review/no-attendance/decide`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify(payload) }).then(handle<PayrollRunReviewItemResponse[]>),
 
   // US-C24 — Ad-hoc payments (run-scoped)
-  listAdHocPayments: (runId: string, token: string) =>
-    fetch(`${BASE}/runs/${runId}/ad-hoc-payments`, { headers: bearerOnly(token) }).then(handle<AdHocPaymentResponse[]>),
+  listAdHocPayments: (runId: string, token: string, kind?: 'ADHOC' | 'BONUS') =>
+    fetch(`${BASE}/runs/${runId}/ad-hoc-payments${kind ? `?kind=${kind}` : ''}`, { headers: bearerOnly(token) }).then(handle<AdHocPaymentResponse[]>),
 
-  addAdHocPayment: (runId: string, payload: { employeeId: string; componentName: string; amount: number; reason: string }, token: string) =>
+  addAdHocPayment: (runId: string, payload: { employeeId: string; componentName: string; amount: number; reason: string; kind?: 'ADHOC' | 'BONUS' }, token: string) =>
     fetch(`${BASE}/runs/${runId}/ad-hoc-payments`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify(payload) }).then(handle<AdHocPaymentResponse>),
 
-  bulkAddAdHocPayment: (runId: string, payload: { componentName: string; amount: number; reason: string }, token: string) =>
+  bulkAddAdHocPayment: (runId: string, payload: { componentName: string; amount: number; reason: string; kind?: 'ADHOC' | 'BONUS' }, token: string) =>
     fetch(`${BASE}/runs/${runId}/ad-hoc-payments/bulk`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify(payload) }).then(handle<BulkAdHocPaymentResult>),
 
   removeAdHocPayment: (runId: string, paymentId: string, token: string) =>
@@ -719,7 +769,7 @@ export const payrollApi = {
   releaseSalaryHold: (runId: string, holdId: string, token: string) =>
     fetch(`${BASE}/runs/${runId}/salary-holds/${holdId}/release`, { method: 'POST', headers: authHeaders(token) }).then(handle<SalaryHoldResponse>),
 
-  // US-C16 — Cost report (only buildable once a run is APPROVED or DISBURSED — backend-enforced)
+  // US-C16 — Cost report (only buildable once a run is LOCKED — backend-enforced)
   getCostReport: (runId: string, token: string) =>
     fetch(`${BASE}/runs/${runId}/cost-report`, { headers: bearerOnly(token) }).then(handle<PayrollCostReportResponse>),
 

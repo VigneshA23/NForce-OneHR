@@ -31,13 +31,13 @@ function NetPayPie({ data, nameKey, onSliceClick }: {
   );
 }
 
-/** US-C16 - only buildable once a run leaves DRAFT/SUBMITTED (the backend enforces this; the
+/** US-C16 - only buildable once a run is LOCKED (the backend enforces this; the
  * report's own department/project splits aren't meaningful until the run's numbers are final). */
 export function CostReportTab({ runId, runStatus }: { runId: string; runStatus: PayrollRunStatus }) {
   const token = useAuthStore(s => s.token)!;
   const { showToast } = useToast();
   const [report, setReport] = useState<PayrollCostReportResponse | null>(null);
-  const available = runStatus === 'APPROVED' || runStatus === 'DISBURSED';
+  const available = runStatus === 'LOCKED';
 
   useEffect(() => {
     if (!available) { setReport(null); return; }

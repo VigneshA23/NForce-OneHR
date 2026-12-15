@@ -24,4 +24,8 @@ public class BulkAddAdHocPaymentRequest {
 
     @NotBlank
     private String reason;
+
+    /** ADHOC (default) or BONUS. */
+    @jakarta.validation.constraints.Pattern(regexp = "ADHOC|BONUS", message = "kind must be ADHOC or BONUS")
+    private String kind;
 }

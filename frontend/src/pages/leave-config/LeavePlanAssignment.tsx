@@ -10,13 +10,14 @@ import { TablePagination } from '../../components/TablePagination';
 import { usePaged } from '../../components/usePaged';
 import { useToast } from '../../context/ToastContext';
 import {
-  leaveConfigApi, type EmployeePlanRow, type LeavePlanSummary, type PlanAllocation,
+  leaveConfigApi, type AllocationPreview, type EmployeePlanRow, type LeavePlanSummary, type PlanAllocation,
 } from '../../api/leave';
 import AssignmentRulesSection from '../penalization/AssignmentRulesSection';
 import {
   Badge, Dialog, DialogActions, FormError, Table, errMsg, fmtDate, hintS, inputS, labelS, primaryBtn, secondaryBtn, tdS,
 } from './leaveConfigUi';
 import { isoDate } from './planRules';
+import { changeText, goesNegative, lineDetail, monthRuleText } from './allocationPreview';
 
 const SOURCE_LABEL: Record<string, string> = { ALLOCATION: 'Assigned', RULE: 'Rule', DEFAULT: 'Default' };
 
@@ -39,6 +40,23 @@ function AssignDialog({ employees, plans, token, onClose, onDone }: {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const ids = employees.map(e => e.employeeUserId);
+  // A "From" on or before today re-credits months already credited: preview what the balances become.
+  const today = isoDate(new Date());
+  const [preview, setPreview] = useState<AllocationPreview | null>(null);
+  const [previewState, setPreviewState] = useState<'idle' | 'loading' | 'failed'>('idle');
+
+  useEffect(() => {
+    if (!from || !planId || from > today || (to && to < from)) { setPreview(null); setPreviewState('idle'); return; }
+    let live = true;
+    setPreviewState('loading');
+    const timer = setTimeout(() => {
+      leaveConfigApi.previewPlanAllocation({ employeeUserIds: ids, planId, effectiveFrom: from, effectiveTo: to || null }, token)
+        .then(p => { if (live) { setPreview(p); setPreviewState('idle'); } })
+        .catch(() => { if (live) { setPreview(null); setPreviewState('failed'); } });
+    }, 300);
+    return () => { live = false; clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [from, to, planId, token, today, ids.join(',')]);
 
   useEffect(() => {
     if (!from) return;
@@ -75,7 +93,7 @@ function AssignDialog({ employees, plans, token, onClose, onDone }: {
   const conflicting = employees.filter(e => conflicts[e.employeeUserId]);
   return (
     <Dialog title={employees.length === 1 ? `Assign a plan to ${employees[0].fullName}` : `Assign a plan to ${employees.length} employees`}
-      kind="add" width={520} onClose={onClose}>
+      kind="add" width={from && from <= today ? 640 : 520} onClose={onClose}>
       <form onSubmit={submit}>
         <p style={hintS}>An assignment overrides rules and the default for its dates. Months already credited from "From" are re-credited under the new plan.</p>
         <div style={{ marginBottom: 14 }}>
@@ -102,10 +120,81 @@ function AssignDialog({ employees, plans, token, onClose, onDone }: {
               : `${conflicting.length} employee(s) already have an overlapping assignment and will be skipped.`}
           </div>
         )}
+        {from && from <= today && (
+          <AllocationPreviewPanel preview={preview} state={previewState} pastDate={from < today} multiple={employees.length > 1} />
+        )}
         <FormError error={error} />
         <DialogActions busy={busy} label="Assign" onCancel={onClose} />
       </form>
     </Dialog>
+  );
+}
+
+/**
+ * The past-date warning and what the assignment does to balances: months already credited from "From" are
+ * re-credited when it is saved (a month goes by the plan on its 1st), and credits not given yet follow the new plan.
+ */
+function AllocationPreviewPanel({ preview, state, pastDate, multiple }: {
+  preview: AllocationPreview | null; state: 'idle' | 'loading' | 'failed'; pastDate: boolean; multiple: boolean;
+}) {
+  const box: React.CSSProperties = {
+    border: '1px solid rgba(228,155,15,.45)', background: 'rgba(228,155,15,.08)', borderRadius: 8, padding: '12px 14px',
+    marginBottom: 14, fontSize: 12.5, lineHeight: 1.55, color: 'var(--txt-mut)',
+  };
+  const changed = preview?.employees ?? [];
+  return (
+    <div style={box} role="status" data-testid="pa-preview">
+      {pastDate && (
+        <p style={{ margin: '0 0 6px', fontWeight: 700, color: 'var(--warn, #b7791f)' }}>"From" is in the past</p>
+      )}
+      {preview && <p style={{ margin: '0 0 6px' }}>{monthRuleText(preview)}</p>}
+      {preview?.endsInPast && (
+        <p style={{ margin: '0 0 6px', color: 'var(--warn, #b7791f)' }}>
+          "Until" is also in the past: once saved, this assignment is history and can't be edited or removed.
+        </p>
+      )}
+      <p style={{ margin: '0 0 10px' }}>Leave already applied for or taken in this period isn't changed.</p>
+      {state === 'loading' && <p style={{ margin: 0, color: 'var(--txt-dim)' }}>Working out the balance changes…</p>}
+      {state === 'failed' && <p style={{ margin: 0, color: 'var(--danger, #d14343)' }}>Couldn't work out the balance changes. You can still assign.</p>}
+      {state === 'idle' && preview && changed.length === 0 && (
+        <p style={{ margin: 0, fontWeight: 600, color: 'var(--txt)' }}>No balance changes: the credited days come out the same under this plan.</p>
+      )}
+      {state === 'idle' && changed.length > 0 && (
+        <div data-testid="pa-preview-changes">
+          <p style={{ margin: '0 0 8px', fontWeight: 600, color: 'var(--txt)' }}>Balance changes when you assign</p>
+          {changed.map(e => (
+            <div key={e.employeeUserId} style={{ marginBottom: 10 }}>
+              {multiple && (
+                <div style={{ fontWeight: 600, color: 'var(--txt)', margin: '0 0 4px' }}>
+                  {e.fullName ?? 'Employee'}{e.employeeCode ? ` (${e.employeeCode})` : ''}
+                </div>
+              )}
+              <Table head={['Leave type', 'Year', 'Credited', 'Left (credited − used)']}>
+                {e.lines.map(l => (
+                  <tr key={`${l.kind}-${l.leaveTypeId}-${l.yearLabel}`}>
+                    <td style={tdS}>
+                      <div style={{ color: 'var(--txt)', fontWeight: 600 }}>{l.leaveTypeName}</div>
+                      <div style={{ fontSize: 11.5, color: 'var(--txt-dim)' }}>{lineDetail(l)}</div>
+                    </td>
+                    <td style={tdS}>{l.yearLabel}</td>
+                    <td style={tdS}>{l.kind === 'RECREDIT' ? changeText(l.creditedBefore, l.creditedAfter) : '–'}</td>
+                    <td style={{ ...tdS, ...(goesNegative(l) ? { color: 'var(--danger, #d14343)', fontWeight: 600 } : {}) }}>
+                      {l.kind === 'RECREDIT' ? changeText(l.leftBefore, l.leftAfter) : '–'}
+                      {goesNegative(l) && <div style={{ fontSize: 11.5, fontWeight: 400 }}>More leave used than credited</div>}
+                    </td>
+                  </tr>
+                ))}
+              </Table>
+            </div>
+          ))}
+        </div>
+      )}
+      {preview && preview.employeesNotPreviewed > 0 && (
+        <p style={{ margin: '4px 0 0', color: 'var(--txt-dim)' }}>
+          Showing the first {preview.previewLimit} employees; {preview.employeesNotPreviewed} more are re-credited the same way when you assign.
+        </p>
+      )}
+    </div>
   );
 }
 

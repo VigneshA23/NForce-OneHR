@@ -66,7 +66,7 @@ public class PayslipService {
     /** Bytes + content type + filename — same shape as {@code ExpenseService.ReceiptFile}. */
     public record PayslipFile(byte[] data, String contentType, String fileName) {}
 
-    static final Set<String> VISIBLE_RUN_STATUSES = Set.of(PayrollRunStatus.APPROVED, PayrollRunStatus.DISBURSED);
+    static final Set<String> VISIBLE_RUN_STATUSES = Set.of(PayrollRunStatus.LOCKED);
     private static final Set<String> EARNING_TYPES = Set.of(
             SalaryComponentType.EARNING, SalaryComponentType.AD_HOC_EARNING, SalaryComponentType.REIMBURSEMENT);
     private static final Set<String> DEDUCTION_TYPES = Set.of(
@@ -138,7 +138,7 @@ public class PayslipService {
                         p.getEmployedDays(), p.getLopDays()));
     }
 
-    /** US-F08 on-screen payslip. Same data as the PDF, with PAN/UAN masked and YTD always filled in. */
+    /** US-F08 on-screen payslip. Same data as the PDF: full PAN/UAN (the employee's own payslip) and YTD always filled in. */
     public record PayslipPreview(String companyName, String companyAddress, String periodLabel, LocalDate cycleStart, LocalDate cycleEnd,
                                  String employeeName, String employeeCode, LocalDate joiningDate, String department, String designation,
                                  String paymentMode, String uan, String pan, int totalDays, BigDecimal lopDays, BigDecimal daysPayable,
@@ -165,15 +165,10 @@ public class PayslipService {
                 e.getFullName(), e.getEmployeeCode(), e.getJoiningDate(),
                 e.getDepartment() == null ? null : e.getDepartment().getName(),
                 e.getDesignation() == null ? null : e.getDesignation().getTitle(),
-                paymentMode(e), mask(e.getUanNumber()), mask(e.getPanNumber()),
+                paymentMode(e), e.getUanNumber(), e.getPanNumber(),
                 payslip.getCycleDays(), payslip.getLopDays(), BigDecimal.valueOf(payslip.getEmployedDays()).subtract(payslip.getLopDays()).max(BigDecimal.ZERO),
-                lines(items, EARNING_TYPES, components, ytd), lines(items, CONTRIBUTION_TYPES, components, ytd), lines(items, DEDUCTION_TYPES, components, ytd),
+                PayslipPdfService.templateEarnings(lines(items, EARNING_TYPES, components, ytd)), lines(items, CONTRIBUTION_TYPES, components, ytd), lines(items, DEDUCTION_TYPES, components, ytd),
                 payslip.getGrossPay(), payslip.getTotalDeductions(), payslip.getNetPay());
-    }
-
-    /** Keeps the last 4 characters only (PAN / UAN on a payslip). */
-    static String mask(String id) {
-        return id == null || id.length() <= 4 ? id : "X".repeat(id.length() - 4) + id.substring(id.length() - 4);
     }
 
     @Transactional(readOnly = true)
@@ -239,9 +234,8 @@ public class PayslipService {
         Map<UUID, SalaryComponent> components = salaryComponentRepository
                 .findAllById(items.stream().map(PayslipLineItem::getComponentId).distinct().toList())
                 .stream().collect(Collectors.toMap(SalaryComponent::getId, c -> c));
-        Map<String, BigDecimal> ytdByName = (settings != null && settings.isIncludeYtdColumn())
-                ? ytdByComponentName(payslip.getEmployeeId(), run.getCycleEnd())
-                : Map.of();
+        // The payslip template always prints Amount + YTD columns, so YTD is always computed.
+        Map<String, BigDecimal> ytdByName = ytdByComponentName(payslip.getEmployeeId(), run.getCycleEnd());
         return new PayslipPdfModel(
                 payGroup == null ? null : (payGroup.getLegalEntity() != null ? payGroup.getLegalEntity() : payGroup.getName()),
                 payGroup == null ? "INR" : payGroup.getCurrency(),
@@ -261,39 +255,38 @@ public class PayslipService {
                 payGroup == null ? null : payGroup.getAddress());
     }
 
-    /** Everything Keka restyle's Body/Header Customisation screen (§3.9) controls — see {@link
-     * PayslipExtras}'s own doc for why these are bundled. A pay group that's never configured
-     * this returns {@link PayslipExtras#none()}, matching the PDF's long-standing default. */
+    /** Everything the Body/Header Customisation screen (§3.9) controls — see {@link PayslipExtras}'s
+     * own doc. Identity values (UAN, ESI, PAN, payment mode) are always filled in, and YTD is always
+     * on, because the payslip template prints them whether or not the pay group has saved settings. */
     private PayslipExtras buildExtras(Payslip payslip, Employee employee, PayslipSettings settings,
                                        List<PayslipLineItem> items, Map<UUID, SalaryComponent> components, Map<String, BigDecimal> ytdByName) {
-        if (settings == null) return PayslipExtras.none();
+        boolean configured = settings != null;
 
-        List<LeaveLine> leaveSummary = settings.isIncludeLeaveSummary()
-                ? leaveBalanceRepository.findByEmployeeUserIdAndYear(payslip.getEmployeeId(), LeaveBalanceService.leaveYearOf(payslip.getPayrollRun().getCycleEnd()))
-                        .stream()
-                        .filter(b -> b.getLeaveType().isAnnualBalance())
-                        .map(b -> new LeaveLine(b.getLeaveType().getName(),
-                                b.getTotalDays().subtract(b.getUsedDays()).add(LeaveBalanceService.carriedForwardAvailable(b))))
-                        .toList()
-                : List.of();
+        // The payslip template has no leave section, so leave balances are never printed
+        // (whatever the older "Include leave summary" setting says).
+        List<LeaveLine> leaveSummary = List.of();
 
-        List<ArrearLine> arrearBreakup = settings.isIncludeArrearBreakup()
+        List<ArrearLine> arrearBreakup = configured && settings.isIncludeArrearBreakup()
                 ? arrearsRepository.findByEmployeeIdAndAppliedToRunId(payslip.getEmployeeId(), payslip.getPayrollRun().getId())
                         .stream()
                         .map(a -> new ArrearLine(a.getReason(), a.getSourceCycleStart(), a.getSourceCycleEnd(), a.getAmount()))
                         .toList()
                 : List.of();
 
-        List<Line> contributions = settings.isIncludeEmployerContributions()
+        List<Line> contributions = configured && settings.isIncludeEmployerContributions()
                 ? lines(items, CONTRIBUTION_TYPES, components, ytdByName)
                 : List.of();
 
         return new PayslipExtras(
-                settings.isExcludeNaFields(), settings.getEarningsHeading(), settings.getDeductionsHeading(),
-                PayslipFields.decode(settings.getPayslipFields()),
-                mask(employee.getUanNumber()), employee.getEsiNumber(), mask(employee.getPanNumber()), paymentMode(employee),
-                settings.getLogoAlignment(), settings.getLogoSize(), settings.getLogoShape(), leaveSummary, arrearBreakup,
-                settings.isIncludeYtdColumn(), contributions);
+                configured && settings.isExcludeNaFields(),
+                configured ? settings.getEarningsHeading() : null,
+                configured ? settings.getDeductionsHeading() : null,
+                configured ? PayslipFields.decode(settings.getPayslipFields()) : PayslipFields.DEFAULT_KEYS,
+                employee.getUanNumber(), employee.getEsiNumber(), employee.getPanNumber(), paymentMode(employee),
+                configured ? settings.getLogoAlignment() : "RIGHT",
+                configured ? settings.getLogoSize() : 70,
+                configured ? settings.getLogoShape() : "SQUARE",
+                leaveSummary, arrearBreakup, true, contributions);
     }
 
     /** "Bank Transfer" once both bank account number and IFSC are on file, else "Cash" — no separate

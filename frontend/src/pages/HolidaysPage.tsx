@@ -618,6 +618,8 @@ export default function HolidaysPage({ onTakeOptional }: {
       <div className={holidays.length > 0 ? 'nf-grid-side-collapse' : undefined} style={holidays.length > 0 ? { display: 'grid', gridTemplateColumns: 'minmax(340px, 440px) 1fr', gap: 20, alignItems: 'start' } : undefined}>
         {holidays.length > 0 && <HolidayMonthCalendar holidays={holidays} />}
 
+        {/* The list's column: the employee's optional holidays sit right under the list, not below the calendar. */}
+        <div style={{ minWidth: 0 }}>
         <div className="nf-section-enter nf-hol-card">
           {holidays.length > 0 && (
             <div className="nf-hol-card-hd">
@@ -688,11 +690,13 @@ export default function HolidaysPage({ onTakeOptional }: {
             </div>
           )}
         </div>
+
+        {!isAdmin && myOptional && myOptional.perYear > 0 && myOptional.holidays.length > 0 && (
+          <MyOptionalHolidays options={myOptional} onTake={onTakeOptional} />
+        )}
+        </div>
       </div>
 
-      {!isAdmin && myOptional && myOptional.perYear > 0 && myOptional.holidays.length > 0 && (
-        <MyOptionalHolidays options={myOptional} onTake={onTakeOptional} />
-      )}
       {isAdmin && optionalSettings.length > 0 && (
         <OptionalSettingsPanel token={token} canEdit={canEdit} rows={optionalSettings}
           onSaved={row => setOptionalSettings(prev => prev.map(r => r.locationId === row.locationId ? row : r))} />

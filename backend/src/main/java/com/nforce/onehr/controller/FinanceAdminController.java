@@ -58,7 +58,7 @@ public class FinanceAdminController {
     @GetMapping("/employees")
     public List<Person> employees(@RequestParam(defaultValue = "") String q) {
         String like = "%" + q.trim().toLowerCase() + "%";
-        return jdbc.query("SELECT user_id, employee_code, full_name FROM employees WHERE lower(full_name) LIKE ? OR lower(employee_code) LIKE ? ORDER BY full_name LIMIT 50",
+        return jdbc.query("SELECT user_id, employee_code, full_name FROM employees WHERE lower(full_name) LIKE ? OR lower(employee_code) LIKE ? ORDER BY full_name LIMIT 1000",
                 (rs, i) -> new Person(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3)), like, like);
     }
 

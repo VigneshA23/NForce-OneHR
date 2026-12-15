@@ -21,10 +21,10 @@ public interface PayslipRepository extends JpaRepository<Payslip, UUID> {
 
     Optional<Payslip> findByPayrollRunIdAndEmployeeId(UUID payrollRunId, UUID employeeId);
 
-    // LOP reversal: every payslip with LOP days in a processed (APPROVED/DISBURSED) cycle, newest first.
+    // LOP reversal: every payslip with LOP days in a processed (LOCKED) cycle, newest first.
     // employeeIds null/empty = everyone; the service passes an id list when a search term was given.
     @Query("SELECT p FROM Payslip p JOIN FETCH p.payrollRun r WHERE p.lopDays > 0 "
-         + "AND r.status IN ('APPROVED', 'DISBURSED') AND (:filterEmployees = false OR p.employeeId IN :employeeIds) "
+         + "AND r.status = 'LOCKED' AND (:filterEmployees = false OR p.employeeId IN :employeeIds) "
          + "ORDER BY r.cycleEnd DESC, p.employeeId")
     List<Payslip> findProcessedWithLop(@Param("filterEmployees") boolean filterEmployees,
                                        @Param("employeeIds") Collection<UUID> employeeIds);
@@ -33,7 +33,7 @@ public interface PayslipRepository extends JpaRepository<Payslip, UUID> {
     // DISBURSED run (the codebase's locked statuses, see PayrollRunRepository#findLaterLockedRuns)
     // whose cycle contains the incident date. Payroll counts penalties by incidentDate in the cycle.
     @Query("SELECT COUNT(p) > 0 FROM Payslip p JOIN p.payrollRun r WHERE p.employeeId = :employeeId "
-         + "AND r.status IN ('APPROVED', 'DISBURSED') AND r.cycleStart <= :date AND r.cycleEnd >= :date")
+         + "AND r.status = 'LOCKED' AND r.cycleStart <= :date AND r.cycleEnd >= :date")
     boolean existsLockedPayslipCovering(@Param("employeeId") UUID employeeId, @Param("date") java.time.LocalDate date);
 
     // Status-only — deliberately NOT gated on released. Shared by internal business logic that

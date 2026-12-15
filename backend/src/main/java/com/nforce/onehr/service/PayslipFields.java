@@ -13,14 +13,14 @@ public final class PayslipFields {
     public static final List<String> VALID_KEYS = List.of(
             "dateOfJoining", "department", "designation", "uan", "esi", "pan", "paymentMode");
 
-    /** What a pay group that's never touched this setting renders — exactly the three fields
-     * (in exactly this order) PayslipPdfService always printed before this setting existed, so
-     * "never configured" never changes an existing payslip's layout. UAN/ESI/PAN only ever
-     * appear once HR explicitly adds them. */
-    public static final List<String> DEFAULT_KEYS = List.of("department", "designation", "dateOfJoining");
+    /** What a pay group that's never touched this setting renders — the standard payslip
+     * template's layout: Employee Number (always), Date Joined, Department, Designation on the
+     * first row; Payment Mode, UAN, PAN Number on the second. */
+    public static final List<String> DEFAULT_KEYS = List.of(
+            "dateOfJoining", "department", "designation", "paymentMode", "uan", "pan");
 
     public static final Map<String, String> LABEL = Map.of(
-            "dateOfJoining", "Date of Joining",
+            "dateOfJoining", "Date Joined",
             "department", "Department",
             "designation", "Designation",
             "uan", "UAN",

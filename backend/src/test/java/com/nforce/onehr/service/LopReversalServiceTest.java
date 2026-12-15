@@ -81,7 +81,7 @@ class LopReversalServiceTest {
 
     @BeforeEach
     void setUp() {
-        PayrollRun run = PayrollRun.builder().id(UUID.randomUUID()).status(PayrollRunStatus.DISBURSED)
+        PayrollRun run = PayrollRun.builder().id(UUID.randomUUID()).status(PayrollRunStatus.LOCKED)
                 .cycleStart(LocalDate.of(2026, 10, 1)).cycleEnd(LocalDate.of(2026, 10, 31)).build();
         payslip = Payslip.builder().id(UUID.randomUUID()).payrollRun(run).employeeId(employee)
                 .ctc(new BigDecimal("360000")).cycleDays(31).employedDays(31).lopDays(new BigDecimal("3.00")).build();
@@ -135,7 +135,7 @@ class LopReversalServiceTest {
         MockMultipartFile exe = new MockMultipartFile("documents", "a.exe", "application/octet-stream", new byte[]{1});
         assertThrows(IllegalArgumentException.class, () ->
                 service.initiate(new InitiateRequest(payslip.getId(), BigDecimal.ONE, "x"), List.of(exe), "hr@x.com"));
-        payslip.getPayrollRun().setStatus(PayrollRunStatus.DRAFT);
+        payslip.getPayrollRun().setStatus(PayrollRunStatus.PROCESSED);
         assertThrows(IllegalStateException.class, () ->
                 service.initiate(new InitiateRequest(payslip.getId(), BigDecimal.ONE, "x"), null, "hr@x.com"));
         verify(requestRepository, never()).save(any());

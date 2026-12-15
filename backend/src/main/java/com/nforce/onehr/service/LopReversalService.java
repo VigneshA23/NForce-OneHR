@@ -35,7 +35,7 @@ public class LopReversalService {
     static final int MAX_DOCUMENTS = 5;
     static final Set<String> DOCUMENT_EXTENSIONS = Set.of("pdf", "doc", "docx", "png", "jpg", "jpeg", "xls", "xlsx");
     private static final Set<String> ACTIVE = Set.of(LopReversalRequest.PENDING, LopReversalRequest.APPROVED, LopReversalRequest.PROCESSED);
-    private static final Set<String> PROCESSED_RUN = Set.of(PayrollRunStatus.APPROVED, PayrollRunStatus.DISBURSED);
+    private static final Set<String> PROCESSED_RUN = Set.of(PayrollRunStatus.LOCKED);
 
     private final LopReversalRequestRepository requestRepository;
     private final LopReversalEventRepository eventRepository;

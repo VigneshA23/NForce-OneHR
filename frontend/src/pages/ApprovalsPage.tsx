@@ -30,6 +30,7 @@ import { overtimeRequestApi } from '../api/overtimeRequests';
 import { profileChangeRequestApi } from '../api/profileChangeRequests';
 import { useToast } from '../context/ToastContext';
 import { formatDurationMinutes } from '../context/TimeFormatContext';
+import { UpdatedTag, latestSubmitted } from '../components/leave/UpdatedTag';
 import './ApprovalsPage.css';
 import { RecentChangesButton } from '../components/revert/RevertActions';
 import { revertApi } from '../api/revert';
@@ -481,7 +482,9 @@ export function ReviewModal({ item, mode, onClose, onApproved, onRejected, token
                   For {item.leaveApprovingFor}
                 </span>
               )}
-              <span className="apv-head-sub">Submitted {fmtDate(item.createdAt)}</span>
+              <span className="apv-head-sub">
+                Submitted {fmtDate(item.createdAt)}{item.editedAt && <> · Updated {fmtDate(item.editedAt)}</>}
+              </span>
             </div>
           </div>
           <button onClick={onClose} aria-label="Close" className="apv-head-x"><X size={16} /></button>
@@ -1151,7 +1154,10 @@ export default function ApprovalsPage() {
                       <td className="apv-cell-reason" data-label="Reason">
                         <div className="apv-reason" title={reason}>{reason}</div>
                       </td>
-                      <td className="apv-cell-submitted apv-submitted" data-label="Submitted">{fmtDate(item.createdAt)}</td>
+                      <td className="apv-cell-submitted apv-submitted" data-label="Submitted">
+                        {fmtDate(latestSubmitted(item))}
+                        {item.editedAt && <div className="apv-submitted-tag"><UpdatedTag submittedOn={fmtDate(item.createdAt)} /></div>}
+                      </td>
                       <td className="apv-cell-status">
                         <span className="apv-status"><Clock size={11} aria-hidden="true" /> Pending</span>
                         {item.requestType === 'LEAVE' && !item.leaveCancellation && approvalProgressLine(item.leaveApprovalSteps) && (

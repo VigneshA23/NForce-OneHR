@@ -44,7 +44,7 @@ public class AdHocPaymentController {
 
     @GetMapping
     @PreAuthorize("hasAuthority('payroll:VIEW:ALL')")
-    public List<AdHocPaymentResponse> list(@PathVariable UUID runId) {
-        return adHocPaymentService.list(runId);
+    public List<AdHocPaymentResponse> list(@PathVariable UUID runId, @RequestParam(required = false) String kind) {
+        return adHocPaymentService.list(runId, kind);
     }
 }
