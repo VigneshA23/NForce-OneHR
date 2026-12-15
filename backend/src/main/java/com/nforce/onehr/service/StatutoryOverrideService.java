@@ -146,6 +146,24 @@ public class StatutoryOverrideService {
                 : StatutoryPreviewResponse.builder().note("Not configured for this rule, or not eligible this cycle").build();
     }
 
+    /** Gross and Basic per month for the structure in force on {@code on}, at full (unprorated) pay. */
+    public record PayBasis(BigDecimal gross, BigDecimal basic) {}
+
+    @Transactional(readOnly = true)
+    public Optional<PayBasis> payBasis(UUID employeeId, LocalDate on) {
+        Optional<EmployeeCompensation> comp = employeeCompensationRepository.findByEmployeeIdAndEffectiveAt(employeeId, on);
+        if (comp.isEmpty() || comp.get().getStructure() == null) return Optional.empty();
+        List<SalaryStructureComponent> components = salaryStructureComponentRepository.findByStructureId(comp.get().getStructure().getId());
+        Map<UUID, BigDecimal> annual = salaryStructureResolutionService.resolveAnnualValues(components, comp.get().getCtc());
+        BigDecimal gross = BigDecimal.ZERO, basic = BigDecimal.ZERO;
+        for (SalaryStructureComponent sc : components) {
+            BigDecimal monthly = annual.get(sc.getId()).divide(BigDecimal.valueOf(MONTHS_PER_YEAR), 2, RoundingMode.HALF_UP);
+            if (EARNING_TYPES.contains(sc.getComponent().getType())) gross = gross.add(monthly);
+            if ("Basic".equalsIgnoreCase(sc.getComponent().getName())) basic = monthly;
+        }
+        return Optional.of(new PayBasis(gross, basic));
+    }
+
     @Transactional(readOnly = true)
     public List<StatutoryOverrideResponse> listForEmployee(UUID employeeId) {
         return statutoryDeductionOverrideRepository.findByEmployeeId(employeeId).stream()

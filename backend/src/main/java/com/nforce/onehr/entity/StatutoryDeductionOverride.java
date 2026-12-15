@@ -43,8 +43,13 @@ public class StatutoryDeductionOverride {
     @Column(name = "cycle_end", nullable = false)
     private LocalDate cycleEnd;
 
-    @Column(name = "override_amount", nullable = false)
+    /** The employee-side amount; null when only the employer side is overridden (PRK-05). */
+    @Column(name = "override_amount")
     private BigDecimal overrideAmount;
+
+    /** PRK-05: the employer-side amount (PF, ESI, LWF); null when not overridden. */
+    @Column(name = "employer_override_amount")
+    private BigDecimal employerOverrideAmount;
 
     @Column(name = "override_reason", nullable = false, columnDefinition = "TEXT")
     private String overrideReason;

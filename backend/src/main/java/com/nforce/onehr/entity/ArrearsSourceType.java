@@ -8,6 +8,9 @@ public final class ArrearsSourceType {
     /** LV-08: unpaid leave cancelled after its payroll run was approved — the LOP deducted is paid back. */
     public static final String LEAVE_CANCEL = "LEAVE_CANCEL";
 
+    /** PRK-04: a joiner/leaver's pay for a run that was deferred to the next one ("Pay as arrears next month"). */
+    public static final String PAY_DEFERRED = "PAY_DEFERRED";
+
     private ArrearsSourceType() {
     }
 }

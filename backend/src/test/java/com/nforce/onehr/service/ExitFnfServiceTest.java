@@ -99,6 +99,7 @@ class ExitFnfServiceTest {
     @Mock private StatutoryDeductionService statutoryService;
     @Mock private AuditService auditService;
     @Mock private NotificationService notificationService;
+    @Mock private PayrollRunRepository payrollRunRepository;
     @InjectMocks private ExitFnfService service;
 
     private final UUID empId = UUID.randomUUID();
@@ -215,5 +216,59 @@ class ExitFnfServiceTest {
 
     private static BigDecimal amount(List<com.nforce.onehr.dto.exit.ExitDtos.FnfLineDto> list, String type) {
         return list.stream().filter(l -> l.lineType().equals(type)).map(com.nforce.onehr.dto.exit.ExitDtos.FnfLineDto::amount).findFirst().orElse(null);
+    }
+
+    // ------------------------------------------------------------------ PRK-04: payroll run
+
+    private ExitFnf finalized(UUID runId) {
+        stored = ExitFnf.builder().caseId(exit.getId()).status(ExitFnf.FINALIZED).payrollRunId(runId).build();
+        return stored;
+    }
+
+    private void salaryAndEncashmentLines() {
+        lines.add(ExitSettlementLine.builder().id(UUID.randomUUID()).caseId(exit.getId()).lineType(ExitSettlementLine.SALARY).direction(ExitSettlementLine.EARNING).description("Salary").amount(new BigDecimal("15000")).build());
+        lines.add(ExitSettlementLine.builder().id(UUID.randomUUID()).caseId(exit.getId()).lineType(ExitSettlementLine.STATUTORY).direction(ExitSettlementLine.DEDUCTION).description("PF").amount(new BigDecimal("900")).build());
+        lines.add(ExitSettlementLine.builder().id(UUID.randomUUID()).caseId(exit.getId()).lineType(ExitSettlementLine.LEAVE_ENCASHMENT).direction(ExitSettlementLine.EARNING).description("4 days").amount(new BigDecimal("2000")).build());
+    }
+
+    @Test
+    void claimForRun_returnsFinalisedLinesWithoutSalaryOrStatutory_andLinksTheRun() {
+        UUID runId = UUID.randomUUID();
+        finalized(null);
+        salaryAndEncashmentLines();
+        when(caseRepository.findInCycle(any(), any(), any(), any())).thenReturn(List.of(exit));
+
+        List<ExitFnfService.RunLine> out = service.claimForRun(empId, lwd.withDayOfMonth(1), lwd.withDayOfMonth(31), runId);
+
+        // the notice recovery (from setUp) and the leave encashment; the run itself pays the salary and statutory deductions
+        assertEquals(java.util.Set.of(ExitSettlementLine.NOTICE_RECOVERY, ExitSettlementLine.LEAVE_ENCASHMENT),
+                out.stream().map(ExitFnfService.RunLine::lineType).collect(java.util.stream.Collectors.toSet()));
+        assertEquals(runId, stored.getPayrollRunId());
+    }
+
+    @Test
+    void claimForRun_skipsADraft_andOneAlreadyAddedToAnotherRun() {
+        UUID runId = UUID.randomUUID();
+        salaryAndEncashmentLines();
+        when(caseRepository.findInCycle(any(), any(), any(), any())).thenReturn(List.of(exit));
+
+        stored = ExitFnf.builder().caseId(exit.getId()).status(ExitFnf.DRAFT).build();
+        assertTrue(service.claimForRun(empId, lwd, lwd, runId).isEmpty());
+
+        finalized(UUID.randomUUID());
+        assertTrue(service.claimForRun(empId, lwd, lwd, runId).isEmpty());
+    }
+
+    @Test
+    void reopen_isRefusedOnceTheSettlementIsInALockedRun_andUnlinksItFromAnOpenOne() {
+        UUID runId = UUID.randomUUID();
+        finalized(runId);
+        when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(PayrollRun.builder().id(runId).status(PayrollRunStatus.LOCKED).build()));
+        assertThrows(IllegalStateException.class, () -> service.reopen(exit.getId(), "Correction", "hr@x.com"));
+
+        when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(PayrollRun.builder().id(runId).status(PayrollRunStatus.PROCESSED).build()));
+        service.reopen(exit.getId(), "Correction", "hr@x.com");
+        assertNull(stored.getPayrollRunId());
+        assertEquals(ExitFnf.DRAFT, stored.getStatus());
     }
 }

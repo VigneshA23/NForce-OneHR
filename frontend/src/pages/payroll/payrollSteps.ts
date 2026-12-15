@@ -9,15 +9,21 @@ export const STEP_DEFS: StepDef[] = [
     key: 'LEAVE_ATTENDANCE', slug: 'leave-attendance', label: 'Leave, Attendance & Payable Units',
     caption: 'Decide leave-applied and no-attendance cases; review payable units.',
     subSteps: [
-      { key: 'leave-applied', label: 'Leave Applied', info: 'Leave taken in this cycle that counts as loss of pay. Approve it or reject it so the employee is not charged LOP.' },
+      { key: 'leave-applied', label: 'Leave Applied', info: 'Every leave in this cycle: paid and unpaid, approved, pending and partially approved. Approve or reject pending leave here; it updates the leave request itself.' },
       { key: 'no-attendance', label: 'No Attendance', info: 'Days with no attendance and no leave. Deduct them from a leave balance, mark them as LOP, or take no action with a comment.' },
+      { key: 'lop-summary', label: 'LOP Summary', info: 'Loss-of-pay days per employee: from unpaid leave, from attendance penalties and from no attendance, with any override and who made it.' },
+      { key: 'lop-reversal', label: 'LOP Reversal', info: 'Reverse LOP charged in an earlier month for the employees in this run. Reversing LOP from a locked month creates arrears.' },
       { key: 'payable-units', label: 'Payable Units', info: 'Review each employee\'s payable days for the cycle before you process payroll.' },
     ],
   },
   {
     key: 'JOINERS_EXITS', slug: 'joiners-exits', label: 'New Joinees & Exits',
     caption: 'Employees who joined or exited within this cycle.',
-    subSteps: [{ key: 'joiners-exits', label: 'New Joinees & Exits', info: 'Employees who joined or left during this cycle. Their pay is prorated for the days they were employed.' }],
+    subSteps: [
+      { key: 'new-joinees', label: 'New Joinees', info: 'Employees who joined during this cycle, with their prorated salary. Choose how each one is paid; it applies at the next Process Payroll.' },
+      { key: 'exits', label: 'Employee in Exit Process', info: 'Employees whose last working day falls in this cycle. Choose how each one is paid; it applies at the next Process Payroll.' },
+      { key: 'fnf', label: 'Full & Final Settlement', info: 'Exit cases in this cycle. Only a finalised settlement is added to the payroll, as its own payslip lines. A draft one is left out.' },
+    ],
   },
   {
     key: 'BONUS_REVISIONS_OT', slug: 'bonus-revisions-overtime', label: 'Bonus, Salary Revisions & Overtime',
@@ -49,7 +55,13 @@ export const STEP_DEFS: StepDef[] = [
   {
     key: 'OVERRIDE', slug: 'overrides', label: 'Override (PT, ESI, PF, TDS, LWF)',
     caption: 'Per-employee overrides to the computed statutory deductions.',
-    subSteps: [{ key: 'overrides', label: 'Override (PT, ESI, PF, TDS, LWF)', info: 'Replace a computed statutory deduction for one employee in this cycle. Applied the next time payroll is processed.' }],
+    subSteps: [
+      { key: 'pt', label: 'PT', info: 'Replace the calculated Professional Tax for an employee this month. Overrides are kept when you process payroll again; clear one to go back to the calculated amount.' },
+      { key: 'esi', label: 'ESI', info: 'Replace the calculated ESI, employee and employer share, for an employee this month. Overrides are kept when you process payroll again; clear one to go back to the calculated amount.' },
+      { key: 'pf', label: 'PF', info: 'Replace the calculated PF, employee and employer share, for an employee this month. The wage ceilings and rules already set up still apply to the calculated amount.' },
+      { key: 'tds', label: 'TDS', info: "The amount entered here is deducted as this month's TDS. Automatic calculation is not enabled yet." },
+      { key: 'lwf', label: 'LWF', info: "The amount entered here is deducted as this month's LWF. Automatic calculation is not enabled yet." },
+    ],
   },
 ];
 

@@ -4,6 +4,7 @@ import PageTitleBlock from '../../components/PageTitleBlock';
 import { useAuthStore } from '../../store/authStore';
 import { useToast } from '../../context/ToastContext';
 import { hasPermission } from '../../lib/permissions';
+import { payrollApi } from '../../api/payroll';
 import {
   lopReversalApi, type HistoricalLopRecord, type LopReversalDetail, type LopReversalPreview, type LopReversalSummary,
 } from '../../api/lopReversal';
@@ -13,6 +14,7 @@ import {
 } from './payrollShared';
 import './payroll.css';
 
+const NO_EMPLOYEES: Set<string> = new Set();
 type Tab = 'history' | 'requests' | 'approvals';
 
 const monthLabel = (iso: string) => new Date(iso).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
@@ -20,13 +22,27 @@ const days = (n: number) => String(Number(n));
 // <input type="month"> gives "2026-10"; the API wants a date inside that month.
 const monthParam = (m: string) => (m ? `${m}-01` : undefined);
 
-export default function LopReversalPage() {
+/**
+ * LOP Reversal. With `runId` it is the embedded view of the payroll run's Leave, Attendance & Payable Units step (PRK-03):
+ * no page header, and limited to the employees that run covers. Without it, the standalone page.
+ */
+export default function LopReversalPage({ runId }: { runId?: string } = {}) {
   const permissions = useAuthStore(s => s.permissions);
   const canView = hasPermission(permissions, 'payroll', 'VIEW', 'ALL');
   const canManage = hasPermission(permissions, 'payroll', 'CONFIGURE', 'ALL');
   const [tab, setTab] = useState<Tab>('history');
   const [reverse, setReverse] = useState<HistoricalLopRecord | null>(null);
   const [refresh, setRefresh] = useState(0);
+  const token = useAuthStore(s => s.token) ?? '';
+  // The employees the run covers; null on the standalone page (no limit).
+  const [scope, setScope] = useState<Set<string> | null>(null);
+  useEffect(() => {
+    if (!runId || !canView) return;
+    payrollApi.listRunLopReversalHistory(runId, {}, token).then(r => setScope(new Set(r.map(x => x.employeeId)))).catch(() => setScope(new Set()));
+  }, [runId, token, canView, refresh]);
+
+  // Embedded: nothing from outside the run is shown while the run's employees are still loading.
+  const runScope = runId ? (scope ?? NO_EMPLOYEES) : null;
 
   if (!canView) return <NoPermissionNote action="view LOP records" />;
 
@@ -37,15 +53,17 @@ export default function LopReversalPage() {
   ];
 
   return (
-    <div style={{ padding: 24 }}>
-      <PageTitleBlock icon={RotateCcw} card>
-        <h1 style={{ margin: 0, fontSize: 22 }}>LOP Reversal</h1>
-        <p style={{ margin: '4px 0 0', color: 'var(--txt-mut)', fontSize: 13 }}>
-          Review past LOP deductions, reverse the incorrect ones and keep an audit trail of every correction.
-        </p>
-      </PageTitleBlock>
+    <div style={runId ? undefined : { padding: 24 }}>
+      {!runId && (
+        <PageTitleBlock icon={RotateCcw} card>
+          <h1 style={{ margin: 0, fontSize: 22 }}>LOP Reversal</h1>
+          <p style={{ margin: '4px 0 0', color: 'var(--txt-mut)', fontSize: 13 }}>
+            Review past LOP deductions, reverse the incorrect ones and keep an audit trail of every correction.
+          </p>
+        </PageTitleBlock>
+      )}
 
-      <div style={{ display: 'flex', gap: 8, margin: '18px 0' }} role="tablist">
+      <div style={{ display: 'flex', gap: 8, margin: runId ? '0 0 14px' : '18px 0' }} role="tablist">
         {tabs.map(t => (
           <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}
             style={{ padding: '8px 16px', borderRadius: 8, border: '1px solid var(--line)', cursor: 'pointer', fontWeight: 600, fontSize: 13,
@@ -55,9 +73,9 @@ export default function LopReversalPage() {
         ))}
       </div>
 
-      {tab === 'history' && <HistoryTab canManage={canManage} refresh={refresh} onReverse={setReverse} />}
-      {tab === 'requests' && <RequestsTab canManage={canManage} refresh={refresh} onChanged={() => setRefresh(r => r + 1)} />}
-      {tab === 'approvals' && canManage && <ApprovalsTab refresh={refresh} onChanged={() => setRefresh(r => r + 1)} />}
+      {tab === 'history' && <HistoryTab runId={runId} canManage={canManage} refresh={refresh} onReverse={setReverse} />}
+      {tab === 'requests' && <RequestsTab scope={runScope} canManage={canManage} refresh={refresh} onChanged={() => setRefresh(r => r + 1)} />}
+      {tab === 'approvals' && canManage && <ApprovalsTab scope={runScope} refresh={refresh} onChanged={() => setRefresh(r => r + 1)} />}
 
       {reverse && (
         <InitiateModal record={reverse} onClose={() => setReverse(null)}
@@ -69,7 +87,7 @@ export default function LopReversalPage() {
 
 // ───────────────────────────── Historical LOP (US: view historical LOP records)
 
-function HistoryTab({ canManage, refresh, onReverse }: { canManage: boolean; refresh: number; onReverse: (r: HistoricalLopRecord) => void }) {
+function HistoryTab({ runId, canManage, refresh, onReverse }: { runId?: string; canManage: boolean; refresh: number; onReverse: (r: HistoricalLopRecord) => void }) {
   const token = useAuthStore(s => s.token) ?? '';
   const { showToast } = useToast();
   const [q, setQ] = useState('');
@@ -79,11 +97,12 @@ function HistoryTab({ canManage, refresh, onReverse }: { canManage: boolean; ref
   useEffect(() => {
     // Debounced so typing a name doesn't fire a request per keystroke.
     const t = setTimeout(() => {
-      lopReversalApi.history(token, { q: q.trim() || undefined, month: monthParam(month) })
+      const filters = { q: q.trim() || undefined, month: monthParam(month) };
+      (runId ? payrollApi.listRunLopReversalHistory(runId, filters, token) : lopReversalApi.history(token, filters))
         .then(setRows).catch(e => { setRows([]); showToast('error', e.message); });
     }, 250);
     return () => clearTimeout(t);
-  }, [token, q, month, refresh, showToast]);
+  }, [token, runId, q, month, refresh, showToast]);
 
   return (
     <div style={panelStyle}>
@@ -179,7 +198,7 @@ function InitiateModal({ record, onClose, onDone }: { record: HistoricalLopRecor
 
 // ───────────────────────────── Requests + audit history
 
-function RequestsTab({ canManage, refresh, onChanged }: { canManage: boolean; refresh: number; onChanged: () => void }) {
+function RequestsTab({ scope, canManage, refresh, onChanged }: { scope: Set<string> | null; canManage: boolean; refresh: number; onChanged: () => void }) {
   const token = useAuthStore(s => s.token) ?? '';
   const { showToast } = useToast();
   const { employees } = useEmployeeDirectory();
@@ -191,8 +210,8 @@ function RequestsTab({ canManage, refresh, onChanged }: { canManage: boolean; re
 
   const load = useCallback(() => {
     lopReversalApi.list(token, { employeeId: employeeId || undefined, month: monthParam(month), status: status || undefined })
-      .then(setRows).catch(e => { setRows([]); showToast('error', e.message); });
-  }, [token, employeeId, month, status, showToast]);
+      .then(r => setRows(scope ? r.filter(x => scope.has(x.employeeId)) : r)).catch(e => { setRows([]); showToast('error', e.message); });
+  }, [token, scope, employeeId, month, status, showToast]);
   useEffect(load, [load, refresh]);
 
   return (
@@ -201,7 +220,7 @@ function RequestsTab({ canManage, refresh, onChanged }: { canManage: boolean; re
       <FilterBar>
         <select aria-label="Employee" value={employeeId} onChange={e => setEmployeeId(e.target.value)} style={{ ...inputStyle, width: 220 }}>
           <option value="">All employees</option>
-          {employees.map(e => <option key={e.userId} value={e.userId}>{e.fullName}</option>)}
+          {employees.filter(e => !scope || scope.has(e.userId)).map(e => <option key={e.userId} value={e.userId}>{e.fullName}</option>)}
         </select>
         <input type="month" aria-label="Payroll month" value={month} onChange={e => setMonth(e.target.value)} style={{ ...inputStyle, width: 170 }} />
         <select aria-label="Status" value={status} onChange={e => setStatus(e.target.value)} style={{ ...inputStyle, width: 160 }}>
@@ -334,15 +353,15 @@ function DetailModal({ id, canManage, onClose, onChanged }: { id: string; canMan
 
 // ───────────────────────────── Approvals (US: approve or reject LOP reversal)
 
-function ApprovalsTab({ refresh, onChanged }: { refresh: number; onChanged: () => void }) {
+function ApprovalsTab({ scope, refresh, onChanged }: { scope: Set<string> | null; refresh: number; onChanged: () => void }) {
   const token = useAuthStore(s => s.token) ?? '';
   const { showToast } = useToast();
   const [rows, setRows] = useState<LopReversalSummary[] | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
 
   const load = useCallback(() => {
-    lopReversalApi.pending(token).then(setRows).catch(e => { setRows([]); showToast('error', e.message); });
-  }, [token, showToast]);
+    lopReversalApi.pending(token).then(r => setRows(scope ? r.filter(x => scope.has(x.employeeId)) : r)).catch(e => { setRows([]); showToast('error', e.message); });
+  }, [token, scope, showToast]);
   useEffect(load, [load, refresh]);
 
   return (

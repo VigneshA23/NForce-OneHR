@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Users, CalendarCheck, Clock, Package, Shield, Tag, X, ChevronRight, CalendarClock, UserCog, ArrowRightLeft } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { ActionGroup, AuditLogEntry } from '../../api/audit';
-import { fmtDateTime, fmtSnapshotValue, plain } from './auditFormat';
+import { affectedPersonText, fmtDateTime, fmtSnapshotValue } from './auditFormat';
 import { AffectedCount, AffectedUsersDialog } from './AffectedUsersDialog';
 import './auditTable.css';
 
@@ -155,7 +155,7 @@ function AuditDetailModal({ entry, onClose, onShowAffected }: { entry: AuditLogE
               <AffectedCount users={entry.affectedUsers ?? []} onOpen={onShowAffected} />
             </div>
           ) : (
-            <InfoCard icon={<Users size={14} />} label="Affected User" value={plain(entry.targetLabel)} />
+            <InfoCard icon={<Users size={14} />} label="Affected User" value={affectedPersonText(entry.targetEmployeeCode, entry.targetLabel)} />
           )}
 
           {keys.length > 0 && (
@@ -249,7 +249,7 @@ export function AuditLogTable({ rows, extraColumn }: Props) {
                 </td>
                 {isSetOfEmployees(r)
                   ? <td className="nf-audit-user"><AffectedCount users={r.affectedUsers ?? []} onOpen={() => setAffectedOf(r)} /></td>
-                  : <td className="nf-audit-user" title={plain(r.targetLabel)}>{plain(r.targetLabel)}</td>}
+                  : <td className="nf-audit-user" title={affectedPersonText(r.targetEmployeeCode, r.targetLabel)}>{affectedPersonText(r.targetEmployeeCode, r.targetLabel)}</td>}
                 <td>
                   <div className="nf-audit-by">
                     <span className={`nf-audit-by-av${r.actorName ? '' : ' sys'}`}>{r.actorName ? initialsOf(r.actorName) : 'SY'}</span>

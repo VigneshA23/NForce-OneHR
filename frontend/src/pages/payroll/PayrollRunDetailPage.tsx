@@ -10,7 +10,7 @@ import { hasPermission } from '../../lib/permissions';
 import { useToast } from '../../context/ToastContext';
 import { payrollApi, type PayrollRunResponse, type PayrollRunEventResponse, type PayrollRunSummaryResponse, type PayrollRunStatus, type PayGroupResponse, type PreApprovalSummaryResponse, type PayrollRunStepResponse, type PayrollStepKey } from '../../api/payroll';
 import {
-  fmtCurrency, fmtDateTime, StatusBadge, StatTile, SectionHead, Modal, FormRow,
+  fmtCurrency, fmtDate, fmtDateTime, StatusBadge, StatTile, SectionHead, Modal, FormRow,
   labelStyle, inputStyle, BtnPrimary, BtnGhost, WithFaqPanel, useEmployeeDirectory, panelStyle, thStyle, tdStyle, type FaqItem,
 } from './payrollShared';
 import { STEP_DEFS, completedCount, incompleteSteps, stepStatusLine, STEP_STATUS_LABEL } from './payrollSteps';
@@ -102,6 +102,16 @@ function LockModal({ preApproval, steps, onClose, onConfirm }: { preApproval: Pr
             <ul style={{ margin: '6px 0 0', paddingLeft: 18, color: 'var(--txt-mut)' }}>
               {open.map(st => <li key={st.stepKey}>{st.label} - {STEP_STATUS_LABEL[st.status]}</li>)}
             </ul>
+          </div>
+        )}
+        {(preApproval?.draftSettlements?.length ?? 0) > 0 && (
+          <div className="nf-pr-infobanner is-warn" role="alert" style={{ marginBottom: 14 }}>
+            <span>
+              <strong>{preApproval!.draftSettlements.length} Full &amp; Final settlement(s) are still drafts</strong> and are not in this payroll (you can still lock):
+              <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+                {preApproval!.draftSettlements.map(d => <li key={d.employeeId}>{d.employeeName} - last working day {fmtDate(d.lastWorkingDay)}</li>)}
+              </ul>
+            </span>
           </div>
         )}
         <div className="nf-pr-subhead">Needs attention ({attention.length})</div>

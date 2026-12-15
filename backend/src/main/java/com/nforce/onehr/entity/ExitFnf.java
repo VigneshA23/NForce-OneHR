@@ -54,6 +54,10 @@ public class ExitFnf {
     @Column(name = "finalized_at")
     private LocalDateTime finalizedAt;
 
+    /** PRK-04: the payroll run this finalised settlement was added to; null until a Process Payroll picks it up. */
+    @Column(name = "payroll_run_id")
+    private UUID payrollRunId;
+
     @Column(name = "reopen_count", nullable = false)
     private int reopenCount;
 

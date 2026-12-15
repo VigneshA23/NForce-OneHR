@@ -53,6 +53,7 @@ class AuditTargetResolverTest {
     @Mock private LeaveCarryForwardTransferRepository leaveCarryForwardTransferRepository;
     @Mock private LeaveYearEndRunLineRepository leaveYearEndRunLineRepository;
     @Mock private ApprovalDelegationRepository approvalDelegationRepository;
+    @Mock private com.nforce.onehr.repository.AttendancePenaltyDisputeRepository penaltyDisputeRepository;
 
     @InjectMocks private AuditTargetResolver resolver;
 
@@ -168,25 +169,24 @@ class AuditTargetResolverTest {
     }
 
     @Test
-    void resolve_unresolvableTarget_fallsBackToShortenedId() {
+    void resolve_unresolvableTarget_neverShowsADatabaseId() {
         UUID targetId = UUID.randomUUID();
         when(employeeRepository.findById(targetId)).thenReturn(Optional.empty());
         when(userRepository.findById(targetId)).thenReturn(Optional.empty());
 
         String label = resolver.resolve("LOGIN_FAILED", targetId);
 
-        assertTrue(label.endsWith("…"));
-        assertNotNull(label);
+        assertEquals("—", label);
     }
 
     @Test
-    void resolve_repositoryThrows_returnsShortIdWithoutPropagating() {
+    void resolve_repositoryThrows_returnsADashWithoutPropagating() {
         UUID targetId = UUID.randomUUID();
         when(leaveRequestRepository.findById(targetId)).thenThrow(new RuntimeException("db down"));
 
         String label = resolver.resolve("LEAVE_REQUEST_APPROVED", targetId);
 
-        assertTrue(label.endsWith("…"));
+        assertEquals("—", label);
     }
 
     // ── PENALIZATION_POLICY_CREATED/UPDATED: target_id is a version id standing in for every
@@ -357,5 +357,25 @@ class AuditTargetResolverTest {
                 Employee.builder().userId(employeeId).fullName("Divya Iyer").build()));
 
         assertEquals("Divya Iyer", resolver.resolve("LEAVE_PLAN_ALLOCATION_ASSIGNED", employeeId));
+    }
+
+    @Test
+    void resolve_penaltyDispute_showsTheEmployeeWhoRaisedIt() {
+        UUID disputeId = UUID.randomUUID();
+        UUID employeeId = UUID.randomUUID();
+        when(penaltyDisputeRepository.findById(disputeId)).thenReturn(Optional.of(
+                com.nforce.onehr.entity.AttendancePenaltyDispute.builder().id(disputeId).employeeUserId(employeeId).build()));
+        Employee e = new Employee(); e.setFullName("Neha Joshi"); e.setEmployeeCode("NF-00012");
+        when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(e));
+
+        assertEquals("Neha Joshi", resolver.resolve("ATTENDANCE_PENALTY_DISPUTE_RAISED", disputeId));
+        assertEquals("NF-00012", resolver.resolveEmployeeCode("ATTENDANCE_PENALTY_DISPUTE_RAISED", disputeId));
+    }
+
+    @Test
+    void resolve_hybridRosterSettings_haveNoAffectedUser() {
+        for (String action : new String[]{"WFH_ANCHOR_RULE_SAVED", "WFH_ANCHOR_RULE_REMOVED", "WFH_BLACKOUT_CREATED", "WFH_BLACKOUT_UPDATED", "WFH_BLACKOUT_REMOVED"}) {
+            assertEquals("—", resolver.resolve(action, UUID.randomUUID()), action);
+        }
     }
 }

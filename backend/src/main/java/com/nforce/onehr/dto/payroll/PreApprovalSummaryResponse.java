@@ -25,4 +25,8 @@ public class PreApprovalSummaryResponse {
     /** Who, and exactly why — one entry per flagged employee, reasons listed in plain language. */
     private List<NeedsAttentionItemResponse> needsAttentionDetails;
     private List<EmployeeVarianceResponse> variances;
+    /** PRK-04: exits of this cycle whose Full & Final settlement is still a draft — a warning on the Lock confirmation. */
+    private List<DraftSettlementItem> draftSettlements;
+
+    public record DraftSettlementItem(java.util.UUID employeeId, String employeeName, java.time.LocalDate lastWorkingDay) {}
 }

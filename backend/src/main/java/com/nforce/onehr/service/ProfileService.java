@@ -273,21 +273,12 @@ public class ProfileService {
         queueIfChanged(sensitiveOld, sensitiveNew, "bankName", emp.getBankName(), req.getBankName());
         queueIfChanged(sensitiveOld, sensitiveNew, "bankIfsc", emp.getBankIfsc(), req.getBankIfsc());
         queueIfChanged(sensitiveOld, sensitiveNew, "nationalId", emp.getNationalId(), req.getNationalId());
-        // PAN/UAN/ESI aren't wired into ProfileChangeRequestService's approval-apply switch yet
-        // (merge of 2026-11-19), so these stay direct-write rather than being queued into an
-        // approval path that doesn't know how to apply them — avoids silently stranding an edit as
-        // "pending forever". Revisit if/when HR approval should also gate these three.
+        // PAN isn't wired into ProfileChangeRequestService's approval-apply switch, so it stays direct-write.
         if (req.getPanNumber() != null)        emp.setPanNumber(req.getPanNumber().trim().toUpperCase());
-        if (req.getUanNumber() != null)        emp.setUanNumber(req.getUanNumber().trim());
-        if (req.getEsiNumber() != null)         emp.setEsiNumber(req.getEsiNumber().trim());
-        // US-C21 — same direct-write treatment as PAN/UAN/ESI just above, for the same reason.
         if (req.getAccountHolderName() != null) emp.setAccountHolderName(req.getAccountHolderName().trim());
-        if (req.getPfEnabled() != null)         emp.setPfEnabled(req.getPfEnabled());
-        if (req.getPfNumber() != null)          emp.setPfNumber(req.getPfNumber().trim());
-        if (req.getPfRegistrationDate() != null) emp.setPfRegistrationDate(req.getPfRegistrationDate());
-        if (req.getNameAsPerPf() != null)       emp.setNameAsPerPf(req.getNameAsPerPf().trim());
-        if (req.getEsiEnabled() != null)        emp.setEsiEnabled(req.getEsiEnabled());
-        if (req.getProfessionalTaxNumber() != null) emp.setProfessionalTaxNumber(req.getProfessionalTaxNumber().trim());
+        // Statutory details (UAN, PF, ESI, PT and their enablement flags) are view-only for the employee: any such
+        // value in a self-service request is ignored. They are maintained by an admin through
+        // EmployeeFinancialDetailsService, never from My Profile.
 
         // fullName is derived, never client-set: join non-blank first/middle/last with single spaces.
         if (nameChanged) {

@@ -37,6 +37,8 @@ class PayrollRunReviewServiceTest {
     @Mock private com.nforce.onehr.repository.AttendancePenaltyDisputeRepository penaltyDisputeRepository;
     @Mock private PayrollRunEventService eventService;
     @Mock private PayrollRunStepService stepService;
+    @Mock private PayrollRunEligibilityService eligibilityService;
+    @Mock private PayrollLopCalculationService lopCalculationService;
 
     private PayrollRunReviewService service;
 
@@ -52,7 +54,7 @@ class PayrollRunReviewServiceTest {
     @BeforeEach
     void setUp() {
         service = new PayrollRunReviewService(payrollRunReviewItemRepository, payrollRunRepository,
-                attendancePenaltyService, employeeRepository, userRepository, auditService, auditSnapshot, penaltyDisputeRepository, eventService, stepService);
+                attendancePenaltyService, employeeRepository, userRepository, auditService, auditSnapshot, penaltyDisputeRepository, eventService, stepService, eligibilityService, lopCalculationService);
 
         User actor = User.builder().id(actorId).email(actorEmail).build();
         lenient().when(userRepository.findByEmail(actorEmail)).thenReturn(Optional.of(actor));
@@ -69,7 +71,7 @@ class PayrollRunReviewServiceTest {
     }
 
     @Test
-    void generateItemsForEmployee_createsLeaveAndPenaltyAndNoAttendanceItems() {
+    void generateItemsForEmployee_createsPenaltyAndNoAttendanceItems_butNoItemForUnpaidLeave() {
         LeaveType unpaid = LeaveType.builder().id(UUID.randomUUID()).name("Unpaid Leave").build();
         LeaveRequest leaveRequest = LeaveRequest.builder().id(UUID.randomUUID()).employeeUserId(employeeId)
                 .leaveType(unpaid).startDate(LocalDate.of(2026, 10, 28)).endDate(LocalDate.of(2026, 10, 28))
@@ -92,14 +94,10 @@ class PayrollRunReviewServiceTest {
         org.mockito.ArgumentCaptor<List<PayrollRunReviewItem>> captor = org.mockito.ArgumentCaptor.forClass(List.class);
         verify(payrollRunReviewItemRepository).saveAll(captor.capture());
         List<PayrollRunReviewItem> items = captor.getValue();
-        assertEquals(3, items.size());
+        // PRK-03: the unpaid leave request itself is listed by the Leave Applied step, so it is not a review item.
+        assertEquals(2, items.size());
 
-        PayrollRunReviewItem leaveItem = items.stream().filter(i -> PayrollReviewItemSourceType.LEAVE_UNPAID.equals(i.getSourceType())).findFirst().orElseThrow();
-        assertEquals(PayrollRunReviewStepType.LEAVE_APPLIED, leaveItem.getStepType());
-        assertEquals(leaveRequest.getId(), leaveItem.getSourceId());
-        assertEquals(0, new BigDecimal("1").compareTo(leaveItem.getDays()));
-        assertEquals("Unpaid Leave", leaveItem.getLeaveTypeName());
-        assertEquals(LeaveReviewDecision.PENDING, leaveItem.getDecision());
+        assertTrue(items.stream().noneMatch(i -> PayrollReviewItemSourceType.LEAVE_UNPAID.equals(i.getSourceType())));
 
         PayrollRunReviewItem penaltyItem = items.stream().filter(i -> PayrollReviewItemSourceType.PENALTY.equals(i.getSourceType())).findFirst().orElseThrow();
         assertEquals(PayrollRunReviewStepType.LEAVE_APPLIED, penaltyItem.getStepType());

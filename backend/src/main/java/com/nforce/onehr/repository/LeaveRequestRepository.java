@@ -134,4 +134,10 @@ public interface LeaveRequestRepository extends JpaRepository<LeaveRequest, UUID
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
     @org.springframework.data.jpa.repository.Query("SELECT r FROM LeaveRequest r WHERE r.id = :id")
     java.util.Optional<LeaveRequest> findLockedById(@org.springframework.data.repository.query.Param("id") java.util.UUID id);
+
+    /** PRK-03 Leave Applied: every leave overlapping the cycle for the run's employees, in the given statuses. */
+    @Query("SELECT r FROM LeaveRequest r JOIN FETCH r.leaveType WHERE r.employeeUserId IN :employeeUserIds "
+            + "AND r.status IN :statuses AND r.startDate <= :to AND r.endDate >= :from ORDER BY r.startDate, r.createdAt")
+    List<LeaveRequest> findInCycle(@Param("employeeUserIds") java.util.Collection<UUID> employeeUserIds,
+            @Param("statuses") java.util.Collection<String> statuses, @Param("from") LocalDate from, @Param("to") LocalDate to);
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fmtSnapshotValue, plain } from './auditFormat';
+import { affectedPersonText, fmtSnapshotValue, plain } from './auditFormat';
 
 describe('fmtSnapshotValue', () => {
   it('shows a changed value as "before to after"', () => {
@@ -23,5 +23,15 @@ describe('fmtSnapshotValue', () => {
 describe('plain', () => {
   it('turns the backend\'s "no affected user" dash into a plain dash', () => {
     expect(plain('—')).toBe('-');
+  });
+});
+
+describe('affectedPersonText', () => {
+  it('shows the employee number then the name', () => {
+    expect(affectedPersonText('NF-00012', 'Neha Joshi')).toBe('NF-00012 - Neha Joshi');
+  });
+  it('falls back to the name, or a dash, never an id', () => {
+    expect(affectedPersonText(null, 'Neha Joshi')).toBe('Neha Joshi');
+    expect(affectedPersonText('', '—')).toBe('-');
   });
 });

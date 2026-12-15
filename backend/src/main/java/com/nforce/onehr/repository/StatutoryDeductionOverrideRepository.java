@@ -16,4 +16,6 @@ public interface StatutoryDeductionOverrideRepository extends JpaRepository<Stat
             UUID employeeId, String ruleType, LocalDate cycleStart, LocalDate cycleEnd);
 
     List<StatutoryDeductionOverride> findByEmployeeId(UUID employeeId);
+
+    List<StatutoryDeductionOverride> findByRuleTypeAndCycleStartAndCycleEnd(String ruleType, LocalDate cycleStart, LocalDate cycleEnd);
 }

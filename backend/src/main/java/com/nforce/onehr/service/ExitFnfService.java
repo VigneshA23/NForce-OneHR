@@ -52,6 +52,7 @@ public class ExitFnfService {
     private final StatutoryDeductionService statutoryService;
     private final AuditService auditService;
     private final NotificationService notificationService;
+    private final PayrollRunRepository payrollRunRepository;
 
     // ================================================================== pure rules (unit-tested)
 
@@ -92,6 +93,63 @@ public class ExitFnfService {
         ExitCase c = load(caseId);
         return toSheet(c, fnfRepository.findByCaseId(caseId).orElse(null), List.of());
     }
+
+    // ================================================================== payroll run (PRK-04)
+
+    /** One exit case of a payroll cycle and where its settlement stands. {@code netAmount} is null until a sheet exists. */
+    public record CycleEntry(UUID caseId, UUID employeeId, LocalDate lastWorkingDay, BigDecimal netAmount, boolean finalized, UUID payrollRunId) {}
+
+    /** One line of a finalised settlement as it goes onto a payslip. */
+    public record RunLine(String lineType, String description, String direction, BigDecimal amount) {}
+
+    /** Settlement lines the payroll run already pays itself (the final month's salary and its statutory deductions). */
+    private static final Set<String> PAID_BY_RUN = Set.of(ExitSettlementLine.SALARY, ExitSettlementLine.STATUTORY);
+
+    /** Exits with a last working day in the cycle, for the given employees, with their settlement status. */
+    @Transactional(readOnly = true)
+    public List<CycleEntry> cycleEntries(Collection<UUID> employeeIds, LocalDate from, LocalDate to) {
+        if (employeeIds.isEmpty()) return List.of();
+        List<CycleEntry> out = new ArrayList<>();
+        for (ExitCase c : caseRepository.findInCycle(employeeIds, from, to, OPEN_FOR_FNF_OR_APPROVED)) {
+            ExitFnf f = fnfRepository.findByCaseId(c.getId()).orElse(null);
+            out.add(new CycleEntry(c.getId(), c.getEmployeeUserId(), c.getFinalLwd(), f == null || f.getCalculatedAt() == null ? null : f.getNetAmount(),
+                    f != null && f.isFinalized(), f == null ? null : f.getPayrollRunId()));
+        }
+        return out;
+    }
+
+    /**
+     * Claims the employee's finalised settlement for this run and returns the lines to post on the payslip. A settlement
+     * already added to another run is skipped, so it is never paid twice; claiming it again for the same run is harmless.
+     * The final month's salary and statutory deductions are left out: the run calculates those itself.
+     */
+    @Transactional
+    public List<RunLine> claimForRun(UUID employeeId, LocalDate from, LocalDate to, UUID runId) {
+        List<RunLine> out = new ArrayList<>();
+        for (ExitCase c : caseRepository.findInCycle(List.of(employeeId), from, to, OPEN_FOR_FNF_OR_APPROVED)) {
+            ExitFnf f = fnfRepository.findByCaseId(c.getId()).orElse(null);
+            if (f == null || !f.isFinalized()) continue;
+            if (f.getPayrollRunId() != null && !f.getPayrollRunId().equals(runId)) continue;
+            f.setPayrollRunId(runId);
+            fnfRepository.save(f);
+            for (ExitSettlementLine l : lineRepository.findByCaseId(c.getId())) {
+                if (PAID_BY_RUN.contains(l.getLineType()) || l.getAmount() == null || l.getAmount().signum() == 0) continue;
+                out.add(new RunLine(l.getLineType(), l.getDescription(), l.getDirection(), l.getAmount()));
+            }
+        }
+        return out;
+    }
+
+    /** Un-claims every settlement added to the run, so the next Process Payroll re-adds exactly the finalised ones. */
+    @Transactional
+    public void releaseRun(UUID runId) {
+        for (ExitFnf f : fnfRepository.findByPayrollRunId(runId)) {
+            f.setPayrollRunId(null);
+            fnfRepository.save(f);
+        }
+    }
+
+    private static final Set<String> OPEN_FOR_FNF_OR_APPROVED = Set.of(ExitCase.APPROVED, ExitCase.CLEARANCE_COMPLETED, ExitCase.COMPLETED);
 
     // ================================================================== calculating
 
@@ -283,6 +341,12 @@ public class ExitFnfService {
         ExitFnf f = fnfRepository.findByCaseId(caseId).orElseThrow(() -> new IllegalStateException("There is no F&F to reopen"));
         if (!f.isFinalized()) throw new IllegalStateException("The F&F is not finalized");
         if (reason == null || reason.isBlank()) throw new IllegalArgumentException("A reason is required to reopen the F&F");
+        if (f.getPayrollRunId() != null) {
+            // PRK-04: already on a payslip. Once that run is locked the payslip is final, so unlock the run first.
+            boolean locked = payrollRunRepository.findById(f.getPayrollRunId()).map(r -> PayrollRunStatus.LOCKED.equals(r.getStatus())).orElse(false);
+            if (locked) throw new IllegalStateException("This settlement is already in a locked payroll run. Unlock that run before reopening the F&F.");
+            f.setPayrollRunId(null);
+        }
         f.setStatus(ExitFnf.DRAFT);
         f.setReopenCount(f.getReopenCount() + 1);
         f.setReopenReason(reason.trim());
