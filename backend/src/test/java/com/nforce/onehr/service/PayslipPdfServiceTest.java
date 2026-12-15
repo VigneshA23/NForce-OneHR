@@ -173,17 +173,17 @@ class PayslipPdfServiceTest {
     }
 
     @Test
-    void render_payslipFields_showsOnlyTheConfiguredIdentityFields() throws IOException {
+    void render_identityFields_alwaysFollowTheTemplate_evenWhenThePayGroupSavedAShorterList() throws IOException {
         PayslipPdfModel base = model(List.of(new Line("Basic", bd("100.00"))), List.of(), bd("100.00"), bd("0"), bd("100.00"));
-        PayslipExtras extras = extras(false, null, null, List.of("uan", "pan"), "UAN999", null, "ABCDE1234F", "RIGHT", List.of(), List.of());
-        PayslipPdfModel withFields = withExtras(base, extras);
+        PayslipExtras extras = extras(false, null, null, List.of("department", "designation", "dateOfJoining"), "UAN999", null, "ABCDE1234F", "RIGHT", List.of(), List.of());
 
-        String text = text(service.render(withFields));
+        String text = text(service.render(withExtras(base, extras)));
 
+        for (String label : List.of("Employee Number", "Date Joined", "Department", "Designation", "Payment Mode", "UAN", "PAN Number")) {
+            assertTrue(text.contains(label), label + " missing in:\n" + text);
+        }
         assertTrue(text.contains("UAN999"), text);
         assertTrue(text.contains("ABCDE1234F"), text);
-        assertFalse(text.contains("Department"), text);
-        assertFalse(text.contains("Designation"), text);
     }
 
     @Test
@@ -198,20 +198,21 @@ class PayslipPdfServiceTest {
     }
 
     @Test
-    void render_excludeNaFields_dropsABlankFieldInsteadOfPrintingADash() throws IOException {
+    void render_missingIdentityValues_keepTheirLabelWithABlankPlaceholder() throws IOException {
         PayslipPdfModel base = new PayslipPdfModel("NForce One Pvt Ltd", "INR", "November 2026",
                 LocalDate.of(2026, 10, 26), LocalDate.of(2026, 11, 25),
                 "Asha Rao", "EMP001", null, null, null,
                 31, 31, bd("0"), List.of(), List.of(), bd("0"), bd("0"), bd("0"), null, null, null,
                 PayslipExtras.none(), null);
+        // No UAN on file, and the pay group asked to exclude N/A fields: the template still keeps the slot.
         PayslipExtras extras = extras(true, null, null, List.of("department", "pan"), null, null, "ABCDE1234F", "RIGHT", List.of(), List.of());
-        PayslipPdfModel withExclude = withExtras(base, extras);
 
-        String text = text(service.render(withExclude));
+        String text = text(service.render(withExtras(base, extras)));
 
-        assertTrue(text.contains("PAN Number"), text);
-        assertTrue(text.contains("ABCDE1234F"), text);
-        assertFalse(text.contains("Department"), text);
+        assertTrue(text.contains("UAN"), text);
+        assertTrue(text.contains("Department"), text);
+        assertTrue(text.contains("PAN Number") && text.contains("ABCDE1234F"), text);
+        assertFalse(text.contains("EMP001 -") || text.contains("UAN -"), text);
     }
 
     @Test

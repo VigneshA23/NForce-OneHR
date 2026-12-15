@@ -78,7 +78,8 @@ class SalaryStructureResolutionServiceTest {
 
         assertCloseTo(new BigDecimal("226008"), resolved.get(basic.getId()), "Basic annual");
         assertCloseTo(new BigDecimal("27120"), resolved.get(employerPf.getId()), "Employer PF annual");
-        assertCloseTo(new BigDecimal("10865"), resolved.get(gratuity.getId()), "Gratuity annual");
+        // CTC calculator: Gratuity = ROUND(monthly Basic x 4.81%, 0) -> 18,834 x 4.807692% = 905.48 -> 905/mo.
+        assertCloseTo(new BigDecimal("10860"), resolved.get(gratuity.getId()), "Gratuity annual");
 
         // The defining property, independent of rounding: Gross (earnings) + contributions must
         // reconstruct the original CTC exactly — contributions are additive ON TOP of Gross, never

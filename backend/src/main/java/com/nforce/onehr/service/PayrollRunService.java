@@ -1007,12 +1007,11 @@ public class PayrollRunService {
         // this class already uses throughout), not re-derived from annual CTC, so proration is
         // reflected exactly once, by construction.
         BigDecimal basicAmount = BigDecimal.ZERO;
+        Map<UUID, BigDecimal> monthlyByComponentId = monthlyWholeRupees(components, annualByComponentId, prorationFactor);
         for (SalaryStructureComponent sc : components) {
             SalaryComponent catalog = sc.getComponent();
-            BigDecimal monthlyBase = annualByComponentId.get(sc.getId())
-                    .divide(BigDecimal.valueOf(MONTHS_PER_YEAR), 6, RoundingMode.HALF_UP);
             boolean prorated = catalog.isProrateOnLop();
-            BigDecimal amount = (prorated ? monthlyBase.multiply(prorationFactor) : monthlyBase).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal amount = monthlyByComponentId.get(sc.getId());
 
             // CONTRIBUTION-type structure components (Employer PF, Gratuity) exist here only so
             // SalaryStructureResolutionService can carve them out of Gross when resolving Basic —
@@ -1199,12 +1198,11 @@ public class PayrollRunService {
         BigDecimal grossPay = BigDecimal.ZERO;
         BigDecimal totalDeductions = BigDecimal.ZERO;
         BigDecimal basicAmount = BigDecimal.ZERO;
+        Map<UUID, BigDecimal> monthlyByComponentId = monthlyWholeRupees(components, annualByComponentId, prorationFactor);
         for (SalaryStructureComponent sc : components) {
             SalaryComponent catalog = sc.getComponent();
-            BigDecimal monthlyBase = annualByComponentId.get(sc.getId())
-                    .divide(BigDecimal.valueOf(MONTHS_PER_YEAR), 6, RoundingMode.HALF_UP);
             boolean prorated = catalog.isProrateOnLop();
-            BigDecimal amount = (prorated ? monthlyBase.multiply(prorationFactor) : monthlyBase).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal amount = monthlyByComponentId.get(sc.getId());
             if (EARNING_TYPES.contains(catalog.getType())) {
                 grossPay = grossPay.add(amount);
             } else if (DEDUCTION_TYPES.contains(catalog.getType())) {
@@ -1348,5 +1346,39 @@ public class PayrollRunService {
                         .prorated(li.isProrated())
                         .build()).collect(Collectors.toList()))
                 .build();
+    }
+
+    /**
+     * Monthly payslip amount per structure component, in whole rupees (CTC calculator / payslip
+     * template). Each line is annual / 12 (x proration when the component prorates on LOP),
+     * rounded half-up; the BALANCING_REMAINDER earning (Special Allowance) then absorbs the
+     * rounding so total earnings equal the exact monthly gross rounded once, never drifting a
+     * rupee from the calculator's Gross.
+     */
+    private static Map<UUID, BigDecimal> monthlyWholeRupees(List<SalaryStructureComponent> components,
+                                                            Map<UUID, BigDecimal> annualByComponentId,
+                                                            BigDecimal prorationFactor) {
+        Map<UUID, BigDecimal> monthly = new HashMap<>();
+        BigDecimal exactEarnings = BigDecimal.ZERO;
+        BigDecimal roundedEarnings = BigDecimal.ZERO;
+        SalaryStructureComponent remainder = null;
+        for (SalaryStructureComponent sc : components) {
+            SalaryComponent catalog = sc.getComponent();
+            BigDecimal exact = annualByComponentId.get(sc.getId())
+                    .divide(BigDecimal.valueOf(MONTHS_PER_YEAR), 6, RoundingMode.HALF_UP);
+            if (catalog.isProrateOnLop()) exact = exact.multiply(prorationFactor);
+            BigDecimal rounded = exact.setScale(0, RoundingMode.HALF_UP).setScale(2);
+            monthly.put(sc.getId(), rounded);
+            if (EARNING_TYPES.contains(catalog.getType())) {
+                exactEarnings = exactEarnings.add(exact);
+                roundedEarnings = roundedEarnings.add(rounded);
+                if (SalaryCalculationType.BALANCING_REMAINDER.equals(sc.getCalcType())) remainder = sc;
+            }
+        }
+        if (remainder != null) {
+            BigDecimal drift = exactEarnings.setScale(0, RoundingMode.HALF_UP).subtract(roundedEarnings);
+            monthly.put(remainder.getId(), monthly.get(remainder.getId()).add(drift));
+        }
+        return monthly;
     }
 }
