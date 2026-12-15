@@ -13,11 +13,3 @@ WHERE sc.component_id = c.id
   AND c.type = 'CONTRIBUTION'
   AND (c.name ILIKE '%pf%' OR c.name ILIKE '%provident%')
   AND sc.cap IS NULL;
-
--- 2. Professional Tax by monthly gross, as in the calculator: up to 15,000 -> 0,
---    up to 20,000 -> 150, above -> 200. The flat "amount" stays in place as a fallback.
-UPDATE statutory_rules
-SET slab_config = slab_config || '{"slabs":[{"upTo":15000,"amount":0},{"upTo":20000,"amount":150},{"amount":200}]}'::jsonb
-WHERE rule_type = 'PROFESSIONAL_TAX'
-  AND effective_to IS NULL
-  AND NOT (slab_config ? 'slabs');
