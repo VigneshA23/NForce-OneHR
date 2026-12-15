@@ -336,6 +336,23 @@ class PayslipPdfServiceTest {
     }
 
     @Test
+    void render_earnings_followTheTemplateSequence_withHrasFullName() throws IOException {
+        // Catalog with no saved order -> alphabetical, exactly as it arrived on the real payslip.
+        PayslipPdfModel m = model(List.of(
+                        new Line("Basic", bd("47361.00")), new Line("Conveyance Allowance", bd("1600.00")),
+                        new Line("Food Allowance", bd("1100.00")), new Line("HRA", bd("18944.00")),
+                        new Line("LTA (Travel Reimbursement)", bd("9472.00")), new Line("Other/Special Allowance", bd("17345.00"))),
+                List.of(), bd("95822.00"), bd("0"), bd("95822.00"));
+
+        String text = text(service.render(m));
+
+        int basic = text.indexOf("Basic"), hra = text.indexOf("HRA (House Rent"), lta = text.indexOf("LTA (Travel"),
+                other = text.indexOf("Other/Special Allowance"), conveyance = text.indexOf("Conveyance Allowance"),
+                food = text.indexOf("Food Allowance");
+        assertTrue(basic >= 0 && basic < hra && hra < lta && lta < other && other < conveyance && conveyance < food, text);
+    }
+
+    @Test
     void render_netPayInWords_alwaysPrints() throws IOException {
         String text = text(service.render(model(List.of(new Line("Basic", bd("37216.00"))), List.of(),
                 bd("37216.00"), bd("0.00"), bd("37216.00"))));

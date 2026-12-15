@@ -276,7 +276,7 @@ class PayslipServiceTest {
     }
 
     @Test
-    void componentsPrint_inTheCatalogsDisplayOrder_notAlphabetically() throws IOException {
+    void componentsPrint_inTheTemplateSequence_evenWhenTheCatalogOrderDiffers() throws IOException {
         stubUser("emp@x.com", employeeId, "EMPLOYEE");
         PayslipLineItem basic = item("Basic", SalaryComponentType.EARNING, "50000.00");
         PayslipLineItem hra = item("House Rent Allowance", SalaryComponentType.EARNING, "20000.00");
@@ -288,7 +288,8 @@ class PayslipServiceTest {
         PayslipFile file = service.getMyPayslipPdf("emp@x.com", "2026-11");
 
         String text = text(file.data());
-        assertTrue(text.indexOf("House Rent Allowance") < text.indexOf("Basic"), text);
+        // Catalog puts HRA first, but the payslip template always starts with Basic.
+        assertTrue(text.indexOf("Basic") < text.indexOf("House Rent Allowance"), text);
     }
 
     @Test
