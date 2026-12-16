@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Download, Filter, UsersRound, UserCheck } from 'lucide-react';
 import { usePaged } from '../../components/usePaged';
 import { TablePagination } from '../../components/TablePagination';
@@ -6,6 +6,7 @@ import * as XLSX from 'xlsx';
 import { autoSizeColumns } from '../../lib/xlsxColumns';
 import { benchApi, BENCH_REASON_LABELS, CLOSE_REASON_LABELS, type AgingConfig, type AllocationOption, type BenchCloseReason, type BenchListRow } from '../../api/bench';
 import { skillsApi, type Skill } from '../../api/skills';
+import { skillMasterApi, type SkillMasterOption } from '../../api/talentMasterData';
 import { toExportRows } from './benchExport';
 import { card, CardTitle, Empty, ErrorBox, ghostBtn, inputStyle, labelStyle, PersonCell, Pill, primaryBtn, td, th, todayLocal } from './ui';
 
@@ -76,8 +77,10 @@ function EndBenchPanel({ token, row, onDone, onCancel }: { token: string; row: B
 export default function BenchListSection({ token }: { token: string }) {
   const [config, setConfig] = useState<AgingConfig | null>(null);
   const [taxonomy, setTaxonomy] = useState<Skill[]>([]);
+  const [masterSkills, setMasterSkills] = useState<SkillMasterOption[]>([]);
   const [bucket, setBucket] = useState('');
-  const [skillIds, setSkillIds] = useState<string[]>([]);
+  // ONEHR-1121: selected skills are names, so any skill an employee picked on My Skills is searchable.
+  const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
   const [skillQuery, setSkillQuery] = useState('');
   const [mode, setMode] = useState<'AND' | 'OR'>('OR');
   const [rows, setRows] = useState<BenchListRow[] | null>(null);
@@ -88,25 +91,45 @@ export default function BenchListSection({ token }: { token: string }) {
   useEffect(() => {
     benchApi.agingConfig(token).then(setConfig).catch(() => setConfig(null));
     skillsApi.taxonomy(token).then(setTaxonomy).catch(() => setTaxonomy([]));
+    skillMasterApi.listActive(token).then(setMasterSkills).catch(() => setMasterSkills([]));
   }, [token]);
 
   const load = useCallback(() => {
-    benchApi.list(token, { bucket: bucket || undefined, skillIds, mode })
+    benchApi.list(token, { bucket: bucket || undefined, skills: selectedSkills, mode })
       .then(r => { setRows(r); setError(''); })
       .catch(e => setError(e instanceof Error ? e.message : 'Failed to load the bench list'));
-  }, [token, bucket, skillIds, mode]);
+  }, [token, bucket, selectedSkills, mode]);
 
   useEffect(load, [load]);
 
-  const q = skillQuery.trim().toLowerCase();
-  const visibleSkills = taxonomy.filter(s => skillIds.includes(s.id) || s.skill.toLowerCase().includes(q));
+  // Every searchable skill name: the Skills master list employees pick from on My Skills, plus the
+  // rating taxonomy — one chip per name, case-insensitive.
+  const allSkills = useMemo(() => {
+    const byKey = new Map<string, string>();
+    [...masterSkills.map(s => s.name), ...taxonomy.map(s => s.skill)].forEach(name => {
+      const key = name?.trim().toLowerCase();
+      if (key && !byKey.has(key)) byKey.set(key, name.trim());
+    });
+    return [...byKey.values()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  }, [masterSkills, taxonomy]);
 
-  function toggleSkill(id: string) {
-    setSkillIds(prev => (prev.includes(id) ? prev.filter(s => s !== id) : [...prev, id]));
+  const q = skillQuery.trim().toLowerCase();
+  const isSelected = (name: string) => selectedSkills.some(s => s.toLowerCase() === name.toLowerCase());
+  const visibleSkills = [
+    ...selectedSkills.filter(s => !allSkills.some(a => a.toLowerCase() === s.toLowerCase())),
+    ...allSkills.filter(s => isSelected(s) || s.toLowerCase().includes(q)),
+  ];
+  // A skill typed that is in neither list (e.g. an older free-text profile skill) can still be searched.
+  const canSearchTyped = q.length > 0 && !allSkills.some(s => s.toLowerCase() === q) && !isSelected(q);
+
+  function toggleSkill(name: string) {
+    setSelectedSkills(prev => (prev.some(s => s.toLowerCase() === name.toLowerCase())
+      ? prev.filter(s => s.toLowerCase() !== name.toLowerCase())
+      : [...prev, name]));
   }
 
   function exportXlsx() {
-    const sheet = toExportRows(rows ?? [], skillIds.length);
+    const sheet = toExportRows(rows ?? [], selectedSkills.length);
     const wb = XLSX.utils.book_new();
     const ws = XLSX.utils.json_to_sheet(sheet);
     if (sheet.length > 0) autoSizeColumns(ws, sheet, Object.keys(sheet[0])); // ONEHR-731: no truncated columns
@@ -127,17 +150,21 @@ export default function BenchListSection({ token }: { token: string }) {
             </select>
           </div>
           <div style={{ flex: 1, minWidth: 260 }}>
-            <label style={labelStyle}>Skills ({skillIds.length} selected)</label>
+            <label style={labelStyle}>Skills ({selectedSkills.length} selected)</label>
             <input value={skillQuery} onChange={e => setSkillQuery(e.target.value)} placeholder="Search skills…" aria-label="Search skills" style={{ ...inputStyle, marginBottom: 8 }} />
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', maxHeight: 140, overflowY: 'auto' }}>
-              {taxonomy.length === 0 && <span style={{ fontSize: 12, color: 'var(--txt-dim)' }}>No skills in the taxonomy yet. Add some in Settings.</span>}
-              {taxonomy.length > 0 && visibleSkills.length === 0 && <span style={{ fontSize: 12, color: 'var(--txt-dim)' }}>No skill matches "{skillQuery}".</span>}
+              {allSkills.length === 0 && !canSearchTyped && <span style={{ fontSize: 12, color: 'var(--txt-dim)' }}>No skills set up yet. Add some in Settings.</span>}
               {visibleSkills.map(s => (
-                <button key={s.id} type="button" onClick={() => toggleSkill(s.id)} aria-pressed={skillIds.includes(s.id)}
-                  className={skillIds.includes(s.id) ? 'nf-bn-chip is-on' : 'nf-bn-chip'}>
-                  {s.skill}
+                <button key={s.toLowerCase()} type="button" onClick={() => toggleSkill(s)} aria-pressed={isSelected(s)}
+                  className={isSelected(s) ? 'nf-bn-chip is-on' : 'nf-bn-chip'}>
+                  {s}
                 </button>
               ))}
+              {canSearchTyped && (
+                <button type="button" onClick={() => { toggleSkill(skillQuery.trim()); setSkillQuery(''); }} className="nf-bn-chip">
+                  Search for "{skillQuery.trim()}"
+                </button>
+              )}
             </div>
           </div>
           <div style={{ width: 170 }}>
@@ -162,7 +189,7 @@ export default function BenchListSection({ token }: { token: string }) {
             <thead>
               <tr>
                 <th style={th}>Employee</th><th style={th}>Reason</th><th style={th}>Days</th><th style={th}>Bucket</th>
-                {skillIds.length > 0 && <th style={th}>Match</th>}<th style={th}>Skills</th><th style={th} />
+                {selectedSkills.length > 0 && <th style={th}>Match</th>}<th style={th}>Skills</th><th style={th} />
               </tr>
             </thead>
             <tbody>
@@ -172,7 +199,7 @@ export default function BenchListSection({ token }: { token: string }) {
                   <td style={td}>{BENCH_REASON_LABELS[r.reasonCode]}</td>
                   <td style={td}><Pill tone="warn">{r.daysOnBench} days</Pill></td>
                   <td style={td}>{r.agingBucket ? <Pill tone="info">{r.agingBucket}</Pill> : '-'}</td>
-                  {skillIds.length > 0 && <td style={td}><Pill tone="ok">{r.matchScore}/{skillIds.length}</Pill></td>}
+                  {selectedSkills.length > 0 && <td style={td}><Pill tone="ok">{r.matchScore}/{selectedSkills.length}</Pill></td>}
                   <td style={td}>{r.skills.length ? <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>{r.skills.map(sk => <span key={sk} className="nf-bn-chip is-static">{sk}</span>)}</div> : <span style={{ color: 'var(--txt-dim)' }}>-</span>}</td>
                   <td style={{ ...td, textAlign: 'right' }}><button type="button" style={ghostBtn} onClick={() => setEnding(r)}>End bench</button></td>
                 </tr>

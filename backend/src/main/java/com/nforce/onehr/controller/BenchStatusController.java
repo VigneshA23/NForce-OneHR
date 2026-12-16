@@ -75,8 +75,9 @@ public class BenchStatusController {
     @PreAuthorize("hasAuthority('bench:VIEW:ALL')")
     public List<BenchListRow> list(@RequestParam(required = false) String bucket,
                                     @RequestParam(required = false) Set<UUID> skillIds,
+                                    @RequestParam(required = false) Set<String> skills,
                                     @RequestParam(defaultValue = "OR") String mode) {
-        return reportService.list(bucket, skillIds, mode);
+        return reportService.list(bucket, skillIds, skills, mode);
     }
 
     /** US-A06: allocations the employee of this episode could be linked to when ending bench. */

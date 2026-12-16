@@ -154,6 +154,28 @@ class BenchReportServiceTest {
         assertEquals(List.of("Cat", "Ann"), sqlSearch.stream().map(BenchListRow::employeeName).toList());
     }
 
+    @Test
+    void list_searchesByAnySkillNameFromMySkills_notOnlyTheTaxonomy() {
+        // ONEHR-1121: "Cucumber" is in the Skills master list employees pick from, not in the taxonomy.
+        when(profileSkillRepository.findByEmployeeUserIdInOrderByCreatedAtAsc(any())).thenReturn(List.of(
+                EmployeeSkill.builder().employeeUserId(cat).skillName("Cucumber").proficiencyLevel("Beginner").build(),
+                EmployeeSkill.builder().employeeUserId(bob).skillName("cucumber ").proficiencyLevel("Expert").build()));
+
+        List<BenchListRow> byName = service.list(null, null, Set.of("CUCUMBER"), "OR");
+        assertEquals(List.of("Cat", "Bob"), byName.stream().map(BenchListRow::employeeName).toList());
+        assertEquals(1, byName.get(0).matchScore());
+
+        // a taxonomy name works by name too, and mixes with a profile-only skill under AND
+        List<BenchListRow> and = service.list(null, null, Set.of("java", "Cucumber"), "AND");
+        assertEquals(List.of("Bob"), and.stream().map(BenchListRow::employeeName).toList());
+        assertEquals(2, and.get(0).matchScore());
+
+        // the same skill asked for by id and by name counts once
+        List<BenchListRow> both = service.list(null, Set.of(javaId), Set.of("Java"), "AND");
+        assertEquals(List.of("Ann", "Bob"), both.stream().map(BenchListRow::employeeName).toList());
+        assertEquals(1, both.get(0).matchScore());
+    }
+
     // ---- dashboard ----
 
     @Test

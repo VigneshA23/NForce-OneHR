@@ -138,10 +138,12 @@ export const benchApi = {
 
   team: (token: string) => send<TeamBenchRecord[]>(token, '/api/bench-status/team', 'GET'),
 
-  list: (token: string, filter: { bucket?: string; skillIds?: string[]; mode?: 'AND' | 'OR' }) => {
+  /** ONEHR-1121: `skills` are skill names (any skill from My Skills); `skillIds` are taxonomy ids. */
+  list: (token: string, filter: { bucket?: string; skillIds?: string[]; skills?: string[]; mode?: 'AND' | 'OR' }) => {
     const q = new URLSearchParams();
     if (filter.bucket) q.set('bucket', filter.bucket);
     (filter.skillIds ?? []).forEach(id => q.append('skillIds', id));
+    (filter.skills ?? []).forEach(name => q.append('skills', name));
     if (filter.mode) q.set('mode', filter.mode);
     const qs = q.toString();
     return send<BenchListRow[]>(token, `/api/bench-status${qs ? `?${qs}` : ''}`, 'GET');
