@@ -353,6 +353,30 @@ class LeaveBalanceServiceTest {
     }
 
     @Test
+    void penaltyDebit_ofAFullDay_isNotTakenFromAHalfDayBalance_theWholeDayIsLeftForLossOfPay() {
+        LeaveBalance b = put(annual, Y, "5", "4.5");
+
+        assertDays("0", service.debitUpTo(emp, annual, LocalDate.of(Y, 3, 10), BigDecimal.ONE));
+        assertDays("4.5", b.getUsedDays());
+    }
+
+    @Test
+    void penaltyDebit_ofAFullDay_withOneAndAHalfLeft_takesOnlyTheWholeDay() {
+        LeaveBalance b = put(annual, Y, "5", "3.5");
+
+        assertDays("1", service.debitUpTo(emp, annual, LocalDate.of(Y, 3, 10), BigDecimal.ONE));
+        assertDays("4.5", b.getUsedDays());
+    }
+
+    @Test
+    void penaltyDebit_ofAHalfDay_isTakenWhenAHalfDayIsAvailable() {
+        LeaveBalance b = put(annual, Y, "5", "4.5");
+
+        assertDays("0.5", service.debitUpTo(emp, annual, LocalDate.of(Y, 3, 10), new BigDecimal("0.5")));
+        assertDays("5", b.getUsedDays());
+    }
+
+    @Test
     void penaltyDebit_neverTouchesUnpaidOrMaternity() {
         assertDays("0", service.debitUpTo(emp, unpaid, LocalDate.of(Y, 3, 10), BigDecimal.ONE));
         assertDays("0", service.debitUpTo(emp, maternity, LocalDate.of(Y, 3, 10), BigDecimal.ONE));

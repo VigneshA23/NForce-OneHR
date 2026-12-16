@@ -533,6 +533,17 @@ public class LeaveBalanceService {
         BigDecimal cfAvailable = cutoff == null || !date.isAfter(cutoff) ? carriedForwardAvailable(b) : ZERO;
         BigDecimal fromCf = cfAvailable.min(max);
         BigDecimal fromCurrent = b.getTotalDays().subtract(b.getUsedDays()).max(ZERO).min(max.subtract(fromCf));
+        // Paid leave covers a penalty only in full units: a whole day while a day or more is asked for, or the
+        // whole remaining part (e.g. a half day). A fraction short of that is not taken (the rest of the penalty
+        // becomes Loss of Pay), so 0.5 left against a 1-day penalty stays untouched and the whole day is LOP.
+        BigDecimal covered = fromCf.add(fromCurrent);
+        BigDecimal usable = max.compareTo(BigDecimal.ONE) >= 0
+                ? covered.setScale(0, java.math.RoundingMode.FLOOR)
+                : (covered.compareTo(max) >= 0 ? max : ZERO);
+        if (usable.compareTo(covered) < 0) {
+            fromCf = fromCf.min(usable);
+            fromCurrent = usable.subtract(fromCf);
+        }
         if (fromCf.signum() == 0 && fromCurrent.signum() == 0) return ZERO;
         b.setCarriedForwardUsedDays(b.getCarriedForwardUsedDays().add(fromCf));
         b.setUsedDays(b.getUsedDays().add(fromCurrent));

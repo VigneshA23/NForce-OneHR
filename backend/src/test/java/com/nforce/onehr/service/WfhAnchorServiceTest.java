@@ -174,6 +174,26 @@ class WfhAnchorServiceTest {
     }
 
     @Test
+    void theTeamDropdown_listsOnlyTheManagersOwnTeam_butEveryTeamForHr() {
+        UUID otherManager = UUID.randomUUID();
+        Employee mine = emp("Mine", "HYBRID"), theirs = emp("Theirs", "HYBRID");
+        givenManagerOf(mine, managerId);
+        givenManagerOf(theirs, otherManager);
+        when(historyRepository.findByEffectiveToIsNull()).thenReturn(List.of(
+                com.nforce.onehr.entity.EmployeeManagerHistory.builder().employeeUserId(mine.getUserId()).managerUserId(managerId).build(),
+                com.nforce.onehr.entity.EmployeeManagerHistory.builder().employeeUserId(theirs.getUserId()).managerUserId(otherManager).build()));
+        when(employeeRepository.findAllActiveWithDetails()).thenReturn(List.of(mine, theirs));
+        when(employeeRepository.findById(any())).thenReturn(Optional.empty());
+
+        WfhAnchorDtos.Scopes asManager = service.scopes("mgr@test.com");
+        assertEquals(List.of(managerId), asManager.teams().stream().map(WfhAnchorDtos.ScopeOption::id).toList());
+        assertTrue(asManager.departments().isEmpty() && asManager.locations().isEmpty());
+
+        WfhAnchorDtos.Scopes asHr = service.scopes("hr@test.com");
+        assertEquals(2, asHr.teams().size());
+    }
+
+    @Test
     void hr_setsAnyScope_andReplacesAnExistingRuleInPlace() {
         when(departmentRepository.existsById(deptId)).thenReturn(true);
         when(departmentRepository.findById(deptId)).thenReturn(Optional.of(dept));
