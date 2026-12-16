@@ -55,6 +55,8 @@ public class PayrollRunReviewService {
     private final PayrollRunStepService stepService;
     private final PayrollRunEligibilityService eligibilityService;
     private final PayrollLopCalculationService lopCalculationService;
+    private final LeaveDebtService leaveDebtService;
+    private final LeaveBalanceRepository leaveBalanceRepository;
 
     @Transactional
     public void generateItemsForEmployee(PayrollRun run, UUID employeeId, PayCycleWindow window,
@@ -95,6 +97,32 @@ public class PayrollRunReviewService {
                     .days(BigDecimal.ONE)
                     .decision(NoAttendanceReviewDecision.PENDING)
                     .build());
+        }
+
+        // V365: leave taken beyond credits that will never arrive. HR's decision is kept apart (LeaveDebtSettlement),
+        // so it survives this rebuild as long as the debt is still the same number of days.
+        List<LeaveDebtService.ReviewLine> debts = leaveDebtService.reviewLines(run.getId(), employeeId, window.end());
+        leaveDebtService.pruneDecisions(run.getId(), employeeId, debts);
+        for (LeaveDebtService.ReviewLine line : debts) {
+            LeaveDebtService.Debt d = line.debt();
+            PayrollRunReviewItem item = PayrollRunReviewItem.builder()
+                    .payrollRun(run)
+                    .employeeId(employeeId)
+                    .stepType(PayrollRunReviewStepType.LEAVE_DEBT)
+                    .sourceType(PayrollReviewItemSourceType.LEAVE_DEBT)
+                    .sourceId(d.balance().getId())
+                    .itemDate(window.end())
+                    .days(d.settleable())
+                    .leaveTypeName(d.type().getName() + " (" + LeaveBalanceService.yearLabel(d.year()) + ")")
+                    .decision(LeaveReviewDecision.PENDING)
+                    .build();
+            line.settlement().ifPresent(st -> {
+                item.setDecision(st.getDecision());
+                item.setComment(st.getComment());
+                item.setDecidedBy(st.getDecidedBy());
+                item.setDecidedAt(st.getDecidedAt());
+            });
+            items.add(item);
         }
 
         payrollRunReviewItemRepository.saveAll(items);
@@ -151,6 +179,47 @@ public class PayrollRunReviewService {
     public List<PayrollRunReviewItemResponse> listNoAttendance(UUID runId) {
         requireRun(runId);
         return toResponses(payrollRunReviewItemRepository.findByPayrollRunIdAndStepType(runId, PayrollRunReviewStepType.NO_ATTENDANCE));
+    }
+
+    /** V365: the run's leave debts (leave taken beyond credits that will never arrive). */
+    @Transactional(readOnly = true)
+    public List<PayrollRunReviewItemResponse> listLeaveDebt(UUID runId) {
+        requireRun(runId);
+        return toResponses(payrollRunReviewItemRepository.findByPayrollRunIdAndStepType(runId, PayrollRunReviewStepType.LEAVE_DEBT));
+    }
+
+    /**
+     * V365: HR's decision on one leave debt — MARK_LOP (loss of pay in this run; shows in the payslips once the payroll
+     * is processed again) or WAIVE (a reason is required). The balance gets the days back when the run is locked.
+     */
+    @Transactional
+    public PayrollRunReviewItemResponse decideLeaveDebt(UUID runId, UUID itemId, DecideLeaveDebtRequest req, String actorEmail) {
+        requireEditableRun(runId);
+        PayrollRunReviewItem item = payrollRunReviewItemRepository.findById(itemId)
+                .orElseThrow(() -> new NoSuchElementException("Review item not found: " + itemId));
+        if (!item.getPayrollRun().getId().equals(runId)) {
+            throw new IllegalArgumentException("Review item " + itemId + " does not belong to run " + runId);
+        }
+        if (!PayrollRunReviewStepType.LEAVE_DEBT.equals(item.getStepType())) {
+            throw new IllegalArgumentException("Review item " + itemId + " is not a leave debt");
+        }
+        LeaveBalance balance = leaveBalanceRepository.findById(item.getSourceId())
+                .orElseThrow(() -> new NoSuchElementException("Leave balance not found for review item " + itemId));
+
+        User actor = requireActor(actorEmail);
+        String before = auditSnapshot.toJson(itemSnapshot(item));
+        LeaveDebtSettlement settlement = leaveDebtService.decide(runId, balance, item.getDays(), req.getDecision(), req.getComment(), actor.getId());
+        item.setDecision(settlement.getDecision());
+        item.setComment(settlement.getComment());
+        item.setDecidedBy(actor.getId());
+        item.setDecidedAt(settlement.getDecidedAt());
+        item = payrollRunReviewItemRepository.save(item);
+
+        auditService.log(actor.getId(), "PAYROLL_RUN_REVIEW_LEAVE_DEBT_DECIDED", item.getId(), before,
+                auditSnapshot.toJson(itemSnapshot(item)));
+        stepService.touch(runId, PayrollRunStep.LEAVE_ATTENDANCE, actor.getId());
+        recordStepIfComplete(runId, PayrollRunReviewStepType.LEAVE_DEBT, actor.getId());
+        return toResponse(item);
     }
 
     @Transactional
@@ -296,7 +365,8 @@ public class PayrollRunReviewService {
     private void recordStepIfComplete(UUID runId, String stepType, UUID actorId) {
         if (isStepComplete(runId, stepType)) {
             eventService.recordStepCompleted(runId, actorId,
-                    PayrollRunReviewStepType.LEAVE_APPLIED.equals(stepType) ? "Leave Applied" : "No Attendance");
+                    PayrollRunReviewStepType.LEAVE_APPLIED.equals(stepType) ? "Leave Applied"
+                            : PayrollRunReviewStepType.LEAVE_DEBT.equals(stepType) ? "Leave Debts" : "No Attendance");
         }
     }
 

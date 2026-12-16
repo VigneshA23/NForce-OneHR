@@ -95,6 +95,7 @@ class ExitFnfServiceTest {
     @Mock private AdHocDeductionRepository adHocDeductionRepository;
     @Mock private ExitNoticeService noticeService;
     @Mock private LeaveExitService leaveExitService;
+    @Mock private LeaveDebtService leaveDebtService;
     @Mock private LeaveEncashmentService encashmentService;
     @Mock private StatutoryDeductionService statutoryService;
     @Mock private AuditService auditService;
@@ -124,6 +125,7 @@ class ExitFnfServiceTest {
         lenient().when(noticeService.monthlyPay(eq(empId), any(), eq(ExitNoticeService.BASIC))).thenReturn(new BigDecimal("15500"));
         lenient().when(encashmentService.monthlyBase(eq(empId), any(), anyString())).thenReturn(new BigDecimal("15500"));
         lenient().when(leaveExitService.encashableDays(empId)).thenReturn(new BigDecimal("4"));
+        lenient().when(leaveDebtService.exitRecoveryDays(empId)).thenReturn(BigDecimal.ZERO);
         lenient().when(expenseClaimRepository.findByEmployeeUserIdOrderByCreatedAtDesc(empId)).thenReturn(List.of());
         lenient().when(adHocDeductionRepository.findByEmployeeIdAndStatus(any(), anyString())).thenReturn(List.of());
         lenient().when(statutoryService.computeDeductions(any(), any(), any(), any(), any())).thenReturn(
@@ -160,6 +162,28 @@ class ExitFnfServiceTest {
         assertFalse(sheet.recoverable());
         assertEquals("Net Payable to Employee", sheet.netLabel());
         assertEquals(lwd.plusDays(2), sheet.paymentDate());
+    }
+
+    @Test
+    void calculate_leaveTakenBeyondTheEntitlement_isRecoveredAtTheEncashmentRate() {
+        when(leaveDebtService.exitRecoveryDays(empId)).thenReturn(new BigDecimal("2"));
+        FnfSheetDto sheet = service.calculate(exit.getId(), "hr@x.com");
+        // 2 days x 15500 / 30, the same rate leave is encashed at
+        assertEquals(new BigDecimal("1033.33"), amount(sheet.deductions(), ExitSettlementLine.LEAVE_RECOVERY));
+        assertEquals(new BigDecimal("6933.33"), sheet.totalDeductions());
+
+        // recalculated with nothing owed any more: the line goes
+        when(leaveDebtService.exitRecoveryDays(empId)).thenReturn(BigDecimal.ZERO);
+        assertNull(amount(service.calculate(exit.getId(), "hr@x.com").deductions(), ExitSettlementLine.LEAVE_RECOVERY));
+    }
+
+    @Test
+    void calculate_leaveRecoveryWithoutASalaryStructure_isAWarning_notALine() {
+        when(leaveDebtService.exitRecoveryDays(empId)).thenReturn(new BigDecimal("2"));
+        when(encashmentService.monthlyBase(eq(empId), any(), anyString())).thenReturn(null);
+        FnfSheetDto sheet = service.calculate(exit.getId(), "hr@x.com");
+        assertNull(amount(sheet.deductions(), ExitSettlementLine.LEAVE_RECOVERY));
+        assertTrue(sheet.warnings().stream().anyMatch(w -> w.startsWith("Leave taken beyond the entitlement could not be recovered")), sheet.warnings().toString());
     }
 
     @Test

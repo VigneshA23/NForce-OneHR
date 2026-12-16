@@ -276,9 +276,9 @@ export interface LeaveBalance {
   /** This year's full quota for this employee: credited + still to come. */
   annualQuotaDays?: number | null;
   upcomingCreditDays?: number | null;
-  /** What a new request may use, including credits still to come this year (leave in advance). */
+  /** What a new request may use: what is left plus credits still to come this year, up to negativeLimitDays of them. */
   availableToApplyDays?: number | null;
-  /** LV-15: how far below zero the balance may go beyond the year's entitlement (already in availableToApplyDays). */
+  /** The plan's "below zero up to" days: how much of the credits still to come may be taken in advance. */
   negativeLimitDays?: number | null;
   nextCreditDate?: string | null;
   nextCreditDays?: number | null;
@@ -374,7 +374,7 @@ export interface CancelLeavePayload {
 
 /** LV-11: one movement of a yearly paid-leave balance. `days` is signed; `balanceAfter` is the running total. */
 export type LedgerEntryType = 'OPENING' | 'ACCRUAL' | 'AVAILED' | 'CANCELLED' | 'PENALTY' | 'CARRY_FORWARD' | 'LAPSE'
-  | 'ENCASHMENT' | 'ADJUSTMENT';
+  | 'ENCASHMENT' | 'ADJUSTMENT' | 'DEBT_SETTLED';
 
 export interface LedgerEntry {
   id: string;

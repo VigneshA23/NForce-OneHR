@@ -130,8 +130,12 @@ knowledge:
       Each paid leave type has a yearly quota that HR sets, credited in one of two ways:
       - Monthly: a twelfth of the quota is added on the 1st of every month (for example 1.25 days a
         month for 15 days a year). The month you join counts in full. With monthly crediting you
-        may apply for more than has been credited so far, up to the whole year's quota; the extra
-        days are taken in advance, your balance shows as negative, and the next credits cover it.
+        may apply for more than has been credited so far only if your leave plan allows leave
+        "below zero", and only up to that many days; the extra days are taken in advance, your
+        balance shows as negative, and the next credits cover it. You can never take more than the
+        year's quota. If credits you took in advance stop coming (for example a credit is paused for
+        loss of pay, or your plan changes), the uncovered days are reviewed in payroll and may be
+        deducted as loss of pay.
       - All at once: the whole year's quota is added on 1 January. Someone who joins mid-year gets
         the months left in the year, counting the joining month, rounded to half a day.
       Credits stop after your last working month.

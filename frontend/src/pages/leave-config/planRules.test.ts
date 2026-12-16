@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { EMPTY_ELIGIBILITY, appliesToSummary, sameEligibility } from './AppliesTo';
 import type { LeavePreview, LeaveRuleSummary, LeaveType, PlanTypeRule } from '../../api/leave';
 import {
-  DEFAULT_ACCRUAL, DEFAULT_YEAR_END, EMPTY_LIMITS, EMPTY_RULE_ELIGIBILITY, NO_LEAVE_TYPES, accrualSummary, attachmentProblem, extensionsOf, fileTypesOf, firstOfNextMonth, formsFor, hourlyDays, isHalfHourStep, limitsPayload, modeFor, previewNotes, prorationExample, ruleLines, summaryOf, toPayload, yearEndPayload, yearEndSummary,
+  DEFAULT_ACCRUAL, DEFAULT_YEAR_END, EMPTY_LIMITS, EMPTY_RULE_ELIGIBILITY, NO_LEAVE_TYPES, accrualSummary, attachmentProblem, creditedAllAtOnce, extensionsOf, fileTypesOf, firstOfNextMonth, formsFor, hourlyDays, isHalfHourStep, limitsPayload, modeFor, previewNotes, prorationExample, ruleLines, summaryOf, toPayload, yearEndPayload, yearEndSummary,
 } from './planRules';
 
 const paid: LeaveType = { id: 'p', code: 'PAID', name: 'Paid Leave', classification: 'PAID', entitlementBasis: 'ANNUAL', active: true };
@@ -115,7 +115,21 @@ describe('request rules (LV-02)', () => {
     expect(limitsPayload(paid, { ...EMPTY_LIMITS, entitlementMode: 'UNLIMITED', negativeBalanceLimitDays: '2' }, 'UNLIMITED')).toMatch(/negative balance/);
     expect(limitsPayload(paid, { ...EMPTY_LIMITS, negativeBalanceLimitDays: '400' }, 'QUOTA')).toMatch(/days below zero/);
     expect(ruleLines(summaryOf({ ...(limitsPayload(paid, { ...EMPTY_LIMITS, negativeBalanceLimitDays: '2' }, 'QUOTA') as object) } as never, () => '')))
-      .toContain('Balance can go up to 2 days below zero (advance leave)');
+      .toContain('Up to 2 days can be taken in advance (balance below zero)');
+  });
+
+  it('"below zero" is an advance cap: never on all-at-once credits, never more than the yearly quota', () => {
+    const [form] = formsFor(types, [paidRule]); // 15 days, credited monthly
+    const withLimit = (limit: string, extra: object = {}) => ({ ...form, ...extra, limits: { ...form.limits, negativeBalanceLimitDays: limit } });
+    expect(toPayload([withLimit('15')], types).error).toBeUndefined();
+    expect(toPayload([withLimit('20')], types).error).toBe('Paid Leave: "below zero" can\'t be more than the yearly quota of 15 days');
+    expect(toPayload([withLimit('5', { creditFrequency: 'YEARLY' })], types).error)
+      .toBe('Paid Leave: "below zero" isn\'t available when the leave is credited all at once');
+    // Yearly but credited at the end of the year: the days still come later, so taking them in advance is allowed.
+    expect(toPayload([withLimit('5', { creditFrequency: 'YEARLY', accrual: { ...form.accrual, timing: 'END' } })], types).error).toBeUndefined();
+    expect(creditedAllAtOnce('YEARLY', 'START')).toBe(true);
+    expect(creditedAllAtOnce('YEARLY', 'END')).toBe(false);
+    expect(creditedAllAtOnce('MONTHLY', 'START')).toBe(false);
   });
 
   it('earned-only and unlimited paid leave need no days; unlimited leave cannot carry forward', () => {

@@ -12,6 +12,8 @@ public final class PayrollReviewItemSourceType {
     public static final String LEAVE_UNPAID = "LEAVE_UNPAID";
     public static final String PENALTY = "PENALTY";
     public static final String NO_ATTENDANCE = "NO_ATTENDANCE";
+    /** V365: a {@link PayrollRunReviewStepType#LEAVE_DEBT} item; {@code sourceId} is the leave balance it is owed on. */
+    public static final String LEAVE_DEBT = "LEAVE_DEBT";
 
     private PayrollReviewItemSourceType() {
     }

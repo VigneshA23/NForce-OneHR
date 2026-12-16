@@ -778,7 +778,7 @@ public class LeavePlanService {
             unit("Sandwich rule", List.of("sandwichEnabled", "sandwichAppliesTo", "sandwichMinDays", "sandwichAcrossRequests"),
                     List.of("limits.sandwichEnabled", "limits.sandwichAppliesTo", "limits.sandwichMinDays", "limits.sandwichAcrossRequests")),
             unit("Back-dating window", "backdateWindowDays", "limits.backdateWindowDays"),
-            unit("Negative balance", "negativeBalanceLimitDays", "limits.negativeBalanceLimitDays"),
+            unit("Below zero up to", "negativeBalanceLimitDays", "limits.negativeBalanceLimitDays"),
             unit("Credit timing", "creditTiming", "accrual.timing"),
             unit("Accrual pause", List.of("accrualPauseLopOverDays", "accrualPauseUnpaidOverDays"),
                     List.of("accrual.pauseLopOverDays", "accrual.pauseUnpaidOverDays")),
@@ -866,6 +866,7 @@ public class LeavePlanService {
                 throw new IllegalArgumentException(type.getName() + ": unlimited leave has no balance to carry forward.");
             }
             validateLimits(type, l);
+            validateAdvanceLimit(type, r, l);
             validateYearEnd(type, r);
             if (r.carryForwardEnabled() && !type.isAnnualBalance()) {
                 throw new IllegalArgumentException(type.getName() + ": carry-forward is only available for regular paid leave "
@@ -962,6 +963,25 @@ public class LeavePlanService {
     /** 0.5, 1, 1.5, … (positive and a whole number of half hours). */
     static boolean isHalfHourStep(BigDecimal hours) {
         return hours.signum() > 0 && hours.multiply(BigDecimal.valueOf(2)).stripTrailingZeros().scale() <= 0;
+    }
+
+    /**
+     * "Below zero up to" days: how much of the year's credits still to come may be taken in advance. Nothing is still to
+     * come when the type is credited all at once (at the start of the year), and never more than the year's quota.
+     */
+    static void validateAdvanceLimit(LeaveType type, TypeRuleRequest r, RuleLimits l) {
+        BigDecimal limit = l.negativeBalanceLimitDays();
+        if (limit == null || limit.signum() <= 0 || !type.isAnnualBalance()) return; // other types: validateLimits refuses it
+        String frequency = r.creditFrequency() == null ? LeaveEntitlementPolicy.YEARLY : r.creditFrequency();
+        boolean atEnd = LeavePlanTypeRule.TIMING_END.equals(accrualOf(type, r).timing());
+        if (LeaveEntitlementPolicy.YEARLY.equals(frequency) && !atEnd) {
+            throw new IllegalArgumentException(type.getName() + ": \"below zero\" isn't available when the leave is credited "
+                    + "all at once: the whole year's days are credited at the start, so none can be taken in advance.");
+        }
+        if (r.days() != null && limit.compareTo(r.days()) > 0) {
+            throw new IllegalArgumentException(type.getName() + ": \"below zero\" can't be more than the yearly quota of "
+                    + r.days().stripTrailingZeros().toPlainString() + " days.");
+        }
     }
 
     /** LV-02: the limits must make sense together. */

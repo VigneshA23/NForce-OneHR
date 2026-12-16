@@ -47,6 +47,14 @@ public interface LeaveBalanceRepository extends JpaRepository<LeaveBalance, UUID
     List<LeaveBalance> findWithCarriedForwardExpiredBefore(@Param("today") java.time.LocalDate today);
 
     /**
+     * V365 nightly check input: balances of these leave years that used more than credited so far (advance leave,
+     * possibly no longer covered) or whose employee was told some leave is uncovered (so the count can reset).
+     */
+    @Query("SELECT b FROM LeaveBalance b JOIN FETCH b.leaveType WHERE b.year IN :years "
+            + "AND (b.usedDays > b.totalDays OR b.uncoveredNotifiedDays > 0)")
+    List<LeaveBalance> findUncoveredCandidates(@Param("years") Collection<Integer> years);
+
+    /**
      * Race-safe lazy creation (V310): two requests creating the same (employee, type, year) row at
      * once both succeed — the second insert is a no-op against the existing UNIQUE constraint.
      */
