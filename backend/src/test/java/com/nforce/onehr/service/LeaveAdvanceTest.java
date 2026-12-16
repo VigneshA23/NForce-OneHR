@@ -28,8 +28,8 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.*;
 
 /**
- * V314 leave in advance: a monthly-credited balance can be applied against up to the whole year's
- * quota (credited + still to come), the balance goes negative, and the "use paid before unpaid"
+ * Leave in advance: a monthly-credited balance can take credits still to come this year, up to the plan's "below zero
+ * up to" days (V365) — so never past the year's quota — the balance goes negative, and the "use paid before unpaid"
  * rule, the displayed balance and penalty debits only count what has been credited.
  */
 @ExtendWith(MockitoExtension.class)
@@ -52,10 +52,25 @@ class LeaveAdvanceTest {
     private final LeaveType unpaid = LeaveType.builder().id(UUID.randomUUID()).code("UNPAID").name("Unpaid Leave")
             .classification(LeaveTypeClassification.UNPAID).build();
     private LeaveBalance balance;
+    /** The plan rule of every type: 12 days a year, credited monthly, up to {@code advanceLimit} below zero. */
+    private String frequency = "MONTHLY";
+    private String timing = com.nforce.onehr.entity.LeavePlanTypeRule.TIMING_START;
+    private BigDecimal advanceLimit = new BigDecimal("12");
+
+    private LeavePlanRuleService plans() {
+        LeavePlanRuleService plans = mock(LeavePlanRuleService.class);
+        lenient().when(plans.ruleFor(any(), any(), any())).thenAnswer(inv -> Optional.of(new LeavePlanCatalog.TypeRule(
+                UUID.randomUUID(), UUID.randomUUID(), null, inv.getArgument(1), new BigDecimal("12"), frequency, false, null, null,
+                LeaveType.CF_FIRST, LeaveEligibilityService.Rules.EVERYONE,
+                new LeavePlanCatalog.Limits(com.nforce.onehr.entity.LeavePlanTypeRule.MODE_QUOTA, null, null, null, null, null, null,
+                        null, true, false, null, null, null, null, java.util.Set.of(), LeavePlanCatalog.Sandwich.OFF, null, advanceLimit),
+                new LeavePlanCatalog.Accrual(timing, null, null))));
+        return plans;
+    }
 
     @BeforeEach
     void setUp() {
-        service = new LeaveBalanceService(typeRepo, balanceRepo, requestRepo, TestLeaveBalances.plansFromPolicies(policyRepo, typeRepo),
+        service = new LeaveBalanceService(typeRepo, balanceRepo, requestRepo, plans(),
                 occurrenceRepo, new AttendanceProperties(), accrual, eligibility, org.mockito.Mockito.mock(LeaveLedger.class));
         // 2 days credited so far (Jan, Feb of a 12-day monthly quota), 10 still to come.
         balance = LeaveBalance.builder().id(UUID.randomUUID()).employeeUserId(emp).leaveType(paid).year(Y)
@@ -171,5 +186,92 @@ class LeaveAdvanceTest {
         assertEquals(1, cards.size());
         assertEquals("UNPAID", cards.get(0).getLeaveTypeCode());
         verify(balanceRepo, never()).insertIfAbsent(any(), any(), anyInt(), any());
+    }
+
+    // ── V365: "below zero up to" caps advance leave; the year never gives more than its quota ─────────────────────
+
+    @Test
+    void advance_isCappedByTheBelowZeroLimit() {
+        advanceLimit = new BigDecimal("5");
+        LocalDate from = LocalDate.of(Y, 2, 10);
+        // 2 credited + up to 5 of the 10 still to come.
+        service.requireAvailable(emp, paid, from, from.plusDays(6), new BigDecimal("7"), null);
+        assertThrows(IllegalArgumentException.class,
+                () -> service.requireAvailable(emp, paid, from, from.plusDays(7), new BigDecimal("7.5"), null));
+        assertEquals(0, new BigDecimal("7").compareTo(service.toResponse(balance).getAvailableToApplyDays()));
+        assertThrows(IllegalStateException.class,
+                () -> service.consume(emp, paid, from, from.plusDays(7), new BigDecimal("7.5")));
+    }
+
+    @Test
+    void noBelowZeroLimit_meansNoAdvance() {
+        advanceLimit = BigDecimal.ZERO;
+        LocalDate from = LocalDate.of(Y, 2, 10);
+        service.requireAvailable(emp, paid, from, from.plusDays(1), new BigDecimal("2"), null);
+        assertThrows(IllegalArgumentException.class,
+                () -> service.requireAvailable(emp, paid, from, from.plusDays(2), new BigDecimal("2.5"), null));
+    }
+
+    /**
+     * The reported case: 15 a year credited monthly, below zero up to 15. After January's 1.25 is used, the rest of the
+     * year (13.75) can be taken in advance, but not 15 — and once February is credited nothing more opens: the year's
+     * total stays at 15.
+     */
+    @Test
+    void reportedCase_monthlyCreditsNeverReopenRoomPastTheYearsQuota() {
+        advanceLimit = new BigDecimal("15");
+        when(balanceRepo.save(any(LeaveBalance.class))).thenAnswer(inv -> inv.getArgument(0));
+        BigDecimal[] upcoming = { new BigDecimal("13.75") };
+        when(accrual.project(emp, paid, Y)).thenAnswer(inv -> new LeaveAccrualService.Projection("MONTHLY", upcoming[0], null, null));
+        balance.setTotalDays(new BigDecimal("1.25"));
+        balance.setUsedDays(new BigDecimal("1.25")); // January's credit, used
+
+        LocalDate jan = LocalDate.of(Y, 1, 20);
+        assertThrows(IllegalArgumentException.class,
+                () -> service.requireAvailable(emp, paid, jan, jan.plusDays(14), new BigDecimal("15"), null));
+        service.consume(emp, paid, jan, jan.plusDays(13), new BigDecimal("13.75"));
+        assertEquals(0, new BigDecimal("-13.75").compareTo(service.toResponse(balance).getRemainingDays()));
+
+        // February's 1.25 arrives: the balance goes to -12.5, but there is still nothing left to take.
+        balance.setTotalDays(new BigDecimal("2.5"));
+        upcoming[0] = new BigDecimal("12.5");
+        assertEquals(0, new BigDecimal("-12.5").compareTo(service.toResponse(balance).getRemainingDays()));
+        assertEquals(0, BigDecimal.ZERO.compareTo(service.toResponse(balance).getAvailableToApplyDays()));
+        LocalDate feb = LocalDate.of(Y, 2, 20);
+        assertThrows(IllegalArgumentException.class, () -> service.requireAvailable(emp, paid, feb, feb, new BigDecimal("0.5"), null));
+        assertThrows(IllegalStateException.class, () -> service.consume(emp, paid, feb, feb, new BigDecimal("0.5")));
+    }
+
+    @Test
+    void allAtOnce_ignoresABelowZeroLimit_leftOnTheRule() {
+        frequency = "YEARLY";
+        advanceLimit = new BigDecimal("5");
+        LocalDate from = LocalDate.of(Y, 2, 10);
+        assertThrows(IllegalArgumentException.class,
+                () -> service.requireAvailable(emp, paid, from, from.plusDays(2), new BigDecimal("2.5"), null));
+        assertEquals(0, BigDecimal.ZERO.compareTo(service.toResponse(balance).getNegativeLimitDays()));
+    }
+
+    @Test
+    void yearlyCreditedAtTheEnd_stillTakesAdvanceUpToTheLimit() {
+        frequency = "YEARLY";
+        timing = com.nforce.onehr.entity.LeavePlanTypeRule.TIMING_END;
+        advanceLimit = new BigDecimal("5");
+        LocalDate from = LocalDate.of(Y, 2, 10);
+        service.requireAvailable(emp, paid, from, from.plusDays(6), new BigDecimal("7"), null);
+    }
+
+    @Test
+    void nextYearsLeave_isAllAdvance_soOnlyUpToTheLimit() {
+        advanceLimit = new BigDecimal("4");
+        int next = Y + 1;
+        LeaveBalance nextYear = LeaveBalance.builder().id(UUID.randomUUID()).employeeUserId(emp).leaveType(paid).year(next)
+                .totalDays(BigDecimal.ZERO).usedDays(BigDecimal.ZERO).build();
+        when(balanceRepo.findByEmployeeUserIdAndLeaveTypeIdAndYear(emp, paid.getId(), next)).thenReturn(Optional.of(nextYear));
+        when(accrual.project(emp, paid, next)).thenReturn(new LeaveAccrualService.Projection("MONTHLY", new BigDecimal("12"), null, null));
+        LocalDate jan = LocalDate.of(next, 1, 5);
+        service.requireAvailable(emp, paid, jan, jan.plusDays(3), new BigDecimal("4"), null);
+        assertThrows(IllegalArgumentException.class,
+                () -> service.requireAvailable(emp, paid, jan, jan.plusDays(4), new BigDecimal("4.5"), null));
     }
 }

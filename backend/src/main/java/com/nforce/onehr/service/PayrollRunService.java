@@ -179,6 +179,7 @@ public class PayrollRunService {
     private final AdHocDeductionInstallmentRepository adHocDeductionInstallmentRepository;
     private final SalaryHoldRepository salaryHoldRepository;
     private final PayrollRunReviewService payrollRunReviewService;
+    private final LeaveDebtService leaveDebtService;
     private final SalaryStructureResolutionService salaryStructureResolutionService;
     private final StatutoryDeductionService statutoryDeductionService;
     private final ArrearsService arrearsService;
@@ -434,6 +435,11 @@ public class PayrollRunService {
         if (!payrollRunReviewService.isStepComplete(runId, PayrollRunReviewStepType.NO_ATTENDANCE)) {
             throw new IllegalStateException("Cannot lock — the \"No Attendance\" review step still has pending items");
         }
+        // V365: every leave debt decided, and each decision already in the payslips and still matching its debt.
+        if (!payrollRunReviewService.isStepComplete(runId, PayrollRunReviewStepType.LEAVE_DEBT)) {
+            throw new IllegalStateException("Cannot lock — the \"Leave Debts\" review step still has pending items");
+        }
+        leaveDebtService.requireSettlementsCurrent(run);
 
         Map<String, BigDecimal> sums = payslipLineItemRepository.sumAmountByComponentType(runId).stream()
                 .collect(Collectors.toMap(row -> (String) row[0], row -> (BigDecimal) row[1]));
@@ -459,6 +465,8 @@ public class PayrollRunService {
         run.setLockedAt(LocalDateTime.now());
         run.setLockedBy(actor.getId());
         run = payrollRunRepository.save(run);
+        // V365: settled leave debts (loss of pay or waived) give the balances their days back.
+        leaveDebtService.applySettlements(run.getId(), actor.getId());
 
         eventService.record(run.getId(), PayrollRunEvent.LOCKED, actor.getId(), null);
         auditService.log(actor.getId(), "PAYROLL_RUN_LOCKED", run.getId(), before, auditSnapshot.toJson(runSnapshot(run)));
@@ -484,6 +492,8 @@ public class PayrollRunService {
         run.setStatus(PayrollRunStatus.PROCESSED);
         run.setLockedAt(null);
         run.setLockedBy(null);
+        // V365: the leave debts this run settled are owed again until it is locked once more.
+        leaveDebtService.reverseSettlements(run.getId(), actor.getId());
         run.setLastRolledBackAt(LocalDateTime.now());
         run.setLastRollbackReason(req.getReason().trim());
         run.setLastRolledBackBy(actor.getId());

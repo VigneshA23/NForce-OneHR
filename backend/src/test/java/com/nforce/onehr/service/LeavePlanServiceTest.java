@@ -548,7 +548,32 @@ class LeavePlanServiceTest {
                 new TypeRuleRequest(unpaid.getId(), null, null, false, null, null, null, null, negative))));
         assertTrue(e.getMessage().contains("negative balance"), e.getMessage());
         assertEquals(1, service.validateRules(List.of(
-                new TypeRuleRequest(paid.getId(), BigDecimal.TEN, null, false, null, null, null, null, negative))).size());
+                new TypeRuleRequest(paid.getId(), BigDecimal.TEN, "MONTHLY", false, null, null, null, null, negative))).size());
+    }
+
+    @Test
+    void rules_belowZero_notForAllAtOnce_andNeverMoreThanTheQuota() {
+        // V365: "below zero" takes credits still to come this year in advance.
+        LeavePlanDtos.RuleLimits two = new LeavePlanDtos.RuleLimits("QUOTA", null, null, null, null, null, null, null,
+                true, false, null, null, null, null, List.of(), false, "BOTH", null, false, null, new BigDecimal("2"));
+        LeavePlanDtos.AccrualSettings atEnd = new LeavePlanDtos.AccrualSettings("END", null, null);
+
+        // All at once (yearly, at the start; also the default when no frequency is given): nothing is left to come.
+        for (String yearly : new String[] { "YEARLY", null }) {
+            IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> service.validateRules(List.of(
+                    new TypeRuleRequest(paid.getId(), BigDecimal.TEN, yearly, false, null, null, null, null, two))));
+            assertTrue(e.getMessage().contains("credited all at once"), e.getMessage());
+        }
+        // Yearly but credited at the end of the year: every day is still to come, so a limit makes sense.
+        assertEquals(1, service.validateRules(List.of(
+                new TypeRuleRequest(paid.getId(), BigDecimal.TEN, "YEARLY", false, null, null, null, null, two, atEnd))).size());
+
+        // Never more than the year's days.
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> service.validateRules(List.of(
+                new TypeRuleRequest(paid.getId(), new BigDecimal("1.5"), "QUARTERLY", false, null, null, null, null, two))));
+        assertTrue(e.getMessage().contains("can't be more than the yearly quota of 1.5 days"), e.getMessage());
+        assertEquals(1, service.validateRules(List.of(
+                new TypeRuleRequest(paid.getId(), new BigDecimal("2"), "HALF_YEARLY", false, null, null, null, null, two))).size());
     }
 
     @Test

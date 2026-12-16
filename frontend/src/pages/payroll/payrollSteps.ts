@@ -7,10 +7,11 @@ export interface StepDef { key: PayrollStepKey; slug: string; label: string; cap
 export const STEP_DEFS: StepDef[] = [
   {
     key: 'LEAVE_ATTENDANCE', slug: 'leave-attendance', label: 'Leave, Attendance & Payable Units',
-    caption: 'Decide leave-applied and no-attendance cases; review payable units.',
+    caption: 'Decide leave-applied, no-attendance and leave-debt cases; review payable units.',
     subSteps: [
       { key: 'leave-applied', label: 'Leave Applied', info: 'Every leave in this cycle: paid and unpaid, approved, pending and partially approved. Approve or reject pending leave here; it updates the leave request itself.' },
       { key: 'no-attendance', label: 'No Attendance', info: 'Days with no attendance and no leave. Deduct them from a leave balance, mark them as LOP, or take no action with a comment.' },
+      { key: 'leave-debts', label: 'Leave Debts', info: 'Paid leave taken in advance whose credits will never arrive (a credit was paused, the leave plan changed, or the leave type no longer applies). Mark the days as LOP in this run or waive them with a reason. Locking the run gives the balance the days back.' },
       { key: 'lop-summary', label: 'LOP Summary', info: 'Loss-of-pay days per employee: from unpaid leave, from attendance penalties and from no attendance, with any override and who made it.' },
       { key: 'lop-reversal', label: 'LOP Reversal', info: 'Reverse LOP charged in an earlier month for the employees in this run. Reversing LOP from a locked month creates arrears.' },
       { key: 'payable-units', label: 'Payable Units', info: 'Review each employee\'s payable days for the cycle before you process payroll.' },

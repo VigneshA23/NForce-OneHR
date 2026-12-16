@@ -49,8 +49,14 @@ public class LeaveAccrualPauseFacts {
         return new Facts() {
             @Override
             public BigDecimal lopDays(LocalDate from, LocalDate to) {
+                // V365: loss of pay charged for a leave debt isn't an absence in that cycle, so it never pauses a credit.
                 return lopRepository.findByEmployeeIdAndCycleEndBetween(employeeUserId, from, to).stream()
-                        .map(c -> c.getOverrideLopDays() != null ? c.getOverrideLopDays() : c.getComputedLopDays())
+                        .map(c -> {
+                            BigDecimal lop = c.getOverrideLopDays() != null ? c.getOverrideLopDays() : c.getComputedLopDays();
+                            if (lop == null) return null;
+                            BigDecimal debt = c.getLeaveDebtLopDays() == null ? ZERO : c.getLeaveDebtLopDays();
+                            return lop.subtract(debt).max(ZERO);
+                        })
                         .filter(java.util.Objects::nonNull)
                         .reduce(ZERO, BigDecimal::add);
             }

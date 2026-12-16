@@ -109,7 +109,7 @@ export interface LimitsForm {
   sandwichMinDays: string;
   sandwichAcrossRequests: boolean;
   backdateWindowDays: string;
-  /** LV-15: days the balance may go below zero beyond the year's entitlement ('' = not allowed). */
+  /** "Below zero up to": days of the year's credits still to come that may be taken in advance ('' = not allowed). */
   negativeBalanceLimitDays: string;
 }
 
@@ -193,6 +193,9 @@ export function toPayload(forms: RuleForm[], types: LeaveType[]): { rules: PlanT
     }
     const limits = limitsPayload(t, f.limits, mode);
     if (typeof limits === 'string') return { rules: [], error: limits };
+    const advanceError = advanceLimitError(t, limits.negativeBalanceLimitDays ?? null, mode === 'QUOTA' ? daysN : null,
+      f.creditFrequency, f.accrual.timing);
+    if (advanceError) return { rules: [], error: advanceError };
     if (cf && mode === 'UNLIMITED') return { rules: [], error: `${t.name}: unlimited leave has no balance to carry forward` };
     const lop = num(f.accrual.pauseLopOverDays, `${t.name}: the loss-of-pay pause limit`, 0, 366);
     if (typeof lop === 'string') return { rules: [], error: lop };
@@ -301,7 +304,26 @@ export function limitsPayload(t: LeaveType, f: LimitsForm, mode: EntitlementMode
   };
 }
 
-/** LV-15: only regular paid leave (a yearly balance) can go below zero. */
+/** "All at once": the year's days are credited at the start of the year, so none are left to take in advance. */
+export function creditedAllAtOnce(frequency: CreditFrequency, timing: CreditTiming): boolean {
+  return frequency === 'YEARLY' && timing !== 'END';
+}
+
+/**
+ * "Below zero up to" takes the year's credits still to come in advance: not available when they're all credited at
+ * once, and never more than the year's days (mirrors LeavePlanService#validateAdvanceLimit).
+ */
+export function advanceLimitError(t: LeaveType, limit: number | null, days: number | null, frequency: CreditFrequency,
+  timing: CreditTiming): string | null {
+  if (!limit) return null;
+  if (creditedAllAtOnce(frequency, timing)) {
+    return `${t.name}: "below zero" isn't available when the leave is credited all at once`;
+  }
+  if (days != null && limit > days) return `${t.name}: "below zero" can't be more than the yearly quota of ${dayText(days)}`;
+  return null;
+}
+
+/** Only regular paid leave (a yearly balance) can go below zero. */
 export function negativeBalanceAllowed(t: LeaveType): boolean {
   return t.classification === 'PAID' && (t.entitlementBasis ?? 'ANNUAL') === 'ANNUAL' && t.code !== 'COMP_OFF' && t.code !== 'OPTIONAL_HOLIDAY';
 }
@@ -330,7 +352,7 @@ export function ruleLines(r: LeaveRuleSummary): string[] {
     out.push(`Apply ${dayText(r.noticeDays)} ahead${r.noticeAppliesOverDays != null ? ` for more than ${dayText(r.noticeAppliesOverDays)}` : ''}`);
   }
   if (r.backdateWindowDays > 0) out.push(`Can be applied for up to ${dayText(r.backdateWindowDays)} back`);
-  if (r.negativeBalanceLimitDays) out.push(`Balance can go up to ${dayText(Number(r.negativeBalanceLimitDays))} below zero (advance leave)`);
+  if (r.negativeBalanceLimitDays) out.push(`Up to ${dayText(Number(r.negativeBalanceLimitDays))} can be taken in advance (balance below zero)`);
   if (!r.allowHalfDay) out.push('No half days');
   if (r.allowHourly) out.push(`Can be taken by the hour${r.minHours != null ? ` (at least ${plural(r.minHours, 'hour')})` : ''}`);
   if (r.attachmentRequiredOverDays != null) {

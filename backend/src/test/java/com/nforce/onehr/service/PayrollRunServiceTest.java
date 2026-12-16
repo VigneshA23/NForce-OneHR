@@ -43,6 +43,7 @@ class PayrollRunServiceTest {
     @Mock private AdHocDeductionInstallmentRepository adHocDeductionInstallmentRepository;
     @Mock private SalaryHoldRepository salaryHoldRepository;
     @Mock private PayrollRunReviewService payrollRunReviewService;
+    @Mock private LeaveDebtService leaveDebtService;
     @Mock private StatutoryDeductionService statutoryDeductionService;
     @Mock private ArrearsService arrearsService;
     @Mock private SalaryComponentRepository salaryComponentRepository;
@@ -79,7 +80,7 @@ class PayrollRunServiceTest {
                 payGroupRepository, employeeCompensationRepository, salaryStructureComponentRepository,
                 payrollLopCalculationService, payrollProrationService,
                 adHocPaymentRepository, recurringAdHocPaymentRuleRepository, adHocDeductionRepository, adHocDeductionInstallmentRepository,
-                salaryHoldRepository, payrollRunReviewService, new SalaryStructureResolutionService(),
+                salaryHoldRepository, payrollRunReviewService, leaveDebtService, new SalaryStructureResolutionService(),
                 statutoryDeductionService, arrearsService, salaryComponentRepository, employeeRepository,
                 userRepository, auditService, auditSnapshot, payslipService, payRegisterExcelService, eventService,
                 arrearsRepository, payrollRunReviewItemRepository, bankTransferExcelService, otCalculationRepository,
@@ -766,6 +767,43 @@ class PayrollRunServiceTest {
         when(payrollRunReviewService.isStepComplete(processed.getId(), PayrollRunReviewStepType.NO_ATTENDANCE)).thenReturn(false);
 
         assertThrows(IllegalStateException.class, () -> service.lock(processed.getId(), actorEmail));
+    }
+
+    @Test
+    void lock_leaveDebtStepIncomplete_rejected_andNothingIsSettled() {
+        PayrollRun processed = run(PayrollRunStatus.PROCESSED);
+        when(payrollRunRepository.findById(processed.getId())).thenReturn(Optional.of(processed));
+        when(payrollRunReviewService.isStepComplete(processed.getId(), PayrollRunReviewStepType.LEAVE_DEBT)).thenReturn(false);
+
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> service.lock(processed.getId(), actorEmail));
+        assertTrue(e.getMessage().contains("Leave Debts"), e.getMessage());
+        verify(leaveDebtService, never()).applySettlements(any(), any());
+    }
+
+    @Test
+    void lock_leaveDebtDecisionNewerThanProcessing_rejected() {
+        PayrollRun processed = run(PayrollRunStatus.PROCESSED);
+        when(payrollRunRepository.findById(processed.getId())).thenReturn(Optional.of(processed));
+        doThrow(new IllegalStateException("process the payroll again")).when(leaveDebtService).requireSettlementsCurrent(processed);
+
+        assertThrows(IllegalStateException.class, () -> service.lock(processed.getId(), actorEmail));
+        assertEquals(PayrollRunStatus.PROCESSED, processed.getStatus());
+        verify(leaveDebtService, never()).applySettlements(any(), any());
+    }
+
+    @Test
+    void lock_settlesTheDecidedLeaveDebts_andUnlockUndoesThem() {
+        PayrollRun processed = run(PayrollRunStatus.PROCESSED);
+        when(payrollRunRepository.findById(processed.getId())).thenReturn(Optional.of(processed));
+        when(payslipLineItemRepository.sumAmountByComponentType(processed.getId()))
+                .thenReturn(List.<Object[]>of(new Object[]{SalaryComponentType.EARNING, new BigDecimal("100000.00")}));
+
+        service.lock(processed.getId(), actorEmail);
+        verify(leaveDebtService).applySettlements(processed.getId(), actorId);
+
+        when(payrollRunRepository.findLaterLockedRuns(payGroupId, cycleStart)).thenReturn(List.of());
+        service.unlock(processed.getId(), unlockReq("Wrong LOP"), actorEmail);
+        verify(leaveDebtService).reverseSettlements(processed.getId(), actorId);
     }
 
     @Test

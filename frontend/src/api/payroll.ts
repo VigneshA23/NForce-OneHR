@@ -220,8 +220,8 @@ export interface PayrollLopCalculationResponse {
   effectiveLopDays: number;
 }
 
-export type ReviewStepType = 'LEAVE_APPLIED' | 'NO_ATTENDANCE';
-export type ReviewDecision = 'PENDING' | 'APPROVED' | 'REJECTED' | 'MARK_LOP' | 'DEDUCT_FROM_LEAVE' | 'NO_ACTION';
+export type ReviewStepType = 'LEAVE_APPLIED' | 'NO_ATTENDANCE' | 'LEAVE_DEBT';
+export type ReviewDecision = 'PENDING' | 'APPROVED' | 'REJECTED' | 'MARK_LOP' | 'DEDUCT_FROM_LEAVE' | 'NO_ACTION' | 'WAIVE';
 
 export interface PayrollRunReviewItemResponse {
   id: string;
@@ -294,6 +294,64 @@ export interface LopSummaryRow {
 }
 
 // PRK-05 - Statutory override step. ruleType: PROFESSIONAL_TAX | ESI | PF | TDS | LWF.
+// PRK-06 - Pay Register
+export type RegisterStatus = 'PROCESSED' | 'ON_HOLD' | 'NEEDS_ATTENTION';
+export interface NamedId { id: string; name: string }
+export interface RegisterColumn { name: string; group: 'EARNING' | 'DEDUCTION' }
+export interface RegisterRow {
+  employeeId: string; status: RegisterStatus; reasons: string[]; employeeCode: string | null; employeeName: string; jobTitle: string | null;
+  dateOfJoining: string | null; dateOfBirth: string | null; department: string | null; workerType: string | null; businessUnit: string | null;
+  location: string | null; payableDays: number; lopDays: number; gross: number; amounts: Record<string, number>; netPay: number;
+}
+export interface RegisterTotals { employees: number; employeeDeposit: number; totalDeductions: number; totalContributions: number; totalPayrollCost: number }
+export interface RegisterOptions { workerTypes: string[]; businessUnits: NamedId[]; departments: NamedId[]; locations: NamedId[] }
+export interface PayRegister {
+  monthLabel: string; cycleStart: string; cycleEnd: string; runStatus: PayrollRunStatus; columns: RegisterColumn[]; rows: RegisterRow[];
+  totals: RegisterTotals; options: RegisterOptions;
+}
+export interface RegisterFilter { workerType?: string; status?: string; businessUnitId?: string; departmentId?: string; locationId?: string }
+export interface CalcLine {
+  name: string; group: 'EARNING' | 'DEDUCTION' | 'CONTRIBUTION'; category: 'SALARY' | 'STATUTORY' | 'AD_HOC' | 'ARREARS' | 'OTHER';
+  structureAmount: number | null; amount: number; prorated: boolean; overridden: boolean;
+}
+export interface PayRegisterCalculation {
+  employeeId: string; payGroupId: string; employeeName: string; employeeCode: string | null; cycleStart: string; cycleEnd: string; runStatus: PayrollRunStatus;
+  editable: boolean; cycleDays: number; employedDays: number; lopDays: number; payableDays: number; prorationFactor: number; ctc: number;
+  statutoryBaseBasic: number; statutoryBaseGross: number; lines: CalcLine[]; gross: number; totalDeductions: number; netPay: number;
+}
+
+// PRK-07 - Payroll Outcome
+export interface OutcomeShare { employees: number; employeeShare: number; employerShare: number }
+export interface PayrollOutcome {
+  runId: string; cycleStart: string; cycleEnd: string;
+  payslips: { employees: number; released: number; onHold: number };
+  payables: { toBePaid: number; bankTransfer: number; cheque: number; cash: number; paid: number };
+  tds: { employees: number; incomeTax: number; surcharge: number; cess: number };
+  pf: OutcomeShare; professionalTax: { employees: number; taxPayable: number };
+  esi: OutcomeShare | null; lwf: OutcomeShare | null;
+}
+export interface OutcomeFilter { workerType?: string; jobTitle?: string; businessUnitId?: string; departmentId?: string; locationId?: string; q?: string }
+export interface OutcomePayslipRow {
+  employeeId: string; employeeCode: string | null; employeeName: string; businessUnit: string | null; department: string | null; subDepartment: string | null;
+  location: string | null; month: string; payrollType: string; released: boolean; releasedAt: string | null; emailSentAt: string | null;
+}
+export interface OutcomePayslipList {
+  rows: OutcomePayslipRow[];
+  options: { workerTypes: string[]; jobTitles: string[]; businessUnits: NamedId[]; departments: NamedId[]; locations: NamedId[] };
+}
+export interface OutcomeFnfRow {
+  caseId: string; employeeId: string; employeeCode: string | null; employeeName: string; businessUnit: string | null; department: string | null;
+  location: string | null; lastWorkingDay: string | null; settlementAmount: number; emailSentAt: string | null;
+}
+export interface BulkDownloadRow { id: string; requestedBy: string; requestedAt: string; fileCount: number; fileName: string }
+export type PaymentMode = 'BANK_TRANSFER' | 'CHEQUE' | 'CASH';
+export interface PaymentRow {
+  employeeId: string; employeeCode: string | null; employeeName: string; netPay: number; mode: PaymentMode; modeFromBankDetails: boolean;
+  bankName: string | null; accountLast4: string | null; paid: boolean; paidAt: string | null;
+}
+export interface OutcomePayments { rows: PaymentRow[]; onHold: number }
+export interface OutcomeActionResult { done: number; skipped: number; message: string }
+
 export type StatutoryStepType = 'PROFESSIONAL_TAX' | 'ESI' | 'PF' | 'TDS' | 'LWF';
 export interface StatutoryOverrideRow {
   employeeId: string; employeeCode: string | null; employeeName: string; grossSalary: number | null;
@@ -553,6 +611,30 @@ export interface LocationCountryMismatchResponse {
   employeeCount: number;
 }
 
+function qs(f: object) {
+  const p = new URLSearchParams();
+  Object.entries(f).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== '') p.set(k, String(v)); });
+  const s = p.toString();
+  return s ? `?${s}` : '';
+}
+
+/** Fetches a file and saves it under the name the server gives it. */
+async function download(url: string, token: string, fallbackName: string, init: RequestInit = { headers: bearerOnly(token) }) {
+  const res = await fetch(url, init);
+  if (!res.ok) {
+    let msg = `Download failed (${res.status})`;
+    try { const j = await res.json(); if (j?.message) msg = j.message; } catch { /* keep the default message */ }
+    throw new Error(msg);
+  }
+  const match = /filename="?([^";]+)"?/.exec(res.headers.get('Content-Disposition') ?? '');
+  const href = URL.createObjectURL(await res.blob());
+  const a = document.createElement('a');
+  a.href = href;
+  a.download = match ? match[1] : fallbackName;
+  a.click();
+  window.setTimeout(() => URL.revokeObjectURL(href), 60_000);
+}
+
 export const payrollApi = {
   // Pay groups (read-only picker for this slice)
   listPayGroups: (token: string) =>
@@ -779,6 +861,13 @@ export const payrollApi = {
   bulkDecideNoAttendance: (runId: string, payload: { itemIds: string[]; action: 'DEDUCT_FROM_LEAVE' | 'MARK_LOP' | 'NO_ACTION'; selectedLeaveTypeId?: string; comment?: string }, token: string) =>
     fetch(`${BASE}/runs/${runId}/review/no-attendance/decide`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify(payload) }).then(handle<PayrollRunReviewItemResponse[]>),
 
+  /** V365: leave taken beyond credits that will never arrive (a paused credit, a smaller plan, a removed type). */
+  listLeaveDebtReview: (runId: string, token: string) =>
+    fetch(`${BASE}/runs/${runId}/review/leave-debt`, { headers: bearerOnly(token) }).then(handle<PayrollRunReviewItemResponse[]>),
+
+  decideLeaveDebt: (runId: string, itemId: string, payload: { decision: 'MARK_LOP' | 'WAIVE'; comment?: string }, token: string) =>
+    fetch(`${BASE}/runs/${runId}/review/leave-debt/${itemId}/decide`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify(payload) }).then(handle<PayrollRunReviewItemResponse>),
+
   // US-C24 — Ad-hoc payments (run-scoped)
   listAdHocPayments: (runId: string, token: string, kind?: 'ADHOC' | 'BONUS') =>
     fetch(`${BASE}/runs/${runId}/ad-hoc-payments${kind ? `?kind=${kind}` : ''}`, { headers: bearerOnly(token) }).then(handle<AdHocPaymentResponse[]>),
@@ -837,6 +926,46 @@ export const payrollApi = {
     fetch(`${BASE}/runs/${runId}/joiners-exits/pay-action`, { method: 'PUT', headers: authHeaders(token), body: JSON.stringify(payload) }).then(async res => {
       if (!res.ok) await handle<never>(res);
     }),
+
+  // PRK-06 Pay Register
+  payRegisterView: (runId: string, f: RegisterFilter, token: string) =>
+    fetch(`${BASE}/runs/${runId}/pay-register-view${qs(f)}`, { headers: bearerOnly(token) }).then(handle<PayRegister>),
+
+  downloadPayRegisterView: (runId: string, f: RegisterFilter, token: string) => download(`${BASE}/runs/${runId}/pay-register-view/excel${qs(f)}`, token, 'pay-register.xlsx'),
+
+  payRegisterCalculation: (runId: string, employeeId: string, token: string) =>
+    fetch(`${BASE}/runs/${runId}/pay-register-view/${employeeId}/calculation`, { headers: bearerOnly(token) }).then(handle<PayRegisterCalculation>),
+
+  // PRK-07 Payroll Outcome
+  outcome: (runId: string, token: string) =>
+    fetch(`${BASE}/runs/${runId}/outcome`, { headers: bearerOnly(token) }).then(handle<PayrollOutcome>),
+
+  outcomePayslips: (runId: string, f: OutcomeFilter, token: string) =>
+    fetch(`${BASE}/runs/${runId}/outcome/payslips${qs(f)}`, { headers: bearerOnly(token) }).then(handle<OutcomePayslipList>),
+
+  outcomeAction: (runId: string, action: 'payslips/release' | 'payslips/hold-back' | 'payslips/send-email' | 'payments/mark-paid', employeeIds: string[], token: string) =>
+    fetch(`${BASE}/runs/${runId}/outcome/${action}`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify({ employeeIds }) }).then(handle<OutcomeActionResult>),
+
+  downloadOutcomePayslips: (runId: string, employeeIds: string[], token: string) =>
+    download(`${BASE}/runs/${runId}/outcome/payslips/download`, token, 'payslips.zip', { method: 'POST', headers: authHeaders(token), body: JSON.stringify({ employeeIds }) }),
+
+  outcomeBulkDownloads: (runId: string, token: string) =>
+    fetch(`${BASE}/runs/${runId}/outcome/bulk-downloads`, { headers: bearerOnly(token) }).then(handle<BulkDownloadRow[]>),
+
+  redownloadOutcomeBulk: (runId: string, downloadId: string, token: string) =>
+    download(`${BASE}/runs/${runId}/outcome/bulk-downloads/${downloadId}`, token, 'payslips.zip'),
+
+  outcomeFnf: (runId: string, token: string) =>
+    fetch(`${BASE}/runs/${runId}/outcome/fnf`, { headers: bearerOnly(token) }).then(handle<OutcomeFnfRow[]>),
+
+  sendOutcomeFnf: (runId: string, caseIds: string[], token: string) =>
+    fetch(`${BASE}/runs/${runId}/outcome/fnf/send-email`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify({ caseIds }) }).then(handle<OutcomeActionResult>),
+
+  outcomePayments: (runId: string, token: string) =>
+    fetch(`${BASE}/runs/${runId}/outcome/payments`, { headers: bearerOnly(token) }).then(handle<OutcomePayments>),
+
+  setOutcomePaymentMode: (runId: string, employeeIds: string[], mode: PaymentMode, token: string) =>
+    fetch(`${BASE}/runs/${runId}/outcome/payments/mode`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify({ employeeIds, mode }) }).then(handle<OutcomeActionResult>),
 
   listStatutoryStep: (runId: string, ruleType: StatutoryStepType, f: { q?: string; page: number; size: number }, token: string) => {
     const p = new URLSearchParams({ page: String(f.page), size: String(f.size) });

@@ -12,7 +12,7 @@ import {
   BtnPrimary, BtnGhost, SectionHead, FilterBar, useEmployeeDirectory,
 } from './payrollShared';
 
-function OverrideLopModal({ payGroupId, employeeId, cycleStart, onClose, onDone }: {
+export function OverrideLopModal({ payGroupId, employeeId, cycleStart, onClose, onDone }: {
   payGroupId: string; employeeId: string; cycleStart: string; onClose: () => void; onDone: () => void;
 }) {
   const token = useAuthStore(s => s.token)!;
@@ -58,7 +58,7 @@ function OverrideLopModal({ payGroupId, employeeId, cycleStart, onClose, onDone 
   );
 }
 
-function RollbackPayslipModal({ onClose, onConfirm }: { onClose: () => void; onConfirm: (reason: string) => Promise<void> }) {
+export function RollbackPayslipModal({ onClose, onConfirm }: { onClose: () => void; onConfirm: (reason: string) => Promise<void> }) {
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
   async function submit() {
