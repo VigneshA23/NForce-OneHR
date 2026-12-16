@@ -68,6 +68,26 @@ public class Payslip {
     @Builder.Default
     private boolean released = false;
 
+    /** PRK-07: when and by whom the payslip was released to the employee (My Finances); cleared when it is held back. */
+    @Column(name = "released_at")
+    private LocalDateTime releasedAt;
+
+    @Column(name = "released_by")
+    private UUID releasedBy;
+
+    @Column(name = "email_sent_at")
+    private LocalDateTime emailSentAt;
+
+    /** BANK_TRANSFER, CHEQUE or CASH; null means it is taken from the employee's bank details. */
+    @Column(name = "payment_mode", length = 20)
+    private String paymentMode;
+
+    @Column(name = "paid_at")
+    private LocalDateTime paidAt;
+
+    @Column(name = "paid_by")
+    private UUID paidBy;
+
     @Column(name = "payment_withheld", nullable = false)
     @Builder.Default
     private boolean paymentWithheld = false;

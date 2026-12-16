@@ -14,6 +14,7 @@ import {
   labelStyle, inputStyle, BtnPrimary, BtnGhost, WithFaqPanel, useEmployeeDirectory, panelStyle, thStyle, tdStyle, type FaqItem,
 } from './payrollShared';
 import { STEP_DEFS, completedCount, incompleteSteps, stepStatusLine, STEP_STATUS_LABEL } from './payrollSteps';
+import { PayrollOutcomeSection } from './PayrollOutcomeSection';
 import './payroll.css';
 
 export type RunAction = 'process' | 'lock' | 'unlock';
@@ -318,7 +319,7 @@ export default function PayrollRunDetailPage() {
               <Play size={14} style={{ marginRight: 6, verticalAlign: 'text-bottom' }} />{busy ? 'Processing…' : 'Process Payroll'}
             </BtnPrimary>
           )}
-          <BtnGhost onClick={() => go('review')}><ClipboardList size={14} style={{ marginRight: 6, verticalAlign: 'text-bottom' }} />Review all employees</BtnGhost>
+          <BtnGhost disabled={run.status === 'OPEN'} onClick={() => go('review')}><ClipboardList size={14} style={{ marginRight: 6, verticalAlign: 'text-bottom' }} />Review all employees</BtnGhost>
           {canConfigure && !locked && (
             <BtnGhost disabled={busy || !canLock(run.status)} onClick={() => setShowLock(true)}>
               <Lock size={14} style={{ marginRight: 6, verticalAlign: 'text-bottom' }} />Lock Payroll
@@ -326,6 +327,8 @@ export default function PayrollRunDetailPage() {
           )}
         </div>
       </section>
+
+      {locked && <PayrollOutcomeSection runId={runId} />}
 
       {preApproval && (
         <div style={{ marginTop: 18 }}>

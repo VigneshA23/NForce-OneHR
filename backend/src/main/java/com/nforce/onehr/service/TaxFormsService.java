@@ -96,7 +96,7 @@ public class TaxFormsService {
             t.setWidthPercentage(100);
             if (decl == null) {
                 row(t, "Gross earnings", c.grossEarnings()); row(t, "Income from previous employer", c.previousEmployerIncome());
-                row(t, "Other income declared", c.otherIncome()); row(t, "Standard deduction", c.standardDeduction());
+                row(t, "Other income declared", c.otherIncome()); row(t, "Exempt salary components", c.exemptEarnings()); row(t, "Standard deduction", c.standardDeduction());
                 row(t, "Deductions (Chapter VI-A and exemptions)", c.deductions()); row(t, "Net taxable income", c.netTaxableIncome());
                 row(t, "Tax payable (after rebate, surcharge, cess)", c.tax().netPayable()); row(t, "Tax deducted so far", c.taxPaidTillNow());
                 row(t, "Of which by previous employer", c.previousEmployerTds());

@@ -130,6 +130,27 @@ public class ExitDocumentService {
                 renderFnfStatement(data, fnfService.sheet(c.getId())), null, actor.getId());
     }
 
+    /** PRK-07: emails just the F&F statement of a case to the employee. False when there is no statement or no address. */
+    @Transactional
+    public boolean emailFnfStatement(UUID caseId) {
+        ExitCase c = load(caseId);
+        Employee emp = employeeRepository.findById(c.getEmployeeUserId()).orElseThrow(() -> new NoSuchElementException("Employee not found"));
+        ExitDocument doc = documentRepository.findByCaseIdAndDocType(caseId, ExitDocument.FNF_STATEMENT).orElse(null);
+        String to = personalEmail(c, emp);
+        if (doc == null || to == null) return false;
+        Boolean sent = emailService.sendExitDocumentsEmail(to, emp.getFullName(), Map.of(doc.getFileName(), doc.getContent())).join();
+        if (!Boolean.TRUE.equals(sent)) return false;
+        doc.setEmailedAt(LocalDateTime.now());
+        documentRepository.save(doc);
+        return true;
+    }
+
+    /** When the F&F statement of a case was last emailed, or null. */
+    @Transactional(readOnly = true)
+    public LocalDateTime fnfEmailedAt(UUID caseId) {
+        return documentRepository.findByCaseIdAndDocType(caseId, ExitDocument.FNF_STATEMENT).map(ExitDocument::getEmailedAt).orElse(null);
+    }
+
     private void emailDocuments(ExitCase c, Employee emp) {
         if ("ABSCONDING".equals(c.getExitType())) return; // an absconding case sends the employee nothing
         String to = personalEmail(c, emp);

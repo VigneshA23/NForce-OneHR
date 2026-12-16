@@ -7,7 +7,6 @@ import { useToast } from '../../context/ToastContext';
 import { payrollApi, type PayrollRunResponse, type PayGroupResponse, type PayrollStepKey } from '../../api/payroll';
 import { BtnPrimary, BtnGhost, fmtCycle } from './payrollShared';
 import { stepDefBySlug } from './payrollSteps';
-import { PayslipsTab } from './PayslipsTab';
 import { CostReportTab } from './CostReportTab';
 import { LeaveAppliedReviewTab } from './LeaveAppliedReviewTab';
 import { NoAttendanceReviewTab } from './NoAttendanceReviewTab';
@@ -30,7 +29,7 @@ import './payroll.css';
  * PRK-02 - one input step as a full-page screen with its own URL (/payroll-runs/:runId/:stepSlug): a numbered stepper
  * across the top, an info banner per sub-step, and Back / Save & Continue (Save & Close / Mark as Complete on the last).
  * The sub-screens save inline, so "Save & Continue" only moves on. 'review' and 'cost-report' are the Payslips and Cost
- * Report pages, kept reachable here until Payroll Outcome (PRK-07) takes them over.
+ * Report pages. The Pay Register (PRK-06) and Payroll Outcome (PRK-07) have their own routes.
  */
 export default function PayrollRunStepPage() {
   const { runId, stepSlug } = useParams<{ runId: string; stepSlug: string }>();
@@ -64,14 +63,12 @@ export default function PayrollRunStepPage() {
   const locked = run.status === 'LOCKED';
   const canEdit = canConfigure && !locked;
 
-  // Payslips and Cost Report: full pages, not steps.
-  if (stepSlug === 'review' || stepSlug === 'cost-report') {
+  // Cost Report: a full page, not a step. (The Pay Register and Payroll Outcome have their own routes.)
+  if (stepSlug === 'cost-report') {
     return (
       <div style={{ padding: '24px 28px' }}>
-        <Header title={stepSlug === 'review' ? 'Review all employees' : 'Cost Report'} subtitle={fmtCycle(run.cycleStart, run.cycleEnd)} onClose={close} />
-        {stepSlug === 'review'
-          ? <PayslipsTab runId={runId} payGroupId={run.payGroupId} cycleStart={run.cycleStart} runStatus={run.status} canConfigure={canEdit} />
-          : <CostReportTab runId={runId} runStatus={run.status} />}
+        <Header title="Cost Report" subtitle={fmtCycle(run.cycleStart, run.cycleEnd)} onClose={close} />
+        <CostReportTab runId={runId} runStatus={run.status} />
       </div>
     );
   }
