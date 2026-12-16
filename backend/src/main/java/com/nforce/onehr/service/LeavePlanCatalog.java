@@ -76,6 +76,20 @@ public final class LeavePlanCatalog {
         public BigDecimal creditedQuota() {
             return unlimited() || earnedOnly() || days == null ? BigDecimal.ZERO : days;
         }
+
+        /** "All at once": the year's days are credited at the start of the year, so nothing is left to take in advance. */
+        public boolean allAtOnce() {
+            return com.nforce.onehr.entity.LeaveEntitlementPolicy.YEARLY.equals(creditFrequency)
+                    && (accrual == null || !accrual.atEnd());
+        }
+
+        /**
+         * How far the balance may go below zero by taking this year's credits still to come in advance (the plan's
+         * "below zero up to" days). Never for "all at once", where every day is credited up front.
+         */
+        public BigDecimal advanceLimit() {
+            return allAtOnce() || limits == null ? BigDecimal.ZERO : limits.negativeLimit();
+        }
     }
 
     /**
@@ -104,7 +118,10 @@ public final class LeavePlanCatalog {
                     backdateWindowDays, BigDecimal.ZERO);
         }
 
-        /** LV-15: days the balance may go below zero beyond the year's whole entitlement (0 = none). */
+        /**
+         * The plan's "below zero up to" days: how far the balance may go below zero by taking credits still to come this
+         * year in advance (0 = none). It never lets the year's total pass the quota; see {@link TypeRule#advanceLimit()}.
+         */
         public BigDecimal negativeLimit() {
             return negativeBalanceLimitDays == null ? BigDecimal.ZERO : negativeBalanceLimitDays;
         }

@@ -220,8 +220,8 @@ export interface PayrollLopCalculationResponse {
   effectiveLopDays: number;
 }
 
-export type ReviewStepType = 'LEAVE_APPLIED' | 'NO_ATTENDANCE';
-export type ReviewDecision = 'PENDING' | 'APPROVED' | 'REJECTED' | 'MARK_LOP' | 'DEDUCT_FROM_LEAVE' | 'NO_ACTION';
+export type ReviewStepType = 'LEAVE_APPLIED' | 'NO_ATTENDANCE' | 'LEAVE_DEBT';
+export type ReviewDecision = 'PENDING' | 'APPROVED' | 'REJECTED' | 'MARK_LOP' | 'DEDUCT_FROM_LEAVE' | 'NO_ACTION' | 'WAIVE';
 
 export interface PayrollRunReviewItemResponse {
   id: string;
@@ -860,6 +860,13 @@ export const payrollApi = {
 
   bulkDecideNoAttendance: (runId: string, payload: { itemIds: string[]; action: 'DEDUCT_FROM_LEAVE' | 'MARK_LOP' | 'NO_ACTION'; selectedLeaveTypeId?: string; comment?: string }, token: string) =>
     fetch(`${BASE}/runs/${runId}/review/no-attendance/decide`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify(payload) }).then(handle<PayrollRunReviewItemResponse[]>),
+
+  /** V365: leave taken beyond credits that will never arrive (a paused credit, a smaller plan, a removed type). */
+  listLeaveDebtReview: (runId: string, token: string) =>
+    fetch(`${BASE}/runs/${runId}/review/leave-debt`, { headers: bearerOnly(token) }).then(handle<PayrollRunReviewItemResponse[]>),
+
+  decideLeaveDebt: (runId: string, itemId: string, payload: { decision: 'MARK_LOP' | 'WAIVE'; comment?: string }, token: string) =>
+    fetch(`${BASE}/runs/${runId}/review/leave-debt/${itemId}/decide`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify(payload) }).then(handle<PayrollRunReviewItemResponse>),
 
   // US-C24 — Ad-hoc payments (run-scoped)
   listAdHocPayments: (runId: string, token: string, kind?: 'ADHOC' | 'BONUS') =>

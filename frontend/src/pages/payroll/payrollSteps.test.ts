@@ -15,7 +15,7 @@ describe('STEP_DEFS', () => {
 
   it('defines the sub-steps of each step', () => {
     const subs = (slug: string) => stepDefBySlug(slug)!.subSteps.map(s => s.label);
-    expect(subs('leave-attendance')).toEqual(['Leave Applied', 'No Attendance', 'LOP Summary', 'LOP Reversal', 'Payable Units']);
+    expect(subs('leave-attendance')).toEqual(['Leave Applied', 'No Attendance', 'Leave Debts', 'LOP Summary', 'LOP Reversal', 'Payable Units']);
     expect(subs('bonus-revisions-overtime')).toEqual(['Bonus', 'Salary Revision', 'Overtime']);
     expect(subs('reimbursement-adhoc')).toEqual(['Claims / Expenses', 'Adhoc Payments', 'Adhoc Deductions']);
     expect(subs('holds-arrears')).toEqual(['Processing Hold', 'Payout Hold', 'Arrears']);

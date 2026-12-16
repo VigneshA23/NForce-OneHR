@@ -141,7 +141,7 @@ export default function YearEndWizard({ token, canConfigure, lastRun }: {
             <input style={{ ...inputS, maxWidth: 260 }} placeholder="Search employee" value={query} onChange={e => setQuery(e.target.value)}
               aria-label="Search employee" />
           </div>
-          <Table head={['Employee', 'Leave type', 'Unused', 'Carry', 'Encash', 'Lapse', 'Advance carried', 'Carried expire', 'Encashment']}
+          <Table head={['Employee', 'Leave type', 'Unused', 'Carry', 'Encash', 'Lapse', 'Leave debt', 'Carried expire', 'Encashment']}
             empty={shown.length === 0 && (query ? 'No employee matches.' : 'No balances to close.')}>
             {paged.pageRows.map(l => (
               <LineRow key={l.id} line={l} runId={detail.run.id} editable={editable} token={token} onSaved={replaceLine} />
@@ -252,8 +252,8 @@ function LineRow({ line, runId, editable, token, onSaved }: {
           : days(line.encashDays)}
       </td>
       <td style={tdS}>{typeof check === 'string' ? '–' : days(editable ? check.lapse : line.lapseDays)}</td>
-      {/* LV-15: a balance below zero at year end moves into next year as days already used. */}
-      <td style={tdS} title="Below zero at year end: carried into next year as days already used">
+      {/* V365: a balance below zero at year end stays in its year: a leave debt, reviewed in payroll (not carried over). */}
+      <td style={tdS} title="Below zero at year end: stays owed for this year and is reviewed in payroll (loss of pay or waived)">
         {Number(line.advanceDays ?? 0) > 0 ? <span style={{ color: 'var(--warn, #b7791f)' }}>-{days(Number(line.advanceDays))}</span> : '–'}
       </td>
       <td style={tdS}>{Number(line.carryDays) > 0 ? (line.expiresOn ? fmtDate(line.expiresOn) : 'Never') : '–'}</td>

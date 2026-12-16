@@ -23,6 +23,8 @@ public class ExitSettlementLine {
     // US-E11 lines. SALARY..BONUS are earnings; PF, PT, TDS, LOAN are deductions; MANUAL_* are added by HR.
     public static final String SALARY = "SALARY";
     public static final String LEAVE_ENCASHMENT = "LEAVE_ENCASHMENT";
+    /** V365: a deduction for leave taken beyond the entitlement (a negative leave balance at exit). */
+    public static final String LEAVE_RECOVERY = "LEAVE_RECOVERY";
     public static final String GRATUITY = "GRATUITY";
     public static final String REIMBURSEMENT = "REIMBURSEMENT";
     public static final String BONUS = "BONUS";

@@ -70,6 +70,7 @@ public class PayrollLopCalculationService {
     private final WorkingDayService workingDayService;
     private final LeaveBalanceAvailabilityService leaveBalanceAvailabilityService;
     private final PayrollRunReviewItemRepository payrollRunReviewItemRepository;
+    private final LeaveDebtService leaveDebtService;
     private final PayslipRepository payslipRepository;
     private final ArrearsService arrearsService;
     private final UserRepository userRepository;
@@ -124,7 +125,13 @@ public class PayrollLopCalculationService {
                 ? BigDecimal.valueOf(payrollRunReviewItemRepository.countMarkLopDecisions(runId, employee.getUserId()))
                 : BigDecimal.ZERO;
 
-        BigDecimal computedLopDays = unpaidLeaveDays.add(penaltyLopDays).add(autoLopNoAttendanceDays).add(markLopDays);
+        // V365: leave debts (leave taken beyond credits that never arrived) HR marked loss of pay in this run's review.
+        BigDecimal leaveDebtLopDays = runId != null
+                ? leaveDebtService.lopDays(runId, employee.getUserId(), window.end())
+                : BigDecimal.ZERO;
+
+        BigDecimal computedLopDays = unpaidLeaveDays.add(penaltyLopDays).add(autoLopNoAttendanceDays).add(markLopDays)
+                .add(leaveDebtLopDays);
 
         Optional<PayrollLopCalculation> existing = payrollLopCalculationRepository
                 .findByEmployeeIdAndCycleStartAndCycleEnd(employee.getUserId(), window.start(), window.end());
@@ -139,6 +146,7 @@ public class PayrollLopCalculationService {
         calc.setPenaltyLopDays(penaltyLopDays);
         calc.setAutoLopNoAttendanceDays(autoLopNoAttendanceDays);
         calc.setComputedLopDays(computedLopDays);
+        calc.setLeaveDebtLopDays(leaveDebtLopDays);
         calc.setNeedsManualReviewDates(writeDates(needsManualReviewDates));
         calc.setComputedAt(LocalDateTime.now());
         calc = payrollLopCalculationRepository.save(calc);

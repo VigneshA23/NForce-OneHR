@@ -52,6 +52,14 @@ public class LeaveBalance {
     @Column(name = "carried_forward_expires_on")
     private LocalDate carriedForwardExpiresOn;
 
+    /**
+     * Days of approved future leave the employee was last told are no longer covered by credits still to come
+     * ({@code LeaveDebtService}), so the nightly check notifies once per increase.
+     */
+    @Column(name = "uncovered_notified_days", nullable = false)
+    @Builder.Default
+    private BigDecimal uncoveredNotifiedDays = BigDecimal.ZERO;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

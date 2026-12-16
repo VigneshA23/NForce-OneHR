@@ -10,6 +10,7 @@ import { stepDefBySlug } from './payrollSteps';
 import { CostReportTab } from './CostReportTab';
 import { LeaveAppliedReviewTab } from './LeaveAppliedReviewTab';
 import { NoAttendanceReviewTab } from './NoAttendanceReviewTab';
+import { LeaveDebtReviewTab } from './LeaveDebtReviewTab';
 import { PayableUnitsTab } from './PayableUnitsTab';
 import { LopSummaryTab } from './LopSummaryTab';
 import LopReversalPage from './LopReversalPage';
@@ -96,6 +97,7 @@ export default function PayrollRunStepPage() {
   switch (`${def.key}/${current.key}`) {
     case 'LEAVE_ATTENDANCE/leave-applied': body = <LeaveAppliedReviewTab runId={runId} canConfigure={canEdit} />; break;
     case 'LEAVE_ATTENDANCE/no-attendance': body = <NoAttendanceReviewTab runId={runId} canConfigure={canEdit} />; break;
+    case 'LEAVE_ATTENDANCE/leave-debts': body = <LeaveDebtReviewTab runId={runId} canConfigure={canEdit} />; break;
     case 'LEAVE_ATTENDANCE/lop-summary': body = <LopSummaryTab runId={runId} />; break;
     case 'LEAVE_ATTENDANCE/lop-reversal': body = <LopReversalPage runId={runId} />; break;
     case 'LEAVE_ATTENDANCE/payable-units': body = <PayableUnitsTab runId={runId} />; break;

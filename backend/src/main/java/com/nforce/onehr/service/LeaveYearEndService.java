@@ -209,7 +209,7 @@ public class LeaveYearEndService {
     }
 
     /**
-     * LV-15: how far below zero the balance ended the year (advance leave beyond the entitlement, carried-forward days
+     * How far below zero the balance ended the year — a leave debt, settled in payroll (V365), not carried over — (carried-forward days
      * still valid on 31 Dec counted); 0 when it didn't. Pending requests aren't counted: they haven't used anything.
      */
     BigDecimal advanceAtYearEnd(LeaveBalance b) {

@@ -288,10 +288,9 @@ class LeaveYearEndWizardServiceTest {
         assertDays("1500", LeaveEncashmentService.amount(new BigDecimal("1.5"), new BigDecimal("30000"), 30));
     }
 
-    // ── LV-15: a negative balance carries into the next year ──
+    // ── V365: a negative balance stays in its own year (a leave debt, settled in payroll) ──
 
-    @Test
-    void advanceLeave_carriesIntoTheNextYearAsUsedDays_andRollbackPutsItBack() {
+    private LeaveBalance raviAhead() {
         population();
         LeaveBalance raviOld = LeaveBalance.builder().id(UUID.randomUUID()).employeeUserId(ravi).leaveType(paid).year(FROM)
                 .totalDays(new BigDecimal("15")).usedDays(new BigDecimal("17")).carriedForwardDays(BigDecimal.ZERO)
@@ -301,19 +300,42 @@ class LeaveYearEndWizardServiceTest {
             LeaveBalance b = inv.getArgument(0);
             return b.getEmployeeUserId().equals(ravi) ? new BigDecimal("2") : BigDecimal.ZERO;
         });
+        return raviOld;
+    }
+
+    @Test
+    void aNegativeBalance_staysInItsYear_isShownAsALeaveDebt_andNothingMovesIntoNextYear() {
+        LeaveBalance raviOld = raviAhead();
 
         YearEndRunDetail preview = service.preview(FROM, "hr@test.com");
         assertDays("2", preview.lines().stream().filter(l -> l.employeeUserId().equals(ravi)).findFirst().orElseThrow().advanceDays());
 
         service.confirm(run.getId(), "hr@test.com");
-        assertDays("15", raviOld.getUsedDays());                              // the closed year ends at zero
-        assertDays("2", table.get(ravi + ":" + (FROM + 1)).getUsedDays());   // next year's credits pay it off
-        assertDays("2", transfers.stream().filter(t -> t.getEmployeeUserId().equals(ravi)).findFirst().orElseThrow().getAdvanceCarriedDays());
+        assertDays("17", raviOld.getUsedDays());                             // still owed for the closed year
+        assertDays("0", table.get(ravi + ":" + (FROM + 1)).getUsedDays());  // next year starts clean
+        assertDays("0", transfers.stream().filter(t -> t.getEmployeeUserId().equals(ravi)).findFirst().orElseThrow().getAdvanceCarriedDays());
         verify(notifications).send(eq(ravi), eq("LEAVE_YEAR_END_OUTCOME"), any(),
-                eq("Paid Leave 2025: 2 day(s) of advance leave carried into 2026, paid off by its credits first."), eq("/leave"));
+                eq("Paid Leave 2025: 2 day(s) taken beyond your credits stay owed for 2025 and will be reviewed in payroll."), eq("/leave"));
 
         service.rollback(run.getId(), "hr@test.com");
         assertDays("17", raviOld.getUsedDays());
         assertDays("0", table.get(ravi + ":" + (FROM + 1)).getUsedDays());
+    }
+
+    @Test
+    void rollingBackAYearEndMadeBeforeV365_stillMovesItsCarriedAdvanceBack() {
+        LeaveBalance raviOld = raviAhead();
+        service.preview(FROM, "hr@test.com");
+        service.confirm(run.getId(), "hr@test.com");
+        // What a year end before V365 left behind: the 2 days moved into next year, recorded on the transfer.
+        LeaveBalance raviNext = table.get(ravi + ":" + (FROM + 1));
+        raviOld.setUsedDays(new BigDecimal("15"));
+        raviNext.setUsedDays(new BigDecimal("2"));
+        transfers.stream().filter(t -> t.getEmployeeUserId().equals(ravi)).findFirst().orElseThrow()
+                .setAdvanceCarriedDays(new BigDecimal("2"));
+
+        service.rollback(run.getId(), "hr@test.com");
+        assertDays("17", raviOld.getUsedDays());
+        assertDays("0", raviNext.getUsedDays());
     }
 }

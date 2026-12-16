@@ -33,7 +33,8 @@ public class ExitFnfService {
 
     /** Line types this service regenerates on every calculation. Notice, dues, asset and manual lines are left alone. */
     private static final Set<String> AUTO = Set.of(ExitSettlementLine.SALARY, ExitSettlementLine.LEAVE_ENCASHMENT,
-            ExitSettlementLine.GRATUITY, ExitSettlementLine.REIMBURSEMENT, ExitSettlementLine.STATUTORY, ExitSettlementLine.LOAN);
+            ExitSettlementLine.GRATUITY, ExitSettlementLine.REIMBURSEMENT, ExitSettlementLine.STATUTORY, ExitSettlementLine.LOAN,
+            ExitSettlementLine.LEAVE_RECOVERY);
     private static final Set<String> MANUAL = Set.of(ExitSettlementLine.BONUS, ExitSettlementLine.TDS, ExitSettlementLine.MANUAL);
     private static final Set<String> OPEN_FOR_FNF = Set.of(ExitCase.CLEARANCE_COMPLETED, ExitCase.COMPLETED);
 
@@ -48,6 +49,7 @@ public class ExitFnfService {
     private final AdHocDeductionRepository adHocDeductionRepository;
     private final ExitNoticeService noticeService;
     private final LeaveExitService leaveExitService;
+    private final LeaveDebtService leaveDebtService;
     private final LeaveEncashmentService encashmentService;
     private final StatutoryDeductionService statutoryService;
     private final AuditService auditService;
@@ -220,6 +222,18 @@ public class ExitFnfService {
             else line(c, ExitSettlementLine.LEAVE_ENCASHMENT, null, ExitSettlementLine.EARNING,
                     days.stripTrailingZeros().toPlainString() + " day(s) x " + s.getEncashBasis() + " / " + s.getEncashDivisor(),
                     LeaveEncashmentService.amount(days, base, s.getEncashDivisor()));
+        }
+
+        // ---- leave taken beyond the entitlement (V365): advance leave whose credits stop at the last working day, and
+        // any earlier leave debt not yet settled in payroll — at the same daily rate as encashment
+        BigDecimal owed = leaveDebtService.exitRecoveryDays(userId);
+        if (owed.signum() > 0) {
+            BigDecimal base = encashmentService.monthlyBase(userId, lwd, s.getEncashBasis());
+            if (base == null) warnings.add("Leave taken beyond the entitlement could not be recovered: no salary structure on the last working day.");
+            else line(c, ExitSettlementLine.LEAVE_RECOVERY, null, ExitSettlementLine.DEDUCTION,
+                    "Leave taken beyond the entitlement: " + owed.stripTrailingZeros().toPlainString() + " day(s) x "
+                            + s.getEncashBasis() + " / " + s.getEncashDivisor(),
+                    LeaveEncashmentService.amount(owed, base, s.getEncashDivisor()));
         }
 
         // ---- gratuity

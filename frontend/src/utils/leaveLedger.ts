@@ -14,6 +14,7 @@ export const ENTRY_LABEL: Record<LedgerEntryType, string> = {
   LAPSE: 'Lapse',
   ENCASHMENT: 'Encashment',
   ADJUSTMENT: 'Manual adjustment',
+  DEBT_SETTLED: 'Leave debt settled in payroll',
 };
 
 /** "+1.5", "-2", "0". */

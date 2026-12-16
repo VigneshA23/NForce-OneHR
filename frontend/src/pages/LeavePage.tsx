@@ -302,7 +302,7 @@ type YearCheck = {
   /** Credited balance left (current year) or expected balance left (a year that hasn't started). */
   available: number; applyLimit: number; exceeds: boolean; advance: number;
   /** LV-15: what the request does to the credited balance when it takes it below zero (null = it doesn't). */
-  impact: string | null; negativeLimit: number;
+  impact: string | null;
 };
 
 /** Same wording as the backend's per-year check (LeaveBalanceService#requireAvailable). */
@@ -474,17 +474,16 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
   const selectedType = types.find(t => t.code === form.leaveTypeCode);
   const yearChecks: YearCheck[] = [...segments.entries()].map(([year, days]) => {
     const b = balanceFor(year, form.leaveTypeCode);
-    if (!b) return { year, days, balance: null, loading: b === undefined, available: 0, applyLimit: Infinity, exceeds: false, advance: 0, impact: null, negativeLimit: 0 };
+    if (!b) return { year, days, balance: null, loading: b === undefined, available: 0, applyLimit: Infinity, exceeds: false, advance: 0, impact: null };
     const remaining = Number(b.remainingDays);
-    // Monthly-credited leave may use the rest of the year's quota in advance (availableToApplyDays);
-    // in a year that hasn't started that is the whole expected quota less what is already requested.
+    // Leave credited monthly / quarterly / half-yearly may take credits still to come this year in advance, up to the
+    // plan's "below zero" days (availableToApplyDays); in a year that hasn't started all of it is advance.
     const applyLimit = Number(b.availableToApplyDays ?? b.remainingDays);
     const available = b.expected ? applyLimit : remaining;
     const exceeds = days > applyLimit;
     const advance = !b.expected && !exceeds ? roundDays(Math.max(0, days - Math.max(0, remaining))) : 0;
-    const negativeLimit = Number(b.negativeLimitDays ?? 0);
-    const impact = !exceeds ? advanceImpact(b.expected ? applyLimit - negativeLimit : remaining, applyLimit, negativeLimit, days) : null;
-    return { year, days, balance: b, loading: false, available, applyLimit, exceeds, advance, impact, negativeLimit };
+    const impact = !exceeds ? advanceImpact(remaining, days) : null;
+    return { year, days, balance: b, loading: false, available, applyLimit, exceeds, advance, impact };
   });
   const checked = yearChecks.filter(c => c.balance && (c.balance.entitlementBasis ?? 'ANNUAL') === 'ANNUAL');
   const multiYear = yearChecks.length > 1;
@@ -633,7 +632,7 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
                     ? <>balance {roundDays(c.available)} days (taken in advance)</>
                     : <>{roundDays(Math.max(0, c.available))} day{roundDays(Math.max(0, c.available)) === 1 ? '' : 's'} {c.balance!.expected ? 'expected' : 'available'}</>}
                   {!c.balance!.expected && c.applyLimit > Math.max(0, c.available) && (
-                    <> · up to {roundDays(c.applyLimit)} including credits still to come this year{c.negativeLimit > 0 ? ` and ${roundDays(c.negativeLimit)} below zero` : ''}</>
+                    <> · up to {roundDays(c.applyLimit)} including days taken in advance from credits still to come this year</>
                   )}
                   {multiYear && <> · this request uses {roundDays(c.days)}</>}
                   {c.exceeds && (split ? ' - not enough for all of it: the rest can be raised as a separate request' : ' - not enough for this request')}
