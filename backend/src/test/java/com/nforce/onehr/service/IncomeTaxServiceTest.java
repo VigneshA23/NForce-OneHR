@@ -7,6 +7,14 @@ import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.util.List;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import com.nforce.onehr.entity.SalaryComponent;
+import com.nforce.onehr.repository.SalaryComponentRepository;
+import java.util.Set;
+import java.util.UUID;
+import com.nforce.onehr.entity.PayslipLineItem;
+import com.nforce.onehr.entity.SalaryComponentType;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -54,5 +62,44 @@ class IncomeTaxServiceTest {
     @Test void cessIsFourPercentOfTaxPlusSurcharge() {
         Tax t = tax("6000000");
         assertEquals(0, t.grossTax().add(t.surcharge()).multiply(d("0.04")).compareTo(t.cess()));
+    }
+
+    // ---- Taxable flag on salary components (old regime only)
+
+    private static PayslipLineItem line(UUID component, String type, String amount) {
+        return PayslipLineItem.builder().componentId(component).componentName("c").componentType(type).amount(d(amount)).build();
+    }
+
+    @Test void earningsOfANonTaxableComponentAreExempt_othersStayTaxable() {
+        UUID allowance = UUID.randomUUID(), basic = UUID.randomUUID();
+        List<PayslipLineItem> lines = List.of(line(allowance, SalaryComponentType.EARNING, "2000"), line(basic, SalaryComponentType.EARNING, "30000"));
+        assertEquals(0, d("2000").compareTo(IncomeTaxService.exemptEarnings(lines, Set.of(allowance))));
+    }
+
+    @Test void deductionLinesOfAComponentAreNeverCountedAsExemptEarnings() {
+        UUID id = UUID.randomUUID();
+        assertEquals(0, BigDecimal.ZERO.compareTo(IncomeTaxService.exemptEarnings(List.of(line(id, SalaryComponentType.DEDUCTION, "500")), Set.of(id))));
+    }
+
+    @Test void adHocEarningOfANonTaxableComponentIsExempt_butOneWithNoCatalogComponentIsNot() {
+        UUID id = UUID.randomUUID();
+        List<PayslipLineItem> lines = List.of(line(id, SalaryComponentType.AD_HOC_EARNING, "700"), line(null, SalaryComponentType.AD_HOC_EARNING, "900"));
+        assertEquals(0, d("700").compareTo(IncomeTaxService.exemptEarnings(lines, Set.of(id))));
+    }
+
+    @Test void noNonTaxableComponents_meansNothingIsExempt() {
+        assertEquals(0, BigDecimal.ZERO.compareTo(IncomeTaxService.exemptEarnings(List.of(line(UUID.randomUUID(), SalaryComponentType.EARNING, "100")), Set.of())));
+    }
+
+    @Test void nonTaxableComponentsAreHonouredInTheOldRegimeOnly() {
+        SalaryComponentRepository repo = mock(SalaryComponentRepository.class);
+        UUID id = UUID.randomUUID();
+        when(repo.findAll()).thenReturn(List.of(
+                SalaryComponent.builder().id(id).name("Meal").type(SalaryComponentType.EARNING).taxable(false).build(),
+                SalaryComponent.builder().id(UUID.randomUUID()).name("Basic").type(SalaryComponentType.EARNING).taxable(true).build()));
+        IncomeTaxService svc = new IncomeTaxService(null, null, null, null, null, null, null, repo);
+
+        assertEquals(Set.of(id), svc.nonTaxableComponents("OLD"));
+        assertEquals(Set.of(), svc.nonTaxableComponents("NEW"));
     }
 }

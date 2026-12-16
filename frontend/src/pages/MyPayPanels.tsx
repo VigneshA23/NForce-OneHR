@@ -250,6 +250,7 @@ export function MyIncomeTaxPanel({ token, uid }: { token: string; uid?: string }
         <div style={grid}>
           <ReadField label="Gross Earnings (A)" value={fmtCurrency(data.grossEarnings + data.previousEmployerIncome)} />
           <ReadField label="Add: Other Income Declared" value={fmtCurrency(data.otherIncome)} />
+          <ReadField label="Less: Exempt Salary Components" value={fmtCurrency(data.exemptEarnings ?? 0)} />
           <ReadField label="Less: Standard Deduction" value={fmtCurrency(data.standardDeduction)} />
           <ReadField label="Less: Declared Deductions" value={fmtCurrency(data.deductions)} />
           <ReadField label="Tax Deducted by Previous Employer" value={fmtCurrency(data.previousEmployerTds)} />

@@ -1,6 +1,10 @@
 package com.nforce.onehr.service;
 
 import com.nforce.onehr.entity.Payslip;
+import com.nforce.onehr.entity.PayslipLineItem;
+import com.nforce.onehr.entity.SalaryComponent;
+import com.nforce.onehr.entity.SalaryComponentType;
+import com.nforce.onehr.repository.SalaryComponentRepository;
 import com.nforce.onehr.repository.PayslipLineItemRepository;
 import com.nforce.onehr.repository.PayslipRepository;
 import com.nforce.onehr.repository.UserRepository;
@@ -14,7 +18,10 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.UUID;
 
 /**
@@ -40,7 +47,8 @@ public class IncomeTaxService {
     public record Computation(int fyStartYear, String fyLabel, String regime, List<Month> months,
                               BigDecimal grossEarnings, BigDecimal previousEmployerIncome, BigDecimal standardDeduction,
                               BigDecimal netTaxableIncome, Tax tax, BigDecimal taxPaidTillNow, BigDecimal remainingTax,
-                              boolean configured, BigDecimal deductions, BigDecimal otherIncome, BigDecimal previousEmployerTds) {}
+                              boolean configured, BigDecimal deductions, BigDecimal otherIncome, BigDecimal previousEmployerTds,
+                              BigDecimal exemptEarnings) {}
 
     private static final int FY_START_MONTH = 4;
 
@@ -51,6 +59,7 @@ public class IncomeTaxService {
     private final PreviousIncomeService previousIncomeService;
     private final PayslipRepository payslipRepository;
     private final PayslipLineItemRepository lineItemRepository;
+    private final SalaryComponentRepository componentRepository;
 
     /** Pure tax maths on net taxable income (after the standard deduction). Rounding: whole rupees at the end. */
     static Tax compute(Rules r, BigDecimal income) {
@@ -73,6 +82,27 @@ public class IncomeTaxService {
         return new Tax(rows, total, rebate, grossTax, surcharge, cess, net);
     }
 
+    /**
+     * Earnings on a payslip paid through a component marked not taxable. Lines whose component is not in
+     * {@code nonTaxable} (taxable ones, and ad-hoc payments with no linked catalog component) stay taxable.
+     */
+    static BigDecimal exemptEarnings(Collection<PayslipLineItem> lines, Set<UUID> nonTaxable) {
+        if (nonTaxable.isEmpty()) return BigDecimal.ZERO;
+        return lines.stream()
+                .filter(l -> l.getComponentId() != null && nonTaxable.contains(l.getComponentId()))
+                .filter(l -> SalaryComponentType.EARNING.equals(l.getComponentType()) || SalaryComponentType.AD_HOC_EARNING.equals(l.getComponentType()))
+                .map(PayslipLineItem::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    /**
+     * Components whose earnings are left out of taxable income. Old regime only: under the new regime (s.115BAC) nothing
+     * is exempted for now, since only Rule 2BB(3) allowances are exempt there and a component cannot be marked that way yet.
+     */
+    Set<UUID> nonTaxableComponents(String regime) {
+        if ("NEW".equals(regime)) return Set.of();
+        return componentRepository.findAll().stream().filter(c -> !c.isTaxable()).map(SalaryComponent::getId).collect(Collectors.toSet());
+    }
+
     @Transactional(readOnly = true)
     public Computation compute(String actorEmail, Integer fyStartYear) {
         return compute(userRepository.findByEmail(actorEmail).orElseThrow(() -> new IllegalStateException("Actor not found")).getId(), fyStartYear);
@@ -91,8 +121,12 @@ public class IncomeTaxService {
         List<Payslip> payslips = payslipRepository.findReleasedForEmployeeBetween(employeeId, fyStart,
                 fyStart.plusYears(1).minusDays(1), PayslipService.VISIBLE_RUN_STATUSES);
 
+        Set<UUID> nonTaxable = nonTaxableComponents(regime);
+        BigDecimal projectedExemptMonthly = nonTaxable.isEmpty() ? BigDecimal.ZERO
+                : salaryService.currentAnnualExemptEarnings(employeeId).divide(BigDecimal.valueOf(12), 2, RoundingMode.HALF_UP);
+
         List<Month> months = new ArrayList<>();
-        BigDecimal gross = BigDecimal.ZERO, paid = BigDecimal.ZERO;
+        BigDecimal gross = BigDecimal.ZERO, paid = BigDecimal.ZERO, exempt = BigDecimal.ZERO;
         int projected = 0;
         for (int i = 0; i < 12; i++) {
             YearMonth ym = YearMonth.from(fyStart.plusMonths(i));
@@ -100,7 +134,13 @@ public class IncomeTaxService {
             BigDecimal g = p != null ? p.getGrossPay() : projectedMonthly;
             BigDecimal tds = p != null ? tdsOf(p) : null;
             gross = gross.add(g);
-            if (p != null) paid = paid.add(tds); else projected++;
+            if (p != null) {
+                paid = paid.add(tds);
+                exempt = exempt.add(exemptEarnings(lineItemRepository.findByPayslipId(p.getId()), nonTaxable));
+            } else {
+                projected++;
+                exempt = exempt.add(projectedExemptMonthly);
+            }
             months.add(new Month(ym.toString(), ym.getMonth().name().substring(0, 1) + ym.getMonth().name().substring(1).toLowerCase() + " " + ym.getYear(),
                     p != null, g, tds, null));
         }
@@ -108,7 +148,7 @@ public class IncomeTaxService {
         BigDecimal previous = prev.income();
         paid = paid.add(prev.tds());
         TaxDeclarationService.Totals decl = declarationService.totals(employeeId, year);
-        BigDecimal taxable = gross.add(previous).add(decl.otherIncome()).subtract(rules.standardDeduction()).subtract(decl.deductions()).max(BigDecimal.ZERO);
+        BigDecimal taxable = gross.subtract(exempt).add(previous).add(decl.otherIncome()).subtract(rules.standardDeduction()).subtract(decl.deductions()).max(BigDecimal.ZERO);
         Tax tax = compute(rules, taxable);
         BigDecimal remaining = tax.netPayable().subtract(paid).max(BigDecimal.ZERO);
 
@@ -123,7 +163,7 @@ public class IncomeTaxService {
         }
         return new Computation(year, "FY " + year + "-" + String.valueOf(year + 1).substring(2), regime, out, gross, previous,
                 rules.standardDeduction(), taxable, tax, paid, remaining, !rules.slabs().isEmpty(),
-                decl.deductions(), decl.otherIncome(), prev.tds());
+                decl.deductions(), decl.otherIncome(), prev.tds(), exempt);
     }
 
     /** TDS already deducted on a payslip: any deduction line named TDS / Income Tax (payroll does not compute it yet, so usually 0). */

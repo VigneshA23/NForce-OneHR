@@ -34,6 +34,9 @@ import AssetsExpensesPage from './pages/AssetsExpensesPage';
 import PayrollRunsPage from './pages/PayrollRunsPage';
 import PayrollRunDetailPage from './pages/payroll/PayrollRunDetailPage';
 import PayrollRunStepPage from './pages/payroll/PayrollRunStepPage';
+import PayRegisterPage from './pages/payroll/PayRegisterPage';
+import PayslipsFnfPage from './pages/payroll/PayslipsFnfPage';
+import ManagePaymentsPage from './pages/payroll/ManagePaymentsPage';
 import PayrollSetupPage from './pages/payroll/PayrollSetupPage';
 import StatutoryCompliancePage from './pages/payroll/StatutoryCompliancePage';
 import PayrollReportsPage from './pages/payroll/PayrollReportsPage';
@@ -244,6 +247,9 @@ export default function App() {
           <Route path="/assets"       element={<AssetsExpensesPage />} />
           <Route path="/payroll-runs" element={<PayrollRunsPage />} />
           <Route path="/payroll-runs/:runId" element={<PayrollRunDetailPage />} />
+          <Route path="/payroll-runs/:runId/review" element={<PayRegisterPage />} />
+          <Route path="/payroll-runs/:runId/outcome/payslips" element={<PayslipsFnfPage />} />
+          <Route path="/payroll-runs/:runId/outcome/payments" element={<ManagePaymentsPage />} />
           <Route path="/payroll-runs/:runId/:stepSlug" element={<PayrollRunStepPage />} />
           <Route path="/payroll-setup" element={<PayrollSetupPage />} />
           <Route path="/statutory-compliance" element={<StatutoryCompliancePage />} />

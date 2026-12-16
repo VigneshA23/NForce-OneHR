@@ -90,11 +90,11 @@ public interface PayslipRepository extends JpaRepository<Payslip, UUID> {
     // update, not load-then-save, for the same reason the bulk deletes below are: this can cover
     // every payslip in a run in one round trip.
     @Modifying
-    @Query("UPDATE Payslip p SET p.released = true WHERE p.payrollRun.id = :runId")
+    @Query("UPDATE Payslip p SET p.released = true, p.releasedAt = CURRENT_TIMESTAMP WHERE p.payrollRun.id = :runId")
     void releaseByPayrollRunId(@Param("runId") UUID runId);
 
     @Modifying
-    @Query("UPDATE Payslip p SET p.released = true WHERE p.payrollRun.id = :runId AND p.employeeId IN :employeeIds")
+    @Query("UPDATE Payslip p SET p.released = true, p.releasedAt = CURRENT_TIMESTAMP WHERE p.payrollRun.id = :runId AND p.employeeId IN :employeeIds")
     void releaseByPayrollRunIdAndEmployeeIdIn(@Param("runId") UUID runId, @Param("employeeIds") Collection<UUID> employeeIds);
 
     // Explicit bulk @Modifying delete, not a derived deleteBy... method — a derived delete loads
