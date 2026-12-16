@@ -79,8 +79,18 @@ public class BenchReportService {
      */
     @Transactional(readOnly = true)
     public List<BenchListRow> list(String bucket, Set<UUID> skillIds, String mode) {
+        return list(bucket, skillIds, null, mode);
+    }
+
+    /**
+     * ONEHR-1121: as {@link #list(String, Set, String)}, but skills may also be asked for by name —
+     * any skill an employee picked on My Skills (from the Skills master list), not only the small
+     * taxonomy. Ids and names are folded into one set of names, matched case-insensitively against
+     * both the employee's rated taxonomy skills and their profile skills.
+     */
+    @Transactional(readOnly = true)
+    public List<BenchListRow> list(String bucket, Set<UUID> skillIds, Set<String> skillNames, String mode) {
         boolean all = MODE_AND.equalsIgnoreCase(mode);
-        Set<UUID> wanted = skillIds == null ? Set.of() : skillIds;
         LocalDate today = LocalDate.now();
 
         List<BenchStatus> active = benchRepository.findByActiveTrue();
@@ -96,15 +106,28 @@ public class BenchReportService {
         Map<UUID, List<EmployeeSkill>> profileSkills = profileSkillRepository.findByEmployeeUserIdInOrderByCreatedAtAsc(employeeIds)
                 .stream().collect(Collectors.groupingBy(EmployeeSkill::getEmployeeUserId));
 
+        // An id that is no longer in the taxonomy can never match; keep it as a token no name equals,
+        // so an AND search with it still returns nobody (as before).
+        Set<String> wanted = new java.util.LinkedHashSet<>();
+        if (skillIds != null) {
+            for (UUID id : skillIds) {
+                wanted.add(taxonomy.containsKey(id) ? normalize(taxonomy.get(id).getSkill()) : "\u0000" + id);
+            }
+        }
+        if (skillNames != null) {
+            skillNames.stream().map(BenchReportService::normalize).filter(n -> !n.isEmpty()).forEach(wanted::add);
+        }
+
         List<BenchListRow> rows = new ArrayList<>();
         for (BenchStatus b : active) {
             if (bucket != null && !bucket.isBlank() && !bucket.equals(b.getAgingBucket())) continue;
             List<EmployeeSkillRating> mine = ratings.getOrDefault(b.getEmployeeUserId(), List.of());
             List<EmployeeSkill> profile = profileSkills.getOrDefault(b.getEmployeeUserId(), List.of());
-            Set<String> profileNames = profile.stream().map(p -> normalize(p.getSkillName())).collect(Collectors.toSet());
-            Set<UUID> mineIds = mine.stream().map(EmployeeSkillRating::getSkillId).collect(Collectors.toSet());
-            int matchScore = (int) wanted.stream().filter(id -> mineIds.contains(id)
-                    || (taxonomy.containsKey(id) && profileNames.contains(normalize(taxonomy.get(id).getSkill())))).count();
+            Set<String> has = profile.stream().map(p -> normalize(p.getSkillName()))
+                    .collect(Collectors.toCollection(java.util.HashSet::new));
+            mine.stream().filter(r -> taxonomy.containsKey(r.getSkillId()))
+                    .forEach(r -> has.add(normalize(taxonomy.get(r.getSkillId()).getSkill())));
+            int matchScore = (int) wanted.stream().filter(has::contains).count();
             if (!wanted.isEmpty() && (all ? matchScore != wanted.size() : matchScore == 0)) continue;
             Map<String, String> skillLabels = new LinkedHashMap<>();
             for (EmployeeSkillRating r : mine) {
