@@ -101,7 +101,8 @@ const SIDEBAR: Spec[] = [
       { label: 'Expense Final-Stage Override', leaves: ['expenses_override'] },
     ] },
     { label: 'Project Allocations', leaves: ['project_allocations', 'projects'] },
-    { label: 'Bench Management', leaves: ['bench'] },
+    // Compensation bands are managed on Bench Management's settings and only feed its cost view.
+    { label: 'Bench Management', leaves: ['bench', 'compensation'] },
     { label: 'Internal Opportunities', leaves: ['opportunities'] },
     { label: 'My Skills', note: EVERYONE },
     { label: 'Performance', note: SOON },
@@ -116,7 +117,6 @@ const SIDEBAR: Spec[] = [
   ] },
   { label: 'Payroll & Compensation', note: 'Backend only: there is no payroll page in the sidebar yet', children: [
     { label: 'Payroll', leaves: ['payroll'] },
-    { label: 'Compensation Bands', leaves: ['compensation'] },
   ] },
 ];
 

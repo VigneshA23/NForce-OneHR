@@ -56,13 +56,13 @@ const EXPECTED: Outline = [
     ['Onboarding'], ['My Exit'], ['Exit Cases'],
     ['Assets & Expenses', [['Assets'], ['Expense Claims'], ['Expense Final-Stage Override']]],
     ['Project Allocations', [['project_allocations'], ['projects']]],
-    ['Bench Management'], ['Internal Opportunities'], ['My Skills'], ['Performance'],
+    ['Bench Management', [['bench'], ['compensation']]], ['Internal Opportunities'], ['My Skills'], ['Performance'],
     ['Documents & Compliance'],
     ['Policies', [['policies'], ['announcements']]],
     ['My Documents'], ['Help & Guidance'],
   ]],
   ['Finance', [['My Finances'], ['Employee Finances']]],
-  ['Payroll & Compensation', [['Payroll'], ['Compensation Bands']]],
+  ['Payroll & Compensation', [['Payroll']]],
 ];
 
 describe('role editor groups permissions like the sidebar', () => {
