@@ -134,7 +134,7 @@ modules:
 
   - code: mod.talent
     name: Talent & Performance
-    description: Skills, bench, internal opportunities, projects and allocations.
+    description: Skills, bench and compensation bands, internal opportunities, projects and allocations.
     children:
       - code: talent_skills
         name: Talent Management
@@ -148,6 +148,11 @@ modules:
         name: Bench Management
         description: People between projects.
         actions: { VIEW: TEAM..ALL, CREATE: ALL, EDIT: ALL, CONFIGURE: ALL }
+      - code: compensation
+        name: Compensation Bands
+        description: Average-CTC salary bands and each employee's band, for the bench cost view. Never an individual's actual salary.
+        sensitivity: HIGH
+        actions: { VIEW: ALL, CREATE: ALL, EDIT: ALL }
       - code: opportunities
         name: Internal Opportunities
         description: Posting and closing internal opportunities.
@@ -228,18 +233,13 @@ modules:
 
   - code: mod.payroll
     name: Payroll & Compensation
-    description: Payroll processing and compensation bands. Backend only — there is no payroll page yet.
+    description: Payroll processing. Backend only — there is no payroll page yet.
     children:
       - code: payroll
         name: Payroll
         description: Pay setup, runs, holds, payslips. Not yet configurable on custom roles.
         sensitivity: HIGH
         actions: { VIEW: ALL, CONFIGURE: ALL }
-      - code: compensation
-        name: Compensation Bands
-        description: Salary bands and their assignment.
-        sensitivity: HIGH
-        actions: { VIEW: ALL, CREATE: ALL, EDIT: ALL }
 
   - code: mod.finance
     name: Finance
