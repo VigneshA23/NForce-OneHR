@@ -194,6 +194,25 @@ class WfhAnchorServiceTest {
     }
 
     @Test
+    void aManagerWhoAlsoConfiguresShifts_isStillLimitedToTheirOwnTeam() {
+        EffectivePermissionService perms = SeedMatrix.permissionService(Map.of("SHIFT_MANAGER",
+                Map.of("attendance_requests:APPROVE", "TEAM", "organization_shifts:CONFIGURE", "ALL")));
+        WfhAnchorService svc = new WfhAnchorService(ruleRepository, employeeRepository, userRepository, historyRepository, departmentRepository,
+                locationRepository, perms, auditService, workingDayService, requestRepository, leaveRequestRepository,
+                new AuditSnapshotSerializer(new com.fasterxml.jackson.databind.ObjectMapper()));
+        User shiftManager = User.builder().id(UUID.randomUUID()).email("shift@test.com").roles(Set.of(com.nforce.onehr.entity.Role.builder().code("SHIFT_MANAGER").build())).build();
+        when(userRepository.findByEmail("shift@test.com")).thenReturn(Optional.of(shiftManager));
+        lenient().when(employeeRepository.findAllActiveWithDetails()).thenReturn(List.of());
+
+        WfhAnchorDtos.Scopes scopes = svc.scopes("shift@test.com");
+
+        assertEquals(List.of(shiftManager.getId()), scopes.teams().stream().map(WfhAnchorDtos.ScopeOption::id).toList());
+        assertTrue(scopes.departments().isEmpty() && scopes.locations().isEmpty());
+        assertThrows(IllegalArgumentException.class,
+                () -> svc.save(new WfhAnchorDtos.SaveRule("TEAM", managerId, List.of("MONDAY")), "shift@test.com"));
+    }
+
+    @Test
     void hr_setsAnyScope_andReplacesAnExistingRuleInPlace() {
         when(departmentRepository.existsById(deptId)).thenReturn(true);
         when(departmentRepository.findById(deptId)).thenReturn(Optional.of(dept));
