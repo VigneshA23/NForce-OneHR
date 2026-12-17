@@ -20,6 +20,7 @@ class FenceCoverageTest {
     void ancestry_runsFromTheTopLevelModuleDownToTheNodeItself() {
         assertEquals(List.of("mod.assets_expenses", "sub.expenses", "expenses"), catalogue.ancestry("expenses"));
         assertEquals(List.of("mod.payroll"), catalogue.ancestry("mod.payroll"));
+        assertEquals(List.of("mod.talent", "compensation"), catalogue.ancestry("compensation"));
         assertEquals(List.of(), catalogue.ancestry("no_such_node"));
         assertTrue(catalogue.node("sub.expenses").isPresent());
         assertTrue(catalogue.node("mod.exit").isPresent());
@@ -29,7 +30,9 @@ class FenceCoverageTest {
     void anArea_coversEveryPermissionBeneathIt_andNothingElse() {
         Set<String> payroll = Set.of("mod.payroll", "mod.finance");
         assertTrue(allows(payroll, Set.of(), "payroll", "CONFIGURE"));
-        assertTrue(allows(payroll, Set.of(), "compensation", "EDIT"));
+        // Compensation Bands sit under Talent & Performance (V367): they feed the bench cost view, not payroll.
+        assertFalse(allows(payroll, Set.of(), "compensation", "EDIT"));
+        assertTrue(allows(Set.of("mod.talent"), Set.of(), "compensation", "EDIT"));
         assertTrue(allows(payroll, Set.of(), "finance", "CONFIGURE"));
         assertFalse(allows(payroll, Set.of(), "kudos", "CREATE"));
         assertFalse(allows(payroll, Set.of(), "holidays", "VIEW"));
