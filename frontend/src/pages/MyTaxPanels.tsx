@@ -226,13 +226,13 @@ export function PreviousIncomePanel({ api, admin = false }: { api: TaxApi; admin
         : (
           <>
             <div style={{ ...panelStyle, overflowX: 'auto', marginBottom: 12 }}>
-              <table className="nf-pr-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
-                <thead><tr>{['Month', 'Status', ...PREV_COLS].map((h, i) => <th key={h} style={{ ...thStyle, ...(i > 1 ? right : {}) }}>{h}</th>)}</tr></thead>
+              <table className="nf-pr-table" style={{ width: '100%', minWidth: 1500, borderCollapse: 'collapse' }}>
+                <thead><tr>{['Month', 'Status', ...PREV_COLS].map((h, i) => <th key={h} style={{ ...thStyle, whiteSpace: 'nowrap', ...(i > 1 ? right : {}) }}>{h}</th>)}</tr></thead>
                 <tbody>
                   {rows.map(r => (
                     <tr key={r.period}>
-                      <td style={tdStyle}>{r.label}</td>
-                      <td style={tdStyle}>{r.status === 'PENDING' ? 'Pending approval' : r.status === 'APPROVED' ? 'Approved' : 'Not submitted'}</td>
+                      <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}>{r.label}</td>
+                      <td style={{ ...tdStyle, whiteSpace: 'nowrap' }}>{r.status === 'PENDING' ? 'Pending approval' : r.status === 'APPROVED' ? 'Approved' : 'Not submitted'}</td>
                       {valuesOf(r.period, r.values).map((v, c) => (
                         <td key={c} style={tdStyle}>
                           <input aria-label={`${r.label} ${PREV_COLS[c]}`} type="number" min={0} value={v}

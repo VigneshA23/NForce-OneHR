@@ -21,6 +21,20 @@ const EMP_TABS: TabDef<string>[] = [
   { key: 'income-tax', label: 'Income Tax' }, { key: 'declaration', label: 'Declarations' }, { key: 'previous', label: 'Previous Income' }, { key: 'forms', label: 'Forms' },
 ];
 const IFSC = /^[A-Za-z]{4}0[A-Za-z0-9]{6}$/;
+const NAME = /^[A-Za-z]+(?:[ '.&-][A-Za-z]+)*$/;
+/** Bank & Statutory field rules - every field is optional, but a value that is given must be well formed (same rules the server applies). */
+const BANK_RULES: { key: keyof FinancialDetails; test: (v: string) => boolean; msg: string }[] = [
+  { key: 'bankName', test: v => NAME.test(v), msg: 'Letters and spaces only' },
+  { key: 'bankAccountNumber', test: v => /^\d{9,18}$/.test(v), msg: '9 to 18 digits' },
+  { key: 'bankIfsc', test: v => IFSC.test(v), msg: '11 characters, and the 5th must be 0' },
+  { key: 'accountHolderName', test: v => NAME.test(v), msg: 'Letters and spaces only' },
+  { key: 'panNumber', test: v => /^[A-Z]{5}\d{4}[A-Z]$/.test(v), msg: 'Format ABCDE1234F' },
+  { key: 'uanNumber', test: v => /^\d{12}$/.test(v), msg: 'Exactly 12 digits' },
+  { key: 'pfNumber', test: v => /^[A-Za-z0-9/-]{5,30}$/.test(v), msg: '5 to 30 letters, digits, / or -' },
+  { key: 'nameAsPerPf', test: v => NAME.test(v), msg: 'Letters and spaces only' },
+  { key: 'esiNumber', test: v => /^\d{10,17}$/.test(v), msg: '10 to 17 digits' },
+  { key: 'professionalTaxNumber', test: v => /^[A-Za-z0-9/-]{5,30}$/.test(v), msg: '5 to 30 letters, digits, / or -' },
+];
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return <label style={{ display: 'block' }}><span style={labelStyle}>{label}</span>{children}</label>;
@@ -117,10 +131,19 @@ function BankStatutory({ api, uid }: { api: ReturnType<typeof financeAdminApi>; 
   useEffect(() => setF(data ?? null), [data]);
   if (!f) return <Status error={error} />;
   const set = <K extends keyof FinancialDetails>(k: K, v: FinancialDetails[K]) => setF({ ...f, [k]: v });
+  const errors: Partial<Record<keyof FinancialDetails, string>> = {};
+  for (const r of BANK_RULES) { const v = ((f[r.key] as string | null) ?? '').trim(); if (v && !r.test(v)) errors[r.key] = r.msg; }
+  if (f.pfEnabled && !(f.pfNumber ?? '').trim()) errors.pfNumber = 'Required when PF is enabled';
+  if (f.esiEnabled && !(f.esiNumber ?? '').trim()) errors.esiNumber = 'Required when ESI is enabled';
+  const hasErrors = Object.keys(errors).length > 0;
+  const upper = new Set<keyof FinancialDetails>(['panNumber', 'bankIfsc']);
   const text = (k: keyof FinancialDetails, label: string) => (
-    <Field label={label}><input style={inputStyle} value={(f[k] as string | null) ?? ''} onChange={e => set(k, e.target.value as never)} /></Field>
+    <Field label={label}>
+      <input style={inputStyle} value={(f[k] as string | null) ?? ''} aria-invalid={!!errors[k]}
+        onChange={e => set(k, (upper.has(k) ? e.target.value.toUpperCase() : e.target.value) as never)} />
+      {errors[k] && <span role="alert" style={{ color: 'var(--err, #b91c1c)', fontSize: 12 }}>{errors[k]}</span>}
+    </Field>
   );
-  const badIfsc = !!f.bankIfsc && !IFSC.test(f.bankIfsc);
   const save = async () => {
     setMsg(null);
     try {
@@ -133,11 +156,7 @@ function BankStatutory({ api, uid }: { api: ReturnType<typeof financeAdminApi>; 
     <div style={{ ...panelStyle, padding: '18px 20px' }}>
       <SectionHead title={`${f.employeeName} (${f.employeeCode})`} />
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14 }}>
-        {text('bankName', 'Bank name')}{text('bankAccountNumber', 'Account number')}
-        <Field label="IFSC">
-          <input style={inputStyle} value={f.bankIfsc ?? ''} onChange={e => set('bankIfsc', e.target.value.toUpperCase())} aria-invalid={badIfsc} />
-          {badIfsc && <span style={{ color: 'var(--err, #b91c1c)', fontSize: 12 }}>11 characters, and the 5th must be 0</span>}
-        </Field>
+        {text('bankName', 'Bank name')}{text('bankAccountNumber', 'Account number')}{text('bankIfsc', 'IFSC')}
         {text('accountHolderName', 'Name on account')}{text('panNumber', 'PAN')}{text('uanNumber', 'UAN')}
         {text('pfNumber', 'PF number')}{text('nameAsPerPf', 'Name as per PF')}{text('esiNumber', 'ESI number')}{text('professionalTaxNumber', 'PT number')}
         <Field label="PF join date"><input type="date" style={inputStyle} value={f.pfRegistrationDate ?? ''} onChange={e => set('pfRegistrationDate', e.target.value || null)} /></Field>
@@ -145,9 +164,10 @@ function BankStatutory({ api, uid }: { api: ReturnType<typeof financeAdminApi>; 
         <Field label="ESI enabled"><input type="checkbox" checked={f.esiEnabled} onChange={e => set('esiEnabled', e.target.checked)} /></Field>
       </div>
       <div style={{ display: 'flex', gap: 10, marginTop: 16, flexWrap: 'wrap' }}>
-        <BtnPrimary onClick={save} disabled={badIfsc}>Save</BtnPrimary>
+        <BtnPrimary onClick={save} disabled={hasErrors}>Save</BtnPrimary>
         <BtnGhost onClick={async () => { try { await api.unlockRegime(uid); setMsg('Regime change unlocked for this employee (one time).'); } catch (e) { setMsg(e instanceof Error ? e.message : 'Failed'); } }}>Unlock tax regime change</BtnGhost>
       </div>
+      {hasErrors && <div role="alert" style={{ color: 'var(--err, #b91c1c)', fontSize: 12, marginTop: 8 }}>Fix the highlighted fields to save.</div>}
       {msg && <div role="status" style={{ ...muted, marginTop: 10 }}>{msg}</div>}
     </div>
   );
