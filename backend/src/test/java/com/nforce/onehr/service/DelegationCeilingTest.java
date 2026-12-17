@@ -89,6 +89,7 @@ class DelegationCeilingTest {
             @Override public Map<String, String> exemptionScopes(UUID userId) { return Map.of(); }
             @Override public Map<String, String> delegationScopes(UUID userId) { return delegations.getOrDefault(userId, Map.of()); }
             @Override public boolean isOwner(UUID userId) { return owners.contains(userId); }
+            @Override public Set<UUID> activeOwnerIds() { return owners; }
             @Override public boolean holdsGovernanceStanding(UUID userId) { return owners.contains(userId) || standing.contains(userId); }
             @Override public Set<UUID> activeSuperAdminIds() { return Set.of(); }
             @Override public void invalidate() { }
@@ -201,6 +202,28 @@ class DelegationCeilingTest {
                 () -> roles.setPermissions(f.payrollTeam.getId(), List.of(), 0, REASON, true, "holder@test.com"));
         assertTrue(e.getMessage().contains("You hold this role yourself"));
         verify(rolePermissionRepository, never()).deleteAll(any());
+    }
+
+    @Test
+    void anAccountOwner_putsAFencedPermissionOnARole_withoutADelegation_evenWhenSuperAdminsAreDenied() {
+        rules.put("payroll:VIEW", PAYROLL_DENIED);
+        owners.add(sa.getId());
+
+        roles.setPermissions(custom.getId(), List.of(new Grant("payroll", "VIEW", "ALL")), 0, REASON, true, "sa@test.com");
+
+        verify(rolePermissionRepository).saveAll(argThat(rows -> rows.iterator().next().getPermission().getAction().equals("VIEW")));
+        assertTrue(eps.hasAuthority(sa, "payroll:VIEW:ALL"), "no fence restricts an Account Owner");
+        verify(events, never()).rejected(any());
+    }
+
+    @Test
+    void anAccountOwner_canChangeAFencedPermissionOnARoleTheyHold() {
+        User holder = user("owner-holder@test.com", f.superAdmin, f.payrollTeam);
+        owners.add(holder.getId());
+
+        roles.setPermissions(f.payrollTeam.getId(), List.of(), 0, REASON, true, "owner-holder@test.com");
+
+        verify(rolePermissionRepository).deleteAll(any());
     }
 
     @Test

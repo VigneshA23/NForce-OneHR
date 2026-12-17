@@ -21,6 +21,7 @@ import java.util.stream.Collectors;
  * <p>A <b>fenced</b> permission ("module:ACTION") is one an Account Owner governs. For any account that holds
  * the SUPER_ADMIN role — whichever role actually supplied the grant — a fenced authority survives permission
  * resolution only up to the fence's {@code sa_max_scope} or that user's own exemption, whichever is wider.
+ * An active Account Owner is the one exception: fences never apply to them.
  * Super Admin's role_permissions rows are never touched, so the V233 "Super Admin holds every permission"
  * invariant (and the seed-matrix tests built on it) still hold; the fence is applied on top.
  *
@@ -70,6 +71,7 @@ public class GovernanceFenceService {
             @Override public Map<String, String> exemptionScopes(UUID userId) { return Map.of(); }
             @Override public Map<String, String> delegationScopes(UUID userId) { return Map.of(); }
             @Override public boolean isOwner(UUID userId) { return false; }
+            @Override public Set<UUID> activeOwnerIds() { return Set.of(); }
             @Override public boolean holdsGovernanceStanding(UUID userId) { return false; }
             @Override public Set<UUID> activeSuperAdminIds() { return Set.of(); }
             @Override public void invalidate() { }
@@ -114,9 +116,19 @@ public class GovernanceFenceService {
         return toScopes(delegationRepository.findActiveByUserId(userId));
     }
 
+    /**
+     * An Account Owner is never fenced: the owner is the one who sets the fences, so a fence restricting an owner who
+     * also holds Super Admin would only make them exempt themselves. Owners also assign fenced permissions to roles
+     * without a delegation grant (see EffectivePermissionService).
+     */
     @Transactional(readOnly = true)
     public boolean isOwner(UUID userId) {
         return userId != null && ownerRepository.isActiveOwner(userId);
+    }
+
+    @Transactional(readOnly = true)
+    public Set<UUID> activeOwnerIds() {
+        return ownerRepository.findActive().stream().map(o -> o.getUserId()).collect(Collectors.toSet());
     }
 
     /**

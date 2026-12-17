@@ -27,19 +27,28 @@ class GovernanceFenceEnforcementTest {
     private static final UUID SA_ID = UUID.randomUUID();
     private static final UUID EXEMPT_SA_ID = UUID.randomUUID();
 
-    /** A test double: fixed rules and exemptions, no database. */
+    /** A test double: fixed rules and exemptions, no database, no Account Owners. */
     static GovernanceFenceService fences(Map<String, GovernanceFenceService.FenceRule> rules,
                                          Map<UUID, Map<String, String>> exemptions, Set<UUID> superAdmins) {
+        return fences(rules, exemptions, superAdmins, Set.of());
+    }
+
+    /** A test double with Account Owners: fixed rules, exemptions and owners, no database. */
+    static GovernanceFenceService fences(Map<String, GovernanceFenceService.FenceRule> rules,
+                                         Map<UUID, Map<String, String>> exemptions, Set<UUID> superAdmins, Set<UUID> owners) {
         return new GovernanceFenceService(null, null, null, null, null) {
             @Override public Map<String, FenceRule> rules() { return rules; }
             @Override public Map<String, String> exemptionScopes(UUID userId) { return userId == null ? Map.of() : exemptions.getOrDefault(userId, Map.of()); }
             @Override public Map<String, String> delegationScopes(UUID userId) { return Map.of(); }
-            @Override public boolean isOwner(UUID userId) { return false; }
-            @Override public boolean holdsGovernanceStanding(UUID userId) { return false; }
+            @Override public boolean isOwner(UUID userId) { return owners.contains(userId); }
+            @Override public Set<UUID> activeOwnerIds() { return owners; }
+            @Override public boolean holdsGovernanceStanding(UUID userId) { return owners.contains(userId); }
             @Override public Set<UUID> activeSuperAdminIds() { return superAdmins; }
             @Override public void invalidate() { }
         };
     }
+
+    private static final UUID OWNER_SA_ID = UUID.randomUUID();
 
     private static final Map<String, GovernanceFenceService.FenceRule> PAYROLL_DENIED = Map.of(
             "payroll:VIEW", new GovernanceFenceService.FenceRule("PAYROLL", null),
@@ -145,5 +154,54 @@ class GovernanceFenceEnforcementTest {
         EffectivePermissionService eps = SeedMatrix.permissionService(Map.of(), fences(PAYROLL_DENIED, Map.of(), Set.of(SA_ID)));
         assertThrows(IllegalArgumentException.class, () -> eps.assertWithinCeiling(
                 List.of(SeedMatrix.role("SUPER_ADMIN")), List.of("payroll:VIEW:ALL"), "no"));
+    }
+
+    // ─── Account Owners are never fenced (V366) ─────────────────────────────────
+
+    @Test
+    void anOwnerWhoIsSuperAdmin_isNotNarrowedByAnyFence_evenAClosedOne() {
+        EffectivePermissionService eps = SeedMatrix.permissionService(Map.of(),
+                fences(PAYROLL_DENIED, Map.of(), Set.of(SA_ID, OWNER_SA_ID), Set.of(OWNER_SA_ID)));
+        User owner = user(OWNER_SA_ID, SeedMatrix.role("SUPER_ADMIN"));
+
+        assertTrue(eps.hasAuthority(owner, "payroll:VIEW:ALL"));
+        assertTrue(eps.hasAuthority(owner, "payroll:CONFIGURE:ALL"));
+        assertEquals(Set.of("ALL"), eps.effectivePermissionsOf(owner).get("payroll").get("VIEW"));
+        assertTrue(eps.computeAuthoritiesFor(owner).stream().anyMatch(a -> a.getAuthority().equals("payroll:VIEW:ALL")));
+        // The other Super Admin is still fenced.
+        assertFalse(eps.hasAuthority(user(SA_ID, SeedMatrix.role("SUPER_ADMIN")), "payroll:VIEW:ALL"));
+    }
+
+    @Test
+    void approverLookups_keepAnOwnerSuperAdmin() {
+        RolePermissionRepository repo = mock(RolePermissionRepository.class);
+        when(repo.findActiveUserIdsWithGrant(eq("payroll"), eq("VIEW"), any())).thenReturn(Set.of(SA_ID, OWNER_SA_ID));
+        EffectivePermissionService eps = new EffectivePermissionService(repo,
+                fences(PAYROLL_DENIED, Map.of(), Set.of(SA_ID, OWNER_SA_ID), Set.of(OWNER_SA_ID)));
+
+        assertEquals(Set.of(OWNER_SA_ID), eps.activeUserIdsWithAuthority("payroll", "VIEW", "ALL"));
+    }
+
+    @Test
+    void anOwner_assignsFencedPermissionsWithoutADelegation_butAnotherSuperAdminCannot() {
+        EffectivePermissionService eps = SeedMatrix.permissionService(Map.of(),
+                fences(PAYROLL_DENIED, Map.of(), Set.of(SA_ID, OWNER_SA_ID), Set.of(OWNER_SA_ID)));
+        List<String> payroll = List.of("payroll:VIEW:ALL", "payroll:CONFIGURE:ALL", "employees:VIEW:ALL");
+
+        assertDoesNotThrow(() -> eps.assertCanAdminister(user(OWNER_SA_ID, SeedMatrix.role("SUPER_ADMIN")), payroll, "no"));
+        assertThrows(com.nforce.onehr.exception.GovernanceBoundaryException.class,
+                () -> eps.assertCanAdminister(user(SA_ID, SeedMatrix.role("SUPER_ADMIN")), payroll, "no"));
+    }
+
+    @Test
+    void anOwnerWithoutAPermission_stillCannotGrantUnfencedPermissionsTheyDoNotHold() {
+        EffectivePermissionService eps = SeedMatrix.permissionService(Map.of(),
+                fences(PAYROLL_DENIED, Map.of(), Set.of(), Set.of(OWNER_SA_ID)));
+        User employeeOwner = user(OWNER_SA_ID, SeedMatrix.role("EMPLOYEE"));
+        // Fenced: the owner governs it.
+        assertDoesNotThrow(() -> eps.assertCanAdminister(employeeOwner, List.of("payroll:VIEW:ALL"), "no"));
+        // Unfenced: the ordinary privilege ceiling still applies.
+        assertThrows(IllegalArgumentException.class,
+                () -> eps.assertCanAdminister(employeeOwner, List.of("user_management:EDIT:ALL"), "no"));
     }
 }
