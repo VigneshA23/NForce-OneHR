@@ -49,6 +49,7 @@ public class PayrollRunPayRegisterService {
     private final SalaryStructureComponentRepository structureComponentRepository;
     private final SalaryStructureResolutionService resolutionService;
     private final StatutoryDeductionOverrideRepository overrideRepository;
+    private final OutsideAnnualPayService outsideAnnualPayService;
 
     @Transactional(readOnly = true)
     public PayRegister register(UUID runId, RegisterFilter filter) {
@@ -169,8 +170,12 @@ public class PayrollRunPayRegisterService {
             groups.putIfAbsent(name, DEDUCTION_TYPES.contains(type) ? "DEDUCTION" : "EARNING");
             amounts.computeIfAbsent(employeeId, k -> new HashMap<>()).merge(name, amount, BigDecimal::add);
         }
+        // TX-02: components paid outside the annual salary get their own columns, after the regular earnings.
+        Set<String> outsideNames = new java.util.TreeSet<>();
+        outsideAnnualPayService.byEmployee(run.getId()).values().forEach(m -> outsideNames.addAll(m.keySet()));
         List<RegisterColumn> columns = new ArrayList<>();
-        groups.entrySet().stream().filter(g -> "EARNING".equals(g.getValue())).map(Map.Entry::getKey).sorted().forEach(n -> columns.add(new RegisterColumn(n, "EARNING")));
+        groups.entrySet().stream().filter(g -> "EARNING".equals(g.getValue()) && !outsideNames.contains(g.getKey())).map(Map.Entry::getKey).sorted().forEach(n -> columns.add(new RegisterColumn(n, "EARNING")));
+        outsideNames.stream().filter(groups::containsKey).forEach(n -> columns.add(new RegisterColumn(n, "OUTSIDE_ANNUAL")));
         groups.entrySet().stream().filter(g -> "DEDUCTION".equals(g.getValue())).map(Map.Entry::getKey).sorted().forEach(n -> columns.add(new RegisterColumn(n, "DEDUCTION")));
 
         Map<UUID, List<String>> attention = payrollRunService.getPreApprovalSummary(run.getId()).getNeedsAttentionDetails().stream()

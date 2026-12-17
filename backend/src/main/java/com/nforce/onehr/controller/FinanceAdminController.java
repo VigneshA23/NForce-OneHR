@@ -42,6 +42,7 @@ public class FinanceAdminController {
     private final TaxFormsService forms;
     private final TaxConfigService config;
     private final MyTaxProfileService taxProfile;
+    private final TaxSettingsService taxSettings;
 
     private UUID actor(Principal p) {
         return userRepository.findByEmail(p.getName()).orElseThrow(() -> new IllegalStateException("Actor not found")).getId();
@@ -77,6 +78,25 @@ public class FinanceAdminController {
 
     @GetMapping("/{uid}/tax-regime")
     public MyTaxProfileService.RegimeView regime(@PathVariable UUID uid) { return taxProfile.regime(emailOf(uid)); }
+
+    public record RegimeBody(String regime) {}
+    public record ApprovalBody(boolean approve, String comment) {}
+
+    @PutMapping("/{uid}/regime")
+    public void setRegime(@PathVariable UUID uid, @RequestBody RegimeBody b, Principal p) { taxProfile.setRegimeByAdmin(actor(p), uid, b.regime()); }
+
+    // ── tax and deduction settings (TX-03) ──
+    @GetMapping("/tax-settings")
+    public TaxSettingsService.Settings taxSettings() { return taxSettings.get(); }
+
+    @PutMapping("/tax-settings")
+    public TaxSettingsService.SaveResult saveTaxSettings(@RequestBody TaxSettingsService.Settings b, Principal p) { return taxSettings.save(actor(p), b); }
+
+    @GetMapping("/declaration-approvals")
+    public List<TaxDeclarationService.ApprovalRow> approvals() { return declarations.approvalQueue(); }
+
+    @PostMapping("/declaration-approvals/{id}")
+    public void decideApproval(@PathVariable UUID id, @RequestBody ApprovalBody b, Principal p) { declarations.decideApproval(actor(p), id, b.approve(), b.comment()); }
 
     @PostMapping("/{uid}/regime-unlock")
     public void unlock(@PathVariable UUID uid, Principal p) { taxProfile.unlock(actor(p), uid); }

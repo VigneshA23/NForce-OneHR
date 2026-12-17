@@ -59,10 +59,12 @@ export function PayrollOutcomeSection({ runId }: { runId: string }) {
             <Stat label="Employee share" value={fmtCurrency(o.pf.employeeShare)} />
             <Stat label="Employer share" value={fmtCurrency(o.pf.employerShare)} />
           </Card>
-          <Card title="Professional Tax">
-            <Stat label="No. of employees" value={o.professionalTax.employees} />
-            <Stat label="Tax payable" value={fmtCurrency(o.professionalTax.taxPayable)} />
-          </Card>
+          {o.professionalTax && (
+            <Card title="Professional Tax">
+              <Stat label="No. of employees" value={o.professionalTax.employees} />
+              <Stat label="Tax payable" value={fmtCurrency(o.professionalTax.taxPayable)} />
+            </Card>
+          )}
           {o.esi && (
             <Card title="ESI">
               <Stat label="No. of employees" value={o.esi.employees} />

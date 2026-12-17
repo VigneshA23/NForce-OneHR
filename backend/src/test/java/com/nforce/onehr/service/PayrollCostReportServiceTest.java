@@ -46,6 +46,7 @@ class PayrollCostReportServiceTest {
     @Mock private EmployeeRepository employeeRepository;
     @Mock private ProjectAllocationRepository projectAllocationRepository;
     @Mock private ProjectRepository projectRepository;
+    @Mock private OutsideAnnualPayService outsideAnnualPayService;
 
     private PayrollCostReportService service;
 
@@ -56,7 +57,7 @@ class PayrollCostReportServiceTest {
     @BeforeEach
     void setUp() {
         service = new PayrollCostReportService(
-                payrollRunRepository, payslipRepository, employeeRepository, projectAllocationRepository, projectRepository);
+                payrollRunRepository, payslipRepository, employeeRepository, projectAllocationRepository, projectRepository, outsideAnnualPayService);
     }
 
     private PayrollRun run(String status) {

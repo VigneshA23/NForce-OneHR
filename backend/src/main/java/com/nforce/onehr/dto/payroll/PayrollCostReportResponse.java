@@ -19,10 +19,18 @@ import java.util.UUID;
  */
 public record PayrollCostReportResponse(UUID runId, LocalDate cycleStart, LocalDate cycleEnd, int employeeCount,
                                         BigDecimal grossPay, BigDecimal totalDeductions, BigDecimal netPay,
-                                        List<DepartmentCost> byDepartment, List<ProjectCost> byProject) {
+                                        List<DepartmentCost> byDepartment, List<ProjectCost> byProject, BigDecimal outsideAnnual) {
+
+    /** Constructor without the outside-annual total (zero), for callers that predate TX-02. */
+    public PayrollCostReportResponse(UUID runId, LocalDate cycleStart, LocalDate cycleEnd, int employeeCount,
+                                     BigDecimal grossPay, BigDecimal totalDeductions, BigDecimal netPay,
+                                     List<DepartmentCost> byDepartment, List<ProjectCost> byProject) {
+        this(runId, cycleStart, cycleEnd, employeeCount, grossPay, totalDeductions, netPay, byDepartment, byProject, BigDecimal.ZERO);
+    }
 
     public record DepartmentCost(UUID departmentId, String departmentName, int employeeCount,
-                                 BigDecimal grossPay, BigDecimal totalDeductions, BigDecimal netPay) {}
+                                 BigDecimal grossPay, BigDecimal totalDeductions, BigDecimal netPay,
+                                 BigDecimal outsideAnnual) {}
 
     /** {@code projectId} null means the "Unallocated" bucket, not a real project. */
     public record ProjectCost(UUID projectId, String projectCode, String projectName,

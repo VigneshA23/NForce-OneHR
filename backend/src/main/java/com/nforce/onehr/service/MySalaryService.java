@@ -66,13 +66,13 @@ public class MySalaryService {
      * so the income-tax projection can leave it out. Zero when everything is taxable or there is no current structure.
      */
     @Transactional(readOnly = true)
-    public BigDecimal currentAnnualExemptEarnings(UUID employeeId) {
+    public BigDecimal currentAnnualExemptEarnings(UUID employeeId, java.util.Set<UUID> exemptComponentIds) {
         LocalDate today = LocalDate.now();
         return compensationRepository.findByEmployeeIdAndEffectiveAt(employeeId, today).map(c -> {
             List<SalaryStructureComponent> parts = structureComponentRepository.findByStructureId(c.getStructure().getId());
             Map<UUID, BigDecimal> annual = resolutionService.resolveAnnualValues(parts, c.getCtc());
             return parts.stream()
-                    .filter(sc -> SalaryComponentType.EARNING.equals(sc.getComponent().getType()) && !sc.getComponent().isTaxable())
+                    .filter(sc -> SalaryComponentType.EARNING.equals(sc.getComponent().getType()) && exemptComponentIds.contains(sc.getComponent().getId()))
                     .map(sc -> annual.get(sc.getId()).setScale(2, RoundingMode.HALF_UP))
                     .reduce(BigDecimal.ZERO, BigDecimal::add);
         }).orElse(BigDecimal.ZERO);

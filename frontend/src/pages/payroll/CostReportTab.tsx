@@ -89,7 +89,7 @@ export function CostReportTab({ runId, runStatus }: { runId: string; runStatus: 
       <div style={{ ...panelStyle, marginBottom: 24 }}>
         <table className="nf-pr-center nf-pr-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
           <thead>
-            <tr>{['Department', 'Employees', 'Gross', 'Deductions', 'Net'].map(h => <th key={h} style={thStyle}>{h}</th>)}</tr>
+            <tr>{['Department', 'Employees', 'Gross', 'Outside annual salary', 'Deductions', 'Net'].map(h => <th key={h} style={thStyle}>{h}</th>)}</tr>
           </thead>
           <tbody>
             {report.byDepartment.map(d => (
@@ -97,11 +97,12 @@ export function CostReportTab({ runId, runStatus }: { runId: string; runStatus: 
                 <td style={tdStyle}>{d.departmentName}</td>
                 <td style={tdStyle}>{d.employeeCount}</td>
                 <td style={tdStyle}>{fmtCurrency(d.grossPay)}</td>
+                <td style={tdStyle}>{fmtCurrency(d.outsideAnnual ?? 0)}</td>
                 <td style={tdStyle}>{fmtCurrency(d.totalDeductions)}</td>
                 <td style={tdStyle}>{fmtCurrency(d.netPay)}</td>
               </tr>
             ))}
-            {report.byDepartment.length === 0 && <EmptyRow cols={5} msg="No department breakdown available." />}
+            {report.byDepartment.length === 0 && <EmptyRow cols={6} msg="No department breakdown available." />}
           </tbody>
         </table>
       </div>

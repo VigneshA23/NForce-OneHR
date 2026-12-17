@@ -36,13 +36,16 @@ class StatutoryDeductionServiceTest {
     @Mock private StatutoryDeductionOverrideRepository statutoryDeductionOverrideRepository;
     @Mock private SalaryComponentRepository salaryComponentRepository;
 
+    @Mock private TaxSettingsService taxSettings;
+
     private StatutoryDeductionService service;
     private final LocalDate cycleStart = LocalDate.of(2026, 10, 26);
     private final LocalDate cycleEnd = LocalDate.of(2026, 11, 25);
 
     @BeforeEach
     void setUp() {
-        service = new StatutoryDeductionService(statutoryRuleRepository, statutoryDeductionOverrideRepository, salaryComponentRepository, new ObjectMapper());
+        service = new StatutoryDeductionService(statutoryRuleRepository, statutoryDeductionOverrideRepository, salaryComponentRepository, new ObjectMapper(), taxSettings);
+        lenient().when(taxSettings.professionalTaxEnabled()).thenReturn(true);
         // No override for anything by default — tests that care about the override path stub this
         // explicitly; everyone else exercises the plain StatutoryRule formula path.
         lenient().when(statutoryDeductionOverrideRepository.findByEmployeeIdAndRuleTypeAndCycleStartAndCycleEnd(any(), any(), any(), any()))
@@ -141,6 +144,18 @@ class StatutoryDeductionServiceTest {
 
         assertEquals(1, result.size());
         assertEquals(0, new BigDecimal("200.00").compareTo(result.get(0).amount()));
+    }
+
+    @Test
+    void professionalTaxSwitchedOff_computesNoPt() {
+        lenient().when(taxSettings.professionalTaxEnabled()).thenReturn(false);
+        lenient().when(statutoryRuleRepository.findEffectiveAt(eq("India"), eq("PF"), any())).thenReturn(Optional.empty());
+        lenient().when(statutoryRuleRepository.findEffectiveAt(eq("India"), eq("ESI"), any())).thenReturn(Optional.empty());
+        lenient().when(statutoryRuleRepository.findEffectiveAt("India", "PROFESSIONAL_TAX", cycleEnd))
+                .thenReturn(Optional.of(rule("PROFESSIONAL_TAX", "{\"amount\":200}")));
+        lenient().when(salaryComponentRepository.findByNameIgnoreCase("Professional Tax")).thenReturn(Optional.of(catalog("Professional Tax")));
+
+        assertTrue(service.computeDeductions(employeeIn("India"), new BigDecimal("12000"), new BigDecimal("30000"), cycleStart, cycleEnd).isEmpty());
     }
 
     @Test
