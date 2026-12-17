@@ -46,11 +46,23 @@ permission; it opens Account Governance (`/governance`) only.
 * **First owner.** Start the backend once with `ONEHR_BOOTSTRAP_ACCOUNT_OWNER_EMAIL=<email of an active Super Admin>`.
   It only acts when there is no active owner (audited as `ACCOUNT_OWNER_BOOTSTRAPPED`). Remove the variable afterwards.
   Owners nominate or remove the second owner in the app; the last owner can't be removed.
-* **Fences** (`PAYROLL`, `POLICY_CONFIG`, `HR_REVERSALS`) limit what any account holding SUPER_ADMIN may exercise, whatever
-  role supplied the permission. An owner can give one Super Admin an exemption. `PAYROLL` and `POLICY_CONFIG` start open
-  (nothing changes at deploy); `HR_REVERSALS` starts closed.
-* **Delegation.** A fenced permission can only be added to or removed from a role by someone with an owner's delegation
-  grant for it. Holding the permission is not enough.
+* **Fences** limit what any account holding SUPER_ADMIN may exercise, whatever role supplied the permission. An owner can
+  give one Super Admin an exemption, which must be wider than the fence's default. Three fences are seeded: `PAYROLL` and
+  `POLICY_CONFIG` start open (nothing changes at deploy) and `HR_REVERSALS` starts closed.
+* **Owners define the fences (V366).** An owner can create, rename, re-describe and delete fences. Each fence declares
+  the catalogue **areas** it covers (node codes at any level, e.g. `mod.payroll`, `sub.expenses`, `payroll`; none = every
+  area) and the **action types** it covers (e.g. `REVERT`; none = any action), but never both "every". Only permissions
+  inside that coverage can be put in the fence, and self-service permissions (catalogue maximum `OWN`) are never fenceable.
+  Seeded coverage: `PAYROLL` = Payroll & Compensation + Finance, any action; `POLICY_CONFIG` = the policy and
+  configuration nodes, Create/Edit/Delete/Configure/Adjust; `HR_REVERSALS` = every area, Revert only.
+* **Un-fencing revokes grants.** When a permission leaves a fence (it is taken out, or the fence is deleted), every active
+  exemption and delegation on it is revoked and recorded. Deleting `HR_REVERSALS` gives Super Admins Revert, and any
+  REVERT permission a later migration adds to that fence by code is then not fenced either.
+* **Account Owners are never fenced.** An owner who also holds Super Admin keeps every permission their roles give, and
+  stays in approver lookups.
+* **Delegation.** A fenced permission can only be added to or removed from a role by an Account Owner, or by someone with
+  an owner's delegation grant for it. Holding the permission is not enough. Owners need no delegation, even on a role they
+  hold, so exemptions and delegations are never granted to owners.
 * Changes touching high-impact or fenced permissions need `confirmHighRisk: true` and a reason (10–500 characters);
   without them the API answers **428** with the items to confirm.
 

@@ -501,9 +501,10 @@ public class RoleAdminService {
             toSave.add(RolePermission.builder().role(role).permission(registered.get(e.getKey())).scope(e.getValue()).build());
         }
         if (touched.isEmpty()) return;
-        // A fenced permission can't be put on (or taken off) a role you hold: that would be self-delegation.
+        // A fenced permission can't be put on (or taken off) a role you hold: that would be self-delegation. An
+        // Account Owner is exempt: the owner sets the fences, so no fence restricts them.
         boolean ownRole = actor.getRoles().stream().anyMatch(r -> Objects.equals(r.getId(), role.getId()));
-        if (ownRole) {
+        if (ownRole && !effectivePermissionService.isAccountOwner(actor.getId())) {
             List<String> fenced = touched.stream().filter(a -> effectivePermissionService.isFenced(a.substring(0, a.lastIndexOf(':'))))
                     .sorted().toList();
             if (!fenced.isEmpty()) {

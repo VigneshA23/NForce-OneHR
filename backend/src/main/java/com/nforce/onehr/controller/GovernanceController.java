@@ -33,8 +33,14 @@ public class GovernanceController {
 
     public record NominateOwnerRequest(@NotNull UUID userId, @Size(max = 500) String reason, Boolean confirmHighRisk) {}
     public record ReasonRequest(@Size(max = 500) String reason, Boolean confirmHighRisk) {}
+    /** {@code name}, {@code description}, {@code areas} and {@code actions} are optional: null keeps the current value. */
     public record UpdateFenceRequest(List<RuleInput> rules, Integer expectedVersion, @Size(max = 500) String reason,
-                                     Boolean confirmHighRisk) {}
+                                     Boolean confirmHighRisk, @Size(max = 100) String name, @Size(max = 500) String description,
+                                     List<String> areas, List<String> actions) {}
+    public record CreateFenceRequest(@NotNull @Size(max = 100) String name, @Size(max = 500) String description,
+                                     List<String> areas, List<String> actions, List<RuleInput> rules,
+                                     @Size(max = 500) String reason, Boolean confirmHighRisk) {}
+    public record DeleteFenceRequest(Integer expectedVersion, @Size(max = 500) String reason, Boolean confirmHighRisk) {}
     public record GrantRequest(@NotNull UUID userId, @NotNull String module, @NotNull String action, @NotNull String maxScope,
                                @Size(max = 500) String reason, Boolean confirmHighRisk) {}
 
@@ -68,12 +74,36 @@ public class GovernanceController {
         return governanceAdminService.listFences(principal.getName());
     }
 
+    @PostMapping("/fences")
+    @ResponseStatus(HttpStatus.CREATED)
+    @PreAuthorize("hasAuthority('ACCOUNT_OWNER')")
+    public FenceView createFence(@RequestBody @jakarta.validation.Valid CreateFenceRequest req, Principal principal) {
+        return governanceAdminService.createFence(new FenceDetails(req.name(), req.description(), req.areas(), req.actions()),
+                req.rules(), req.reason(), req.confirmHighRisk(), principal.getName());
+    }
+
     @PutMapping("/fences/{code}")
     @PreAuthorize("hasAuthority('ACCOUNT_OWNER')")
     public FenceView updateFence(@PathVariable String code, @RequestBody @jakarta.validation.Valid UpdateFenceRequest req,
                                  Principal principal) {
-        return governanceAdminService.updateFence(code, req.rules(), req.expectedVersion(), req.reason(),
+        FenceDetails details = req.name() == null && req.description() == null && req.areas() == null && req.actions() == null
+                ? null : new FenceDetails(req.name(), req.description(), req.areas(), req.actions());
+        return governanceAdminService.updateFence(code, details, req.rules(), req.expectedVersion(), req.reason(),
                 req.confirmHighRisk(), principal.getName());
+    }
+
+    @PostMapping("/fences/{code}/delete")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @PreAuthorize("hasAuthority('ACCOUNT_OWNER')")
+    public void deleteFence(@PathVariable String code, @RequestBody @jakarta.validation.Valid DeleteFenceRequest req,
+                            Principal principal) {
+        governanceAdminService.deleteFence(code, req.expectedVersion(), req.reason(), req.confirmHighRisk(), principal.getName());
+    }
+
+    @GetMapping("/areas")
+    @PreAuthorize("hasAuthority('ACCOUNT_OWNER')")
+    public List<AreaNode> areas(Principal principal) {
+        return governanceAdminService.areas(principal.getName());
     }
 
     // ── Exemptions ──

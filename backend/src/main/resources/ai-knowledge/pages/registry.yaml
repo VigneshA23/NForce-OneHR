@@ -461,7 +461,7 @@ pages:
       - roles: [SUPER_ADMIN]
         label: "Account Governance"
         route: /governance
-        description: "Account Owners only: nominate or remove the (at most two) Account Owners, set which fenced permissions Super Admins may use (payroll, policy configuration, HR reversals), grant exemptions and delegation grants, and review the governance history."
+        description: "Account Owners only: nominate or remove the (at most two) Account Owners, create, edit and delete fences (each covers chosen areas and action types, e.g. payroll, policy configuration, HR reversals) and set how far Super Admins may use the permissions in them, grant exemptions and delegation grants, and review the governance history."
 
   - pageId: workflows
     module: administration

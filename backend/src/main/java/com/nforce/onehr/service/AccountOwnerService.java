@@ -8,6 +8,7 @@ import com.nforce.onehr.exception.HighRiskConfirmationRequiredException.Item;
 import com.nforce.onehr.repository.AccountOwnerRepository;
 import com.nforce.onehr.repository.EmployeeRepository;
 import com.nforce.onehr.repository.UserRepository;
+import com.nforce.onehr.security.ForceLogoutBroadcaster;
 import com.nforce.onehr.security.GovernanceFenceService;
 import com.nforce.onehr.security.HighRiskChangePolicy;
 import lombok.RequiredArgsConstructor;
@@ -36,6 +37,7 @@ public class AccountOwnerService {
     private final GovernanceEventRecorder events;
     private final NotificationService notificationService;
     private final GovernanceFenceService fences;
+    private final ForceLogoutBroadcaster broadcaster;
 
     public record OwnerView(UUID userId, String name, String email, int slot, UUID nominatedBy, String nominatedByName,
                             Instant nominatedAt, String nominationReason, boolean you) {}
@@ -91,7 +93,7 @@ public class AccountOwnerService {
                 "/governance");
         notifyOtherOwners(active, actor.getId(), "Account Owner added",
                 nameOf(actor) + " made " + nameOf(nominee) + " an Account Owner. Reason: " + why);
-        fences.invalidate();
+        refreshAfterCommit(nominee.getId());
         return view(saved, actor.getId());
     }
 
@@ -131,7 +133,7 @@ public class AccountOwnerService {
         notifyOtherOwners(active.stream().filter(o -> !o.getUserId().equals(userId)).toList(), actor.getId(),
                 "Account Owner removed", nameOf(actor) + " removed " + (targetUser == null ? "an owner" : nameOf(targetUser))
                         + " as Account Owner. Reason: " + why);
-        fences.invalidate();
+        refreshAfterCommit(userId);
     }
 
     /**
@@ -168,6 +170,18 @@ public class AccountOwnerService {
         // Every owner change is high-risk: always needs explicit confirmation and a reason.
         HighRiskChangePolicy.requireConfirmed(List.of(new Item(key, label, "GOVERNANCE")), confirmHighRisk, reason);
         return HighRiskChangePolicy.validateReason(reason);
+    }
+
+    /**
+     * Owner status changes what the person may do (the Governance page, and fences no longer / again apply to them):
+     * drop the fence cache and, once committed, refresh their open tabs.
+     */
+    private void refreshAfterCommit(UUID userId) {
+        fences.invalidate();
+        AuditService.afterCommit(() -> {
+            fences.invalidate();
+            broadcaster.permissionsChanged(Set.of(userId));
+        });
     }
 
     private void notifyOtherOwners(List<AccountOwner> owners, UUID except, String title, String message) {

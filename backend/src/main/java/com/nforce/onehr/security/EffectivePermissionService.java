@@ -40,7 +40,8 @@ import java.util.UUID;
  * <p><b>Account Owner fences</b> (V346, {@link GovernanceFenceService}): for an account holding SUPER_ADMIN, a
  * fenced "module:ACTION" is kept only up to the scope the Account Owner allows Super Admins (or that user's
  * exemption). The {@code User} overloads apply the user's own exemptions; the role-collection overloads apply
- * the fence with no exemptions (the safe default when no user is known).
+ * the fence with no exemptions (the safe default when no user is known). An active Account Owner is never fenced,
+ * and assigns fenced permissions without a delegation grant: the owner is the one who sets the fences.
  */
 @Service
 public class EffectivePermissionService {
@@ -150,19 +151,23 @@ public class EffectivePermissionService {
      *       otherwise {@link IllegalArgumentException} with {@code message}.</li>
      *   <li>A fenced authority must be covered by one of the actor's active delegation grants from an Account
      *       Owner, at that scope or wider. Holding the permission is never enough; otherwise
-     *       {@link GovernanceBoundaryException} (403) naming what is missing.</li>
+     *       {@link GovernanceBoundaryException} (403) naming what is missing. An Account Owner needs no delegation.</li>
      * </ul>
      */
     @Transactional(readOnly = true)
     public void assertCanAdminister(User actor, Collection<String> requiredAuthorities, String message) {
         Set<String> held = null;
         Map<String, String> delegated = null;
+        Boolean owner = null;
         Set<String> undelegated = new TreeSet<>();
         for (String authority : requiredAuthorities) {
             int cut = authority.lastIndexOf(':');
             if (cut < 0) continue;
             String moduleAction = authority.substring(0, cut);
             if (fences.isFenced(moduleAction)) {
+                // An Account Owner governs fenced permissions, so they need no delegation to assign them.
+                if (owner == null) owner = fences.isOwner(actor.getId());
+                if (owner) continue;
                 if (delegated == null) delegated = fences.delegationScopes(actor.getId());
                 if (!GovernanceFenceService.covers(delegated.get(moduleAction), authority.substring(cut + 1))) undelegated.add(authority);
             } else {
@@ -234,8 +239,9 @@ public class EffectivePermissionService {
         String key = module + ":" + action;
         GovernanceFenceService.FenceRule rule = fences.rules().get(key);
         if (rule == null || ids.isEmpty()) return ids;
+        Set<UUID> owners = fences.activeOwnerIds();
         for (UUID superAdmin : fences.activeSuperAdminIds()) {
-            if (!ids.contains(superAdmin)) continue;
+            if (!ids.contains(superAdmin) || owners.contains(superAdmin)) continue;
             String allowed = GovernanceFenceService.allowedScope(rule, fences.exemptionScopes(superAdmin).get(key));
             if (!GovernanceFenceService.covers(allowed, scope)) ids.remove(superAdmin);
         }
@@ -245,6 +251,11 @@ public class EffectivePermissionService {
     /** True when {@code moduleAction} ("module:ACTION") is governed by an Account Owner fence. */
     public boolean isFenced(String moduleAction) {
         return fences.isFenced(moduleAction);
+    }
+
+    /** True for an active Account Owner, whom no fence restricts. */
+    public boolean isAccountOwner(UUID userId) {
+        return fences.isOwner(userId);
     }
 
     /** Protected (not private) only so tests can back it with the real seed matrix — see SeedMatrix. */
@@ -271,11 +282,15 @@ public class EffectivePermissionService {
         return authorities;
     }
 
-    /** The fence that applies to one account: none unless it holds SUPER_ADMIN and some permission is fenced. */
+    /**
+     * The fence that applies to one account: none unless it holds SUPER_ADMIN and some permission is fenced, and
+     * never for an active Account Owner.
+     */
     private Fence fenceFor(Collection<Role> roles, UUID userId) {
         if (!GovernanceFenceService.holdsSuperAdmin(roles)) return Fence.OPEN;
         Map<String, GovernanceFenceService.FenceRule> rules = fences.rules();
         if (rules.isEmpty()) return Fence.OPEN;
+        if (userId != null && fences.isOwner(userId)) return Fence.OPEN;
         return new Fence(rules, fences.exemptionScopes(userId));
     }
 
