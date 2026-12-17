@@ -1,5 +1,8 @@
 package com.nforce.onehr.service;
 
+import com.nforce.onehr.dto.TeamGrowthSummary;
+import com.nforce.onehr.dto.skill.SkillDtos.RatingResponse;
+import com.nforce.onehr.entity.Employee;
 import com.nforce.onehr.entity.Role;
 import com.nforce.onehr.entity.User;
 import com.nforce.onehr.repository.EmployeeRepository;
@@ -35,6 +38,7 @@ class TeamGrowthServiceTest {
     @Mock private EmployeeSkillService skillService;
     @Mock private EmployeeCertificateService certificateService;
     @Mock private EmployeeLearningEntryService learningEntryService;
+    @Mock private SkillService skillRatingService;
 
     private final EffectivePermissionService effectivePermissionService = SeedMatrix.permissionService(Map.of(
             "CUSTOM_TALENT_VIEWER", Map.of("talent_skills:VIEW", "ALL"),
@@ -47,7 +51,7 @@ class TeamGrowthServiceTest {
     @BeforeEach
     void setUp() {
         service = new TeamGrowthService(userRepository, employeeRepository, directReportScopeService, skillService,
-                certificateService, learningEntryService, effectivePermissionService);
+                certificateService, learningEntryService, effectivePermissionService, skillRatingService);
     }
 
     private String actor(String code) {
@@ -105,5 +109,31 @@ class TeamGrowthServiceTest {
             lenient().when(directReportScopeService.isDirectReport(email, stranger)).thenReturn(false);
             assertThrows(AccessDeniedException.class, () -> service.getEmployeeGrowth(email, stranger), code);
         }
+    }
+
+    // ONEHR-733: a skill the report added on My Skills → Skill ratings (stored apart from Skills &
+    // Expertise) must reach the manager's My Team roster and the single-employee view.
+    @Test
+    void selfRatedSkills_areIncludedForTheManager() {
+        String email = actor("MANAGER");
+        Employee report = Employee.builder().userId(stranger).employeeCode("E1").firstName("Asha").lastName("Rao").build();
+        RatingResponse react = new RatingResponse(UUID.randomUUID(), "React", "Frontend", 4, null);
+        when(directReportScopeService.directReports(email)).thenReturn(List.of(report));
+        when(skillRatingService.ratingsForEmployees(List.of(stranger))).thenReturn(Map.of(stranger, List.of(react)));
+
+        List<TeamGrowthSummary> rows = service.listTeamGrowthSummaries(email);
+        assertEquals(List.of(react), rows.get(0).getSkillRatings());
+
+        when(directReportScopeService.isDirectReport(email, stranger)).thenReturn(true);
+        assertEquals(List.of(react), service.getEmployeeGrowth(email, stranger).getSkillRatings());
+    }
+
+    @Test
+    void reportWithNoRatings_getsAnEmptyList_notNull() {
+        String email = actor("MANAGER");
+        Employee report = Employee.builder().userId(stranger).employeeCode("E1").firstName("Asha").lastName("Rao").build();
+        when(directReportScopeService.directReports(email)).thenReturn(List.of(report));
+        when(skillRatingService.ratingsForEmployees(List.of(stranger))).thenReturn(Map.of());
+        assertEquals(List.of(), service.listTeamGrowthSummaries(email).get(0).getSkillRatings());
     }
 }

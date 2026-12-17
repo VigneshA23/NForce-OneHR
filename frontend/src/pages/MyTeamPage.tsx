@@ -50,7 +50,7 @@ import './myTeamReports.css';
 import './myTeamPanels.css';
 import PageTitleBlock from '../components/PageTitleBlock';
 import { businessTodayIsoDate } from '../utils/businessDate';
-import { teamGrowthApi, type TeamGrowthSummary } from '../api/teamGrowth';
+import { teamGrowthApi, teamSkillChips, type TeamGrowthSummary } from '../api/teamGrowth';
 import { DetailModalShell } from '../components/TeamGrowthModal';
 import { ChipGroup, TabBar } from '../components/TabBar';
 import type { CertificateEntry, LearningEntry } from '../api/profile';
@@ -3026,10 +3026,11 @@ function TeamGrowthRow({ row }: { row: TeamGrowthSummary }) {
   const [selectedCert, setSelectedCert] = useState<CertificateEntry | null>(null);
   const [selectedLearning, setSelectedLearning] = useState<LearningEntry | null>(null);
 
-  const skills = growthLimit(row.skills, expanded);
+  const allSkills = teamSkillChips(row.skills, row.skillRatings);
+  const skills = growthLimit(allSkills, expanded);
   const certs = growthLimit(row.certificates, expanded);
   const learning = growthLimit(row.learningEntries, expanded);
-  const canExpand = row.skills.length > GROWTH_PREVIEW_LIMIT || row.certificates.length > GROWTH_PREVIEW_LIMIT || row.learningEntries.length > GROWTH_PREVIEW_LIMIT;
+  const canExpand = allSkills.length > GROWTH_PREVIEW_LIMIT || row.certificates.length > GROWTH_PREVIEW_LIMIT || row.learningEntries.length > GROWTH_PREVIEW_LIMIT;
 
   return (
     <div
@@ -3060,13 +3061,16 @@ function TeamGrowthRow({ row }: { row: TeamGrowthSummary }) {
           </div>
         </div>
 
-        <GrowthColumn icon={Sparkles} label="Skills" category="skills" count={row.skills.length} empty={row.skills.length === 0}>
-          {skills.visible.map(s => (
-            <span key={s.id} style={growthChipStyle(GROWTH_LEVEL_TONE[s.proficiencyLevel])}>
-              <span style={GROWTH_CHIP_TEXT_STYLE}>{s.skillName}</span>
-              <span style={{ fontSize: 9, fontWeight: 700, color: GROWTH_LEVEL_TONE[s.proficiencyLevel], flexShrink: 0 }}>{s.proficiencyLevel}</span>
-            </span>
-          ))}
+        <GrowthColumn icon={Sparkles} label="Skills" category="skills" count={allSkills.length} empty={allSkills.length === 0}>
+          {skills.visible.map(s => {
+            const tone = s.kind === 'rated' ? 'var(--info)' : GROWTH_LEVEL_TONE[s.label];
+            return (
+              <span key={s.key} style={growthChipStyle(tone)} title={s.kind === 'rated' ? `Self-rated ${s.label}` : undefined}>
+                <span style={GROWTH_CHIP_TEXT_STYLE}>{s.name}</span>
+                <span style={{ fontSize: 9, fontWeight: 700, color: tone, flexShrink: 0 }}>{s.label}</span>
+              </span>
+            );
+          })}
           {skills.overflow > 0 && <GrowthOverflowChip count={skills.overflow} />}
         </GrowthColumn>
 
@@ -3147,7 +3151,7 @@ export function SkillsGrowthTab({ token }: { token: string }) {
     <div className="nf-mt-tab" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <TabTiles items={[
         { icon: <UsersRound size={18} />, label: 'Employees', value: rows.length, sub: 'Direct reports', accent: 'var(--brand)' },
-        { icon: <Target size={18} />, label: 'Skills', value: rows.reduce((a, r) => a + r.skills.length, 0), sub: 'Rated across the team', accent: 'var(--info)' },
+        { icon: <Target size={18} />, label: 'Skills', value: rows.reduce((a, r) => a + teamSkillChips(r.skills, r.skillRatings).length, 0), sub: 'Listed across the team', accent: 'var(--info)' },
         { icon: <Award size={18} />, label: 'Certificates', value: rows.reduce((a, r) => a + r.certificates.length, 0), sub: 'Held by the team', accent: 'var(--ok)' },
         { icon: <BookOpen size={18} />, label: 'Learning', value: rows.reduce((a, r) => a + r.learningEntries.length, 0), sub: 'Courses and trainings', accent: 'var(--warn)' },
       ]} />
