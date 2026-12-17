@@ -53,7 +53,8 @@ export function DeclarationPanel({ api, loadTax, adminMode = false }: { api: Tax
   const tax = useLoad<IncomeTax>(() => loadTax(fy), [api, fy, rev]);
 
   if (!data) return <Status error={loadError} />;
-  const canEdit = adminMode || data.declarationWindow.open;
+  const canEdit = adminMode || (data.access ? data.access.allowed : data.declarationWindow.open);
+  const lateMode = !adminMode && !!data.access?.late;
   const toggleProofs = (id: string) => {
     if (proofs[id]) { setProofs(({ [id]: _hide, ...rest }) => rest); return; }
     api.proofs(id).then(list => setProofs(p => ({ ...p, [id]: list })), e => setError(e instanceof Error ? e.message : "Could not load proofs"));
@@ -77,6 +78,8 @@ export function DeclarationPanel({ api, loadTax, adminMode = false }: { api: Tax
         <WindowCard title="Proof Submission" w={data.proofWindow} />
       </div>
       {!canEdit && <div style={{ ...panelStyle, padding: '12px 18px', marginBottom: 16, color: 'var(--warn, #b45309)', fontSize: 13 }}>Window closed. Your declarations are read-only.</div>}
+      {lateMode && <div role="status" style={{ ...panelStyle, padding: '12px 18px', marginBottom: 16, color: 'var(--warn, #b45309)', fontSize: 13 }}>The declaration cut-off has passed. Declarations you make now are late and may need approval before they count.</div>}
+      {data.proofsRequired === false && <div style={{ ...panelStyle, padding: '12px 18px', marginBottom: 16, ...muted }}>Proofs are not required: the amounts you declare count without proof. The proof window is for information only.</div>}
       {error && <div role="alert" style={{ color: 'var(--err, #b91c1c)', fontSize: 13, marginBottom: 12 }}>{error}</div>}
 
       <div className="nf-pr-tiles" style={{ marginBottom: 22 }}>
@@ -109,7 +112,11 @@ export function DeclarationPanel({ api, loadTax, adminMode = false }: { api: Tax
                   <div>
                     <div style={{ color: 'var(--txt)' }}>{i.name} · {fmtCurrency(i.amount)}</div>
                     <div style={muted}>
+                      {i.approvalStatus === 'PENDING' && <strong style={{ color: 'var(--warn, #b45309)' }}>Waiting for approval · </strong>}
+                      {i.approvalStatus === 'REJECTED' && <strong style={{ color: 'var(--err, #b91c1c)' }}>Not approved · </strong>}
+                      {i.approvalStatus === 'CHANGE_PENDING' && <strong style={{ color: 'var(--warn, #b45309)' }}>{i.pendingDelete ? 'Deletion' : `Change to ${i.pendingName ?? i.name} · ${fmtCurrency(i.pendingAmount ?? i.amount)}`} waiting for approval · </strong>}
                       {PROOF_LABEL[i.proofStatus]}{i.proofStatus === 'PARTIAL' && ` (${fmtCurrency(i.acceptedAmount)} accepted)`}
+                      {i.countsFrom && i.approvalStatus !== 'REJECTED' && ` · counts from ${i.countsFrom.slice(0, 7)}`}
                       {i.reviewComment && ` · "${i.reviewComment}"`}
                     </div>
                     {proofs[i.id] && proofs[i.id].map(p => (

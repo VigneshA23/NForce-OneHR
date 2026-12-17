@@ -17,6 +17,12 @@ public class UpdateSalaryComponentCatalogRequest {
 
     private Boolean taxable;
 
+    private Boolean exemptNewRegime;
+
+    private Boolean paidOutsideAnnual;
+
+    private Boolean includeInTax;
+
     @Size(max = 50)
     private String taxSection;
 

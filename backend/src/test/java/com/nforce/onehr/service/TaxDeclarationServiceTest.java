@@ -36,7 +36,7 @@ class TaxDeclarationServiceTest {
     }
 
     @Test void unknownDeclarationCannotBeDecided() {
-        var svc = new TaxDeclarationService(org.mockito.Mockito.mock(org.springframework.jdbc.core.JdbcTemplate.class), null, null);
+        var svc = new TaxDeclarationService(org.mockito.Mockito.mock(org.springframework.jdbc.core.JdbcTemplate.class), null, null, null, null);
         assertThrows(NoSuchElementException.class, () -> svc.decide(UUID.randomUUID(), UUID.randomUUID(), "ACCEPT", null, null));
     }
 }

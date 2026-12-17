@@ -18,11 +18,14 @@ export interface PayslipPreview {
 
 export interface TaxSlabRow { from: number; to: number | null; rate: number; taxable: number; tax: number }
 export interface TaxMonth { period: string; label: string; actual: boolean; gross: number; tds: number; cumulativeTds: number }
+/** TX-02: a payment made outside the annual salary; only the included ones count in section A. */
+export interface OutsideAnnualPayment { period: string; month: string; component: string; amount: number; included: boolean }
 export interface IncomeTax {
   fyStartYear: number; fyLabel: string; regime: 'OLD' | 'NEW'; months: TaxMonth[];
   grossEarnings: number; previousEmployerIncome: number; standardDeduction: number; netTaxableIncome: number;
   tax: { slabTax: TaxSlabRow[]; slabTotal: number; rebate: number; grossTax: number; surcharge: number; cess: number; netPayable: number };
   taxPaidTillNow: number; remainingTax: number; configured: boolean; deductions: number; otherIncome: number; previousEmployerTds: number; exemptEarnings: number;
+  outsidePayments?: OutsideAnnualPayment[]; outsideIncluded?: number;
 }
 
 async function get<T>(path: string, token: string): Promise<T> {

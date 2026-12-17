@@ -46,15 +46,19 @@ export default function PayrollRunStepPage() {
   const [busy, setBusy] = useState(false);
   const [showBonusImport, setShowBonusImport] = useState(false);
   const [bonusRev, setBonusRev] = useState(0);
+  const [ptEnabled, setPtEnabled] = useState(true);
 
   useEffect(() => {
     if (!runId) return;
     payrollApi.getRun(runId, token).then(setRun).catch(() => showToast('error', 'Failed to load this payroll run'));
     payrollApi.listPayGroups(token).then(setPayGroups).catch(() => {});
+    payrollApi.taxSettings(token).then(s => setPtEnabled(s.professionalTaxEnabled)).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runId, token]);
 
-  const def = stepDefBySlug(stepSlug);
+  const baseDef = stepDefBySlug(stepSlug);
+  // TX-03: with Professional Tax switched off the PT override tab is hidden.
+  const def = baseDef && !ptEnabled && baseDef.key === 'OVERRIDE' ? { ...baseDef, subSteps: baseDef.subSteps.filter(s => s.key !== 'pt') } : baseDef;
   const touch = useCallback((key: PayrollStepKey) => () => {
     if (runId) payrollApi.touchRunStep(runId, key, token).catch(() => {});
   }, [runId, token]);

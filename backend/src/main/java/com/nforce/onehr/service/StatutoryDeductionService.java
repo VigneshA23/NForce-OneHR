@@ -63,6 +63,7 @@ public class StatutoryDeductionService {
     private final StatutoryDeductionOverrideRepository statutoryDeductionOverrideRepository;
     private final SalaryComponentRepository salaryComponentRepository;
     private final ObjectMapper objectMapper;
+    private final TaxSettingsService taxSettings;
 
     // Reserved catalog name for the employer side of PF — never seeded, same self-serve
     // convention as "PF"/"ESI"/"Professional Tax": an admin creates it (as type CONTRIBUTION)
@@ -82,7 +83,8 @@ public class StatutoryDeductionService {
 
         computePf(employeeId, country, cycleStart, cycleEnd, basicAmount).ifPresent(deductions::add);
         computeEsi(employeeId, country, cycleStart, cycleEnd, grossPay).ifPresent(deductions::add);
-        computeProfessionalTax(employeeId, country, cycleStart, cycleEnd).ifPresent(deductions::add);
+        // TX-03: with Professional Tax switched off, Process Payroll calculates no PT at all
+        if (taxSettings.professionalTaxEnabled()) computeProfessionalTax(employeeId, country, cycleStart, cycleEnd).ifPresent(deductions::add);
         computeManual(employeeId, TDS, TDS_COMPONENT, cycleStart, cycleEnd).ifPresent(deductions::add);
         computeManual(employeeId, LWF, LWF_COMPONENT, cycleStart, cycleEnd).ifPresent(deductions::add);
         return deductions;
