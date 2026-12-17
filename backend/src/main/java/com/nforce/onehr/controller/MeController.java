@@ -58,12 +58,16 @@ public class MeController {
         List<String> roleCodes = user.getRoles().stream().map(Role::getCode).sorted().toList();
         String primaryRole = RoleUtils.primaryRoleCode(user.getRoles(), "EMPLOYEE");
 
+        boolean owner = governanceFenceService.isOwner(user.getId());
+        List<String> fenced = governanceFenceService.rules().keySet().stream().sorted().toList();
+        // An Account Owner assigns every fenced permission without a delegation (the catalogue range still caps the scope).
+        java.util.Map<String, String> delegable = new java.util.TreeMap<>(owner
+                ? fenced.stream().collect(java.util.stream.Collectors.toMap(k -> k, k -> "ALL"))
+                : governanceFenceService.delegationScopes(user.getId()));
         return new MyPermissionsResponse(primaryRole, roleCodes,
                 effectivePermissionService.effectivePermissionsOf(user),
                 effectivePermissionService.effectivePermissions(
                         user.getRoles().stream().filter(r -> !r.isSystem()).toList()),
-                governanceFenceService.isOwner(user.getId()),
-                governanceFenceService.rules().keySet().stream().sorted().toList(),
-                new java.util.TreeMap<>(governanceFenceService.delegationScopes(user.getId())));
+                owner, fenced, delegable);
     }
 }

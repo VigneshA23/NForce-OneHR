@@ -34,6 +34,7 @@ class AccountOwnerServiceTest {
     @Mock GovernanceEventRecorder events;
     @Mock NotificationService notificationService;
     @Mock GovernanceFenceService fences;
+    @Mock com.nforce.onehr.security.ForceLogoutBroadcaster broadcaster;
 
     AccountOwnerService service;
 
@@ -43,7 +44,7 @@ class AccountOwnerServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new AccountOwnerService(ownerRepository, userRepository, employeeRepository, events, notificationService, fences);
+        service = new AccountOwnerService(ownerRepository, userRepository, employeeRepository, events, notificationService, fences, broadcaster);
         for (User u : List.of(owner, other, third)) {
             lenient().when(userRepository.findByEmail(u.getEmail())).thenReturn(Optional.of(u));
             lenient().when(userRepository.findById(u.getId())).thenReturn(Optional.of(u));
