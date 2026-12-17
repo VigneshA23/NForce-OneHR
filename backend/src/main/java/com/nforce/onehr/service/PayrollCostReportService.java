@@ -67,6 +67,7 @@ public class PayrollCostReportService {
     private final EmployeeRepository employeeRepository;
     private final ProjectAllocationRepository projectAllocationRepository;
     private final ProjectRepository projectRepository;
+    private final OutsideAnnualPayService outsideAnnualPayService;
 
     @Transactional(readOnly = true)
     public PayrollCostReportResponse buildReport(UUID runId) {
@@ -92,6 +93,13 @@ public class PayrollCostReportService {
                 .filter(a -> a.getStartDate().compareTo(run.getCycleEnd()) <= 0 && a.getEndDate().compareTo(run.getCycleStart()) >= 0)
                 .collect(Collectors.groupingBy(ProjectAllocation::getEmployeeUserId));
 
+        // TX-02: payments outside the annual salary, per employee - shown as their own column.
+        Map<UUID, BigDecimal> outsideByEmployee = new HashMap<>();
+        outsideAnnualPayService.byEmployee(runId).forEach((emp, byName) ->
+                outsideByEmployee.put(emp, byName.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add)));
+        Map<UUID, BigDecimal> outsideByDepartmentId = new HashMap<>();
+        BigDecimal outsideTotal = BigDecimal.ZERO;
+
         Map<UUID, BigDecimal[]> byDepartmentId = new HashMap<>();
         Map<UUID, Integer> employeeCountByDepartmentId = new HashMap<>();
         Map<UUID, BigDecimal[]> byProjectId = new HashMap<>();
@@ -106,6 +114,9 @@ public class PayrollCostReportService {
             UUID departmentId = department == null ? null : department.getId();
             add(byDepartmentId.computeIfAbsent(departmentId, k -> newTriple()), figures);
             employeeCountByDepartmentId.merge(departmentId, 1, Integer::sum);
+            BigDecimal outside = outsideByEmployee.getOrDefault(payslip.getEmployeeId(), BigDecimal.ZERO);
+            outsideByDepartmentId.merge(departmentId, outside, BigDecimal::add);
+            outsideTotal = outsideTotal.add(outside);
 
             List<ProjectAllocation> allocations = overlappingAllocationsByEmployeeId.getOrDefault(payslip.getEmployeeId(), List.of());
             BigDecimal allocatedPercent = allocations.stream()
@@ -132,7 +143,8 @@ public class PayrollCostReportService {
                 .collect(Collectors.toMap(Department::getId, d -> d, (a, b) -> a));
 
         List<DepartmentCost> byDepartment = byDepartmentId.entrySet().stream()
-                .map(e -> toDepartmentCost(departmentsById.get(e.getKey()), e.getValue(), employeeCountByDepartmentId.get(e.getKey())))
+                .map(e -> toDepartmentCost(departmentsById.get(e.getKey()), e.getValue(), employeeCountByDepartmentId.get(e.getKey()),
+                        outsideByDepartmentId.getOrDefault(e.getKey(), BigDecimal.ZERO)))
                 .sorted(Comparator.comparing(DepartmentCost::departmentName, Comparator.nullsLast(Comparator.naturalOrder())))
                 .toList();
 
@@ -143,13 +155,13 @@ public class PayrollCostReportService {
         byProject.add(new ProjectCost(null, null, "Unallocated", round(unallocated[0]), round(unallocated[1]), round(unallocated[2])));
 
         return new PayrollCostReportResponse(runId, run.getCycleStart(), run.getCycleEnd(), payslips.size(),
-                round(totals[0]), round(totals[1]), round(totals[2]), byDepartment, byProject);
+                round(totals[0]), round(totals[1]), round(totals[2]), byDepartment, byProject, round(outsideTotal));
     }
 
-    private static DepartmentCost toDepartmentCost(Department department, BigDecimal[] figures, Integer employeeCount) {
+    private static DepartmentCost toDepartmentCost(Department department, BigDecimal[] figures, Integer employeeCount, BigDecimal outsideAnnual) {
         return new DepartmentCost(department == null ? null : department.getId(),
                 department == null ? "Unassigned" : department.getName(),
-                employeeCount, round(figures[0]), round(figures[1]), round(figures[2]));
+                employeeCount, round(figures[0]), round(figures[1]), round(figures[2]), round(outsideAnnual));
     }
 
     private static ProjectCost toProjectCost(Project project, BigDecimal[] figures) {

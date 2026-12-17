@@ -239,6 +239,19 @@ export function MyIncomeTaxPanel({ token, uid }: { token: string; uid?: string }
             {data.months.map(m => (
               <tr key={m.period}><td style={tdStyle}>{m.label}</td><td style={tdStyle}>{m.actual ? 'Actual' : 'Projected'}</td><td style={{ ...tdStyle, ...right }}>{fmtCurrency(m.gross)}</td></tr>
             ))}
+            {(data.outsidePayments ?? []).length > 0 && (
+              <>
+                <tr><td colSpan={3} style={{ ...tdStyle, fontWeight: 700, background: 'var(--raised)' }}>Gross earnings outside annual salary</td></tr>
+                {(data.outsidePayments ?? []).map((o, i) => (
+                  <tr key={`${o.period}-${o.component}-${i}`}>
+                    <td style={tdStyle}>{o.month} – {o.component}</td>
+                    <td style={tdStyle}>{o.included ? 'Included' : 'Not included'}</td>
+                    <td style={{ ...tdStyle, ...right }}>{fmtCurrency(o.amount)}</td>
+                  </tr>
+                ))}
+                <tr><td style={tdStyle}>Included outside annual salary</td><td style={tdStyle} /><td style={{ ...tdStyle, ...right }}>{fmtCurrency(data.outsideIncluded ?? 0)}</td></tr>
+              </>
+            )}
             <tr><td style={tdStyle}>Previous employer income</td><td style={tdStyle} /><td style={{ ...tdStyle, ...right }}>{fmtCurrency(data.previousEmployerIncome)}</td></tr>
             <tr><td style={{ ...tdStyle, fontWeight: 700 }}>Total (A)</td><td style={tdStyle} /><td style={{ ...tdStyle, ...right, fontWeight: 700 }}>{fmtCurrency(data.grossEarnings + data.previousEmployerIncome)}</td></tr>
           </tbody>

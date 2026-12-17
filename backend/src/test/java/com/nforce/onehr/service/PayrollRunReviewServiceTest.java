@@ -39,6 +39,8 @@ class PayrollRunReviewServiceTest {
     @Mock private PayrollRunStepService stepService;
     @Mock private PayrollRunEligibilityService eligibilityService;
     @Mock private PayrollLopCalculationService lopCalculationService;
+    @Mock private LeaveDebtService leaveDebtService;
+    @Mock private com.nforce.onehr.repository.LeaveBalanceRepository leaveBalanceRepository;
 
     private PayrollRunReviewService service;
 
@@ -54,7 +56,8 @@ class PayrollRunReviewServiceTest {
     @BeforeEach
     void setUp() {
         service = new PayrollRunReviewService(payrollRunReviewItemRepository, payrollRunRepository,
-                attendancePenaltyService, employeeRepository, userRepository, auditService, auditSnapshot, penaltyDisputeRepository, eventService, stepService, eligibilityService, lopCalculationService);
+                attendancePenaltyService, employeeRepository, userRepository, auditService, auditSnapshot, penaltyDisputeRepository, eventService, stepService, eligibilityService, lopCalculationService,
+                leaveDebtService, leaveBalanceRepository);
 
         User actor = User.builder().id(actorId).email(actorEmail).build();
         lenient().when(userRepository.findByEmail(actorEmail)).thenReturn(Optional.of(actor));
@@ -117,6 +120,67 @@ class PayrollRunReviewServiceTest {
         PayrollLopCalculationResponse lop = PayrollLopCalculationResponse.builder().build();
 
         assertDoesNotThrow(() -> service.generateItemsForEmployee(run(), employeeId, window, lop, List.of(), List.of()));
+    }
+
+    @Test
+    void generateItemsForEmployee_listsLeaveDebts_keepingADecisionMadeForTheSameDays() {
+        LeaveType paid = LeaveType.builder().id(UUID.randomUUID()).name("Paid Leave").build();
+        LeaveBalance balance = LeaveBalance.builder().id(UUID.randomUUID()).employeeUserId(employeeId).leaveType(paid).year(2026)
+                .totalDays(new BigDecimal("6")).usedDays(new BigDecimal("10")).build();
+        LeaveDebtSettlement decided = LeaveDebtSettlement.builder().id(UUID.randomUUID()).decision(LeaveDebtSettlement.WAIVE)
+                .comment("Approved by manager").decidedBy(actorId).decidedAt(LocalDateTime.now()).days(new BigDecimal("3")).build();
+        List<LeaveDebtService.ReviewLine> lines = List.of(new LeaveDebtService.ReviewLine(
+                new LeaveDebtService.Debt(balance, new BigDecimal("3"), BigDecimal.ZERO, new BigDecimal("3")), Optional.of(decided)));
+        when(leaveDebtService.reviewLines(runId, employeeId, cycleEnd)).thenReturn(lines);
+
+        service.generateItemsForEmployee(run(), employeeId, window, PayrollLopCalculationResponse.builder().build(), List.of(), List.of());
+
+        verify(leaveDebtService).pruneDecisions(runId, employeeId, lines);
+        org.mockito.ArgumentCaptor<List<PayrollRunReviewItem>> captor = org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(payrollRunReviewItemRepository).saveAll(captor.capture());
+        PayrollRunReviewItem item = captor.getValue().get(0);
+        assertEquals(PayrollRunReviewStepType.LEAVE_DEBT, item.getStepType());
+        assertEquals(PayrollReviewItemSourceType.LEAVE_DEBT, item.getSourceType());
+        assertEquals(balance.getId(), item.getSourceId());
+        assertEquals(0, new BigDecimal("3").compareTo(item.getDays()));
+        assertTrue(item.getLeaveTypeName().startsWith("Paid Leave ("), item.getLeaveTypeName());
+        assertEquals(LeaveDebtSettlement.WAIVE, item.getDecision());
+        assertEquals("Approved by manager", item.getComment());
+    }
+
+    @Test
+    void decideLeaveDebt_recordsTheDecisionForTheItemsDays() {
+        when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(run()));
+        LeaveType paid = LeaveType.builder().id(UUID.randomUUID()).name("Paid Leave").build();
+        LeaveBalance balance = LeaveBalance.builder().id(UUID.randomUUID()).employeeUserId(employeeId).leaveType(paid).year(2026).build();
+        PayrollRunReviewItem item = PayrollRunReviewItem.builder().id(UUID.randomUUID()).payrollRun(run()).employeeId(employeeId)
+                .stepType(PayrollRunReviewStepType.LEAVE_DEBT).sourceType(PayrollReviewItemSourceType.LEAVE_DEBT)
+                .sourceId(balance.getId()).itemDate(cycleEnd).days(new BigDecimal("2.5")).decision(LeaveReviewDecision.PENDING).build();
+        when(payrollRunReviewItemRepository.findById(item.getId())).thenReturn(Optional.of(item));
+        when(leaveBalanceRepository.findById(balance.getId())).thenReturn(Optional.of(balance));
+        when(leaveDebtService.decide(runId, balance, new BigDecimal("2.5"), LeaveDebtSettlement.MARK_LOP, null, actorId))
+                .thenReturn(LeaveDebtSettlement.builder().decision(LeaveDebtSettlement.MARK_LOP).decidedAt(LocalDateTime.now()).build());
+        DecideLeaveDebtRequest req = new DecideLeaveDebtRequest();
+        req.setDecision(LeaveDebtSettlement.MARK_LOP);
+
+        service.decideLeaveDebt(runId, item.getId(), req, actorEmail);
+
+        assertEquals(LeaveDebtSettlement.MARK_LOP, item.getDecision());
+        assertEquals(actorId, item.getDecidedBy());
+        verify(auditService).log(eq(actorId), eq("PAYROLL_RUN_REVIEW_LEAVE_DEBT_DECIDED"), any(), any(), any());
+    }
+
+    @Test
+    void decideLeaveDebt_onAnotherKindOfItem_rejected() {
+        when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(run()));
+        PayrollRunReviewItem item = PayrollRunReviewItem.builder().id(UUID.randomUUID()).payrollRun(run()).employeeId(employeeId)
+                .stepType(PayrollRunReviewStepType.NO_ATTENDANCE).decision(NoAttendanceReviewDecision.PENDING).build();
+        when(payrollRunReviewItemRepository.findById(item.getId())).thenReturn(Optional.of(item));
+        DecideLeaveDebtRequest req = new DecideLeaveDebtRequest();
+        req.setDecision(LeaveDebtSettlement.MARK_LOP);
+
+        assertThrows(IllegalArgumentException.class, () -> service.decideLeaveDebt(runId, item.getId(), req, actorEmail));
+        verifyNoInteractions(leaveDebtService);
     }
 
     @Test

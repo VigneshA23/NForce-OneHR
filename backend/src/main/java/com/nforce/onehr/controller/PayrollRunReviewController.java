@@ -51,4 +51,18 @@ public class PayrollRunReviewController {
             @Valid @RequestBody BulkDecideNoAttendanceRequest req, Principal principal) {
         return payrollRunReviewService.bulkDecideNoAttendance(runId, req, principal.getName());
     }
+
+    /** V365: leave taken beyond credits that will never arrive. */
+    @GetMapping("/leave-debt")
+    @PreAuthorize("hasAuthority('payroll:VIEW:ALL')")
+    public List<PayrollRunReviewItemResponse> listLeaveDebt(@PathVariable UUID runId) {
+        return payrollRunReviewService.listLeaveDebt(runId);
+    }
+
+    @PostMapping("/leave-debt/{itemId}/decide")
+    @PreAuthorize("hasAuthority('payroll:CONFIGURE:ALL')")
+    public PayrollRunReviewItemResponse decideLeaveDebt(@PathVariable UUID runId, @PathVariable UUID itemId,
+            @Valid @RequestBody DecideLeaveDebtRequest req, Principal principal) {
+        return payrollRunReviewService.decideLeaveDebt(runId, itemId, req, principal.getName());
+    }
 }

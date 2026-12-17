@@ -190,7 +190,7 @@ public class LeaveYearEndWizardService {
                 Optional<LeavePlanCatalog.TypeRule> rule = yearEndService.closingRule(employeeId, type, fromYear);
                 LeaveBalance balance = balanceService.ensureBalance(employeeId, type, fromYear);
                 BigDecimal closing = yearEndService.unusedAtYearEnd(balance);
-                BigDecimal advance = yearEndService.advanceAtYearEnd(balance); // LV-15: a negative balance carries over
+                BigDecimal advance = yearEndService.advanceAtYearEnd(balance); // shown only: a debt is settled in payroll (V365)
                 if (rule.isEmpty() && closing.signum() == 0 && advance.signum() == 0) continue;
                 LeaveYearEndRunLine line = line(run.getId(), employeeId, type, fromYear, closing, rule);
                 line.setAdvanceDays(advance);
@@ -302,7 +302,9 @@ public class LeaveYearEndWizardService {
                     .fromYear(fromYear).unusedDays(line.getClosingDays()).carriedDays(line.getCarryDays())
                     .encashedDays(line.getEncashDays()).lapsedDays(line.getLapseDays())
                     .expiresOn(line.getCarryDays().signum() > 0 ? line.getExpiresOn() : null)
-                    .advanceCarriedDays(advanceOf(line))
+                    // V365: a negative balance stays in its own year (a leave debt, settled in payroll); only transfers
+                    // made before it carried one, and their rollback still moves it back.
+                    .advanceCarriedDays(BigDecimal.ZERO)
                     .runId(runId).adjusted(line.isAdjusted()).build());
             ledger.yearEnd(line.getEmployeeUserId(), type, fromYear, line.getCarryDays(), line.getEncashDays(),
                     line.getLapseDays(), transfer == null ? null : transfer.getId(), actor.getId(), false);
@@ -313,8 +315,6 @@ public class LeaveYearEndWizardService {
                 next.setCarriedForwardExpiresOn(line.getExpiresOn());
                 balanceRepository.save(next);
             }
-            if (advanceOf(line).signum() > 0) moveAdvance(line.getEmployeeUserId(), type, fromYear, next,
-                    advanceOf(line), transfer.getId(), actor.getId(), false);
             if (line.getEncashAmount() != null && line.getEncashAmount().signum() > 0) {
                 encashments.add(LeaveEncashment.builder().runId(runId).employeeUserId(line.getEmployeeUserId())
                         .leaveTypeId(line.getLeaveTypeId()).fromYear(fromYear).days(line.getEncashDays())
@@ -337,8 +337,9 @@ public class LeaveYearEndWizardService {
     }
 
     /**
-     * LV-15: advance leave (a negative balance) leaves the closed year — its used days go down, so it closes at zero —
-     * and becomes days already used in the next year, where the credits pay it off first. {@code reverse}: rollback.
+     * LV-15 (until V365): advance leave (a negative balance) left the closed year and became days already used in the
+     * next one. Year ends no longer do this (a debt is settled in payroll, {@link LeaveDebtService}); only the rollback of
+     * a transfer made before V365 still calls it, with {@code reverse} true.
      */
     private void moveAdvance(UUID employeeId, LeaveType type, int fromYear, LeaveBalance next, BigDecimal days, UUID transferId,
                              UUID actorId, boolean reverse) {
@@ -373,8 +374,8 @@ public class LeaveYearEndWizardService {
             }
             if (l.getLapseDays().signum() > 0) parts.add(plain(l.getLapseDays()) + " day(s) lapsed");
             if (advanceOf(l).signum() > 0) {
-                parts.add(plain(advanceOf(l)) + " day(s) of advance leave carried into " + (fromYear + 1)
-                        + ", paid off by its credits first");
+                parts.add(plain(advanceOf(l)) + " day(s) taken beyond your credits stay owed for " + fromYear
+                        + " and will be reviewed in payroll");
             }
             String sentence = name + " " + fromYear + ": " + (parts.isEmpty() ? "no unused days to carry forward." : String.join("; ", parts) + ".");
             out.computeIfAbsent(l.getEmployeeUserId(), k -> new ArrayList<>()).add(sentence);

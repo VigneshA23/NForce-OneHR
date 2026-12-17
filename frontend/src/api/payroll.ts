@@ -220,8 +220,8 @@ export interface PayrollLopCalculationResponse {
   effectiveLopDays: number;
 }
 
-export type ReviewStepType = 'LEAVE_APPLIED' | 'NO_ATTENDANCE';
-export type ReviewDecision = 'PENDING' | 'APPROVED' | 'REJECTED' | 'MARK_LOP' | 'DEDUCT_FROM_LEAVE' | 'NO_ACTION';
+export type ReviewStepType = 'LEAVE_APPLIED' | 'NO_ATTENDANCE' | 'LEAVE_DEBT';
+export type ReviewDecision = 'PENDING' | 'APPROVED' | 'REJECTED' | 'MARK_LOP' | 'DEDUCT_FROM_LEAVE' | 'NO_ACTION' | 'WAIVE';
 
 export interface PayrollRunReviewItemResponse {
   id: string;
@@ -297,7 +297,7 @@ export interface LopSummaryRow {
 // PRK-06 - Pay Register
 export type RegisterStatus = 'PROCESSED' | 'ON_HOLD' | 'NEEDS_ATTENTION';
 export interface NamedId { id: string; name: string }
-export interface RegisterColumn { name: string; group: 'EARNING' | 'DEDUCTION' }
+export interface RegisterColumn { name: string; group: 'EARNING' | 'DEDUCTION' | 'OUTSIDE_ANNUAL' }
 export interface RegisterRow {
   employeeId: string; status: RegisterStatus; reasons: string[]; employeeCode: string | null; employeeName: string; jobTitle: string | null;
   dateOfJoining: string | null; dateOfBirth: string | null; department: string | null; workerType: string | null; businessUnit: string | null;
@@ -327,7 +327,7 @@ export interface PayrollOutcome {
   payslips: { employees: number; released: number; onHold: number };
   payables: { toBePaid: number; bankTransfer: number; cheque: number; cash: number; paid: number };
   tds: { employees: number; incomeTax: number; surcharge: number; cess: number };
-  pf: OutcomeShare; professionalTax: { employees: number; taxPayable: number };
+  pf: OutcomeShare; professionalTax: { employees: number; taxPayable: number } | null;
   esi: OutcomeShare | null; lwf: OutcomeShare | null;
 }
 export interface OutcomeFilter { workerType?: string; jobTitle?: string; businessUnitId?: string; departmentId?: string; locationId?: string; q?: string }
@@ -482,6 +482,12 @@ export interface SalaryComponentCatalogResponse {
   name: string;
   type: string;
   taxable: boolean;
+  /** TX-01: also exempt under the new tax regime (Rule 2BB(3)); only meaningful when taxable is false. */
+  exemptNewRegime: boolean;
+  /** TX-02: paid outside the annual salary (always true for ad-hoc earnings). */
+  paidOutsideAnnual: boolean;
+  /** TX-02: whether a paid-outside-annual component counts in the tax computation. */
+  includeInTax: boolean;
   taxSection: string | null;
   includedInCtc: boolean;
   shownOnPayslip: boolean;
@@ -498,6 +504,8 @@ export interface DepartmentCostResponse {
   grossPay: number;
   totalDeductions: number;
   netPay: number;
+  /** TX-02: paid outside the annual salary (bonus, one-time payouts). */
+  outsideAnnual: number;
 }
 
 export interface ProjectCostResponse {
@@ -517,6 +525,7 @@ export interface PayrollCostReportResponse {
   grossPay: number;
   totalDeductions: number;
   netPay: number;
+  outsideAnnual: number;
   byDepartment: DepartmentCostResponse[];
   byProject: ProjectCostResponse[];
 }
@@ -861,6 +870,13 @@ export const payrollApi = {
   bulkDecideNoAttendance: (runId: string, payload: { itemIds: string[]; action: 'DEDUCT_FROM_LEAVE' | 'MARK_LOP' | 'NO_ACTION'; selectedLeaveTypeId?: string; comment?: string }, token: string) =>
     fetch(`${BASE}/runs/${runId}/review/no-attendance/decide`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify(payload) }).then(handle<PayrollRunReviewItemResponse[]>),
 
+  /** V365: leave taken beyond credits that will never arrive (a paused credit, a smaller plan, a removed type). */
+  listLeaveDebtReview: (runId: string, token: string) =>
+    fetch(`${BASE}/runs/${runId}/review/leave-debt`, { headers: bearerOnly(token) }).then(handle<PayrollRunReviewItemResponse[]>),
+
+  decideLeaveDebt: (runId: string, itemId: string, payload: { decision: 'MARK_LOP' | 'WAIVE'; comment?: string }, token: string) =>
+    fetch(`${BASE}/runs/${runId}/review/leave-debt/${itemId}/decide`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify(payload) }).then(handle<PayrollRunReviewItemResponse>),
+
   // US-C24 — Ad-hoc payments (run-scoped)
   listAdHocPayments: (runId: string, token: string, kind?: 'ADHOC' | 'BONUS') =>
     fetch(`${BASE}/runs/${runId}/ad-hoc-payments${kind ? `?kind=${kind}` : ''}`, { headers: bearerOnly(token) }).then(handle<AdHocPaymentResponse[]>),
@@ -1088,14 +1104,18 @@ export const payrollApi = {
   listMissingBankDetails: (token: string) =>
     fetch(`${BASE}/employees/missing-bank-details`, { headers: bearerOnly(token) }).then(handle<EmployeeFinancialDetailsResponse[]>),
 
+  // TX-03 - the tax settings payroll screens read
+  taxSettings: (token: string) =>
+    fetch(`${BASE}/tax-settings`, { headers: bearerOnly(token) }).then(handle<{ professionalTaxEnabled: boolean }>),
+
   listAllFinancialDetails: (token: string) =>
     fetch(`${BASE}/employees/financial-details`, { headers: bearerOnly(token) }).then(handle<EmployeeFinancialDetailsResponse[]>),
 
   // US-C20 — Salary Component catalog (full CRUD; previously only wrapped for reading)
-  createSalaryComponent: (payload: { name: string; type: string; taxable?: boolean; taxSection?: string; includedInCtc?: boolean; shownOnPayslip?: boolean; prorateOnLop?: boolean }, token: string) =>
+  createSalaryComponent: (payload: { name: string; type: string; taxable?: boolean; exemptNewRegime?: boolean; paidOutsideAnnual?: boolean; includeInTax?: boolean; taxSection?: string; includedInCtc?: boolean; shownOnPayslip?: boolean; prorateOnLop?: boolean }, token: string) =>
     fetch(`${BASE}/salary-components`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify(payload) }).then(handle<SalaryComponentCatalogResponse>),
 
-  updateSalaryComponent: (id: string, payload: Partial<{ name: string; type: string; taxable: boolean; taxSection: string; includedInCtc: boolean; shownOnPayslip: boolean; prorateOnLop: boolean; active: boolean; accountingCode: string }>, token: string) =>
+  updateSalaryComponent: (id: string, payload: Partial<{ name: string; type: string; taxable: boolean; exemptNewRegime: boolean; paidOutsideAnnual: boolean; includeInTax: boolean; taxSection: string; includedInCtc: boolean; shownOnPayslip: boolean; prorateOnLop: boolean; active: boolean; accountingCode: string }>, token: string) =>
     fetch(`${BASE}/salary-components/${id}`, { method: 'PATCH', headers: authHeaders(token), body: JSON.stringify(payload) }).then(handle<SalaryComponentCatalogResponse>),
 
   // Keka's "Order of components" screen (§3.8) — the full catalog's ids in the desired order;

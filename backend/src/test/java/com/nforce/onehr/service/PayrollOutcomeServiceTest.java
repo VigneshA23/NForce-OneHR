@@ -35,6 +35,7 @@ class PayrollOutcomeServiceTest {
     @Mock private ExitDocumentService exitDocumentService;
     @Mock private UserRepository userRepository;
     @Mock private AuditService auditService;
+    @Mock private TaxSettingsService taxSettings;
     @InjectMocks private PayrollOutcomeService service;
 
     private final UUID runId = UUID.randomUUID();
@@ -54,6 +55,7 @@ class PayrollOutcomeServiceTest {
     void setUp() {
         run = PayrollRun.builder().id(runId).status(PayrollRunStatus.LOCKED).cycleStart(LocalDate.of(2026, 12, 1)).cycleEnd(LocalDate.of(2026, 12, 31)).build();
         pa = slip(a, "50000"); pb = slip(b, "40000"); pc = slip(c, "30000");
+        lenient().when(taxSettings.professionalTaxEnabled()).thenReturn(true);
         lenient().when(runRepository.findById(runId)).thenReturn(Optional.of(run));
         lenient().when(payslipRepository.findByPayrollRunId(runId)).thenReturn(List.of(pa, pb, pc));
         lenient().when(employeeRepository.findAllById(anyCollection())).thenReturn(List.of(
@@ -117,6 +119,14 @@ class PayrollOutcomeServiceTest {
         service.setPaymentMode(runId, List.of(a, b), "CHEQUE", "hr@test.com");
         assertNull(pa.getPaymentMode());
         assertEquals("CHEQUE", pb.getPaymentMode());
+    }
+
+    @Test
+    void outcome_hidesTheProfessionalTaxCard_whenPtIsSwitchedOff() {
+        when(taxSettings.professionalTaxEnabled()).thenReturn(false);
+        when(lineItemRepository.findRowsByPayrollRunId(runId)).thenReturn(List.<Object[]>of(
+                new Object[]{c, UUID.randomUUID(), "Professional Tax", "DEDUCTION", new BigDecimal("200")}));
+        assertNull(service.outcome(runId).professionalTax());
     }
 
     @Test

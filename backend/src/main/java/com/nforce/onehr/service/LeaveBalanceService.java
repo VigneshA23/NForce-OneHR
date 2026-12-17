@@ -47,9 +47,10 @@ import static java.math.BigDecimal.ZERO;
  * Pending requests reserve days in each leave-year bucket they touch; approval deducts.
  *
  * <p>V314: {@code total_days} is what has been <b>credited</b> so far ({@link LeaveAccrualService}).
- * Requests and approvals may also use the credits still to come this year (leave in advance), so
- * {@code used_days} can exceed {@code total_days}; later credits recover it. What is shown as the
- * balance, the "use paid leave before unpaid" rule and penalty debits use credited days only.
+ * Requests and approvals may also take credits still to come this year in advance, up to the plan's "below zero up
+ * to" days ({@link #advanceAllowance}), so {@code used_days} can exceed {@code total_days}; later credits recover it.
+ * The year's total can never pass its quota, because only credits still to come can be taken in advance. What is
+ * shown as the balance, the "use paid leave before unpaid" rule and penalty debits use credited days only.
  * Types an employee isn't eligible for ({@link LeaveEligibilityService}) get no new balance rows.
  */
 @Service
@@ -190,14 +191,23 @@ public class LeaveBalanceService {
             return currentAvailable.add(usableCarryForward()).subtract(pendingDays);
         }
 
-        /** Credits still to come this year, which a request may already use. */
+        /** Credits still to come this year. */
         public BigDecimal upcomingCredits() {
             return projection.upcomingDays();
         }
 
-        public BigDecimal availableToApply() {
-            return remaining().add(upcomingCredits());
+        /** What a new request may use: what is left, plus credits still to come up to {@code advanceLimit} days. */
+        public BigDecimal availableToApply(BigDecimal advanceLimit) {
+            return remaining().add(advanceAllowance(upcomingCredits(), advanceLimit));
         }
+    }
+
+    /**
+     * Days of credits still to come a request may take in advance: the plan's "below zero up to" days, never more than
+     * what is still to come this year, so the year's total stays within its quota.
+     */
+    static BigDecimal advanceAllowance(BigDecimal upcoming, BigDecimal advanceLimit) {
+        return upcoming.min(advanceLimit).max(ZERO);
     }
 
     public AnnualPosition position(LeaveBalance b, UUID excludeRequestId) {
@@ -320,10 +330,9 @@ public class LeaveBalanceService {
             BigDecimal eligible = daysOnOrBefore(start, end, totalDays, year, b.getCarriedForwardExpiresOn(), counts);
             BigDecimal demand = p.pendingDays().add(seg.getValue());
             BigDecimal supply = p.currentAvailable()
-                    .add(p.upcomingCredits())
                     .add(p.carriedForwardAvailable().min(p.pendingCarryForwardEligible().add(eligible)))
-                    // LV-15: the plan may let the balance go this far below zero beyond the whole year's entitlement.
-                    .add(negativeLimit(employeeUserId, type, segmentStart(start, year)));
+                    // Credits still to come this year, up to the plan's "below zero up to" days.
+                    .add(advanceAllowance(p.upcomingCredits(), negativeLimit(employeeUserId, type, segmentStart(start, year))));
             if (supply.compareTo(demand) < 0) {
                 // YE-03: name the leave year that is short — a cross-year request is checked per year.
                 BigDecimal left = supply.subtract(p.pendingDays()).max(ZERO);
@@ -407,10 +416,10 @@ public class LeaveBalanceService {
                 fromCf = cfAvailable.min(eligible);
             }
             BigDecimal fromCurrent = days.subtract(fromCf);
-            // Credits still to come this year may be used in advance (used_days then exceeds total_days), and (LV-15)
-            // beyond them down to the plan's negative balance limit.
+            // Credits still to come this year may be used in advance (used_days then exceeds total_days), up to the plan's
+            // "below zero up to" days.
             BigDecimal upcoming = accrualService.project(employeeUserId, type, seg.getKey()).upcomingDays();
-            if (fromCurrent.compareTo(current.add(upcoming).add(negativeLimit(employeeUserId, type, segmentStart))) > 0) {
+            if (fromCurrent.compareTo(current.add(advanceAllowance(upcoming, negativeLimit(employeeUserId, type, segmentStart)))) > 0) {
                 throw insufficient();
             }
             advance = advance.add(fromCurrent.subtract(current.max(ZERO)).max(ZERO));
@@ -459,11 +468,14 @@ public class LeaveBalanceService {
         });
     }
 
-    /** LV-15: how far below zero the type's balance may go beyond the year's whole entitlement on {@code date}. */
+    /**
+     * The plan's "below zero up to" days for the type on {@code date}: how much of the credits still to come this year
+     * may be taken in advance. 0 when the type is credited all at once.
+     */
     public BigDecimal negativeLimit(UUID employeeUserId, LeaveType type, LocalDate date) {
         if (!type.isAnnualBalance()) return ZERO;
         return planRuleService.ruleFor(employeeUserId, type.getId(), date)
-                .map(r -> r.limits().negativeLimit()).orElse(ZERO);
+                .map(LeavePlanCatalog.TypeRule::advanceLimit).orElse(ZERO);
     }
 
     private static LocalDate segmentStart(LocalDate start, int year) {
@@ -744,7 +756,7 @@ public class LeaveBalanceService {
     public LeaveBalanceResponse toResponse(LeaveBalance b) {
         AnnualPosition p = position(b, null);
         LeaveType t = b.getLeaveType();
-        // LV-15: on top of the year's whole entitlement, the plan may allow a negative balance (rule on today / 1 Jan).
+        // The plan's "below zero up to" days (rule on today / the year's first day): how much may be taken in advance.
         LocalDate asOf = b.getYear() == leaveYearOf(today()) ? today() : yearStart(b.getYear());
         BigDecimal negativeLimit = b.getEmployeeUserId() == null ? ZERO : negativeLimit(b.getEmployeeUserId(), t, asOf);
         return LeaveBalanceResponse.builder()
@@ -769,7 +781,7 @@ public class LeaveBalanceService {
                 .creditFrequency(p.projection().frequency())
                 .annualQuotaDays(b.getTotalDays().add(p.upcomingCredits()))
                 .upcomingCreditDays(p.upcomingCredits())
-                .availableToApplyDays(p.availableToApply().add(negativeLimit))
+                .availableToApplyDays(p.availableToApply(negativeLimit))
                 .negativeLimitDays(negativeLimit)
                 .nextCreditDate(p.projection().nextCreditDate())
                 .nextCreditDays(p.projection().nextCreditDays())

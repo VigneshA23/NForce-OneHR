@@ -187,18 +187,12 @@ export function partialDayLabel(durationType: string | null | undefined, hours: 
 }
 
 /**
- * LV-15: what a request does to the credited balance. {@code remaining}: credited days left now (may already be
- * negative); {@code applyLimit}: what can be applied for in total (credits still to come this year and the plan's
- * allowance below zero included); {@code negativeLimit}: that allowance. Null when the balance stays at or above zero.
+ * What a request does to the credited balance. {@code remaining}: credited days left now (may already be negative).
+ * Days beyond it are taken in advance from the year's credits still to come (never beyond the year's quota: the plan's
+ * "below zero" limit caps how many). Null when the balance stays at or above zero.
  */
-export function advanceImpact(remaining: number, applyLimit: number, negativeLimit: number, days: number): string | null {
+export function advanceImpact(remaining: number, days: number): string | null {
   const after = roundDays(remaining - days);
   if (after >= 0) return null;
-  const beyond = roundDays(days - (applyLimit - negativeLimit));
-  const plural = (n: number) => `${n} day${n === 1 ? '' : 's'}`;
-  const head = `You will go ${after} day${after === -1 ? '' : 's'} into advance leave`;
-  if (beyond > 0) {
-    return `${head}, ${plural(beyond)} of it beyond this year's entitlement: recovered from next year's credits first (or from your final settlement if you leave).`;
-  }
-  return `${head}, covered by your credits still to come this year.`;
+  return `You will go ${after} day${after === -1 ? '' : 's'} into advance leave, covered by your credits still to come this year.`;
 }

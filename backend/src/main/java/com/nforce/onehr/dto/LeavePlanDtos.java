@@ -100,8 +100,9 @@ public final class LeavePlanDtos {
      * {@code sandwichAppliesTo} HOLIDAYS, WEEK_OFFS or BOTH; {@code sandwichMinDays} only when the leave covers at
      * least that many working days; {@code sandwichAcrossRequests} also between adjacent requests of the type.
      * LV-09 {@code backdateWindowDays}: leave may start up to this many days before it is applied for (null / 0 = not
-     * back-dated). LV-15 {@code negativeBalanceLimitDays}: the balance may go this far below zero once the year's whole
-     * entitlement is used (null / 0 = not at all; regular paid quota types only).
+     * back-dated). {@code negativeBalanceLimitDays} ("below zero up to"): the balance may go this far below zero by taking
+     * the year's credits still to come in advance, so never past the year's quota (null / 0 = not at all; regular paid
+     * quota types not credited all at once; at most the type's days).
      */
     public record RuleLimits(
             @Pattern(regexp = "QUOTA|UNLIMITED|EARNED_ONLY") String entitlementMode,

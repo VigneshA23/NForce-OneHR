@@ -48,7 +48,11 @@ public class IncomeTaxService {
                               BigDecimal grossEarnings, BigDecimal previousEmployerIncome, BigDecimal standardDeduction,
                               BigDecimal netTaxableIncome, Tax tax, BigDecimal taxPaidTillNow, BigDecimal remainingTax,
                               boolean configured, BigDecimal deductions, BigDecimal otherIncome, BigDecimal previousEmployerTds,
-                              BigDecimal exemptEarnings) {}
+                              BigDecimal exemptEarnings, List<Outside> outsidePayments, BigDecimal outsideIncluded) {}
+    /** TX-02: one payment made outside the annual salary, with whether it counts in the tax computation. */
+    public record Outside(String period, String month, String component, BigDecimal amount, boolean included) {}
+    /** What a payslip contributes beyond its regular gross: outside-annual payments and exempt components. */
+    record LineSplit(BigDecimal outsideTotal, BigDecimal exempt, List<Outside> outside) {}
 
     private static final int FY_START_MONTH = 4;
 
@@ -90,17 +94,52 @@ public class IncomeTaxService {
         if (nonTaxable.isEmpty()) return BigDecimal.ZERO;
         return lines.stream()
                 .filter(l -> l.getComponentId() != null && nonTaxable.contains(l.getComponentId()))
-                .filter(l -> SalaryComponentType.EARNING.equals(l.getComponentType()) || SalaryComponentType.AD_HOC_EARNING.equals(l.getComponentType()))
+                .filter(l -> isEarningLike(l.getComponentType()))
                 .map(PayslipLineItem::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
+    private static boolean isEarningLike(String type) {
+        return SalaryComponentType.EARNING.equals(type) || SalaryComponentType.AD_HOC_EARNING.equals(type) || SalaryComponentType.REIMBURSEMENT.equals(type);
+    }
+
     /**
-     * Components whose earnings are left out of taxable income. Old regime only: under the new regime (s.115BAC) nothing
-     * is exempted for now, since only Rule 2BB(3) allowances are exempt there and a component cannot be marked that way yet.
+     * Whether the component is left out of taxable income under the regime: old regime - every tax-exempt component; new
+     * regime (s.115BAC) - only those also marked exempt under the new regime (Rule 2BB(3)).
+     */
+    static boolean exemptIn(SalaryComponent c, String regime) {
+        if (c.isTaxable()) return false;
+        return !"NEW".equals(regime) || c.isExemptNewRegime();
+    }
+
+    /**
+     * Splits a payslip's earning lines (TX-01 / TX-02). Payments outside the annual salary (ad-hoc earnings and components flagged so)
+     * are reported on their own and counted only when the component's tax setting is on and it is not exempt; ad-hoc payments with no
+     * catalog component (free-text, from before) stay taxable. Every other exempt line is left out of taxable income.
+     */
+    static LineSplit split(Collection<PayslipLineItem> lines, java.util.Map<UUID, SalaryComponent> catalog, String regime, String period, String month) {
+        BigDecimal outsideTotal = BigDecimal.ZERO, exempt = BigDecimal.ZERO;
+        List<Outside> outside = new ArrayList<>();
+        for (PayslipLineItem l : lines) {
+            if (!isEarningLike(l.getComponentType())) continue;
+            SalaryComponent c = l.getComponentId() == null ? null : catalog.get(l.getComponentId());
+            boolean exemptHere = c != null && exemptIn(c, regime);
+            boolean isOutside = SalaryComponentType.AD_HOC_EARNING.equals(l.getComponentType()) || (c != null && c.isPaidOutsideAnnual());
+            if (isOutside) {
+                boolean included = c == null || (c.isIncludeInTax() && !exemptHere);
+                outside.add(new Outside(period, month, l.getComponentName(), l.getAmount(), included));
+                outsideTotal = outsideTotal.add(l.getAmount());
+            } else if (exemptHere) {
+                exempt = exempt.add(l.getAmount());
+            }
+        }
+        return new LineSplit(outsideTotal, exempt, outside);
+    }
+
+    /**
+     * Components whose earnings are left out of taxable income under the regime (see {@link #exemptIn}).
      */
     Set<UUID> nonTaxableComponents(String regime) {
-        if ("NEW".equals(regime)) return Set.of();
-        return componentRepository.findAll().stream().filter(c -> !c.isTaxable()).map(SalaryComponent::getId).collect(Collectors.toSet());
+        return componentRepository.findAll().stream().filter(c -> exemptIn(c, regime)).map(SalaryComponent::getId).collect(Collectors.toSet());
     }
 
     @Transactional(readOnly = true)
@@ -121,9 +160,12 @@ public class IncomeTaxService {
         List<Payslip> payslips = payslipRepository.findReleasedForEmployeeBetween(employeeId, fyStart,
                 fyStart.plusYears(1).minusDays(1), PayslipService.VISIBLE_RUN_STATUSES);
 
+        java.util.Map<UUID, SalaryComponent> catalog = componentRepository.findAll().stream().collect(Collectors.toMap(SalaryComponent::getId, c -> c));
         Set<UUID> nonTaxable = nonTaxableComponents(regime);
         BigDecimal projectedExemptMonthly = nonTaxable.isEmpty() ? BigDecimal.ZERO
-                : salaryService.currentAnnualExemptEarnings(employeeId).divide(BigDecimal.valueOf(12), 2, RoundingMode.HALF_UP);
+                : salaryService.currentAnnualExemptEarnings(employeeId, nonTaxable).divide(BigDecimal.valueOf(12), 2, RoundingMode.HALF_UP);
+        List<Outside> outsidePayments = new ArrayList<>();
+        BigDecimal outsideIncluded = BigDecimal.ZERO;
 
         List<Month> months = new ArrayList<>();
         BigDecimal gross = BigDecimal.ZERO, paid = BigDecimal.ZERO, exempt = BigDecimal.ZERO;
@@ -131,12 +173,17 @@ public class IncomeTaxService {
         for (int i = 0; i < 12; i++) {
             YearMonth ym = YearMonth.from(fyStart.plusMonths(i));
             Payslip p = payslips.stream().filter(x -> YearMonth.from(x.getPayrollRun().getCycleEnd()).equals(ym)).findFirst().orElse(null);
-            BigDecimal g = p != null ? p.getGrossPay() : projectedMonthly;
+            String monthLabel = ym.getMonth().name().substring(0, 1) + ym.getMonth().name().substring(1).toLowerCase() + " " + ym.getYear();
+            LineSplit split = p != null ? split(lineItemRepository.findByPayslipId(p.getId()), catalog, regime, ym.toString(), monthLabel) : null;
+            // Payments outside the annual salary are shown on their own (never projected); the month keeps only its regular gross.
+            BigDecimal g = p != null ? p.getGrossPay().subtract(split.outsideTotal()) : projectedMonthly;
             BigDecimal tds = p != null ? tdsOf(p) : null;
             gross = gross.add(g);
             if (p != null) {
                 paid = paid.add(tds);
-                exempt = exempt.add(exemptEarnings(lineItemRepository.findByPayslipId(p.getId()), nonTaxable));
+                exempt = exempt.add(split.exempt());
+                outsidePayments.addAll(split.outside());
+                for (Outside o : split.outside()) if (o.included()) outsideIncluded = outsideIncluded.add(o.amount());
             } else {
                 projected++;
                 exempt = exempt.add(projectedExemptMonthly);
@@ -144,6 +191,7 @@ public class IncomeTaxService {
             months.add(new Month(ym.toString(), ym.getMonth().name().substring(0, 1) + ym.getMonth().name().substring(1).toLowerCase() + " " + ym.getYear(),
                     p != null, g, tds, null));
         }
+        gross = gross.add(outsideIncluded);
         PreviousIncomeService.Approved prev = previousIncomeService.approved(employeeId, year);
         BigDecimal previous = prev.income();
         paid = paid.add(prev.tds());
@@ -163,7 +211,7 @@ public class IncomeTaxService {
         }
         return new Computation(year, "FY " + year + "-" + String.valueOf(year + 1).substring(2), regime, out, gross, previous,
                 rules.standardDeduction(), taxable, tax, paid, remaining, !rules.slabs().isEmpty(),
-                decl.deductions(), decl.otherIncome(), prev.tds(), exempt);
+                decl.deductions(), decl.otherIncome(), prev.tds(), exempt, outsidePayments, outsideIncluded);
     }
 
     /** TDS already deducted on a payslip: any deduction line named TDS / Income Tax (payroll does not compute it yet, so usually 0). */

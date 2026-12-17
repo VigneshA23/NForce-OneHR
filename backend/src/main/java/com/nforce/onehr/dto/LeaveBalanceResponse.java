@@ -50,11 +50,11 @@ public class LeaveBalanceResponse {
     private String creditFrequency;
     /** This year's full entitlement for this employee: credited so far plus credits still to come. */
     private BigDecimal annualQuotaDays;
-    /** Credits still to come this year (what may be taken in advance). */
+    /** Credits still to come this year. */
     private BigDecimal upcomingCreditDays;
-    /** What a new request may use including advance: remaining + upcoming credits. Can exceed remainingDays. */
+    /** What a new request may use including advance: remaining + min(upcoming credits, negativeLimitDays). */
     private BigDecimal availableToApplyDays;
-    /** LV-15: how far below zero the balance may go beyond the year's whole entitlement (included in availableToApplyDays). */
+    /** The plan's "below zero up to" days: how much of the credits still to come may be taken in advance. */
     private BigDecimal negativeLimitDays;
     private LocalDate nextCreditDate;
     private BigDecimal nextCreditDays;

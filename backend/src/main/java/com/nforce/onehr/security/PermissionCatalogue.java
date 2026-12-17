@@ -62,6 +62,8 @@ public class PermissionCatalogue {
     private List<Node> modules = List.of();
     private List<Route> routes = List.of();
     private Map<String, Node> leaves = Map.of();
+    private Map<String, Node> nodes = Map.of();
+    private Map<String, List<String>> ancestry = Map.of();
 
     @PostConstruct
     void load() {
@@ -90,15 +92,25 @@ public class PermissionCatalogue {
     /** Test seam / reload: replaces the in-memory catalogue. */
     void apply(List<Node> roots) {
         Map<String, Node> byCode = new LinkedHashMap<>();
-        for (Node root : roots) index(root, byCode);
+        Map<String, Node> all = new LinkedHashMap<>();
+        Map<String, List<String>> paths = new LinkedHashMap<>();
+        for (Node root : roots) index(root, List.of(), byCode, all, paths);
         this.modules = List.copyOf(roots);
         this.leaves = Collections.unmodifiableMap(byCode);
+        this.nodes = Collections.unmodifiableMap(all);
+        this.ancestry = Collections.unmodifiableMap(paths);
     }
 
-    private static void index(Node n, Map<String, Node> leaves) {
+    private static void index(Node n, List<String> parents, Map<String, Node> leaves, Map<String, Node> all,
+                              Map<String, List<String>> paths) {
         if (n.isLeaf() && leaves.put(n.code(), n) != null)
             throw new IllegalStateException("Duplicate permission node in " + RESOURCE + ": " + n.code());
-        n.children().forEach(c -> index(c, leaves));
+        if (all.put(n.code(), n) != null)
+            throw new IllegalStateException("Duplicate node code in " + RESOURCE + ": " + n.code());
+        List<String> path = new ArrayList<>(parents);
+        path.add(n.code());
+        paths.put(n.code(), List.copyOf(path));
+        n.children().forEach(c -> index(c, path, leaves, all, paths));
     }
 
     // ── Reads ────────────────────────────────────────────────────────────────────
@@ -120,6 +132,16 @@ public class PermissionCatalogue {
 
     public Optional<Node> leaf(String code) {
         return Optional.ofNullable(leaves.get(code));
+    }
+
+    /** Any node — module, submodule, section or leaf — by code. */
+    public Optional<Node> node(String code) {
+        return Optional.ofNullable(code == null ? null : nodes.get(code));
+    }
+
+    /** The codes from the top-level module down to {@code code} itself (empty for an unknown code). */
+    public List<String> ancestry(String code) {
+        return code == null ? List.of() : ancestry.getOrDefault(code, List.of());
     }
 
     public Optional<ScopeRange> range(String code, String action) {

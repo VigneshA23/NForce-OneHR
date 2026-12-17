@@ -26,6 +26,8 @@ public class LeaveLedgerEntry {
     public static final String LAPSE = "LAPSE";
     public static final String ENCASHMENT = "ENCASHMENT";
     public static final String ADJUSTMENT = "ADJUSTMENT";
+    /** V365: a leave debt settled in a locked payroll run (loss of pay or waived): the days come back to the balance. */
+    public static final String DEBT_SETTLED = "DEBT_SETTLED";
 
     public static final String CURRENT = "CURRENT";
     public static final String CARRIED = "CARRIED_FORWARD";

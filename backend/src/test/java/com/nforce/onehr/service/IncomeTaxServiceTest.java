@@ -91,15 +91,65 @@ class IncomeTaxServiceTest {
         assertEquals(0, BigDecimal.ZERO.compareTo(IncomeTaxService.exemptEarnings(List.of(line(UUID.randomUUID(), SalaryComponentType.EARNING, "100")), Set.of())));
     }
 
-    @Test void nonTaxableComponentsAreHonouredInTheOldRegimeOnly() {
+    @Test void newRegimeExemptsOnlyComponentsAlsoMarkedExemptUnderTheNewRegime() {
         SalaryComponentRepository repo = mock(SalaryComponentRepository.class);
-        UUID id = UUID.randomUUID();
+        UUID both = UUID.randomUUID(), oldOnly = UUID.randomUUID();
         when(repo.findAll()).thenReturn(List.of(
-                SalaryComponent.builder().id(id).name("Meal").type(SalaryComponentType.EARNING).taxable(false).build(),
+                SalaryComponent.builder().id(both).name("Transport").type(SalaryComponentType.EARNING).taxable(false).exemptNewRegime(true).build(),
+                SalaryComponent.builder().id(oldOnly).name("Meal").type(SalaryComponentType.EARNING).taxable(false).build(),
                 SalaryComponent.builder().id(UUID.randomUUID()).name("Basic").type(SalaryComponentType.EARNING).taxable(true).build()));
         IncomeTaxService svc = new IncomeTaxService(null, null, null, null, null, null, null, repo);
 
-        assertEquals(Set.of(id), svc.nonTaxableComponents("OLD"));
-        assertEquals(Set.of(), svc.nonTaxableComponents("NEW"));
+        assertEquals(Set.of(both, oldOnly), svc.nonTaxableComponents("OLD"));
+        assertEquals(Set.of(both), svc.nonTaxableComponents("NEW"));
+    }
+
+    // ---- TX-02: payments outside the annual salary
+
+    private static SalaryComponent comp(UUID id, String type, boolean taxable, boolean outside, boolean includeInTax) {
+        return SalaryComponent.builder().id(id).name("c").type(type).taxable(taxable).paidOutsideAnnual(outside).includeInTax(includeInTax).build();
+    }
+
+    @Test void outsideAnnualPaymentsAreListedAndCountedOnlyWhenTheComponentIsIncluded() {
+        UUID bonus = UUID.randomUUID(), gift = UUID.randomUUID();
+        java.util.Map<UUID, SalaryComponent> catalog = java.util.Map.of(
+                bonus, comp(bonus, SalaryComponentType.AD_HOC_EARNING, true, true, true),
+                gift, comp(gift, SalaryComponentType.AD_HOC_EARNING, true, true, false));
+        IncomeTaxService.LineSplit s = IncomeTaxService.split(List.of(
+                line(bonus, SalaryComponentType.AD_HOC_EARNING, "5000"), line(gift, SalaryComponentType.AD_HOC_EARNING, "1000"),
+                line(UUID.randomUUID(), SalaryComponentType.EARNING, "30000")), catalog, "OLD", "2026-04", "April 2026");
+        assertEquals(0, d("6000").compareTo(s.outsideTotal()));
+        assertEquals(2, s.outside().size());
+        assertEquals(true, s.outside().get(0).included());
+        assertEquals(false, s.outside().get(1).included());
+        assertEquals(0, BigDecimal.ZERO.compareTo(s.exempt()));
+    }
+
+    @Test void freeTextAdHocPaymentWithNoComponentStaysTaxable() {
+        IncomeTaxService.LineSplit s = IncomeTaxService.split(List.of(line(null, SalaryComponentType.AD_HOC_EARNING, "900")), java.util.Map.of(), "OLD", "2026-04", "April 2026");
+        assertEquals(true, s.outside().get(0).included());
+    }
+
+    @Test void anOutsideAnnualEarningComponentFlaggedOnAnEarningTypeIsAlsoSplitOut() {
+        UUID id = UUID.randomUUID();
+        IncomeTaxService.LineSplit s = IncomeTaxService.split(List.of(line(id, SalaryComponentType.EARNING, "2500")),
+                java.util.Map.of(id, comp(id, SalaryComponentType.EARNING, true, true, true)), "NEW", "2026-04", "April 2026");
+        assertEquals(1, s.outside().size());
+        assertEquals(0, d("2500").compareTo(s.outsideTotal()));
+    }
+
+    @Test void anExemptOutsideAnnualPaymentIsNotIncluded_andNotAlsoCountedAsExemptSalary() {
+        UUID id = UUID.randomUUID();
+        IncomeTaxService.LineSplit s = IncomeTaxService.split(List.of(line(id, SalaryComponentType.AD_HOC_EARNING, "800")),
+                java.util.Map.of(id, comp(id, SalaryComponentType.AD_HOC_EARNING, false, true, true)), "OLD", "2026-04", "April 2026");
+        assertEquals(false, s.outside().get(0).included());
+        assertEquals(0, BigDecimal.ZERO.compareTo(s.exempt()));
+    }
+
+    @Test void exemptReimbursementsAreLeftOutOfTaxableIncome() {
+        UUID id = UUID.randomUUID();
+        IncomeTaxService.LineSplit s = IncomeTaxService.split(List.of(line(id, SalaryComponentType.REIMBURSEMENT, "1200")),
+                java.util.Map.of(id, comp(id, SalaryComponentType.REIMBURSEMENT, false, false, true)), "OLD", "2026-04", "April 2026");
+        assertEquals(0, d("1200").compareTo(s.exempt()));
     }
 }

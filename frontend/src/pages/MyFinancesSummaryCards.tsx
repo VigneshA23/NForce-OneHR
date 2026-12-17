@@ -124,14 +124,16 @@ export function RegimeCard({ regime, onSave }: { regime: RegimeView | null; onSa
   const name = (r: string) => (r === 'OLD' ? 'Old Regime' : 'New Regime');
   return (
     <Card title="Change in tax regime"
-      action={regime.windowOpen && !editing ? <BtnGhost onClick={() => { setChoice(regime.regime); setEditing(true); }}>View &amp; Update</BtnGhost> : undefined}>
+      action={regime.windowOpen && regime.canChoose !== false && !editing ? <BtnGhost onClick={() => { setChoice(regime.regime); setEditing(true); }}>View &amp; Update</BtnGhost> : undefined}>
       <div style={{ fontSize: 14, color: 'var(--txt)' }}>
         {name(regime.regime)}{regime.isDefault ? ' (default, no choice made yet)' : ''}
       </div>
       <div style={{ fontSize: 12, color: 'var(--txt-dim)', marginTop: 6 }}>
-        {regime.windowOpen
-          ? `You can change your regime until ${fmtDate(regime.closesOn!)}.`
-          : 'The window for changing your tax regime is closed. This is read-only.'}
+        {regime.canChoose === false
+          ? 'Your tax regime is set by the payroll admin. This is read-only.'
+          : regime.windowOpen
+            ? (regime.newJoiner && !regime.closesOn ? 'As a new joiner you can choose your regime for a limited time after joining.' : `You can change your regime until ${fmtDate(regime.closesOn!)}.`)
+            : 'The window for changing your tax regime is closed. This is read-only.'}
       </div>
       {editing && (
         <div style={{ marginTop: 14 }}>
@@ -158,7 +160,7 @@ export function RegimeBanner({ regime, onChange }: { regime: RegimeView | null; 
   return (
     <div style={{ ...panelStyle, padding: '10px 16px', marginBottom: 16, fontSize: 13, color: 'var(--txt)', display: 'flex', justifyContent: 'space-between', gap: 12 }}>
       <span>{regime.regime === 'OLD' ? 'Old Regime' : 'New Regime'} is in use{regime.isDefault ? ' (default)' : ''}.</span>
-      <a href="#" onClick={e => { e.preventDefault(); onChange(); }}>{regime.windowOpen ? 'Switch regime' : 'View regime'}</a>
+      <a href="#" onClick={e => { e.preventDefault(); onChange(); }}>{regime.windowOpen && regime.canChoose !== false ? 'Switch regime' : 'View regime'}</a>
     </div>
   );
 }

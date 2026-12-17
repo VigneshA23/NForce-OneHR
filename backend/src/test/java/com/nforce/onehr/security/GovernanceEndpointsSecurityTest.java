@@ -57,6 +57,10 @@ class GovernanceEndpointsSecurityTest {
                 post("/api/governance/owners/" + UUID.randomUUID() + "/remove").contentType(MediaType.APPLICATION_JSON).content(reason),
                 get("/api/governance/fences"),
                 put("/api/governance/fences/PAYROLL").contentType(MediaType.APPLICATION_JSON).content("{\"rules\":[]}"),
+                post("/api/governance/fences").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Exits\",\"areas\":[\"mod.exit\"],\"reason\":\"because of reasons\",\"confirmHighRisk\":true}"),
+                post("/api/governance/fences/PAYROLL/delete").contentType(MediaType.APPLICATION_JSON).content(reason),
+                get("/api/governance/areas"),
                 get("/api/governance/exemptions"),
                 post("/api/governance/exemptions").contentType(MediaType.APPLICATION_JSON).content(grant),
                 post("/api/governance/exemptions/" + UUID.randomUUID() + "/revoke").contentType(MediaType.APPLICATION_JSON).content(reason),

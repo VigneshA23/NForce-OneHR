@@ -23,7 +23,7 @@ import {
 } from './leaveConfigUi';
 import { leaveYearStartIso } from '../../utils/leaveDays';
 import {
-  accrualSummary, ATTACHMENT_FILE_TYPES, ATTACHMENT_MAX_MB, firstOfNextMonth, formsFor, limitsPayload, modeFor, negativeBalanceAllowed, prorationExample, ruleLines, summaryOf, toPayload,
+  accrualSummary, ATTACHMENT_FILE_TYPES, ATTACHMENT_MAX_MB, creditedAllAtOnce, firstOfNextMonth, formsFor, limitsPayload, modeFor, negativeBalanceAllowed, prorationExample, ruleLines, summaryOf, toPayload,
   yearEndSummary, type AccrualForm, type LimitsForm, type RuleForm, type YearEndForm,
 } from './planRules';
 import type { Lookups } from './LeaveConfigSection';
@@ -31,8 +31,12 @@ import type { Lookups } from './LeaveConfigSection';
 // ── Rule rows ──────────────────────────────────────────────────────────────────
 
 /** LV-02: how the type may be requested — limits, notice, half/hourly, attachments, clubbing. */
-function RequestRules({ type, limits, onChange, allTypes, readOnly }: {
+function RequestRules({ type, limits, onChange, allTypes, readOnly, allAtOnce, quotaDays }: {
   type: LeaveType; limits: LimitsForm; onChange(next: LimitsForm): void; allTypes: LeaveType[]; readOnly: boolean;
+  /** Credited all at once: nothing is left to take in advance, so "below zero" isn't offered. */
+  allAtOnce: boolean;
+  /** The year's days: the most "below zero" may be. */
+  quotaDays: string;
 }) {
   const set = (patch: Partial<LimitsForm>) => onChange({ ...limits, ...patch });
   const small: React.CSSProperties = { ...inputS, width: 96 };
@@ -59,7 +63,8 @@ function RequestRules({ type, limits, onChange, allTypes, readOnly }: {
         {field('noticeDays', 'Notice (days)', 'None', 1)}
         {field('noticeAppliesOverDays', 'Notice only over (days)', 'Always', 0.5, limits.noticeDays.trim() === '')}
         {field('backdateWindowDays', 'Back-dated up to (days)', 'Not allowed', 1)}
-        {field('negativeBalanceLimitDays', 'Below zero up to (days)', 'Not allowed', 0.5,
+        {!allAtOnce && field('negativeBalanceLimitDays',
+          quotaDays.trim() !== '' ? `Below zero up to (max ${quotaDays} days)` : 'Below zero up to (days)', 'Not allowed', 0.5,
           limits.entitlementMode !== 'QUOTA' || !negativeBalanceAllowed(type))}
         <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 13 }}>
           <input type="checkbox" checked={limits.allowHalfDay} disabled={readOnly} onChange={e => set({ allowHalfDay: e.target.checked })} />
@@ -193,7 +198,13 @@ function RuleRow({ type, form, onChange, lookups, token, readOnly, allTypes }: {
                 : <span style={{ fontSize: 12, color: 'var(--txt-dim)' }}>No balance is deducted</span>}
             {annual && mode === 'QUOTA' && (
               <select style={{ ...inputS, width: 150 }} value={form.creditFrequency} disabled={readOnly} aria-label={`${type.name} crediting`}
-                onChange={e => set({ creditFrequency: e.target.value as RuleForm['creditFrequency'] })}>
+                onChange={e => {
+                  const creditFrequency = e.target.value as RuleForm['creditFrequency'];
+                  // "Below zero" doesn't apply once everything is credited at the start of the year.
+                  set(creditedAllAtOnce(creditFrequency, form.accrual.timing)
+                    ? { creditFrequency, limits: { ...form.limits, negativeBalanceLimitDays: '' } }
+                    : { creditFrequency });
+                }}>
                 <option value="MONTHLY">Monthly</option>
                 <option value="QUARTERLY">Quarterly</option>
                 <option value="HALF_YEARLY">Half-yearly</option>
@@ -202,7 +213,12 @@ function RuleRow({ type, form, onChange, lookups, token, readOnly, allTypes }: {
             )}
             {annual && mode === 'QUOTA' && (
               <select style={{ ...inputS, width: 170 }} value={form.accrual.timing} disabled={readOnly} aria-label={`${type.name} credit timing`}
-                onChange={e => set({ accrual: { ...form.accrual, timing: e.target.value as AccrualForm['timing'] } })}>
+                onChange={e => {
+                  const timing = e.target.value as AccrualForm['timing'];
+                  set(creditedAllAtOnce(form.creditFrequency, timing)
+                    ? { accrual: { ...form.accrual, timing }, limits: { ...form.limits, negativeBalanceLimitDays: '' } }
+                    : { accrual: { ...form.accrual, timing } });
+                }}>
                 <option value="START">at the start of the period</option>
                 <option value="END">at the end of the period</option>
               </select>
@@ -224,7 +240,8 @@ function RuleRow({ type, form, onChange, lookups, token, readOnly, allTypes }: {
       )}
       {form.included && open && (
         <div style={{ padding: '4px 12px 4px 36px' }}>
-          <RequestRules type={type} limits={form.limits} onChange={l => set({ limits: l })} allTypes={allTypes} readOnly={readOnly} />
+          <RequestRules type={type} limits={form.limits} onChange={l => set({ limits: l })} allTypes={allTypes} readOnly={readOnly}
+            allAtOnce={annual && creditedAllAtOnce(form.creditFrequency, form.accrual.timing)} quotaDays={form.days} />
           {annual && mode === 'QUOTA' && (
             <fieldset style={{ border: '1px solid var(--line)', borderRadius: 8, padding: '10px 14px', margin: '0 0 12px' }}>
               <legend style={{ ...labelS, padding: '0 6px', marginBottom: 0 }}>Crediting pauses</legend>

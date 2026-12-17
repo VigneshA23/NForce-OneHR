@@ -10,6 +10,7 @@ import { stepDefBySlug } from './payrollSteps';
 import { CostReportTab } from './CostReportTab';
 import { LeaveAppliedReviewTab } from './LeaveAppliedReviewTab';
 import { NoAttendanceReviewTab } from './NoAttendanceReviewTab';
+import { LeaveDebtReviewTab } from './LeaveDebtReviewTab';
 import { PayableUnitsTab } from './PayableUnitsTab';
 import { LopSummaryTab } from './LopSummaryTab';
 import LopReversalPage from './LopReversalPage';
@@ -45,15 +46,19 @@ export default function PayrollRunStepPage() {
   const [busy, setBusy] = useState(false);
   const [showBonusImport, setShowBonusImport] = useState(false);
   const [bonusRev, setBonusRev] = useState(0);
+  const [ptEnabled, setPtEnabled] = useState(true);
 
   useEffect(() => {
     if (!runId) return;
     payrollApi.getRun(runId, token).then(setRun).catch(() => showToast('error', 'Failed to load this payroll run'));
     payrollApi.listPayGroups(token).then(setPayGroups).catch(() => {});
+    payrollApi.taxSettings(token).then(s => setPtEnabled(s.professionalTaxEnabled)).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runId, token]);
 
-  const def = stepDefBySlug(stepSlug);
+  const baseDef = stepDefBySlug(stepSlug);
+  // TX-03: with Professional Tax switched off the PT override tab is hidden.
+  const def = baseDef && !ptEnabled && baseDef.key === 'OVERRIDE' ? { ...baseDef, subSteps: baseDef.subSteps.filter(s => s.key !== 'pt') } : baseDef;
   const touch = useCallback((key: PayrollStepKey) => () => {
     if (runId) payrollApi.touchRunStep(runId, key, token).catch(() => {});
   }, [runId, token]);
@@ -96,6 +101,7 @@ export default function PayrollRunStepPage() {
   switch (`${def.key}/${current.key}`) {
     case 'LEAVE_ATTENDANCE/leave-applied': body = <LeaveAppliedReviewTab runId={runId} canConfigure={canEdit} />; break;
     case 'LEAVE_ATTENDANCE/no-attendance': body = <NoAttendanceReviewTab runId={runId} canConfigure={canEdit} />; break;
+    case 'LEAVE_ATTENDANCE/leave-debts': body = <LeaveDebtReviewTab runId={runId} canConfigure={canEdit} />; break;
     case 'LEAVE_ATTENDANCE/lop-summary': body = <LopSummaryTab runId={runId} />; break;
     case 'LEAVE_ATTENDANCE/lop-reversal': body = <LopReversalPage runId={runId} />; break;
     case 'LEAVE_ATTENDANCE/payable-units': body = <PayableUnitsTab runId={runId} />; break;

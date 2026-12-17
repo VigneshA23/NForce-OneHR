@@ -95,7 +95,7 @@ public class TaxFormsService {
             PdfPTable t = new PdfPTable(new float[]{3, 1});
             t.setWidthPercentage(100);
             if (decl == null) {
-                row(t, "Gross earnings", c.grossEarnings()); row(t, "Income from previous employer", c.previousEmployerIncome());
+                row(t, "Gross earnings", c.grossEarnings().subtract(c.outsideIncluded())); row(t, "Gross earnings outside annual salary", c.outsideIncluded()); row(t, "Income from previous employer", c.previousEmployerIncome());
                 row(t, "Other income declared", c.otherIncome()); row(t, "Exempt salary components", c.exemptEarnings()); row(t, "Standard deduction", c.standardDeduction());
                 row(t, "Deductions (Chapter VI-A and exemptions)", c.deductions()); row(t, "Net taxable income", c.netTaxableIncome());
                 row(t, "Tax payable (after rebate, surcharge, cess)", c.tax().netPayable()); row(t, "Tax deducted so far", c.taxPaidTillNow());

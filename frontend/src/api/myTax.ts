@@ -13,11 +13,16 @@ export interface WindowView { kind: string; open: boolean; opensOn: string | nul
 export interface DeclItem {
   id: string; category: DeclCategory; name: string; amount: number; proofStatus: 'NONE' | 'PENDING' | 'ACCEPTED' | 'PARTIAL' | 'REJECTED';
   acceptedAmount: number; rejectedAmount: number; reviewComment: string | null; proofCount: number; counted: number;
+  /** TX-03: APPROVED counts; PENDING (a late declaration) and REJECTED do not; CHANGE_PENDING keeps its live values while a change is reviewed. */
+  approvalStatus?: 'APPROVED' | 'PENDING' | 'CHANGE_PENDING' | 'REJECTED'; late?: boolean; countsFrom?: string | null;
+  pendingName?: string | null; pendingAmount?: number | null; pendingDelete?: boolean;
 }
+export interface DeclAccess { allowed: boolean; late: boolean }
 export interface DeclOverview {
   fyStartYear: number; regime: 'OLD' | 'NEW'; declarationWindow: WindowView; proofWindow: WindowView; items: DeclItem[];
   summary: { count: number; declared: number; proofsSubmitted: number; rejected: number; accepted: number };
   sec80cDeclared: number; sec80cCapped: boolean; disabledCategories: DeclCategory[];
+  proofsRequired?: boolean; access?: DeclAccess;
 }
 export interface DeclReq { category: DeclCategory; name: string; amount: number }
 export interface ProofMeta { id: string; fileName: string }
@@ -31,6 +36,17 @@ export interface Filing { fyStartYear: number; itrDueDate: string | null; filing
 export interface QueueRow {
   declarationId: string; employeeId: string; employeeCode: string; employeeName: string; category: DeclCategory; name: string;
   amount: number; status: string; acceptedAmount: number; comment: string | null; proofs: ProofMeta[];
+}
+/** TX-03 - tax and deduction settings (global while there is one pay group). */
+export interface TaxSettings {
+  monthlyCutoffDay: number; newJoinerDeclarationDays: number; newJoinerDeclarationFinalCutoff: string | null;
+  requireApprovalForChanges: boolean; allowLateDeclarations: boolean; requireApprovalForLate: boolean; remindersEnabled: boolean;
+  proofsRequired: boolean; allowRegimeChoice: boolean; newJoinerRegimeDays: number; newJoinerRegimeFinalCutoff: string | null; professionalTaxEnabled: boolean;
+}
+export interface TaxSettingsSaved { settings: TaxSettings; warnings: string[] }
+export interface ApprovalRow {
+  declarationId: string; employeeId: string; employeeCode: string; employeeName: string; category: DeclCategory; name: string; amount: number;
+  status: 'PENDING' | 'CHANGE_PENDING'; late: boolean; pendingName: string | null; pendingAmount: number | null; pendingDelete: boolean;
 }
 export interface Form130Status { fyStartYear: number; published: boolean; publishedOn: string | null; employees: number; ready: number; missingPan: number }
 export interface Slab { from: number; to: number | null; rate: number }
@@ -146,6 +162,12 @@ export const financeAdminApi = (token: string) => {
     openProof: (proofId: string, name: string) => download(`${b}/proofs/files/${proofId}`, token, name),
     decide: (declarationId: string, body: { decision: 'ACCEPT' | 'PARTIAL' | 'REJECT'; acceptedAmount?: number; comment?: string }) =>
       call<void>('POST', `${b}/proofs/${declarationId}/decision`, token, body),
+    taxSettings: () => call<TaxSettings>('GET', `${b}/tax-settings`, token),
+    saveTaxSettings: (s: TaxSettings) => call<TaxSettingsSaved>('PUT', `${b}/tax-settings`, token, s),
+    approvals: () => call<ApprovalRow[]>('GET', `${b}/declaration-approvals`, token),
+    decideApproval: (id: string, body: { approve: boolean; comment?: string }) => call<void>('POST', `${b}/declaration-approvals/${id}`, token, body),
+    setRegime: (uid: string, regime: 'OLD' | 'NEW') => call<void>('PUT', `${b}/${uid}/regime`, token, { regime }),
+    regimeOf: (uid: string) => call<{ regime: 'OLD' | 'NEW'; canChoose: boolean }>('GET', `${b}/${uid}/tax-regime`, token),
     unlockRegime: (uid: string) => call<void>('POST', `${b}/${uid}/regime-unlock`, token),
     windows: () => call<WindowView[]>('GET', `${b}/windows`, token),
     setWindow: (kind: 'DECLARATION' | 'PROOF', body: { opensOn: string; closesOn: string; monthly: boolean }) => call<void>('PUT', `${b}/windows/${kind}`, token, body),

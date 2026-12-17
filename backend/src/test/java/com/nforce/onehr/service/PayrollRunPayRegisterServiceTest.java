@@ -35,6 +35,7 @@ class PayrollRunPayRegisterServiceTest {
     @Mock private SalaryStructureComponentRepository structureComponentRepository;
     @Mock private SalaryStructureResolutionService resolutionService;
     @Mock private StatutoryDeductionOverrideRepository overrideRepository;
+    @Mock private OutsideAnnualPayService outsideAnnualPayService;
     @InjectMocks private PayrollRunPayRegisterService service;
 
     private final UUID runId = UUID.randomUUID();

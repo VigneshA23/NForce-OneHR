@@ -74,6 +74,7 @@ const STATUS_TONE: Record<string, string> = {
   MARK_LOP: 'var(--ok)',
   DEDUCT_FROM_LEAVE: 'var(--info)',
   NO_ACTION: 'var(--info)',
+  WAIVE: 'var(--info)',
   ACTIVE: 'var(--warn)',
   RELEASED: 'var(--ok)',
   CANCELLED: 'var(--txt-dim)',

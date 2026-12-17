@@ -25,16 +25,45 @@ const TYPE_LABEL: Record<string, string> = {
 
 interface ComponentForm {
   name: string; type: string; taxable: boolean; taxSection: string;
+  exemptNewRegime: boolean; paidOutsideAnnual: boolean; includeInTax: boolean;
   includedInCtc: boolean; shownOnPayslip: boolean; prorateOnLop: boolean; active: boolean;
 }
 
+/** TX-01: only these types can also be exempt under the new regime. TX-02: only these can be paid outside the annual salary. */
+const NEW_REGIME_TYPES = ['EARNING', 'REIMBURSEMENT', 'DEDUCTION'];
+const OUTSIDE_ANNUAL_TYPES = ['EARNING', 'REIMBURSEMENT', 'AD_HOC_EARNING'];
+
 function emptyForm(): ComponentForm {
-  return { name: '', type: 'EARNING', taxable: true, taxSection: '', includedInCtc: true, shownOnPayslip: true, prorateOnLop: true, active: true };
+  return { name: '', type: 'EARNING', taxable: true, taxSection: '', exemptNewRegime: false, paidOutsideAnnual: false, includeInTax: true, includedInCtc: true, shownOnPayslip: true, prorateOnLop: true, active: true };
 }
+
+/** What gets saved: the flags that do not apply to the chosen type are cleared, so the server never sees an impossible combination. */
+function normalised(f: ComponentForm): ComponentForm {
+  const paidOutsideAnnual = f.type === 'AD_HOC_EARNING' ? true : OUTSIDE_ANNUAL_TYPES.includes(f.type) && f.paidOutsideAnnual;
+  return {
+    ...f, paidOutsideAnnual, includeInTax: paidOutsideAnnual ? f.includeInTax : true,
+    exemptNewRegime: !f.taxable && NEW_REGIME_TYPES.includes(f.type) && f.exemptNewRegime,
+  };
+}
+
+function Opt({ on, locked, title, hint, onToggle }: { on: boolean; locked?: boolean; title: string; hint?: string; onToggle: () => void }) {
+  return (
+    <button type="button" role="switch" aria-checked={on} aria-disabled={locked} disabled={locked} className={`nf-pr-opt${on ? ' is-on' : ''}`} onClick={onToggle}>
+      <span className="nf-pr-opt-box">{on && <Check size={13} />}</span>
+      <span>
+        <span className="nf-pr-opt-title">{title}</span>
+        {hint && <span className="nf-pr-opt-hint">{hint}</span>}
+      </span>
+    </button>
+  );
+}
+
+const NOTE_STYLE = { fontSize: 12, color: 'var(--warn, #b45309)', margin: '4px 2px 8px', lineHeight: 1.45 } as const;
 
 function fromExisting(c: SalaryComponentCatalogResponse): ComponentForm {
   return {
     name: c.name, type: c.type, taxable: c.taxable, taxSection: c.taxSection ?? '',
+    exemptNewRegime: c.exemptNewRegime ?? false, paidOutsideAnnual: c.paidOutsideAnnual ?? false, includeInTax: c.includeInTax ?? true,
     includedInCtc: c.includedInCtc, shownOnPayslip: c.shownOnPayslip, prorateOnLop: c.prorateOnLop, active: c.active,
   };
 }
@@ -52,7 +81,7 @@ function ComponentDrawer({ title, initial, isNew, onClose, onSubmit }: {
   async function submit() {
     if (!valid) return;
     setSubmitting(true);
-    try { await onSubmit(form); onClose(); } finally { setSubmitting(false); }
+    try { await onSubmit(normalised(form)); onClose(); } finally { setSubmitting(false); }
   }
 
   return (
@@ -101,8 +130,30 @@ function ComponentDrawer({ title, initial, isNew, onClose, onSubmit }: {
 
       <div className="nf-pr-dsec-title" style={{ marginTop: 22 }}>Characteristics</div>
       <div className="nf-pr-opts">
+        {/* TX-01: the stored Taxable flag, inverted for display */}
+        <Opt on={!form.taxable} title="This component is tax exempted (non-taxable)" hint="Left out of taxable income under the old regime."
+          onToggle={() => setForm(f => ({ ...f, taxable: !f.taxable, exemptNewRegime: f.taxable ? f.exemptNewRegime : false }))} />
+        {!form.taxable && NEW_REGIME_TYPES.includes(form.type) && (
+          <Opt on={form.exemptNewRegime} title="This component is also exempted under New tax regime"
+            onToggle={() => setForm(f => ({ ...f, exemptNewRegime: !f.exemptNewRegime }))} />
+        )}
+        {!form.taxable && NEW_REGIME_TYPES.includes(form.type) && form.exemptNewRegime && (
+          <div role="note" style={NOTE_STYLE}>Only allowances covered by Rule 2BB(3) (e.g. children's education, transport between home and office, special compensatory allowances) are exempt under the new regime. Check eligibility before enabling.</div>
+        )}
+        {/* TX-02: paid outside the annual salary */}
+        {OUTSIDE_ANNUAL_TYPES.includes(form.type) && (
+          <Opt on={form.type === 'AD_HOC_EARNING' || form.paidOutsideAnnual} locked={form.type === 'AD_HOC_EARNING'} title="Paid outside the annual salary"
+            hint={form.type === 'AD_HOC_EARNING' ? 'Always on for ad-hoc earnings.' : 'Bonus, one-time payouts and some allowances: counted in the month they are paid, never projected.'}
+            onToggle={() => setForm(f => ({ ...f, paidOutsideAnnual: !f.paidOutsideAnnual }))} />
+        )}
+        {OUTSIDE_ANNUAL_TYPES.includes(form.type) && (form.type === 'AD_HOC_EARNING' || form.paidOutsideAnnual) && (
+          <Opt on={form.includeInTax} title="Include this component in tax computations"
+            onToggle={() => setForm(f => ({ ...f, includeInTax: !f.includeInTax }))} />
+        )}
+        {OUTSIDE_ANNUAL_TYPES.includes(form.type) && (form.type === 'AD_HOC_EARNING' || form.paidOutsideAnnual) && !form.includeInTax && (
+          <div role="note" style={NOTE_STYLE}>Only untick this if the payment is not taxable by law.</div>
+        )}
         {([
-          ['taxable', 'Taxable', 'Counted when income tax is worked out.'],
           ['includedInCtc', 'Included in CTC', 'Part of the annual cost to company.'],
           ['shownOnPayslip', 'Shown on payslip', 'Printed as a line on the payslip.'],
           ['prorateOnLop', 'Prorate on LOP', 'Reduced for loss of pay days.'],
@@ -335,7 +386,7 @@ export function SalaryComponentsTab({ catalog, onChanged }: { catalog: SalaryCom
             <tr>
               <th style={{ ...thStyle, width: '20%', whiteSpace: 'normal' }}>Name</th>
               <th style={{ ...thStyle, width: '13%', whiteSpace: 'normal' }}>Type</th>
-              <th style={{ ...thStyle, width: '10%', whiteSpace: 'normal' }}>Taxable</th>
+              <th style={{ ...thStyle, width: '10%', whiteSpace: 'normal' }}>Tax</th>
               <th style={{ ...thStyle, width: '9%', whiteSpace: 'normal' }}>In CTC</th>
               <th style={{ ...thStyle, width: '11%', whiteSpace: 'normal' }}>On Payslip</th>
               <th style={{ ...thStyle, width: '12%', whiteSpace: 'normal' }}>Prorate on LOP</th>
@@ -348,7 +399,10 @@ export function SalaryComponentsTab({ catalog, onChanged }: { catalog: SalaryCom
               <tr key={c.id}>
                 <td style={tdStyle}>{c.name}</td>
                 <td style={tdStyle}>{TYPE_LABEL[c.type] ?? c.type}</td>
-                <td style={tdStyle}>{c.taxable ? 'Yes' : 'No'}</td>
+                <td style={tdStyle}>
+                  {c.taxable ? 'Taxable' : c.exemptNewRegime ? 'Exempt (Old + New)' : 'Exempt (Old)'}
+                  {c.paidOutsideAnnual && <div style={{ fontSize: 11, color: 'var(--txt-dim)' }}>Outside annual salary{c.includeInTax ? '' : ', not in tax'}</div>}
+                </td>
                 <td style={tdStyle}>{c.includedInCtc ? 'Yes' : 'No'}</td>
                 <td style={tdStyle}>{c.shownOnPayslip ? 'Yes' : 'No'}</td>
                 <td style={tdStyle}>{c.prorateOnLop ? 'Yes' : 'No'}</td>

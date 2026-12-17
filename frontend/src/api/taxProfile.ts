@@ -1,6 +1,6 @@
 import { API_ORIGIN } from './config';
 
-export interface RegimeView { regime: 'OLD' | 'NEW'; isDefault: boolean; windowOpen: boolean; opensOn: string | null; closesOn: string | null }
+export interface RegimeView { regime: 'OLD' | 'NEW'; isDefault: boolean; windowOpen: boolean; opensOn: string | null; closesOn: string | null; canChoose?: boolean; newJoiner?: boolean }
 
 async function call<T>(path: string, token: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_ORIGIN}${path}`, { ...init, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` } });
