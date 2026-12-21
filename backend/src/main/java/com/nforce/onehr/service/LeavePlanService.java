@@ -51,6 +51,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -967,7 +968,7 @@ public class LeavePlanService {
 
     /**
      * "Below zero up to" days: how much of the year's credits still to come may be taken in advance. Nothing is still to
-     * come when the type is credited all at once (at the start of the year), and never more than the year's quota.
+     * come when the type is credited all at once (at the start of the year), and never more than {@link #advanceCeiling}.
      */
     static void validateAdvanceLimit(LeaveType type, TypeRuleRequest r, RuleLimits l) {
         BigDecimal limit = l.negativeBalanceLimitDays();
@@ -978,10 +979,32 @@ public class LeavePlanService {
             throw new IllegalArgumentException(type.getName() + ": \"below zero\" isn't available when the leave is credited "
                     + "all at once: the whole year's days are credited at the start, so none can be taken in advance.");
         }
-        if (r.days() != null && limit.compareTo(r.days()) > 0) {
-            throw new IllegalArgumentException(type.getName() + ": \"below zero\" can't be more than the yearly quota of "
-                    + r.days().stripTrailingZeros().toPlainString() + " days.");
+        if (r.days() == null) return;
+        BigDecimal ceiling = advanceCeiling(r.days(), frequency, atEnd);
+        if (limit.compareTo(ceiling) > 0) {
+            String c = ceiling.stripTrailingZeros().toPlainString();
+            throw new IllegalArgumentException(type.getName() + ": \"below zero\" can't be more than " + c
+                    + (ceiling.compareTo(BigDecimal.ONE) == 0 ? " day" : " days")
+                    + (atEnd ? " (the year's days, all still to come)." : " (the credits still to come after the first credit)."));
         }
+    }
+
+    /**
+     * The most "below zero" can ever be: the year's credits still to come after the first credit, for an employee there
+     * the whole year (the best case). Credited at the start of each period, the first period's share (2-decimal
+     * schedule, as {@link LeaveAccrualService#monthShare}) arrives on day one; credited at the end, all of the year is
+     * still to come. Mirrors advanceCeiling in the frontend's planRules.ts.
+     */
+    static BigDecimal advanceCeiling(BigDecimal days, String frequency, boolean atEnd) {
+        if (atEnd) return days;
+        int months = switch (frequency == null ? LeaveEntitlementPolicy.YEARLY : frequency) {
+            case LeaveEntitlementPolicy.MONTHLY -> 1;
+            case LeaveEntitlementPolicy.QUARTERLY -> 3;
+            case LeaveEntitlementPolicy.HALF_YEARLY -> 6;
+            default -> 12;
+        };
+        BigDecimal firstCredit = days.multiply(BigDecimal.valueOf(months)).divide(BigDecimal.valueOf(12), 2, RoundingMode.HALF_UP);
+        return days.subtract(firstCredit).max(BigDecimal.ZERO);
     }
 
     /** LV-02: the limits must make sense together. */

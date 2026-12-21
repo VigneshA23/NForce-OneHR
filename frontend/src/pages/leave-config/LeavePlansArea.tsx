@@ -24,7 +24,7 @@ import {
 import { getLeaveYearStartMonth, leaveYearLabel, leaveYearStartIso } from '../../utils/leaveDays';
 import { cycleLabel } from './LeaveYearSetting';
 import {
-  accrualSummary, ATTACHMENT_FILE_TYPES, ATTACHMENT_MAX_MB, creditedAllAtOnce, firstOfNextMonth, formsFor, limitsPayload, modeFor, negativeBalanceAllowed, prorationExample, ruleLines, summaryOf, toPayload,
+  accrualSummary, advanceCeiling, ATTACHMENT_FILE_TYPES, ATTACHMENT_MAX_MB, creditedAllAtOnce, firstOfNextMonth, formsFor, limitsPayload, modeFor, negativeBalanceAllowed, prorationExample, ruleLines, summaryOf, toPayload,
   yearEndSummary, type AccrualForm, type LimitsForm, type RuleForm, type YearEndForm,
 } from './planRules';
 import type { Lookups } from './LeaveConfigSection';
@@ -32,12 +32,14 @@ import type { Lookups } from './LeaveConfigSection';
 // ── Rule rows ──────────────────────────────────────────────────────────────────
 
 /** LV-02: how the type may be requested — limits, notice, half/hourly, attachments, clubbing. */
-function RequestRules({ type, limits, onChange, allTypes, readOnly, allAtOnce, quotaDays }: {
+function RequestRules({ type, limits, onChange, allTypes, readOnly, allAtOnce, quotaDays, advanceMax }: {
   type: LeaveType; limits: LimitsForm; onChange(next: LimitsForm): void; allTypes: LeaveType[]; readOnly: boolean;
   /** Credited all at once: nothing is left to take in advance, so "below zero" isn't offered. */
   allAtOnce: boolean;
-  /** The year's days: the most "below zero" may be. */
+  /** The year's days: the most that can ever be used in the year, "below zero" included. */
   quotaDays: string;
+  /** The most "below zero" may be: the credits still to come after the first credit (null = days not known). */
+  advanceMax: number | null;
 }) {
   const set = (patch: Partial<LimitsForm>) => onChange({ ...limits, ...patch });
   const small: React.CSSProperties = { ...inputS, width: 96 };
@@ -49,6 +51,7 @@ function RequestRules({ type, limits, onChange, allTypes, readOnly, allAtOnce, q
         onChange={e => set({ [key]: e.target.value } as Partial<LimitsForm>)} />
     </div>
   );
+  const belowZeroOff = limits.entitlementMode !== 'QUOTA' || !negativeBalanceAllowed(type);
   const others = allTypes.filter(t => t.id !== type.id && (t.active || limits.notNextToTypeIds.includes(t.id)));
   const row: React.CSSProperties = { display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 10 };
   return (
@@ -65,8 +68,8 @@ function RequestRules({ type, limits, onChange, allTypes, readOnly, allAtOnce, q
         {field('noticeAppliesOverDays', 'Notice only over (days)', 'Always', 0.5, limits.noticeDays.trim() === '')}
         {field('backdateWindowDays', 'Back-dated up to (days)', 'Not allowed', 1)}
         {!allAtOnce && field('negativeBalanceLimitDays',
-          quotaDays.trim() !== '' ? `Below zero up to (max ${quotaDays} days)` : 'Below zero up to (days)', 'Not allowed', 0.5,
-          limits.entitlementMode !== 'QUOTA' || !negativeBalanceAllowed(type))}
+          advanceMax != null ? `Below zero up to (max ${advanceMax} days)` : 'Below zero up to (days)', 'Not allowed', 0.5,
+          belowZeroOff)}
         <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 13 }}>
           <input type="checkbox" checked={limits.allowHalfDay} disabled={readOnly} onChange={e => set({ allowHalfDay: e.target.checked })} />
           Half days allowed
@@ -78,6 +81,12 @@ function RequestRules({ type, limits, onChange, allTypes, readOnly, allAtOnce, q
         </label>
         {field('minHours', limits.allowHourly ? 'Min hours *' : 'Min hours', limits.allowHourly ? 'e.g. 1' : '–', 0.5, !limits.allowHourly)}
       </div>
+      {!allAtOnce && !belowZeroOff && quotaDays.trim() !== '' && !isNaN(Number(quotaDays)) && (
+        <div style={{ fontSize: 11.5, color: 'var(--txt-dim)', margin: '-4px 0 10px' }}>
+          Below zero: borrowed only from credits still to come this year, so total use never exceeds {Number(quotaDays)} days.
+          The usable amount shrinks after each credit.
+        </div>
+      )}
       <div style={row}>
         {field('attachmentRequiredOverDays', 'Attachment needed over (days)', 'Never')}
         <div role="group" aria-label={`${type.name} attachment file types`}>
@@ -242,7 +251,8 @@ function RuleRow({ type, form, onChange, lookups, token, readOnly, allTypes }: {
       {form.included && open && (
         <div style={{ padding: '4px 12px 4px 36px' }}>
           <RequestRules type={type} limits={form.limits} onChange={l => set({ limits: l })} allTypes={allTypes} readOnly={readOnly}
-            allAtOnce={annual && creditedAllAtOnce(form.creditFrequency, form.accrual.timing)} quotaDays={form.days} />
+            allAtOnce={annual && creditedAllAtOnce(form.creditFrequency, form.accrual.timing)} quotaDays={form.days}
+            advanceMax={form.days.trim() === '' ? null : advanceCeiling(Number(form.days), form.creditFrequency, form.accrual.timing)} />
           {annual && mode === 'QUOTA' && (
             <fieldset style={{ border: '1px solid var(--line)', borderRadius: 8, padding: '10px 14px', margin: '0 0 12px' }}>
               <legend style={{ ...labelS, padding: '0 6px', marginBottom: 0 }}>Crediting pauses</legend>

@@ -150,6 +150,10 @@ function LeaveBalanceRingCard({ balance, accent, hoursPerDay }: { balance: Leave
   // Credited in parts through the year (monthly, quarterly, half-yearly), not all at once (LV-03).
   const periodic = balance.creditFrequency != null && balance.creditFrequency !== 'YEARLY';
   const quota = balance.annualQuotaDays != null ? Number(balance.annualQuotaDays) : null;
+  // What a new request may use (credited balance + up to the plan's "below zero" days of credits still to come), and
+  // how much of that is in advance.
+  const applyTotal = balance.availableToApplyDays != null ? roundDays(Math.max(0, Number(balance.availableToApplyDays))) : null;
+  const inAdvance = applyTotal != null ? roundDays(Math.max(0, applyTotal - Math.max(0, balanceDays))) : 0;
   // roundDays strips the IEEE-754 noise this subtraction can reintroduce even on two already-exact
   // BigDecimal-derived values (e.g. 15 - 13.7 rendering as 1.3000000000000007) - see utils/leaveDays.ts.
   const consumed = roundDays(Math.max(0, total - available));
@@ -213,6 +217,14 @@ function LeaveBalanceRingCard({ balance, accent, hoursPerDay }: { balance: Leave
                 {roundDays(Number(balance.totalDays))}d of {roundDays(quota)}d credited this year
                 {balance.nextCreditDate && balance.nextCreditDays != null
                   ? ` · next +${roundDays(Number(balance.nextCreditDays))}d on ${shortDate(balance.nextCreditDate)}` : ''}
+              </div>
+            )}
+            {!perOccurrence && applyTotal != null && inAdvance > 0 && (
+              // The plan's "below zero" days: a request may borrow credits still to come this year.
+              <div data-testid="leave-balance-advance" style={{ fontSize: 11, color: 'var(--txt-dim)', marginTop: 4 }}>
+                {inAdvance >= applyTotal
+                  ? `You can apply for up to ${applyTotal}d, all in advance from upcoming credits`
+                  : `You can apply for up to ${applyTotal}d, including up to ${inAdvance}d in advance from upcoming credits`}
               </div>
             )}
             {carried > 0 && (
