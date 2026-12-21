@@ -2,6 +2,7 @@ package com.nforce.onehr.repository;
 
 import com.nforce.onehr.entity.BenchStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
 import org.springframework.stereotype.Repository;
 
 import java.util.Collection;
@@ -23,6 +24,19 @@ public interface BenchStatusRepository extends JpaRepository<BenchStatus, UUID> 
     List<BenchStatus> findByActiveTrue();
 
     long countByActiveTrue();
+
+    /**
+     * Active episodes whose employee is still active and not deleted: what the headcount, bench %
+     * and aggregate cost count. An episode left open when its employee was made inactive stays in
+     * {@link #findByActiveTrue()} (so HR can still see and end it) but is no longer on the books.
+     */
+    @Query("SELECT b FROM BenchStatus b WHERE b.active = true AND EXISTS (SELECT 1 FROM Employee e "
+            + "WHERE e.userId = b.employeeUserId AND e.user.deletedAt IS NULL AND e.user.active = true)")
+    List<BenchStatus> findActiveForActiveEmployees();
+
+    @Query("SELECT COUNT(b) FROM BenchStatus b WHERE b.active = true AND EXISTS (SELECT 1 FROM Employee e "
+            + "WHERE e.userId = b.employeeUserId AND e.user.deletedAt IS NULL AND e.user.active = true)")
+    long countActiveForActiveEmployees();
 
     /** Ended episodes, most recently ended first (US-A06 reporting history). */
     List<BenchStatus> findByActiveFalseOrderByEndDateDescStartDateDesc();

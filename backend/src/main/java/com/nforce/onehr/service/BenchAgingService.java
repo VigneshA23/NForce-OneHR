@@ -193,7 +193,7 @@ public class BenchAgingService {
     public BenchDashboardSnapshot captureSnapshot(LocalDate date) {
         return snapshotRepository.save(BenchDashboardSnapshot.builder()
                 .snapshotDate(date)
-                .benchedCount((int) benchRepository.countByActiveTrue())
+                .benchedCount((int) benchRepository.countActiveForActiveEmployees())
                 .totalHeadcount((int) employeeRepository.countActiveEmployees())
                 .build());
     }

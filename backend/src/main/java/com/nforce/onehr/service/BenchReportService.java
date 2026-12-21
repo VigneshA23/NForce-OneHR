@@ -157,7 +157,8 @@ public class BenchReportService {
     @Transactional(readOnly = true)
     public BenchDashboard dashboard() {
         LocalDate today = LocalDate.now();
-        List<BenchStatus> active = benchRepository.findByActiveTrue();
+        // Same population as the headcount below: an inactive employee is neither headcount nor bench.
+        List<BenchStatus> active = benchRepository.findActiveForActiveEmployees();
         int benched = active.size();
         int total = (int) employeeRepository.countActiveEmployees();
 
@@ -186,11 +187,12 @@ public class BenchReportService {
     /**
      * US-A13: benched headcount per compensation band x that band's average CTC. Aggregate only —
      * the result carries counts and band averages, never anything about an individual, and the band
-     * tables hold no per-person salary to leak.
+     * tables hold no per-person salary to leak. Only active employees count: someone made inactive
+     * while still banded and benched drops out of their band's headcount and cost.
      */
     @Transactional(readOnly = true)
     public BenchCost cost() {
-        List<UUID> benchedIds = benchRepository.findByActiveTrue().stream().map(BenchStatus::getEmployeeUserId).toList();
+        List<UUID> benchedIds = benchRepository.findActiveForActiveEmployees().stream().map(BenchStatus::getEmployeeUserId).toList();
         Map<UUID, UUID> bandOf = employeeBandRepository.findByEmployeeUserIdIn(benchedIds).stream()
                 .collect(Collectors.toMap(EmployeeCompensationBand::getEmployeeUserId, EmployeeCompensationBand::getBandId));
         Map<UUID, CompensationBand> bands = bandRepository.findAll().stream()
