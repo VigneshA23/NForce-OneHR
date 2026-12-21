@@ -125,31 +125,36 @@ public class LeaveYearEndNoticeService {
         }
     }
 
-    /** AUTO reminders: the 1st and 15th of the leave year's last month (1 and 15 December for a January start). */
-    static Set<MonthDay> autoReminderDates() {
-        java.time.YearMonth last = LeaveYear.yearMonth(2000, 12);
-        return Set.of(MonthDay.of(last.getMonth(), 1), MonthDay.of(last.getMonth(), 15));
+    /**
+     * AUTO reminders: the 1st and 15th of the last month of the leave year {@code date} is in (1 and 15 December for a
+     * January start; 1 and 15 March 2027 for a year a leave-year change stretched to March 2027). Full dates, not
+     * month-days: a stretched year passes its last month's calendar month once before it ends.
+     */
+    static Set<LocalDate> autoReminderDates(LocalDate date) {
+        java.time.YearMonth last = java.time.YearMonth.from(LeaveYear.end(LeaveYear.of(date)));
+        return Set.of(last.atDay(1), last.atDay(15));
     }
 
-    /** AUTO manager digest: the 1st of the leave year's last month. */
-    static Set<MonthDay> autoDigestDates() {
-        return Set.of(MonthDay.of(LeaveYear.yearMonth(2000, 12).getMonth(), 1));
+    /** AUTO manager digest: the 1st of the last month of the leave year {@code date} is in. */
+    static Set<LocalDate> autoDigestDates(LocalDate date) {
+        return Set.of(java.time.YearMonth.from(LeaveYear.end(LeaveYear.of(date))).atDay(1));
     }
 
-    /** AUTO new-year summary: the leave year's first day. */
-    static Set<MonthDay> autoNewYearDates() {
-        return Set.of(MonthDay.of(LeaveYear.startMonth(), 1));
+    /** AUTO new-year summary: the first day of the leave year {@code date} is in. */
+    static Set<LocalDate> autoNewYearDates(LocalDate date) {
+        return Set.of(LeaveYear.start(LeaveYear.of(date)));
+    }
+
+    /** Whether {@code date} is one of the configured month-days, or with AUTO (null) one of {@code auto}'s dates. */
+    private static boolean due(Set<MonthDay> configured, Set<LocalDate> auto, LocalDate date) {
+        return configured != null ? configured.contains(MonthDay.from(date)) : auto.contains(date);
     }
 
     /** Sends whatever is due on {@code date}; returns kind -> recipients for the kinds sent now. */
     public Map<String, Integer> runFor(LocalDate date) {
-        MonthDay day = MonthDay.from(date);
         Map<String, Integer> sent = new LinkedHashMap<>();
-        Set<MonthDay> reminderDates = this.reminderDates != null ? this.reminderDates : autoReminderDates();
-        Set<MonthDay> managerDigestDates = this.managerDigestDates != null ? this.managerDigestDates : autoDigestDates();
-        Set<MonthDay> newYearDates = this.newYearDates != null ? this.newYearDates : autoNewYearDates();
-        boolean reminder = reminderDates.contains(day) && !alreadySent(REMINDER, date);
-        boolean digest = managerDigestDates.contains(day) && !alreadySent(MANAGER_DIGEST, date);
+        boolean reminder = due(reminderDates, autoReminderDates(date), date) && !alreadySent(REMINDER, date);
+        boolean digest = due(managerDigestDates, autoDigestDates(date), date) && !alreadySent(MANAGER_DIGEST, date);
         if (reminder || digest) {
             int year = LeaveBalanceService.leaveYearOf(date);
             Map<UUID, Recipient> people = recipients();
@@ -157,7 +162,7 @@ public class LeaveYearEndNoticeService {
             if (reminder) sent.put(REMINDER, record(REMINDER, date, sendReminders(people, unused, year)));
             if (digest) sent.put(MANAGER_DIGEST, record(MANAGER_DIGEST, date, sendManagerDigests(people, unused, year)));
         }
-        if (newYearDates.contains(day) && !alreadySent(NEW_YEAR, date)) {
+        if (due(newYearDates, autoNewYearDates(date), date) && !alreadySent(NEW_YEAR, date)) {
             sent.put(NEW_YEAR, record(NEW_YEAR, date, sendNewYearBalances(recipients(), LeaveBalanceService.leaveYearOf(date))));
         }
         return sent;
@@ -209,12 +214,13 @@ public class LeaveYearEndNoticeService {
                 lines.add(reminderLine(u, catalog.ruleFor(e.getKey(), u.typeId(), LeaveBalanceService.yearEnd(year)).orElse(null), year));
             }
             String message = String.join(" ", lines);
-            notificationService.send(r.userId(), "LEAVE_YEAR_END_REMINDER", "Plan your remaining " + year + " leave", message, "/leave");
+            String label = LeaveBalanceService.yearLabel(year);
+            notificationService.send(r.userId(), "LEAVE_YEAR_END_REMINDER", "Plan your remaining " + label + " leave", message, "/leave");
             if (emailEnabled && r.email() != null) {
                 List<String> body = new ArrayList<>(lines);
-                body.add("Apply from the Leave page. Leave over New Year is charged to each year's own balance.");
-                emailService.sendLeaveNoticeEmail(r.email(), r.name(), "You have unused leave in " + year,
-                        "Plan your remaining " + year + " leave", body, "/leave");
+                body.add("Apply from the Leave page. Leave over the year end is charged to each leave year's own balance.");
+                emailService.sendLeaveNoticeEmail(r.email(), r.name(), "You have unused leave in " + label,
+                        "Plan your remaining " + label + " leave", body, "/leave");
             }
             count++;
         }
@@ -231,10 +237,9 @@ public class LeaveYearEndNoticeService {
     static String policyText(LeavePlanCatalog.TypeRule rule, int year) {
         if (rule == null || !rule.carryForwardEnabled()) return "unused days lapse";
         BigDecimal max = rule.carryForwardMaxDays();
-        String expiry = rule.carryForwardExpiryMonths() != null
-                ? " (to be used by " + DAY.format(LeaveBalanceService.yearStart(year + 1)
-                        .plusMonths(rule.carryForwardExpiryMonths()).minusDays(1)) + ")"
-                : "";
+        // the plan's fixed expiry date, else N months into the next year (LeaveYearEndService.expiry)
+        java.time.LocalDate expiresOn = LeaveYearEndService.expiry(Optional.of(rule), year);
+        String expiry = expiresOn != null ? " (to be used by " + DAY.format(expiresOn) + ")" : "";
         return max == null
                 ? "all unused days carry forward to " + LeaveBalanceService.yearLabel(year + 1) + expiry
                 : "up to " + days(max) + " carry forward to " + LeaveBalanceService.yearLabel(year + 1) + expiry + " and the rest lapse";

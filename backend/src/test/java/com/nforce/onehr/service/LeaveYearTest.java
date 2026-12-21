@@ -101,6 +101,122 @@ class LeaveYearTest {
         assertEquals("Jun 2026 – Mar 2027", LeaveAccrualService.periodLabel(2026, List.of(3, 12)));
     }
 
+    // ── Leave-year changes: one year stretched or shrunk ──
+
+    @Test
+    void januaryToApril_from2027_stretches2026ToMarch2027_andLaterYearsRunAprilToMarch() {
+        LeaveYearCalendar cal = LeaveYearCalendar.of(1).with(2027, 4);
+        assertEquals(LocalDate.of(2026, 1, 1), cal.start(2026));
+        assertEquals(LocalDate.of(2027, 3, 31), cal.end(2026));
+        assertEquals(15, cal.monthsIn(2026));
+        assertEquals("Jan 2026 – Mar 2027", cal.label(2026));
+        assertEquals(LocalDate.of(2027, 4, 1), cal.start(2027));
+        assertEquals(12, cal.monthsIn(2027));
+        assertEquals("FY 2027-28", cal.label(2027));
+        assertEquals("2025", cal.label(2025)); // years before the change are untouched
+        assertEquals(2026, cal.of(LocalDate.of(2027, 2, 10)));
+        assertEquals(2027, cal.of(LocalDate.of(2027, 4, 1)));
+        assertEquals(2027, cal.of(LocalDate.of(2028, 3, 31)));
+        assertEquals(14, cal.monthIndex(LocalDate.of(2027, 2, 10)));
+        assertEquals(YearMonth.of(2027, 3), cal.yearMonth(2026, 15));
+        assertEquals(4, cal.latestMonth());
+        assertEquals(1, cal.monthFor(2026));
+    }
+
+    @Test
+    void aprilToJanuary_from2027_shrinksFy2026ToDecember() {
+        LeaveYearCalendar cal = LeaveYearCalendar.of(4).with(2027, 1);
+        assertEquals(LocalDate.of(2026, 4, 1), cal.start(2026));
+        assertEquals(LocalDate.of(2026, 12, 31), cal.end(2026));
+        assertEquals(9, cal.monthsIn(2026));
+        assertEquals("Apr 2026 – Dec 2026", cal.label(2026));
+        assertEquals("2027", cal.label(2027));
+        assertEquals("FY 2025-26", cal.label(2025));
+        assertEquals(2027, cal.of(LocalDate.of(2027, 2, 1))); // was FY 2026-27 before the change
+    }
+
+    @Test
+    void theShortestAndLongestReshapedYears_are1And23Months() {
+        assertEquals(1, LeaveYearCalendar.of(12).with(2027, 1).monthsIn(2026)); // December 2026 only
+        LeaveYearCalendar longest = LeaveYearCalendar.of(1).with(2027, 12);
+        assertEquals(23, longest.monthsIn(2026));
+        assertEquals(LocalDate.of(2027, 11, 30), longest.end(2026));
+        assertEquals(2026, longest.of(LocalDate.of(2027, 11, 30)));
+        assertEquals(23, longest.monthIndex(LocalDate.of(2027, 11, 30)));
+        assertEquals(2027, longest.of(LocalDate.of(2027, 12, 1)));
+    }
+
+    @Test
+    void withoutAChange_theCalendarIsTheSimpleOne_andTwoChangesFromOneYearAreRefused() {
+        LeaveYearCalendar cal = LeaveYearCalendar.of(1).with(2027, 4);
+        assertEquals(LeaveYearCalendar.of(1), cal.without(2027));
+        assertThrows(IllegalArgumentException.class, () -> cal.with(2027, 7));
+    }
+
+    @Test
+    void using_appliesACalendarOnThisThreadOnly_andRestoresTheOrganisationsAfterwards() {
+        LeaveYearCalendar stretched = LeaveYearCalendar.of(1).with(2027, 4);
+        assertEquals(15, (int) LeaveYear.using(stretched, () -> LeaveYear.monthsIn(2026)));
+        assertEquals(12, LeaveYear.monthsIn(2026));
+        assertEquals("2026", LeaveYear.label(2026));
+        assertThrows(IllegalStateException.class, () -> LeaveYear.using(stretched, () -> { throw new IllegalStateException(); }));
+        assertEquals(LocalDate.of(2026, 12, 31), LeaveYear.end(2026)); // restored after an exception too
+    }
+
+    @Test
+    void accrual_aStretchedYear_creditsTheMonthlyShareForItsExtraMonths() {
+        LeaveYear.setCalendar(LeaveYearCalendar.of(1).with(2027, 4));
+        // 18 a year = 1.5 a month: 15 months = 22.5
+        Map<Integer, BigDecimal> monthly = LeaveAccrualService.schedule(new BigDecimal("18"), "MONTHLY", null, null, 2026);
+        assertEquals(15, monthly.size());
+        assertEquals(0, new BigDecimal("1.5").compareTo(monthly.get(15)));
+        assertEquals(0, new BigDecimal("22.5").compareTo(sum(monthly)));
+        assertEquals(LocalDate.of(2027, 3, 1),
+                LeaveAccrualService.credits(monthly, m -> new LeaveAccrualService.MonthRule(null, new BigDecimal("18"), "MONTHLY"), 2026, null)
+                        .get(14).creditDate());
+
+        // All at once: the 12 months on 1 Jan 2026, the 3 extra months (4.5) together on 1 Jan 2027
+        Map<Integer, BigDecimal> yearly = LeaveAccrualService.schedule(new BigDecimal("18"), "YEARLY", null, null, 2026);
+        assertEquals(0, new BigDecimal("22.5").compareTo(sum(yearly)));
+        LeaveAccrualService.MonthRule rule = new LeaveAccrualService.MonthRule(null, new BigDecimal("18"), "YEARLY");
+        List<LeaveAccrualService.Credit> credits = LeaveAccrualService.credits(yearly, m -> rule, 2026, null);
+        assertEquals(2, credits.size());
+        assertEquals(LocalDate.of(2026, 1, 1), credits.get(0).creditDate());
+        assertEquals(List.of(13, 14, 15), credits.get(1).months());
+        assertEquals(LocalDate.of(2027, 1, 1), credits.get(1).creditDate());
+
+        // Quarterly: the 5th quarter is January–March 2027
+        Map<Integer, BigDecimal> quarterly = LeaveAccrualService.schedule(new BigDecimal("12"), "QUARTERLY", null, null, 2026);
+        assertEquals(0, new BigDecimal("15").compareTo(sum(quarterly)));
+        LeaveAccrualService.MonthRule q = new LeaveAccrualService.MonthRule(null, new BigDecimal("12"), "QUARTERLY");
+        assertEquals(List.of(13, 14, 15), LeaveAccrualService.credits(quarterly, m -> q, 2026, null).get(4).months());
+    }
+
+    @Test
+    void accrual_aStretchedYear_joinerInMonth14_andLeaverInMonth13() {
+        LeaveYear.setCalendar(LeaveYearCalendar.of(1).with(2027, 4));
+        Map<Integer, BigDecimal> joiner = LeaveAccrualService.schedule(new BigDecimal("12"), "MONTHLY", LocalDate.of(2027, 2, 1), null, 2026);
+        assertEquals(Set.of(14, 15), joiner.keySet());
+        assertEquals(0, new BigDecimal("2").compareTo(sum(joiner)));
+        Map<Integer, BigDecimal> leaver = LeaveAccrualService.schedule(new BigDecimal("12"), "MONTHLY", null, LocalDate.of(2027, 1, 31), 2026);
+        assertEquals(13, leaver.size());
+        assertFalse(leaver.containsKey(14));
+    }
+
+    @Test
+    void accrual_aShrunkYear_creditsOnlyItsMonths_andAPartYearAllAtOnceIsRounded() {
+        LeaveYear.setCalendar(LeaveYearCalendar.of(4).with(2027, 1)); // FY 2026 = Apr–Dec 2026
+        Map<Integer, BigDecimal> monthly = LeaveAccrualService.schedule(new BigDecimal("18"), "MONTHLY", null, null, 2026);
+        assertEquals(9, monthly.size());
+        assertEquals(0, new BigDecimal("13.5").compareTo(sum(monthly)));
+        Map<Integer, BigDecimal> yearly = LeaveAccrualService.schedule(new BigDecimal("15"), "YEARLY", null, null, 2026);
+        assertEquals(0, new BigDecimal("11.5").compareTo(sum(yearly))); // 9 × 1.25 = 11.25, nearest half day
+    }
+
+    private static BigDecimal sum(Map<Integer, BigDecimal> m) {
+        return m.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
     @Test
     void accrual_anEmployeeLeavingInFebruary_isNotCreditedForMarch() {
         LeaveYear.setStartMonth(4);

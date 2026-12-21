@@ -36,7 +36,7 @@ import LeaveExitsArea from './LeaveExitsArea';
 import YearEndWizard from './YearEndWizard';
 import { leaveYearLabel } from '../../utils/leaveDays';
 import { useLeaveYear } from '../../hooks/useLeaveYear';
-import type { LeaveYearSettings } from '../../api/leave';
+import LeaveYearSetting from './LeaveYearSetting';
 
 /**
  * Organization Masters / Organization Structure > Leave (V310, V314, LV-01). Areas: Leave Types (the
@@ -1122,68 +1122,6 @@ function YearEndProcessing({ token, canConfigure }: { token: string; canConfigur
       </div>
     )} />
     </>
-  );
-}
-
-const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October',
-  'November', 'December'];
-
-/**
- * YE-06: the month the leave year starts in (default January). Locked once balances exist for the current
- * leave year: converting existing balances to a new leave year is a guided process of its own.
- */
-function LeaveYearSetting({ token, canConfigure }: { token: string; canConfigure: boolean }) {
-  const { showToast } = useToast();
-  const [settings, setSettings] = useState<LeaveYearSettings | null>(null);
-  const [month, setMonth] = useState(1);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    leaveConfigApi.leaveYear(token)
-      .then(s => { setSettings(s); setMonth(s.startMonth); })
-      .catch(e => setError(errMsg(e)));
-  }, [token]);
-
-  async function save() {
-    setBusy(true);
-    setError('');
-    try {
-      const s = await leaveConfigApi.updateLeaveYear(month, token);
-      setSettings(s);
-      showToast('success', `The leave year now starts in ${s.startMonthName}. Reload the page to see it everywhere.`);
-    } catch (e) {
-      setError(errMsg(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const editable = canConfigure && settings && !settings.locked;
-  return (
-    <div style={{ border: '1px solid var(--line)', borderRadius: 10, padding: 16, marginBottom: 18, background: 'var(--panel)' }}>
-      <h2 style={{ margin: '0 0 4px', fontSize: 15, fontWeight: 700 }}>Leave year</h2>
-      <p style={hintS}>
-        Balances, crediting, carry forward and year-end all follow the leave year.
-        {settings && <> The current leave year is <b>{settings.current.label}</b> ({fmtDate(settings.current.start)} – {fmtDate(settings.current.end)}).</>}
-      </p>
-      <div style={{ display: 'flex', gap: 12, alignItems: 'flex-end', flexWrap: 'wrap' }}>
-        <div style={{ width: 180 }}>
-          <label style={labelS} htmlFor="leave-year-start">Leave year starts in</label>
-          <select id="leave-year-start" style={inputS} value={month} disabled={!editable || busy}
-            onChange={e => setMonth(Number(e.target.value))}>
-            {MONTH_NAMES.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}
-          </select>
-        </div>
-        {editable && (
-          <button type="button" style={primaryBtn(busy || month === settings.startMonth)} disabled={busy || month === settings.startMonth}
-            onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
-        )}
-      </div>
-      {settings?.locked && settings.lockReason && (
-        <p style={{ ...hintS, margin: '10px 0 0' }}>{settings.lockReason}</p>
-      )}
-      {error && <FormError error={error} />}
-    </div>
   );
 }
 

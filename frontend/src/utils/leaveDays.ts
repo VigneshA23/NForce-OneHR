@@ -35,23 +35,45 @@ export function yearlyQuota(b: LeaveBalance): number {
 }
 
 /**
- * YE-06: the month (1-12) the organisation's leave year starts in, from `GET /api/leave/leave-year`
- * (see `useLeaveYear`). January, the default, makes the leave year the calendar year. A leave year is
- * identified by its start year, as on the backend: April 2026 - March 2027 is 2026, "FY 2026-27".
+ * YE-06: the organisation's leave years, from `GET /api/leave/leave-year` (see `useLeaveYear`): a start month
+ * (`baseMonth`, January by default — the calendar year) and the leave-year changes applied since. A change
+ * `{ fromYear, startMonth }` makes leave year `fromYear` and later start in `startMonth`; the year before it is
+ * stretched or shrunk to end the day before (1 to 23 months). A leave year is identified by its start year, as on
+ * the backend (LeaveYearCalendar): April 2026 - March 2027 is 2026, "FY 2026-27".
  */
-let leaveYearStartMonth = 1;
+let baseMonth = 1;
+let changeRules: { fromYear: number; startMonth: number }[] = [];
 
-export function setLeaveYearStartMonth(month: number): void {
-  if (Number.isInteger(month) && month >= 1 && month <= 12) leaveYearStartMonth = month;
+const validMonth = (m: number) => Number.isInteger(m) && m >= 1 && m <= 12;
+
+/** The organisation's leave years: the start month before any change, and the changes in force. */
+export function setLeaveYearRules(base: number, changes: { fromYear: number; startMonth: number }[] = []): void {
+  if (!validMonth(base)) return;
+  baseMonth = base;
+  changeRules = changes.filter(c => Number.isInteger(c.fromYear) && validMonth(c.startMonth))
+    .slice().sort((a, b) => a.fromYear - b.fromYear);
 }
 
+/** Every leave year starts in `month` (no changes). */
+export function setLeaveYearStartMonth(month: number): void {
+  setLeaveYearRules(month, []);
+}
+
+/** The month leave years start in from now on (the latest change's, or the configured one). */
 export function getLeaveYearStartMonth(): number {
-  return leaveYearStartMonth;
+  return changeRules.length ? changeRules[changeRules.length - 1].startMonth : baseMonth;
+}
+
+/** The month (1-12) leave year `year` starts in. */
+function monthFor(year: number): number {
+  let m = baseMonth;
+  for (const c of changeRules) if (year >= c.fromYear) m = c.startMonth;
+  return m;
 }
 
 /** The leave year (its start year) of a calendar year + 0-based month. */
 function leaveYearOfMonth(year: number, month0: number): number {
-  return month0 + 1 >= leaveYearStartMonth ? year : year - 1;
+  return month0 + 1 >= monthFor(year) ? year : year - 1;
 }
 
 /** The leave year a yyyy-mm-dd date falls in. */
@@ -61,12 +83,33 @@ export function leaveYearOf(iso: string): number {
 
 /** The first day (yyyy-mm-dd) of leave year `year`. */
 export function leaveYearStartIso(year: number): string {
-  return `${year}-${String(leaveYearStartMonth).padStart(2, '0')}-01`;
+  return `${year}-${String(monthFor(year)).padStart(2, '0')}-01`;
 }
 
-/** "2026" for a January leave year; "FY 2026-27" otherwise (the backend's FiscalYear label). */
+/** The last day (yyyy-mm-dd) of leave year `year`: the day before the next one starts. */
+export function leaveYearEndIso(year: number): string {
+  const next = monthFor(year + 1); // the next year starts on the 1st of this month of year + 1
+  const last = new Date(Date.UTC(year + 1, next - 1, 0)); // day 0 = the last day of the month before
+  return last.toISOString().slice(0, 10);
+}
+
+/** How many months leave year `year` has: 12, or 1-23 for a year a leave-year change stretched or shrank. */
+export function leaveYearMonths(year: number): number {
+  return 12 + monthFor(year + 1) - monthFor(year);
+}
+
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/**
+ * "2026" for a January-December year; "FY 2026-27" for another 12-month year (the backend's label); the months,
+ * "Jan 2026 – Mar 2027", for a year a leave-year change stretched or shrank.
+ */
 export function leaveYearLabel(year: number): string {
-  if (leaveYearStartMonth === 1) return String(year);
+  if (leaveYearMonths(year) !== 12) {
+    const end = leaveYearEndIso(year);
+    return `${SHORT_MONTHS[monthFor(year) - 1]} ${year} – ${SHORT_MONTHS[Number(end.slice(5, 7)) - 1]} ${end.slice(0, 4)}`;
+  }
+  if (monthFor(year) === 1) return String(year);
   return `FY ${year}-${String((year + 1) % 100).padStart(2, '0')}`;
 }
 
@@ -77,8 +120,10 @@ export function leaveYearLabel(year: number): string {
  */
 export function viewableBalanceYears(today: Date = new Date()): number[] {
   const year = leaveYearOfMonth(today.getFullYear(), today.getMonth());
-  const position = (today.getMonth() - (leaveYearStartMonth - 1) + 12) % 12; // 0 = the leave year's first month
-  return position >= 10 ? [year, year + 1] : [year];
+  // months counted from year 0: the next year's first month, and from the month two before it the next is viewable
+  const nextStart = (year + 1) * 12 + monthFor(year + 1) - 1;
+  const now = today.getFullYear() * 12 + today.getMonth();
+  return now >= nextStart - 2 ? [year, year + 1] : [year];
 }
 
 /**
@@ -99,10 +144,9 @@ export function daysByYear(startIso: string, endIso: string, halfDay: boolean): 
   const start = utc(startIso);
   const end = utc(endIso);
   if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return out;
-  const m0 = leaveYearStartMonth - 1;
   for (let y = startYear; y <= endYear; y++) {
-    const from = Math.max(start, Date.UTC(y, m0, 1));
-    const to = Math.min(end, Date.UTC(y + 1, m0, 1) - dayMs);
+    const from = Math.max(start, utc(leaveYearStartIso(y)));
+    const to = Math.min(end, utc(leaveYearEndIso(y)));
     if (to >= from) out.set(y, Math.round((to - from) / dayMs) + 1);
   }
   return out;

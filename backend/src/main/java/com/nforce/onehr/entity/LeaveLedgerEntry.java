@@ -28,6 +28,8 @@ public class LeaveLedgerEntry {
     public static final String ADJUSTMENT = "ADJUSTMENT";
     /** V365: a leave debt settled in a locked payroll run (loss of pay or waived): the days come back to the balance. */
     public static final String DEBT_SETTLED = "DEBT_SETTLED";
+    /** V371: approved leave whose dates moved to another leave year when the leave year changed (out of one, into the other). */
+    public static final String YEAR_CHANGE = "YEAR_CHANGE";
 
     public static final String CURRENT = "CURRENT";
     public static final String CARRIED = "CARRIED_FORWARD";

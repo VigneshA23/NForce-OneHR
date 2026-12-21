@@ -132,6 +132,9 @@ public enum AuditActionCategory {
             "LEAVE_YEAR_END_NOTICES_SENT",
             // LeaveYearSettingsService - YE-06 the leave-year start month changed.
             "LEAVE_YEAR_START_MONTH_CHANGED",
+            // LeaveYearChangeService - the leave year changed after balances existed (one year stretched or shrunk,
+            // approved leave and credits moved), and such a change undone.
+            "LEAVE_YEAR_CHANGED", "LEAVE_YEAR_CHANGE_UNDONE",
             // LeaveApprovalChainService / ApprovalDelegationService - LV-12 a level of a multi-level leave approval
             // approved or escalated past its SLA, and approvers handing their leave approvals to someone else.
             "LEAVE_APPROVAL_LEVEL_APPROVED", "LEAVE_APPROVAL_ESCALATED",

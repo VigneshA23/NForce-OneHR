@@ -2,8 +2,10 @@ package com.nforce.onehr.service;
 
 import com.nforce.onehr.config.AttendanceProperties;
 import com.nforce.onehr.entity.LeaveSettings;
+import com.nforce.onehr.entity.LeaveYearChange;
 import com.nforce.onehr.repository.LeaveBalanceRepository;
 import com.nforce.onehr.repository.LeaveSettingsRepository;
+import com.nforce.onehr.repository.LeaveYearChangeRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -12,6 +14,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -26,13 +29,14 @@ class LeaveYearSettingsServiceTest {
     @Mock private LeaveSettingsRepository settingsRepo;
     @Mock private LeaveBalanceRepository balanceRepo;
     @Mock private AuditService audit;
+    @Mock private LeaveYearChangeRepository changeRepo;
 
     private LeaveYearSettingsService service;
     private final UUID actor = UUID.randomUUID();
 
     @BeforeEach
     void setUp() {
-        service = new LeaveYearSettingsService(settingsRepo, balanceRepo, audit, new AttendanceProperties()) {
+        service = new LeaveYearSettingsService(settingsRepo, balanceRepo, changeRepo, audit, new AttendanceProperties()) {
             @Override
             LocalDate today() {
                 return LocalDate.of(2026, 12, 3);
@@ -75,7 +79,7 @@ class LeaveYearSettingsServiceTest {
 
     @Test
     void withNoBalancesForTheCurrentYear_theStartMonthCanBeChanged_andItIsAudited() {
-        when(settingsRepo.findById((short) 1)).thenReturn(Optional.of(row(1)));
+        when(settingsRepo.lockById((short) 1)).thenReturn(Optional.of(row(1)));
         when(balanceRepo.existsByYearGreaterThanEqual(anyInt())).thenReturn(false);
 
         LeaveYearSettingsService.LeaveYearSettings result = service.update(4, actor);
@@ -92,13 +96,13 @@ class LeaveYearSettingsServiceTest {
 
     @Test
     void onceBalancesExistForTheCurrentLeaveYear_changingTheStartMonthIsRefused() {
-        when(settingsRepo.findById((short) 1)).thenReturn(Optional.of(row(1)));
+        when(settingsRepo.lockById((short) 1)).thenReturn(Optional.of(row(1)));
         when(balanceRepo.existsByYearGreaterThanEqual(2026)).thenReturn(true);
 
         IllegalStateException e = assertThrows(IllegalStateException.class, () -> service.update(4, actor));
 
         assertTrue(e.getMessage().contains("2026"), e.getMessage());
-        assertTrue(e.getMessage().contains("guided conversion"), e.getMessage());
+        assertTrue(e.getMessage().contains("Change leave year"), e.getMessage());
         assertEquals(1, LeaveYear.startMonth());
         verify(settingsRepo, never()).save(any());
         verifyNoInteractions(audit);
@@ -109,11 +113,37 @@ class LeaveYearSettingsServiceTest {
 
     @Test
     void savingTheSameMonth_isANoOp_evenWhenLocked() {
-        when(settingsRepo.findById((short) 1)).thenReturn(Optional.of(row(1)));
+        when(settingsRepo.lockById((short) 1)).thenReturn(Optional.of(row(1)));
         lenient().when(balanceRepo.existsByYearGreaterThanEqual(anyInt())).thenReturn(true);
         service.update(1, actor);
         verify(settingsRepo, never()).save(any());
         verifyNoInteractions(audit);
+    }
+
+    @Test
+    void refresh_picksUpAppliedChanges_soTheStretchedYearAndTheNewYearsFollowThem() {
+        when(settingsRepo.findById((short) 1)).thenReturn(Optional.of(row(1)));
+        when(changeRepo.findByStatusOrderByFromYearAsc(LeaveYearChange.APPLIED)).thenReturn(List.of(
+                LeaveYearChange.builder().fromYear(2027).startMonth(4).previousStartMonth(1).reshapedYear(2026).build()));
+        service.refresh();
+        assertEquals(4, LeaveYear.startMonth());
+        LeaveYearSettingsService.LeaveYearView view = service.view();
+        assertEquals("Jan 2026 – Mar 2027", view.current().label());
+        assertEquals(15, view.current().months());
+        assertEquals(LocalDate.of(2027, 3, 31), view.current().end());
+        assertEquals(1, view.baseMonth());
+        assertEquals(List.of(new LeaveYearSettingsService.ChangeRule(2027, 4)), view.changes());
+        assertEquals(1, view.viewable().size()); // 3 Dec 2026 is not in the last two months of a year ending in March
+    }
+
+    @Test
+    void afterAChange_savingAStartMonthDirectlyIsRefused_evenWithoutBalances() {
+        when(settingsRepo.lockById((short) 1)).thenReturn(Optional.of(row(1)));
+        when(changeRepo.findByStatusOrderByFromYearAsc(LeaveYearChange.APPLIED)).thenReturn(List.of(
+                LeaveYearChange.builder().fromYear(2027).startMonth(4).build()));
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> service.update(7, actor));
+        assertTrue(e.getMessage().contains("Change leave year"), e.getMessage());
+        verify(settingsRepo, never()).save(any());
     }
 
     @Test
