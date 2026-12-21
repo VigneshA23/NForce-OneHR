@@ -314,6 +314,66 @@ public class AttendancePenaltyService {
     }
 
     /**
+     * Cuts a penalty in force down to {@code newDeductionDays} on the same row (the V156 unique index means it is never
+     * re-created) — when approved leave later covers part of the penalized day, e.g. a half-day leave on a No
+     * Attendance day. The leave the penalty took is credited back and the smaller amount is deducted again exactly as
+     * the evaluator does ({@link PenaltyDeductionService#apply}), drawing on the same leave types in the same order;
+     * anything not covered becomes Loss of Pay. Never raises a penalty: an amount at or above the current one is a
+     * no-op, and zero or less reverses it. Audited as ATTENDANCE_PENALTY_REDUCED; the employee is notified.
+     */
+    @Transactional
+    public void reduceIfActive(UUID penaltyId, BigDecimal newDeductionDays, UUID actorId, String reason) {
+        AttendancePenalty penalty = attendancePenaltyRepository.findLockedById(penaltyId).orElse(null);
+        if (penalty == null || !CANCELLABLE_STATUSES.contains(penalty.getStatus())) {
+            return;
+        }
+        BigDecimal current = penalty.getDeductionDays() != null ? penalty.getDeductionDays() : BigDecimal.ZERO;
+        if (newDeductionDays.compareTo(current) >= 0) {
+            return;
+        }
+        if (newDeductionDays.signum() <= 0) {
+            finalizeReversal(penalty, AttendancePenaltyStatus.REVERSED, actorId, reason, "ATTENDANCE_PENALTY_REVERSED");
+            return;
+        }
+        Map<String, Object> before = new LinkedHashMap<>();
+        before.put("deductionDays", current);
+        before.put("leaveDeductionDays", penalty.getLeaveDeductionDays());
+        before.put("lopDays", penalty.getLopDays());
+        if (penalty.getLeaveBreakdown() != null) before.put("leaveBreakdown", penalty.getLeaveBreakdown());
+        String priorityOrder = String.join(",", leaveBreakdownOf(penalty).keySet());
+
+        restoreLeaveBalance(penalty, actorId);
+        penalty.setDeductionDays(newDeductionDays);
+        penalty.setLeaveBreakdown(null);
+        penaltyDeductionService.apply(penalty, penalty.getDeductionMethod(), priorityOrder);
+        attendancePenaltyRepository.save(penalty);
+
+        Map<String, Object> after = new LinkedHashMap<>();
+        after.put("deductionDays", penalty.getDeductionDays());
+        after.put("leaveDeductionDays", penalty.getLeaveDeductionDays());
+        after.put("lopDays", penalty.getLopDays());
+        if (penalty.getLeaveBreakdown() != null) after.put("leaveBreakdown", penalty.getLeaveBreakdown());
+        after.put("reason", reason);
+        auditService.log(actorId, "ATTENDANCE_PENALTY_REDUCED", penalty.getId(),
+                auditSnapshot.toJson(before), auditSnapshot.toJson(after));
+
+        StringBuilder message = new StringBuilder("Your attendance penalty for ")
+                .append(penalty.getIncidentDate().format(NOTIFICATION_DATE_FMT))
+                .append(" has been reduced from ").append(current.stripTrailingZeros().toPlainString())
+                .append(" to ").append(newDeductionDays.stripTrailingZeros().toPlainString()).append(" day(s).");
+        if (reason != null && !reason.isBlank()) message.append(" Reason: ").append(reason.trim()).append('.');
+        if (penalty.getLeaveDeductionDays() != null && penalty.getLeaveDeductionDays().signum() > 0) {
+            message.append(" ").append(penalty.getLeaveDeductionDays().stripTrailingZeros().toPlainString())
+                    .append(" day(s) of leave balance now deducted.");
+        }
+        if (penalty.getLopDays() != null && penalty.getLopDays().signum() > 0) {
+            message.append(" ").append(penalty.getLopDays().stripTrailingZeros().toPlainString()).append(" day(s) Loss of Pay.");
+        }
+        notificationService.send(penalty.getEmployeeUserId(), "ATTENDANCE_PENALTY_REDUCED",
+                "Attendance Penalty Reduced", message.toString(), "/attendance");
+    }
+
+    /**
      * HR Revert (penalization:REVERT): waives a penalty that is in force — the same reversal as the automatic path
      * (status REVERSED, the leave it took is credited back, employee and manager notified). Runs inside the revert's
      * transaction; refuses a penalty that is no longer in force rather than silently doing nothing.
@@ -467,6 +527,11 @@ public class AttendancePenaltyService {
      * was actually restored. Empty (never null) when there was nothing to restore.
      */
     private Map<String, BigDecimal> restoreLeaveBalance(AttendancePenalty penalty) {
+        return restoreLeaveBalance(penalty, penalty.getCancelledBy());
+    }
+
+    /** As above, with {@code actorId} on the ledger entries (a reduction leaves the penalty uncancelled). */
+    private Map<String, BigDecimal> restoreLeaveBalance(AttendancePenalty penalty, UUID actorId) {
         if (penalty.getLeaveBreakdown() == null || penalty.getLeaveBreakdown().isBlank()) {
             return Map.of();
         }
@@ -486,7 +551,7 @@ public class AttendancePenaltyService {
                 continue;
             }
             // V310: bucket-aware credit (carried-forward first, mirroring how the debit drew on it).
-            if (leaveBalanceService.credit(penalty.getEmployeeUserId(), type, year, entry.getValue(), penalty.getId(), penalty.getCancelledBy())) {
+            if (leaveBalanceService.credit(penalty.getEmployeeUserId(), type, year, entry.getValue(), penalty.getId(), actorId)) {
                 restored.put(entry.getKey(), entry.getValue());
             }
         }
@@ -537,13 +602,15 @@ public class AttendancePenaltyService {
     /**
      * Leave spans a date range, so each covered day is expanded individually — same
      * {@code startDate.datesUntil(endDate.plusDays(1))} idiom {@code ExceptionService#detectExceptions}
-     * already uses to build its own leave-covered-days set.
+     * already uses to build its own leave-covered-days set. Only days leave covers whole: a day partly on leave can
+     * still carry a No Attendance penalty for the rest of it, which must stay visible.
      */
     private Set<String> approvedLeaveKeys(List<UUID> employeeIds, LocalDate from, LocalDate to) {
         return leaveRequestRepository
                 .findByEmployeeUserIdInAndStatusAndStartDateLessThanEqualAndEndDateGreaterThanEqual(employeeIds, STATUS_APPROVED, to, from)
                 .stream()
                 .flatMap(leave -> leave.getStartDate().datesUntil(leave.getEndDate().plusDays(1))
+                        .filter(date -> WorkingDayService.coversWholeDay(leave, date))
                         .map(date -> dayKey(leave.getEmployeeUserId(), date)))
                 .collect(Collectors.toSet());
     }

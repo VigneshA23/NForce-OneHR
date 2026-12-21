@@ -655,6 +655,61 @@ class AttendancePenaltyServiceTest {
         verify(penaltyDeductionService, org.mockito.Mockito.never()).apply(any(), any(), any());
     }
 
+    // ── Partly-on-leave day: reduce a penalty in force ───────────────────────────────────────────
+
+    @Test
+    void reduceIfActive_cutsThePenaltyDown_inPlace_redeductingFromTheSameLeaveTypes() {
+        AttendancePenalty p = penalty(AttendancePenaltyStatus.PENDING_REVIEW);
+        p.setDiscrepancyType("NO_ATTENDANCE");
+        p.setDeductionMethod("PAID_LEAVE");
+        p.setDeductionDays(new java.math.BigDecimal("1.00"));
+        p.setLeaveDeductionDays(new java.math.BigDecimal("1.00"));
+        p.setLopDays(java.math.BigDecimal.ZERO);
+        p.setLeaveBreakdown("{\"CL\":1}");
+        when(attendancePenaltyRepository.findLockedById(p.getId())).thenReturn(Optional.of(p));
+
+        service.reduceIfActive(p.getId(), new java.math.BigDecimal("0.50"), managerId, "Leave approved for 3 Aug 2026");
+
+        assertEquals(AttendancePenaltyStatus.PENDING_REVIEW, p.getStatus());
+        assertEquals(new java.math.BigDecimal("0.50"), p.getDeductionDays());
+        verify(penaltyDeductionService).apply(p, "PAID_LEAVE", "CL");
+        verify(attendancePenaltyRepository).save(p);
+        verify(attendancePenaltyRepository, org.mockito.Mockito.never()).transitionStatus(any(), any(), any(), any(), any(), any());
+        verify(auditService).log(eq(managerId), eq("ATTENDANCE_PENALTY_REDUCED"), eq(p.getId()), any(), any());
+        verify(notificationService).send(eq(empId), eq("ATTENDANCE_PENALTY_REDUCED"), any(), any(), any());
+    }
+
+    @Test
+    void reduceIfActive_neverRaisesOrTouchesAPenalty_atOrBelowTheNewAmount_orNotInForce() {
+        AttendancePenalty half = penalty(AttendancePenaltyStatus.PENDING_REVIEW);
+        half.setDeductionDays(new java.math.BigDecimal("0.50"));
+        when(attendancePenaltyRepository.findLockedById(half.getId())).thenReturn(Optional.of(half));
+        service.reduceIfActive(half.getId(), new java.math.BigDecimal("0.50"), managerId, "x");
+        service.reduceIfActive(half.getId(), java.math.BigDecimal.ONE, managerId, "x");
+
+        AttendancePenalty reversed = penalty(AttendancePenaltyStatus.REVERSED);
+        reversed.setDeductionDays(java.math.BigDecimal.ONE);
+        when(attendancePenaltyRepository.findLockedById(reversed.getId())).thenReturn(Optional.of(reversed));
+        service.reduceIfActive(reversed.getId(), new java.math.BigDecimal("0.50"), managerId, "x");
+
+        assertEquals(new java.math.BigDecimal("0.50"), half.getDeductionDays());
+        assertEquals(java.math.BigDecimal.ONE, reversed.getDeductionDays());
+        verify(penaltyDeductionService, org.mockito.Mockito.never()).apply(any(), any(), any());
+        verify(attendancePenaltyRepository, org.mockito.Mockito.never()).save(any());
+    }
+
+    @Test
+    void reduceIfActive_toZero_reversesThePenalty() {
+        AttendancePenalty p = penalty(AttendancePenaltyStatus.PENDING_REVIEW);
+        p.setDeductionDays(java.math.BigDecimal.ONE);
+        when(attendancePenaltyRepository.findLockedById(p.getId())).thenReturn(Optional.of(p));
+
+        service.reduceIfActive(p.getId(), java.math.BigDecimal.ZERO, managerId, "x");
+
+        assertEquals(AttendancePenaltyStatus.REVERSED, p.getStatus());
+        verify(penaltyDeductionService, org.mockito.Mockito.never()).apply(any(), any(), any());
+    }
+
     @Test
     void waiveForRevert_reversesAPenaltyInForce_andRefusesOneAlreadyWaived() {
         AttendancePenalty p = penalty(AttendancePenaltyStatus.PENDING_REVIEW);

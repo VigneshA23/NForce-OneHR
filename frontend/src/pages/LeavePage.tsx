@@ -323,10 +323,12 @@ function notEnoughMessage(c: YearCheck): string {
   return `Not enough ${leaveYearLabel(c.year)} ${c.balance?.leaveTypeName ?? 'leave'}: ${left} day${left === 1 ? '' : 's'} available, ${roundDays(c.days)} requested.`;
 }
 
-function RequestLeaveModal({ types, balances, currentYear, editingRequest, initialHolidayId, onClose, onSaved, token }: {
+function RequestLeaveModal({ types, balances, currentYear, editingRequest, initialHolidayId, initialDate, onClose, onSaved, token }: {
   types: LeaveType[]; balances: LeaveBalance[]; currentYear: number; editingRequest?: LeaveRequestRecord | null;
   /** LV-14: open on the Optional Holiday type with this holiday chosen (from the Holidays tab). */
   initialHolidayId?: string | null;
+  /** Start and end date to fill in (YYYY-MM-DD) instead of today; the employee can still change them. */
+  initialDate?: string | null;
   onClose: () => void; onSaved: (r: LeaveRequestRecord, wasEdit: boolean) => void; token: string;
 }) {
   const { showToast } = useToast();
@@ -350,7 +352,7 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
     hours: editingRequest.durationType === 'HOURLY' ? editingRequest.hours ?? null : null,
     quarterDay: editingRequest.durationType === 'QUARTER_DAY',
     reason: editingRequest.employeeReason,
-  } : initialChoice(types, initialHolidayId) ?? { leaveTypeCode: types[0]?.code ?? '', startDate: today, endDate: today, halfDay: false, halfDaySession: undefined, hours: null, quarterDay: false, reason: '' });
+  } : initialChoice(types, initialHolidayId) ?? { leaveTypeCode: types[0]?.code ?? '', startDate: initialDate ?? today, endDate: initialDate ?? today, halfDay: false, halfDaySession: undefined, hours: null, quarterDay: false, reason: '' });
   const [file, setFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -858,9 +860,11 @@ function toISODate(year: number, month: number, day: number) {
   return `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
-export default function LeavePage({ optionalHolidayId, onOptionalHolidayHandled }: {
+export default function LeavePage({ optionalHolidayId, onOptionalHolidayHandled, applyForDate, onApplyForHandled }: {
   /** LV-14: open the request form on this optional holiday (chosen on the Holidays tab). */
   optionalHolidayId?: string | null; onOptionalHolidayHandled?: () => void;
+  /** Open the request form with this date (YYYY-MM-DD) filled in, still changeable (Attendance's "Request Leave"). */
+  applyForDate?: string | null; onApplyForHandled?: () => void;
 } = {}) {
   const token = useAuthStore(s => s.token)!;
   const [types, setTypes] = useState<LeaveType[]>([]);
@@ -1267,10 +1271,11 @@ export default function LeavePage({ optionalHolidayId, onOptionalHolidayHandled 
         )}
       </div>
 
-      {(showRequest || (optionalHolidayId && !loading && types.length > 0)) && (
+      {(showRequest || ((optionalHolidayId || applyForDate) && !loading && types.length > 0)) && (
         <RequestLeaveModal types={types} balances={balances} currentYear={currentYear} token={token}
           initialHolidayId={showRequest ? null : optionalHolidayId}
-          onClose={() => { setShowRequest(false); onOptionalHolidayHandled?.(); }} onSaved={handleSaved} />
+          initialDate={showRequest || optionalHolidayId ? null : applyForDate}
+          onClose={() => { setShowRequest(false); onOptionalHolidayHandled?.(); onApplyForHandled?.(); }} onSaved={handleSaved} />
       )}
       {editingRequest && (
         <RequestLeaveModal types={types} balances={balances} currentYear={currentYear} editingRequest={editingRequest} token={token} onClose={() => setEditingRequest(null)} onSaved={handleSaved} />

@@ -482,6 +482,17 @@ public class ExceptionService {
                     }
                 }
             }
+
+            // A day only partly on leave (a half day, quarter day or hours) with no punch at all is still No
+            // Attendance for the rest of it; the engine charges only that share (noAttendanceDayShare). Nothing
+            // else is looked for on these days. Skipped when partial leaves together cover the whole day.
+            for (LocalDate date : schedule.getPartialLeaveDates()) {
+                if (byEmployeeDate.containsKey(employee.getUserId() + "|" + date)
+                        || expectedWorkHoursService.unaccountedDayShare(employee, date).signum() <= 0) {
+                    continue;
+                }
+                upsertException(syntheticNoAttendanceRecord(employee, date), ExceptionType.NO_ATTENDANCE, null, null, null);
+            }
         }
 
         detectCyclicWorkHoursShortage(employees, from, rangeEnd);
@@ -885,7 +896,7 @@ public class ExceptionService {
                 continue;
             }
             WorkingDaySchedule schedule = workingDayService.computeExpectedWorkingDays(employee, date, date);
-            if (schedule == null || !schedule.getWorkingDates().contains(date)) {
+            if (!isPenaltyDay(schedule, date, exception.getExceptionType())) {
                 continue;
             }
             Attendance record = attendanceRepository.findByEmployeeUserIdAndWorkDate(employeeUserId, date).orElse(null);
@@ -1055,6 +1066,8 @@ public class ExceptionService {
                 .hasApprovedLeavingEarlyRequest(leavingEarlyApproved)
                 .breakMinutes(breakMinutes)
                 .excessBreakCountInPeriod(excessBreakCount)
+                .noAttendanceDayShare(ExceptionType.NO_ATTENDANCE.equals(exceptionType) && employee != null
+                        ? expectedWorkHoursService.unaccountedDayShare(employee, exceptionDate) : null)
                 .build();
     }
 
@@ -1125,17 +1138,40 @@ public class ExceptionService {
         }
         LocalDate today = LocalDateTime.now(ZoneId.of(attendanceProperties.getZone())).toLocalDate();
         WorkingDaySchedule schedule = workingDayService.computeExpectedWorkingDays(employee, date, date);
-        boolean isWorkingDay = schedule != null && schedule.getWorkingDates().contains(date);
         Attendance record = attendanceRepository.findByEmployeeUserIdAndWorkDate(employeeUserId, date).orElse(null);
         PenalizationPolicyVersion version = penalizationPolicyResolutionService.resolveEffectiveVersionForEmployee(employee, date);
 
         for (AttendancePenalty penalty : candidates) {
-            boolean stillValid = isWorkingDay
-                    && isDiscrepancyStillActive(penalty.getDiscrepancyType(), employee, date, record, version, today);
+            String type = penalty.getDiscrepancyType();
+            if (ExceptionType.NO_ATTENDANCE.equals(type) && record == null
+                    && schedule != null && schedule.getPartialLeaveDates().contains(date)) {
+                // The day is now partly on leave (e.g. a half day approved after the penalty): the engine says what
+                // the rest of the day costs, and a penalty above that is cut down to it rather than dropped.
+                PolicyDecision decision = attendancePolicyEngine.evaluate(
+                        buildContext(syntheticNoAttendanceRecord(employee, date), type));
+                if (decision.getType() != PolicyDecisionType.APPLY_PENALTY || decision.getDeductionDays() == null) {
+                    attendancePenaltyService.reverseIfActive(penalty.getId(), actorId, reason, auditAction);
+                } else {
+                    attendancePenaltyService.reduceIfActive(penalty.getId(), decision.getDeductionDays(), actorId, reason);
+                }
+                continue;
+            }
+            boolean stillValid = isPenaltyDay(schedule, date, type)
+                    && isDiscrepancyStillActive(type, employee, date, record, version, today);
             if (!stillValid) {
                 attendancePenaltyService.reverseIfActive(penalty.getId(), actorId, reason, auditAction);
             }
         }
+    }
+
+    /**
+     * Whether {@code discrepancyType} is looked for on {@code date}: a working day, or, for No Attendance only, a day
+     * approved leave covers only part of (see {@link WorkingDaySchedule#getPartialLeaveDates}).
+     */
+    private static boolean isPenaltyDay(WorkingDaySchedule schedule, LocalDate date, String discrepancyType) {
+        if (schedule == null) return false;
+        return schedule.getWorkingDates().contains(date)
+                || (ExceptionType.NO_ATTENDANCE.equals(discrepancyType) && schedule.getPartialLeaveDates().contains(date));
     }
 
     /**

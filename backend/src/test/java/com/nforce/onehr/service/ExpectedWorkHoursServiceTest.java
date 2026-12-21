@@ -95,6 +95,65 @@ class ExpectedWorkHoursServiceTest {
         return Employee.builder().userId(employeeId).fullName("Test Employee").shift(shift).build();
     }
 
+    // ── unaccountedDayShare: the part of a day approved leave leaves uncovered (No Attendance penalty) ──
+
+    private void stubApprovedLeave(LeaveRequest... leaves) {
+        when(leaveRequestRepository.findByEmployeeUserIdInAndStatusAndStartDateLessThanEqualAndEndDateGreaterThanEqual(
+                any(), any(), any(), any())).thenReturn(List.of(leaves));
+    }
+
+    private LeaveRequest.LeaveRequestBuilder leaveOn(LocalDate from, LocalDate to) {
+        return LeaveRequest.builder().employeeUserId(employeeId).startDate(from).endDate(to);
+    }
+
+    @Test
+    void unaccountedDayShare_isWholeWithNoLeave_halfWithAHalfDay_zeroWithAFullDay() {
+        Employee employee = employeeWithShift(nineHourShift);
+
+        stubApprovedLeave();
+        assertEquals(new BigDecimal("1.0000"), service.unaccountedDayShare(employee, date));
+
+        stubApprovedLeave(leaveOn(date, date).halfDay(true).build());
+        assertEquals(new BigDecimal("0.5000"), service.unaccountedDayShare(employee, date));
+
+        stubApprovedLeave(leaveOn(date.minusDays(1), date.plusDays(1)).build());
+        assertEquals(new BigDecimal("0.0000"), service.unaccountedDayShare(employee, date));
+    }
+
+    @Test
+    void unaccountedDayShare_halfDayEdgesOfARange_andBothHalvesTogether() {
+        Employee employee = employeeWithShift(nineHourShift);
+
+        // A range ending at midday on this date covers its first half only.
+        stubApprovedLeave(leaveOn(date.minusDays(2), date).endSession("FIRST_HALF").build());
+        assertEquals(new BigDecimal("0.5000"), service.unaccountedDayShare(employee, date));
+
+        // Morning and afternoon half days together cover the day.
+        stubApprovedLeave(leaveOn(date, date).halfDay(true).halfDaySession("FIRST_HALF").build(),
+                leaveOn(date, date).halfDay(true).halfDaySession("SECOND_HALF").build());
+        assertEquals(new BigDecimal("0.0000"), service.unaccountedDayShare(employee, date));
+    }
+
+    @Test
+    void unaccountedDayShare_quarterAndHourlyLeave() {
+        Employee employee = employeeWithShift(nineHourShift);
+
+        stubApprovedLeave(leaveOn(date, date).durationType(LeaveDurationType.QUARTER_DAY).build());
+        assertEquals(new BigDecimal("0.7500"), service.unaccountedDayShare(employee, date));
+
+        // 3h of a 9h shift.
+        stubApprovedLeave(leaveOn(date, date).durationType(LeaveDurationType.HOURLY).leaveHours(new BigDecimal("3")).build());
+        assertEquals(new BigDecimal("0.6667"), service.unaccountedDayShare(employee, date));
+    }
+
+    @Test
+    void unaccountedDayShare_hourlyLeaveWithNoShift_countsAsTheWholeDay() {
+        Employee employee = employeeWithShift(null);
+        stubApprovedLeave(leaveOn(date, date).durationType(LeaveDurationType.HOURLY).leaveHours(new BigDecimal("3")).build());
+
+        assertEquals(new BigDecimal("0.0000"), service.unaccountedDayShare(employee, date));
+    }
+
     @Test
     void noShift_returnsNull() {
         Employee noShift = employeeWithShift(null);
