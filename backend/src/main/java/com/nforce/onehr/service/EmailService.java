@@ -245,6 +245,15 @@ public class EmailService {
         sendAsync(toEmail, subject, html);
     }
 
+    /** TX-03: a tax-declaration notice (cut-off reminder, pending items for the payroll admin, approved/rejected). {@code rows} are label/value pairs. */
+    public void sendTaxEmail(String toEmail, String fullName, String subject, String heading, String message, String... rows) {
+        String[] escaped = new String[rows.length];
+        for (int i = 0; i < rows.length; i++) escaped[i] = esc(rows[i]);
+        String html = layout(esc(heading), "Hi " + esc(fullName) + ", " + esc(message), details(escaped), null, null,
+                "You are receiving this because of your tax declarations in OneHR.");
+        sendAsync(toEmail, subject, html);
+    }
+
     /** US-E12: relieving / experience letters and the F&amp;F statement, attached as PDFs to the employee's personal email. */
     public CompletableFuture<Boolean> sendExitDocumentsEmail(String toEmail, String fullName, java.util.Map<String, byte[]> files) {
         String subject = "Your exit documents";

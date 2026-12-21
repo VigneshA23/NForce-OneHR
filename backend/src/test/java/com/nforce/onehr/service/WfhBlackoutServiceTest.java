@@ -168,6 +168,33 @@ class WfhBlackoutServiceTest {
     }
 
     @Test
+    void theSameDatesForTheSameScope_cannotBeBlackedOutTwice() {
+        LocalDate d = today().plusDays(5);
+        WfhBlackout existing = blackout("ORGANISATION", null, d, d.plusDays(3), "christmas");
+        existing.setId(UUID.randomUUID());
+        when(blackoutRepository.findByEndDateGreaterThanEqualAndStartDateLessThanEqual(any(), any())).thenReturn(List.of(existing));
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> service.create(save("organisation", null, d, d.plusDays(3), "christmas"), "hr@test.com"));
+
+        assertEquals("A blackout for these dates and this scope already exists.", ex.getMessage());
+        verify(blackoutRepository, never()).save(any());
+    }
+
+    @Test
+    void sameDatesForADifferentScope_orADifferentRange_areStillAllowed() {
+        LocalDate d = today().plusDays(5);
+        WfhBlackout existing = blackout("DEPARTMENT", deptEng, d, d.plusDays(3), "christmas");
+        existing.setId(UUID.randomUUID());
+        when(blackoutRepository.findByEndDateGreaterThanEqualAndStartDateLessThanEqual(any(), any())).thenReturn(List.of(existing));
+
+        service.create(save("organisation", null, d, d.plusDays(3), "christmas"), "hr@test.com");
+        service.create(save("organisation", null, d, d.plusDays(4), "christmas"), "hr@test.com");
+
+        verify(blackoutRepository, times(2)).save(any());
+    }
+
+    @Test
     void hr_createsAnOrganisationBlackout_andItIsAudited() {
         LocalDate d = today().plusDays(5);
 

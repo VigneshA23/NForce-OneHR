@@ -51,6 +51,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -173,7 +174,7 @@ public class LeavePlanService {
         if (planRepository.existsByNameIgnoreCase(name)) {
             throw new IllegalArgumentException("A leave plan named \"" + name + "\" already exists");
         }
-        requireJanuary(req.leaveYearStartMonth());
+        requireCompanyLeaveYear(req.leaveYearStartMonth());
         Map<UUID, LeaveType> types = validateRules(req.rules());
         LeavePlan plan = LeavePlan.builder()
                 .name(name)
@@ -203,7 +204,7 @@ public class LeavePlanService {
         if (planRepository.existsByNameIgnoreCaseAndIdNot(name, planId)) {
             throw new IllegalArgumentException("A leave plan named \"" + name + "\" already exists");
         }
-        requireJanuary(req.leaveYearStartMonth());
+        requireCompanyLeaveYear(req.leaveYearStartMonth());
         String before = auditSnapshot.toJson(planSnapshot(plan, null));
         LeaveAccrualService.Proration prorationBefore = LeaveAccrualService.Proration.of(plan);
         boolean changed = !plan.getName().equals(name) || !Objects.equals(plan.getDescription(), blankToNull(req.description()));
@@ -238,7 +239,7 @@ public class LeavePlanService {
                 r.creditFrequency(), r.carryForwardEnabled(), r.carryForwardMaxDays(), r.carryForwardExpiryMonths(),
                 r.carryForwardPriority(), r.eligibility(), r.limits(), r.accrual(), r.yearEnd())).toList();
         LeavePlan from = requirePlan(planId);
-        PlanDetail created = create(new CreatePlanRequest(req.name(), from.getDescription(), from.getLeaveYearStartMonth(), rules,
+        PlanDetail created = create(new CreatePlanRequest(req.name(), from.getDescription(), null, rules,
                 prorationDto(from), from.isCancellationAutoApprove()), actorEmail);
         User actor = requireActor(actorEmail);
         auditService.log(actor.getId(), "LEAVE_PLAN_CLONED", created.plan().id(), null,
@@ -967,7 +968,7 @@ public class LeavePlanService {
 
     /**
      * "Below zero up to" days: how much of the year's credits still to come may be taken in advance. Nothing is still to
-     * come when the type is credited all at once (at the start of the year), and never more than the year's quota.
+     * come when the type is credited all at once (at the start of the year), and never more than {@link #advanceCeiling}.
      */
     static void validateAdvanceLimit(LeaveType type, TypeRuleRequest r, RuleLimits l) {
         BigDecimal limit = l.negativeBalanceLimitDays();
@@ -978,10 +979,32 @@ public class LeavePlanService {
             throw new IllegalArgumentException(type.getName() + ": \"below zero\" isn't available when the leave is credited "
                     + "all at once: the whole year's days are credited at the start, so none can be taken in advance.");
         }
-        if (r.days() != null && limit.compareTo(r.days()) > 0) {
-            throw new IllegalArgumentException(type.getName() + ": \"below zero\" can't be more than the yearly quota of "
-                    + r.days().stripTrailingZeros().toPlainString() + " days.");
+        if (r.days() == null) return;
+        BigDecimal ceiling = advanceCeiling(r.days(), frequency, atEnd);
+        if (limit.compareTo(ceiling) > 0) {
+            String c = ceiling.stripTrailingZeros().toPlainString();
+            throw new IllegalArgumentException(type.getName() + ": \"below zero\" can't be more than " + c
+                    + (ceiling.compareTo(BigDecimal.ONE) == 0 ? " day" : " days")
+                    + (atEnd ? " (the year's days, all still to come)." : " (the credits still to come after the first credit)."));
         }
+    }
+
+    /**
+     * The most "below zero" can ever be: the year's credits still to come after the first credit, for an employee there
+     * the whole year (the best case). Credited at the start of each period, the first period's share (2-decimal
+     * schedule, as {@link LeaveAccrualService#monthShare}) arrives on day one; credited at the end, all of the year is
+     * still to come. Mirrors advanceCeiling in the frontend's planRules.ts.
+     */
+    static BigDecimal advanceCeiling(BigDecimal days, String frequency, boolean atEnd) {
+        if (atEnd) return days;
+        int months = switch (frequency == null ? LeaveEntitlementPolicy.YEARLY : frequency) {
+            case LeaveEntitlementPolicy.MONTHLY -> 1;
+            case LeaveEntitlementPolicy.QUARTERLY -> 3;
+            case LeaveEntitlementPolicy.HALF_YEARLY -> 6;
+            default -> 12;
+        };
+        BigDecimal firstCredit = days.multiply(BigDecimal.valueOf(months)).divide(BigDecimal.valueOf(12), 2, RoundingMode.HALF_UP);
+        return days.subtract(firstCredit).max(BigDecimal.ZERO);
     }
 
     /** LV-02: the limits must make sense together. */
@@ -1250,7 +1273,7 @@ public class LeavePlanService {
     private PlanSummary summary(LeavePlan p, LeavePlanCatalog catalog, LocalDate today, long employees) {
         Optional<LeavePlanVersion> current = catalog.versionAt(p.getId(), today);
         int typeCount = current.map(v -> catalog.rulesOfVersion(v.getId()).size()).orElse(0);
-        return new PlanSummary(p.getId(), p.getName(), p.getDescription(), p.getLeaveYearStartMonth(), p.getStatus(),
+        return new PlanSummary(p.getId(), p.getName(), p.getDescription(), LeaveYear.startMonth(), p.getStatus(),
                 p.isOrgDefault(), current.map(LeavePlanVersion::getVersion).orElse(null),
                 current.map(LeavePlanVersion::getEffectiveFrom).orElse(null), typeCount, employees, p.getUpdatedAt(),
                 prorationDto(p), p.isCancellationAutoApprove());
@@ -1300,9 +1323,15 @@ public class LeavePlanService {
         return m;
     }
 
-    private static void requireJanuary(Integer month) {
-        if (month != null && month != 1) {
-            throw new IllegalArgumentException("The leave year runs January to December for now; other start months are not available yet.");
+    /**
+     * Plans follow the company's leave year (Org Masters → Leave → Year-End); a plan can't have its own. A request may
+     * leave the month out or send the company's current one; anything else is refused. The plan column stays 1 (V321).
+     */
+    private static void requireCompanyLeaveYear(Integer month) {
+        if (month != null && month != LeaveYear.startMonth()) {
+            throw new IllegalArgumentException("Leave plans follow the company leave year, which starts in "
+                    + LeaveYearSettingsService.monthName(LeaveYear.startMonth()) + ". It is set for the whole company in "
+                    + "Org Masters → Leave → Year-End, not per plan.");
         }
     }
 

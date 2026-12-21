@@ -39,6 +39,7 @@ public class PayrollRunStatutoryOverrideService {
     private final AuditService auditService;
     private final AuditSnapshotSerializer auditSnapshot;
     private final PayrollRunStepService stepService;
+    private final TaxSettingsService taxSettings;
 
     @Transactional(readOnly = true)
     public OverridePage list(UUID runId, String ruleType, String q, int page, int size) {
@@ -167,8 +168,11 @@ public class PayrollRunStatutoryOverrideService {
         return m;
     }
 
-    private static void requireType(String ruleType) {
+    private void requireType(String ruleType) {
         if (!TYPES.contains(ruleType)) throw new IllegalArgumentException("Unknown statutory type: " + ruleType);
+        if ("PROFESSIONAL_TAX".equals(ruleType) && !taxSettings.professionalTaxEnabled()) {
+            throw new IllegalStateException("Professional Tax is switched off in the tax settings");
+        }
     }
 
     private PayrollRun requireRun(UUID runId) {

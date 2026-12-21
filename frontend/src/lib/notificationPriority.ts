@@ -20,6 +20,7 @@ const CATEGORY_BY_TYPE: Record<string, NotificationCategory> = {
   LEAVE_NEW_YEAR_BALANCE:            'Leave & Attendance',
   LEAVE_TEAM_UNUSED_DIGEST:          'Leave & Attendance',
   LEAVE_JOB_FAILED:                  'Leave & Attendance',
+  LEAVE_YEAR_CHANGED:                'Leave & Attendance',
   ATTENDANCE:                        'Leave & Attendance',
   ATTENDANCE_REQUEST_APPROVED:       'Leave & Attendance',
   ATTENDANCE_REQUEST_REJECTED:       'Leave & Attendance',

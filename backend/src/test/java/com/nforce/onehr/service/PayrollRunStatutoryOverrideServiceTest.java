@@ -43,14 +43,16 @@ class PayrollRunStatutoryOverrideServiceTest {
     private final LocalDate end = LocalDate.of(2026, 12, 31);
     private PayrollRun run;
     private Employee emp;
+    private final TaxSettingsService taxSettings = org.mockito.Mockito.mock(TaxSettingsService.class);
 
     @BeforeEach
     void setUp() {
         service = new PayrollRunStatutoryOverrideService(runRepository, overrideRepository, employeeRepository, payslipRepository,
-                lineItemRepository, overrideService, deductionService, userRepository, auditService, auditSnapshot, stepService);
+                lineItemRepository, overrideService, deductionService, userRepository, auditService, auditSnapshot, stepService, taxSettings);
         run = PayrollRun.builder().id(runId).cycleStart(start).cycleEnd(end).status(PayrollRunStatus.OPEN).build();
         emp = Employee.builder().userId(empId).fullName("Asha Rao").employeeCode("E-101")
                 .location(Location.builder().id(UUID.randomUUID()).country("India").build()).build();
+        lenient().when(taxSettings.professionalTaxEnabled()).thenReturn(true);
         lenient().when(runRepository.findById(runId)).thenReturn(Optional.of(run));
         lenient().when(employeeRepository.findById(empId)).thenReturn(Optional.of(emp));
         lenient().when(employeeRepository.findAllById(anyCollection())).thenReturn(List.of(emp));

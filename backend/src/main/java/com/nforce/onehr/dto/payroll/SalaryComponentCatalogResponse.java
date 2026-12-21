@@ -12,6 +12,9 @@ public class SalaryComponentCatalogResponse {
     private String name;
     private String type;
     private boolean taxable;
+    private boolean exemptNewRegime;
+    private boolean paidOutsideAnnual;
+    private boolean includeInTax;
     private String taxSection;
     private boolean includedInCtc;
     private boolean shownOnPayslip;

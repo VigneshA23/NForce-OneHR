@@ -309,9 +309,26 @@ export function creditedAllAtOnce(frequency: CreditFrequency, timing: CreditTimi
   return frequency === 'YEARLY' && timing !== 'END';
 }
 
+const PERIOD_MONTHS: Record<CreditFrequency, number> = { MONTHLY: 1, QUARTERLY: 3, HALF_YEARLY: 6, YEARLY: 12 };
+
+/**
+ * The most "below zero" can ever be: the year's credits still to come after the first credit, for an employee there
+ * the whole year (the best case). Credited at the start of each period, the first period's share arrives on day one
+ * (2-decimal schedule, half up, as LeaveAccrualService#monthShare); credited at the end, all of the year is still to
+ * come. Null when the year's days aren't known. Mirrors LeavePlanService#advanceCeiling.
+ */
+export function advanceCeiling(days: number | null, frequency: CreditFrequency, timing: CreditTiming): number | null {
+  if (days == null || !Number.isFinite(days) || days < 0) return null;
+  if (timing === 'END') return days;
+  // In hundredths so the half-up rounding and the subtraction stay exact.
+  const quota = Math.round(days * 100);
+  const firstCredit = Math.round((quota * PERIOD_MONTHS[frequency]) / 12 + 1e-9);
+  return Math.max(0, quota - firstCredit) / 100;
+}
+
 /**
  * "Below zero up to" takes the year's credits still to come in advance: not available when they're all credited at
- * once, and never more than the year's days (mirrors LeavePlanService#validateAdvanceLimit).
+ * once, and never more than what is still to come after the first credit (mirrors LeavePlanService#validateAdvanceLimit).
  */
 export function advanceLimitError(t: LeaveType, limit: number | null, days: number | null, frequency: CreditFrequency,
   timing: CreditTiming): string | null {
@@ -319,7 +336,11 @@ export function advanceLimitError(t: LeaveType, limit: number | null, days: numb
   if (creditedAllAtOnce(frequency, timing)) {
     return `${t.name}: "below zero" isn't available when the leave is credited all at once`;
   }
-  if (days != null && limit > days) return `${t.name}: "below zero" can't be more than the yearly quota of ${dayText(days)}`;
+  const ceiling = advanceCeiling(days, frequency, timing);
+  if (ceiling != null && limit > ceiling) {
+    return `${t.name}: "below zero" can't be more than ${dayText(ceiling)} (${timing === 'END'
+      ? 'the year\'s days, all still to come' : 'the credits still to come after the first credit'})`;
+  }
   return null;
 }
 

@@ -568,12 +568,39 @@ class LeavePlanServiceTest {
         assertEquals(1, service.validateRules(List.of(
                 new TypeRuleRequest(paid.getId(), BigDecimal.TEN, "YEARLY", false, null, null, null, null, two, atEnd))).size());
 
-        // Never more than the year's days.
+        // Never more than the credits still to come after the first credit (1.5 quarterly: 1.5 - 0.38 = 1.12).
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> service.validateRules(List.of(
                 new TypeRuleRequest(paid.getId(), new BigDecimal("1.5"), "QUARTERLY", false, null, null, null, null, two))));
-        assertTrue(e.getMessage().contains("can't be more than the yearly quota of 1.5 days"), e.getMessage());
+        assertTrue(e.getMessage().contains("can't be more than 1.12 days (the credits still to come after the first credit)"),
+                e.getMessage());
+        // 2 days half-yearly: 1 is credited on day one, so only 1 is still to come.
+        e = assertThrows(IllegalArgumentException.class, () -> service.validateRules(List.of(
+                new TypeRuleRequest(paid.getId(), new BigDecimal("2"), "HALF_YEARLY", false, null, null, null, null, two))));
+        assertTrue(e.getMessage().contains("can't be more than 1 day (the credits still to come"), e.getMessage());
+        // Exactly the ceiling saves; at the end of each period the whole year is still to come.
         assertEquals(1, service.validateRules(List.of(
-                new TypeRuleRequest(paid.getId(), new BigDecimal("2"), "HALF_YEARLY", false, null, null, null, null, two))).size());
+                new TypeRuleRequest(paid.getId(), new BigDecimal("4"), "HALF_YEARLY", false, null, null, null, null, two))).size());
+        assertEquals(1, service.validateRules(List.of(
+                new TypeRuleRequest(paid.getId(), new BigDecimal("2"), "HALF_YEARLY", false, null, null, null, null, two, atEnd))).size());
+        e = assertThrows(IllegalArgumentException.class, () -> service.validateRules(List.of(
+                new TypeRuleRequest(paid.getId(), new BigDecimal("1.5"), "MONTHLY", false, null, null, null, null, two, atEnd))));
+        assertTrue(e.getMessage().contains("can't be more than 1.5 days (the year's days, all still to come)"), e.getMessage());
+    }
+
+    @Test
+    void advanceCeiling_isTheCreditsStillToComeAfterTheFirstCredit() {
+        BigDecimal fifteen = new BigDecimal("15");
+        assertEquals(0, new BigDecimal("13.75").compareTo(LeavePlanService.advanceCeiling(fifteen, "MONTHLY", false)));
+        assertEquals(0, new BigDecimal("11.25").compareTo(LeavePlanService.advanceCeiling(fifteen, "QUARTERLY", false)));
+        assertEquals(0, new BigDecimal("7.5").compareTo(LeavePlanService.advanceCeiling(fifteen, "HALF_YEARLY", false)));
+        assertEquals(0, BigDecimal.ZERO.compareTo(LeavePlanService.advanceCeiling(fifteen, "YEARLY", false)));
+        assertEquals(0, BigDecimal.ZERO.compareTo(LeavePlanService.advanceCeiling(fifteen, null, false)));
+        assertEquals(0, new BigDecimal("11").compareTo(LeavePlanService.advanceCeiling(new BigDecimal("12"), "MONTHLY", false)));
+        // The first credit is rounded half up to 2 decimals, like the credit schedule: 10 / 12 = 0.83.
+        assertEquals(0, new BigDecimal("9.17").compareTo(LeavePlanService.advanceCeiling(BigDecimal.TEN, "MONTHLY", false)));
+        for (String f : new String[] { "MONTHLY", "QUARTERLY", "HALF_YEARLY", "YEARLY" }) {
+            assertEquals(0, fifteen.compareTo(LeavePlanService.advanceCeiling(fifteen, f, true)), f);
+        }
     }
 
     @Test

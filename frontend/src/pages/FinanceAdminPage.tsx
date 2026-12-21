@@ -6,7 +6,7 @@ import { TabBar, type TabDef } from '../components/TabBar';
 import { useAuthStore } from '../store/authStore';
 import { MySalaryPanel, MyPayslipsPanel, MyIncomeTaxPanel, useLoad, Status } from './MyPayPanels';
 import { DeclarationPanel, PreviousIncomePanel, FormsPanel } from './MyTaxPanels';
-import { adminTaxApi, financeAdminApi, CATEGORY_LABEL, type FinancialDetails, type QueueRow, type Partner, type TaxRules, type Slab, type DeclCategory } from '../api/myTax';
+import { adminTaxApi, financeAdminApi, CATEGORY_LABEL, type FinancialDetails, type QueueRow, type TaxSettings, type ApprovalRow, type Partner, type TaxRules, type Slab, type DeclCategory } from '../api/myTax';
 import { panelStyle, thStyle, tdStyle, inputStyle, labelStyle, fmtCurrency, fmtDate, fmtDateTime, SectionHead, BtnPrimary, BtnGhost, EmployeePicker } from './payroll/payrollShared';
 
 // US-F15 / F11 / F17 / F18 - Super Admin finance console. The server gates every call on payroll:CONFIGURE:ALL.
@@ -21,6 +21,20 @@ const EMP_TABS: TabDef<string>[] = [
   { key: 'income-tax', label: 'Income Tax' }, { key: 'declaration', label: 'Declarations' }, { key: 'previous', label: 'Previous Income' }, { key: 'forms', label: 'Forms' },
 ];
 const IFSC = /^[A-Za-z]{4}0[A-Za-z0-9]{6}$/;
+const NAME = /^[A-Za-z]+(?:[ '.&-][A-Za-z]+)*$/;
+/** Bank & Statutory field rules - every field is optional, but a value that is given must be well formed (same rules the server applies). */
+const BANK_RULES: { key: keyof FinancialDetails; test: (v: string) => boolean; msg: string }[] = [
+  { key: 'bankName', test: v => NAME.test(v), msg: 'Letters and spaces only' },
+  { key: 'bankAccountNumber', test: v => /^\d{9,18}$/.test(v), msg: '9 to 18 digits' },
+  { key: 'bankIfsc', test: v => IFSC.test(v), msg: '11 characters, and the 5th must be 0' },
+  { key: 'accountHolderName', test: v => NAME.test(v), msg: 'Letters and spaces only' },
+  { key: 'panNumber', test: v => /^[A-Z]{5}\d{4}[A-Z]$/.test(v), msg: 'Format ABCDE1234F' },
+  { key: 'uanNumber', test: v => /^\d{12}$/.test(v), msg: 'Exactly 12 digits' },
+  { key: 'pfNumber', test: v => /^[A-Za-z0-9/-]{5,30}$/.test(v), msg: '5 to 30 letters, digits, / or -' },
+  { key: 'nameAsPerPf', test: v => NAME.test(v), msg: 'Letters and spaces only' },
+  { key: 'esiNumber', test: v => /^\d{10,17}$/.test(v), msg: '10 to 17 digits' },
+  { key: 'professionalTaxNumber', test: v => /^[A-Za-z0-9/-]{5,30}$/.test(v), msg: '5 to 30 letters, digits, / or -' },
+];
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return <label style={{ display: 'block' }}><span style={labelStyle}>{label}</span>{children}</label>;
@@ -100,7 +114,7 @@ function EmployeeSection({ token, api, uid, sub }: { token: string; api: ReturnT
   const taxApi = useMemo(() => adminTaxApi(token, uid), [token, uid]);
   const [period, setPeriod] = useState<string | null>(null);
   const periods = useLoad(() => api.payslipPeriods(uid), [api, uid]);
-  if (sub === 'summary') return <BankStatutory api={api} uid={uid} />;
+  if (sub === 'summary') return <><BankStatutory api={api} uid={uid} /><AdminRegime api={api} uid={uid} /></>;
   if (sub === 'salary') return <MySalaryPanel token={token} uid={uid} />;
   if (sub === 'income-tax') return <MyIncomeTaxPanel token={token} uid={uid} />;
   if (sub === 'payslips') return <MyPayslipsPanel token={token} uid={uid} periods={periods.data ?? []} selected={period} downloading={null} onSelect={setPeriod} onDownload={() => {}} />;
@@ -117,10 +131,19 @@ function BankStatutory({ api, uid }: { api: ReturnType<typeof financeAdminApi>; 
   useEffect(() => setF(data ?? null), [data]);
   if (!f) return <Status error={error} />;
   const set = <K extends keyof FinancialDetails>(k: K, v: FinancialDetails[K]) => setF({ ...f, [k]: v });
+  const errors: Partial<Record<keyof FinancialDetails, string>> = {};
+  for (const r of BANK_RULES) { const v = ((f[r.key] as string | null) ?? '').trim(); if (v && !r.test(v)) errors[r.key] = r.msg; }
+  if (f.pfEnabled && !(f.pfNumber ?? '').trim()) errors.pfNumber = 'Required when PF is enabled';
+  if (f.esiEnabled && !(f.esiNumber ?? '').trim()) errors.esiNumber = 'Required when ESI is enabled';
+  const hasErrors = Object.keys(errors).length > 0;
+  const upper = new Set<keyof FinancialDetails>(['panNumber', 'bankIfsc']);
   const text = (k: keyof FinancialDetails, label: string) => (
-    <Field label={label}><input style={inputStyle} value={(f[k] as string | null) ?? ''} onChange={e => set(k, e.target.value as never)} /></Field>
+    <Field label={label}>
+      <input style={inputStyle} value={(f[k] as string | null) ?? ''} aria-invalid={!!errors[k]}
+        onChange={e => set(k, (upper.has(k) ? e.target.value.toUpperCase() : e.target.value) as never)} />
+      {errors[k] && <span role="alert" style={{ color: 'var(--err, #b91c1c)', fontSize: 12 }}>{errors[k]}</span>}
+    </Field>
   );
-  const badIfsc = !!f.bankIfsc && !IFSC.test(f.bankIfsc);
   const save = async () => {
     setMsg(null);
     try {
@@ -133,11 +156,7 @@ function BankStatutory({ api, uid }: { api: ReturnType<typeof financeAdminApi>; 
     <div style={{ ...panelStyle, padding: '18px 20px' }}>
       <SectionHead title={`${f.employeeName} (${f.employeeCode})`} />
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14 }}>
-        {text('bankName', 'Bank name')}{text('bankAccountNumber', 'Account number')}
-        <Field label="IFSC">
-          <input style={inputStyle} value={f.bankIfsc ?? ''} onChange={e => set('bankIfsc', e.target.value.toUpperCase())} aria-invalid={badIfsc} />
-          {badIfsc && <span style={{ color: 'var(--err, #b91c1c)', fontSize: 12 }}>11 characters, and the 5th must be 0</span>}
-        </Field>
+        {text('bankName', 'Bank name')}{text('bankAccountNumber', 'Account number')}{text('bankIfsc', 'IFSC')}
         {text('accountHolderName', 'Name on account')}{text('panNumber', 'PAN')}{text('uanNumber', 'UAN')}
         {text('pfNumber', 'PF number')}{text('nameAsPerPf', 'Name as per PF')}{text('esiNumber', 'ESI number')}{text('professionalTaxNumber', 'PT number')}
         <Field label="PF join date"><input type="date" style={inputStyle} value={f.pfRegistrationDate ?? ''} onChange={e => set('pfRegistrationDate', e.target.value || null)} /></Field>
@@ -145,9 +164,10 @@ function BankStatutory({ api, uid }: { api: ReturnType<typeof financeAdminApi>; 
         <Field label="ESI enabled"><input type="checkbox" checked={f.esiEnabled} onChange={e => set('esiEnabled', e.target.checked)} /></Field>
       </div>
       <div style={{ display: 'flex', gap: 10, marginTop: 16, flexWrap: 'wrap' }}>
-        <BtnPrimary onClick={save} disabled={badIfsc}>Save</BtnPrimary>
+        <BtnPrimary onClick={save} disabled={hasErrors}>Save</BtnPrimary>
         <BtnGhost onClick={async () => { try { await api.unlockRegime(uid); setMsg('Regime change unlocked for this employee (one time).'); } catch (e) { setMsg(e instanceof Error ? e.message : 'Failed'); } }}>Unlock tax regime change</BtnGhost>
       </div>
+      {hasErrors && <div role="alert" style={{ color: 'var(--err, #b91c1c)', fontSize: 12, marginTop: 8 }}>Fix the highlighted fields to save.</div>}
       {msg && <div role="status" style={{ ...muted, marginTop: 10 }}>{msg}</div>}
     </div>
   );
@@ -164,6 +184,7 @@ function ProofQueue({ api }: { api: ReturnType<typeof financeAdminApi> }) {
   const { data, error } = useLoad<QueueRow[]>(() => api.queue({ employeeId: emp || undefined, category, status }), [api, emp, category, status, rev]);
   return (
     <>
+      <ApprovalQueue api={api} />
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 16, alignItems: 'flex-end' }}>
         <div style={{ minWidth: 260 }}><EmployeePicker value={emp} onChange={setEmp} options={(people.data ?? []).map(p => ({ id: p.id, label: `${p.name} (${p.code})` }))} /></div>
         <select value={category} onChange={e => setCategory(e.target.value)} aria-label="Category" style={{ padding: 8, borderRadius: 6 }}>
@@ -209,6 +230,138 @@ function QueueCard({ r, api, onDone }: { r: QueueRow; api: ReturnType<typeof fin
   );
 }
 
+// ── TX-03: tax and deduction settings, declaration approvals, admin regime ──
+
+type Api = ReturnType<typeof financeAdminApi>;
+
+function Check({ label, checked, onChange, indent, hint }: { label: string; checked: boolean; onChange: (v: boolean) => void; indent?: boolean; hint?: string }) {
+  return (
+    <label style={{ display: 'block', fontSize: 13, color: 'var(--txt)', margin: '6px 0', marginLeft: indent ? 24 : 0 }}>
+      <input type="checkbox" checked={checked} onChange={e => onChange(e.target.checked)} /> {label}
+      {hint && <span style={{ display: 'block', ...muted, marginLeft: 22 }}>{hint}</span>}
+    </label>
+  );
+}
+
+function NumberField({ label, value, min, max, onChange }: { label: string; value: number; min: number; max?: number; onChange: (n: number) => void }) {
+  return <Field label={label}><input type="number" min={min} max={max} style={{ ...inputStyle, width: 120 }} value={value} onChange={e => onChange(Number(e.target.value))} /></Field>;
+}
+
+function TaxSettingsCard({ api }: { api: Api }) {
+  const [rev, setRev] = useState(0);
+  const { data } = useLoad(() => api.taxSettings(), [api, rev]);
+  const [s, setS] = useState<TaxSettings | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [warnings, setWarnings] = useState<string[]>([]);
+  useEffect(() => { if (data) setS(data); }, [data]);
+  if (!s) return <Card title="Tax and deduction settings"><div style={muted}>Loading…</div></Card>;
+  const set = <K extends keyof TaxSettings>(k: K, v: TaxSettings[K]) => setS(prev => (prev ? { ...prev, [k]: v } : prev));
+  const dayOk = s.monthlyCutoffDay >= 1 && s.monthlyCutoffDay <= 28;
+  const save = async () => {
+    setMsg(null); setWarnings([]);
+    try { const r = await api.saveTaxSettings(s); setWarnings(r.warnings); setMsg('Saved'); setRev(x => x + 1); }
+    catch (e) { setMsg(e instanceof Error ? e.message : 'Failed'); }
+  };
+  return (
+    <Card title="Tax and deduction settings">
+      <strong style={{ color: 'var(--txt)' }}>Income tax declarations</strong>
+      <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', margin: '8px 0' }}>
+        <NumberField label="Monthly cut-off day (1 to 28)" value={s.monthlyCutoffDay} min={1} max={28} onChange={n => set('monthlyCutoffDay', n)} />
+        <NumberField label="New joiners can declare within (days)" value={s.newJoinerDeclarationDays} min={0} onChange={n => set('newJoinerDeclarationDays', n)} />
+        <Field label="New joiner final cut-off"><input type="date" style={inputStyle} value={s.newJoinerDeclarationFinalCutoff ?? ''} onChange={e => set('newJoinerDeclarationFinalCutoff', e.target.value || null)} /></Field>
+      </div>
+      <div style={muted}>Declarations made after the monthly cut-off day count from the next month&apos;s TDS. The financial-year cut-off is the Investment Declaration window&apos;s close date under Windows.</div>
+      <Check label="Require approval for any change to declarations submitted before the cut-off" checked={s.requireApprovalForChanges} onChange={v => set('requireApprovalForChanges', v)} />
+      <Check label="Allow employees to submit declarations after the cut-off" checked={s.allowLateDeclarations} onChange={v => set('allowLateDeclarations', v)} />
+      {s.allowLateDeclarations && <Check indent label="Require approval for late declarations" checked={s.requireApprovalForLate} onChange={v => set('requireApprovalForLate', v)} />}
+      <Check label="Send reminder emails" checked={s.remindersEnabled} onChange={v => set('remindersEnabled', v)}
+        hint="Reminds employees of an approaching cut-off, emails the payroll admin about pending items, and emails the employee when a declaration or proof is approved or rejected." />
+
+      <strong style={{ color: 'var(--txt)', display: 'block', marginTop: 14 }}>Proofs</strong>
+      <Check label="Employees must submit proof of declarations" checked={s.proofsRequired} onChange={v => set('proofsRequired', v)}
+        hint={s.proofsRequired ? undefined : 'Declared amounts count without proof, and the proof window is for information only.'} />
+      <div style={muted}>The proof cut-off date is the Proof Submission window&apos;s close date under Windows.</div>
+
+      <strong style={{ color: 'var(--txt)', display: 'block', marginTop: 14 }}>Tax regime</strong>
+      <Check label="Allow employees to opt in/out of the new regime" checked={s.allowRegimeChoice} onChange={v => set('allowRegimeChoice', v)}
+        hint={s.allowRegimeChoice ? undefined : 'Only the admin can set an employee\u2019s regime; the employee sees it read-only.'} />
+      <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', margin: '8px 0' }}>
+        <NumberField label="New joiners can choose within (days)" value={s.newJoinerRegimeDays} min={0} onChange={n => set('newJoinerRegimeDays', n)} />
+        <Field label="New joiner regime final cut-off"><input type="date" style={inputStyle} value={s.newJoinerRegimeFinalCutoff ?? ''} onChange={e => set('newJoinerRegimeFinalCutoff', e.target.value || null)} /></Field>
+      </div>
+      <div style={muted}>The regime cut-off for existing employees is the Tax Regime Change window under Windows.</div>
+
+      <strong style={{ color: 'var(--txt)', display: 'block', marginTop: 14 }}>Professional Tax</strong>
+      <Check label="Professional Tax applies" checked={s.professionalTaxEnabled} onChange={v => set('professionalTaxEnabled', v)}
+        hint={s.professionalTaxEnabled ? undefined : 'Process Payroll calculates no PT; the PT override tab and the PT card in Payroll Outcome are hidden.'} />
+
+      <div style={{ marginTop: 14 }}><BtnPrimary onClick={save} disabled={!dayOk}>Save settings</BtnPrimary></div>
+      {!dayOk && <div role="alert" style={{ color: 'var(--err, #b91c1c)', fontSize: 13, marginTop: 6 }}>The monthly cut-off day must be between 1 and 28.</div>}
+      {warnings.map(w => <div key={w} role="status" style={{ color: 'var(--warn, #b45309)', fontSize: 13, marginTop: 6 }}>{w}</div>)}
+      {msg && <div role="status" style={{ ...muted, marginTop: 6 }}>{msg}</div>}
+    </Card>
+  );
+}
+
+function ApprovalQueue({ api }: { api: Api }) {
+  const [rev, setRev] = useState(0);
+  const [comment, setComment] = useState<Record<string, string>>({});
+  const [err, setErr] = useState<string | null>(null);
+  const { data } = useLoad<ApprovalRow[]>(() => api.approvals(), [api, rev]);
+  if (!data || data.length === 0) return null;
+  const decide = async (id: string, approve: boolean) => {
+    setErr(null);
+    try { await api.decideApproval(id, { approve, comment: comment[id] }); setRev(x => x + 1); }
+    catch (e) { setErr(e instanceof Error ? e.message : 'Failed'); }
+  };
+  return (
+    <Card title="Declarations waiting for approval">
+      {err && <div role="alert" style={{ color: 'var(--err, #b91c1c)', fontSize: 13, marginBottom: 8 }}>{err}</div>}
+      {data.map(r => (
+        <div key={r.declarationId} style={{ padding: '10px 0', borderTop: '1px solid var(--line)' }}>
+          <div style={{ color: 'var(--txt)' }}>
+            <strong>{r.employeeName}</strong> ({r.employeeCode}) · {CATEGORY_LABEL[r.category]} · {r.name} · {fmtCurrency(r.amount)}
+            {r.late && <span style={{ color: 'var(--warn, #b45309)' }}> · late</span>}
+          </div>
+          <div style={muted}>
+            {r.status === 'PENDING' ? 'New declaration' : r.pendingDelete ? 'Requested deletion' : `Requested change to ${r.pendingName} · ${fmtCurrency(r.pendingAmount ?? 0)}`}
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+            <input aria-label="Comment" placeholder="Comment (required to reject)" value={comment[r.declarationId] ?? ''} onChange={e => setComment(c => ({ ...c, [r.declarationId]: e.target.value }))} style={{ ...inputStyle, flex: '2 1 220px', width: 'auto' }} />
+            <BtnPrimary onClick={() => decide(r.declarationId, true)}>Approve</BtnPrimary>
+            <BtnGhost onClick={() => decide(r.declarationId, false)}>Reject</BtnGhost>
+          </div>
+        </div>
+      ))}
+    </Card>
+  );
+}
+
+/** Set one employee's regime on their behalf: the only way when employees may not choose themselves. */
+function AdminRegime({ api, uid }: { api: Api; uid: string }) {
+  const [rev, setRev] = useState(0);
+  const [msg, setMsg] = useState<string | null>(null);
+  const { data } = useLoad(() => api.regimeOf(uid), [api, uid, rev]);
+  if (!data) return null;
+  const set = async (r: 'OLD' | 'NEW') => {
+    setMsg(null);
+    try { await api.setRegime(uid, r); setMsg('Regime updated'); setRev(x => x + 1); }
+    catch (e) { setMsg(e instanceof Error ? e.message : 'Failed'); }
+  };
+  return (
+    <Card title="Tax regime">
+      <div style={{ color: 'var(--txt)', marginBottom: 8 }}>
+        {data.regime === 'OLD' ? 'Old Regime' : 'New Regime'}{!data.canChoose && <span style={muted}> · employees cannot change this themselves</span>}
+      </div>
+      <div style={{ display: 'flex', gap: 8 }}>
+        <BtnGhost onClick={() => set('NEW')} disabled={data.regime === 'NEW'}>Set New Regime</BtnGhost>
+        <BtnGhost onClick={() => set('OLD')} disabled={data.regime === 'OLD'}>Set Old Regime</BtnGhost>
+      </div>
+      {msg && <div role="status" style={{ ...muted, marginTop: 8 }}>{msg}</div>}
+    </Card>
+  );
+}
+
 // ── configuration (F17 + F13 publish + F14 partners) ────────────────────────
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -217,6 +370,7 @@ const curFy = () => { const n = new Date(); return n.getMonth() >= 3 ? n.getFull
 function Configuration({ api }: { api: ReturnType<typeof financeAdminApi> }) {
   return (
     <>
+      <TaxSettingsCard api={api} />
       <WindowsCard api={api} />
       <FormAndDueDate api={api} />
       <PartnersCard api={api} />
@@ -239,17 +393,22 @@ function WindowsCard({ api }: { api: ReturnType<typeof financeAdminApi> }) {
   useEffect(() => { data?.forEach(w => w.opensOn && w.closesOn && setForm(f => ({ ...f, [w.kind]: { opensOn: w.opensOn!, closesOn: w.closesOn!, monthly: w.monthly } }))); }, [data]);
   const save = async (kind: 'DECLARATION' | 'PROOF' | 'REGIME') => {
     setMsg(null);
-    try { await (kind === 'REGIME' ? api.setRegimeWindow(form.REGIME) : api.setWindow(kind, form[kind])); setMsg('Saved'); setRev(r => r + 1); }
+    try {
+      await (kind === 'REGIME' ? api.setRegimeWindow(form.REGIME) : api.setWindow(kind, form[kind]));
+      // best practice (not a block): leave at least 30 days between the declaration and proof cut-offs
+      const gap = (new Date(form.PROOF.closesOn).getTime() - new Date(form.DECLARATION.closesOn).getTime()) / 86400000;
+      setMsg(kind !== 'REGIME' && gap < 30 ? 'Saved. Best practice: set the proof cut-off at least 30 days after the declaration cut-off.' : 'Saved');
+      setRev(r => r + 1);
+    }
     catch (e) { setMsg(e instanceof Error ? e.message : 'Failed'); }
   };
   return (
     <Card title="Windows">
       {(['DECLARATION', 'PROOF', 'REGIME'] as const).map(k => (
         <div key={k} style={{ display: 'flex', gap: 12, alignItems: 'flex-end', flexWrap: 'wrap', marginBottom: 12 }}>
-          <strong style={{ width: 170, color: 'var(--txt)' }}>{k === 'DECLARATION' ? 'Investment Declaration' : k === 'PROOF' ? 'Proof Submission' : 'Tax Regime Change'}</strong>
+          <strong style={{ width: 170, color: 'var(--txt)' }}>{k === 'DECLARATION' ? 'Investment Declaration (FY cut-off)' : k === 'PROOF' ? 'Proof Submission (proof cut-off)' : 'Tax Regime Change (existing employees)'}</strong>
           <Field label="Opens"><input type="date" style={inputStyle} value={form[k].opensOn} onChange={e => setForm(f => ({ ...f, [k]: { ...f[k], opensOn: e.target.value } }))} /></Field>
           <Field label="Closes"><input type="date" style={inputStyle} value={form[k].closesOn} onChange={e => setForm(f => ({ ...f, [k]: { ...f[k], closesOn: e.target.value } }))} /></Field>
-          {k !== 'REGIME' && <label style={{ fontSize: 13 }}><input type="checkbox" checked={form[k].monthly} onChange={e => setForm(f => ({ ...f, [k]: { ...f[k], monthly: e.target.checked } }))} /> Only 1st to 22nd of each month</label>}
           <BtnPrimary onClick={() => save(k)}>Save</BtnPrimary>
         </div>
       ))}

@@ -43,6 +43,7 @@ public class PayrollOutcomeService {
     private final ExitDocumentService exitDocumentService;
     private final UserRepository userRepository;
     private final AuditService auditService;
+    private final TaxSettingsService taxSettings;
 
     // ------------------------------------------------------------------ cards
 
@@ -72,7 +73,7 @@ public class PayrollOutcomeService {
                 new PayablesCard(toPay, bank, cheque, cash, paid),
                 new TdsCard(count(byName, "TDS"), sum(byName, "TDS"), BigDecimal.ZERO, BigDecimal.ZERO),
                 share(byName, "PF", "Employer PF"),
-                new TaxCard(count(byName, "Professional Tax"), sum(byName, "Professional Tax")),
+                taxSettings.professionalTaxEnabled() ? new TaxCard(count(byName, "Professional Tax"), sum(byName, "Professional Tax")) : null,
                 nonZero(share(byName, "ESI", "Employer ESI")),
                 nonZero(share(byName, "Labour Welfare Fund", "Employer LWF")));
     }

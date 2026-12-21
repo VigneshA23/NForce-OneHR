@@ -75,7 +75,9 @@ import static java.math.BigDecimal.ZERO;
  * have stays. Plan changes re-credit months already credited through {@link #reconcile}.
  *
  * <p>YE-06: a month {@code m} of {@code year} is the m-th month of that leave year ({@link LeaveYear}): month 1 is
- * April for an April–March leave year, January (the calendar's numbering) for the default.
+ * April for an April–March leave year, January (the calendar's numbering) for the default. A year a leave-year change
+ * stretched or shrank has {@link LeaveYear#monthsIn} months (1 to 23), each earning the same monthly share — months
+ * past the 12th form periods of their own (a quarter, a half-year, or for YEARLY a part-year credited at once).
  */
 @Slf4j
 @Service
@@ -215,8 +217,10 @@ public class LeaveAccrualService {
     public static Map<Integer, BigDecimal> schedule(IntFunction<MonthRule> ruleOfMonth, LocalDate joining,
                                                     LocalDate lastWorkingDay, int year) {
         TreeMap<Integer, BigDecimal> out = new TreeMap<>();
-        int first = joining == null || LeaveYear.of(joining) < year ? 1 : LeaveYear.of(joining) == year ? LeaveYear.monthIndex(joining) : 13;
-        int last = lastWorkingDay == null || LeaveYear.of(lastWorkingDay) > year ? 12
+        // A year reshaped by a leave-year change has more or fewer than 12 months; each month still earns quota/12.
+        int months = LeaveYear.monthsIn(year);
+        int first = joining == null || LeaveYear.of(joining) < year ? 1 : LeaveYear.of(joining) == year ? LeaveYear.monthIndex(joining) : months + 1;
+        int last = lastWorkingDay == null || LeaveYear.of(lastWorkingDay) > year ? months
                 : LeaveYear.of(lastWorkingDay) == year ? LeaveYear.monthIndex(lastWorkingDay) : 0;
         Map<Integer, MonthRule> rules = new HashMap<>();
         Set<Integer> partial = new HashSet<>();
@@ -670,6 +674,37 @@ public class LeaveAccrualService {
         return out;
     }
 
+    /** One employee's yearly entitlement of a leave type over one leave year, under two leave-year calendars. */
+    public record EntitlementChange(UUID employeeUserId, LeaveType type, BigDecimal before, BigDecimal after) {}
+
+    /**
+     * Leave-year change preview: what every employed employee's regular paid types add up to over leave year {@code year}
+     * under {@code before} and under {@code after} — the credits a stretched year gains (months 13+ at the monthly rate)
+     * or a shrunk one loses. Only employees whose total differs are returned; nothing is written. One catalog and one
+     * profile query for everyone, the rest in memory.
+     */
+    @Transactional(readOnly = true)
+    public List<EntitlementChange> entitlementChanges(int year, LeaveYearCalendar before, LeaveYearCalendar after) {
+        List<LeaveEmployeeProfile> employees = employeeRepository.findLeaveProfiles().stream()
+                .filter(LeaveEmployeeProfile::employed).toList();
+        LeavePlanCatalog catalog = planRuleService.catalogForAll();
+        List<EntitlementChange> out = new ArrayList<>();
+        for (LeaveType type : leaveTypeRepository.findByActiveTrueOrderByNameAsc()) {
+            if (!type.isAnnualBalance()) continue;
+            for (LeaveEmployeeProfile p : employees) {
+                BigDecimal b = LeaveYear.using(before, () -> yearTotal(catalog, p, type, year));
+                BigDecimal a = LeaveYear.using(after, () -> yearTotal(catalog, p, type, year));
+                if (a.compareTo(b) != 0) out.add(new EntitlementChange(p.userId(), type, b, a));
+            }
+        }
+        return out;
+    }
+
+    private static BigDecimal yearTotal(LeavePlanCatalog catalog, LeaveEmployeeProfile p, LeaveType type, int year) {
+        return schedule(m -> monthRule(catalog, p.userId(), p, type, year, m, true), p.joiningDate(), p.lastWorkingDay(), year)
+                .values().stream().reduce(ZERO, BigDecimal::add);
+    }
+
     /** A (leave type, leave year) and the days the next crediting run would credit for it. */
     public record DueCredit(LeaveType type, int year, BigDecimal days) {}
 
@@ -696,6 +731,19 @@ public class LeaveAccrualService {
             }
         }
         return out;
+    }
+
+    /**
+     * Writes re-credits worked out by {@link #recredits} (a leave-year change keeps only the months it re-works). Returns
+     * the number of balance rows changed.
+     */
+    @Transactional
+    public int applyRecredits(Collection<Recredit> recredits) {
+        int changed = 0;
+        for (Recredit r : recredits) {
+            if (apply(r)) changed++;
+        }
+        return changed;
     }
 
     /** Writes one {@link Recredit}: the month rows, the ledger and the balance. True when the credited total changed. */

@@ -167,10 +167,34 @@ public class ExceptionService {
      * arrivals / early departures / missing punches even when nobody has opened the Exceptions
      * dashboard since they happened and the nightly job hasn't run yet.
      */
-    @Transactional
     public void detectForCaller(String actorEmail, LocalDate from, LocalDate to) {
-        detectExceptions(resolveCallerScopeIds(actorEmail, "attendance"), from, to);
+        TransactionTemplate resolveTx = new TransactionTemplate(transactionManager);
+        List<UUID> scopeIds = resolveTx.execute(s -> resolveCallerScopeIds(actorEmail, "attendance"));
+        if (scopeIds == null || scopeIds.isEmpty()) return;
+        // For HR this is every employee. Doing them all in one transaction ran into the 30s transaction timeout, so
+        // the Regularize & Cancel Penalties page never loaded ("unexpected error"). So: a small batch per
+        // transaction, one failed batch costs only itself, and the pass stops once the time budget is spent; the
+        // nightly evaluation picks up whatever was left, so the page still opens fast.
+        TransactionTemplate batchTx = new TransactionTemplate(transactionManager);
+        batchTx.setTimeout(120);
+        long deadline = System.nanoTime() + DETECT_TIME_BUDGET_NANOS;
+        for (int i = 0; i < scopeIds.size(); i += DETECT_BATCH_SIZE) {
+            if (System.nanoTime() > deadline) {
+                log.warn("Penalty detection for {} stopped at {} of {} employees (time budget); the nightly run covers the rest",
+                        actorEmail, i, scopeIds.size());
+                break;
+            }
+            List<UUID> batch = scopeIds.subList(i, Math.min(i + DETECT_BATCH_SIZE, scopeIds.size()));
+            try {
+                batchTx.executeWithoutResult(s -> detectExceptions(batch, from, to));
+            } catch (RuntimeException e) {
+                log.error("Penalty detection failed for a batch of {} employees ({} to {}); skipped for this view", batch.size(), from, to, e);
+            }
+        }
     }
+
+    private static final int DETECT_BATCH_SIZE = 25;
+    private static final long DETECT_TIME_BUDGET_NANOS = 20_000_000_000L;
 
     /**
      * {@code module}:VIEW:ALL (seeded: HR_ADMIN, SUPER_ADMIN) is company-wide; :TEAM (adds MANAGER)

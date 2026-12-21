@@ -174,6 +174,45 @@ class WfhAnchorServiceTest {
     }
 
     @Test
+    void theTeamDropdown_listsOnlyTheManagersOwnTeam_butEveryTeamForHr() {
+        UUID otherManager = UUID.randomUUID();
+        Employee mine = emp("Mine", "HYBRID"), theirs = emp("Theirs", "HYBRID");
+        givenManagerOf(mine, managerId);
+        givenManagerOf(theirs, otherManager);
+        when(historyRepository.findByEffectiveToIsNull()).thenReturn(List.of(
+                com.nforce.onehr.entity.EmployeeManagerHistory.builder().employeeUserId(mine.getUserId()).managerUserId(managerId).build(),
+                com.nforce.onehr.entity.EmployeeManagerHistory.builder().employeeUserId(theirs.getUserId()).managerUserId(otherManager).build()));
+        when(employeeRepository.findAllActiveWithDetails()).thenReturn(List.of(mine, theirs));
+        when(employeeRepository.findById(any())).thenReturn(Optional.empty());
+
+        WfhAnchorDtos.Scopes asManager = service.scopes("mgr@test.com");
+        assertEquals(List.of(managerId), asManager.teams().stream().map(WfhAnchorDtos.ScopeOption::id).toList());
+        assertTrue(asManager.departments().isEmpty() && asManager.locations().isEmpty());
+
+        WfhAnchorDtos.Scopes asHr = service.scopes("hr@test.com");
+        assertEquals(2, asHr.teams().size());
+    }
+
+    @Test
+    void aManagerWhoAlsoConfiguresShifts_isStillLimitedToTheirOwnTeam() {
+        EffectivePermissionService perms = SeedMatrix.permissionService(Map.of("SHIFT_MANAGER",
+                Map.of("attendance_requests:APPROVE", "TEAM", "organization_shifts:CONFIGURE", "ALL")));
+        WfhAnchorService svc = new WfhAnchorService(ruleRepository, employeeRepository, userRepository, historyRepository, departmentRepository,
+                locationRepository, perms, auditService, workingDayService, requestRepository, leaveRequestRepository,
+                new AuditSnapshotSerializer(new com.fasterxml.jackson.databind.ObjectMapper()));
+        User shiftManager = User.builder().id(UUID.randomUUID()).email("shift@test.com").roles(Set.of(com.nforce.onehr.entity.Role.builder().code("SHIFT_MANAGER").build())).build();
+        when(userRepository.findByEmail("shift@test.com")).thenReturn(Optional.of(shiftManager));
+        lenient().when(employeeRepository.findAllActiveWithDetails()).thenReturn(List.of());
+
+        WfhAnchorDtos.Scopes scopes = svc.scopes("shift@test.com");
+
+        assertEquals(List.of(shiftManager.getId()), scopes.teams().stream().map(WfhAnchorDtos.ScopeOption::id).toList());
+        assertTrue(scopes.departments().isEmpty() && scopes.locations().isEmpty());
+        assertThrows(IllegalArgumentException.class,
+                () -> svc.save(new WfhAnchorDtos.SaveRule("TEAM", managerId, List.of("MONDAY")), "shift@test.com"));
+    }
+
+    @Test
     void hr_setsAnyScope_andReplacesAnExistingRuleInPlace() {
         when(departmentRepository.existsById(deptId)).thenReturn(true);
         when(departmentRepository.findById(deptId)).thenReturn(Optional.of(dept));

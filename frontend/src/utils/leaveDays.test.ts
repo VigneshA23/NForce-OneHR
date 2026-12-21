@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { roundDays, daysByYear, viewableBalanceYears, yearlyQuota, yearBreakdownLabel, backdateEarliest, partialDayLabel, quarterDayHours, daysAsHours, advanceImpact, withHalfDayEdges, halfDayEdgesLabel, setLeaveYearStartMonth, getLeaveYearStartMonth, leaveYearOf, leaveYearLabel } from './leaveDays';
+import { roundDays, daysByYear, viewableBalanceYears, yearlyQuota, yearBreakdownLabel, backdateEarliest, partialDayLabel, quarterDayHours, daysAsHours, advanceImpact, withHalfDayEdges, halfDayEdgesLabel, setLeaveYearStartMonth, getLeaveYearStartMonth, leaveYearOf, leaveYearLabel, setLeaveYearRules, leaveYearStartIso, leaveYearEndIso, leaveYearMonths } from './leaveDays';
 
 describe('roundDays', () => {
   it('strips IEEE-754 noise from a subtraction of two exact 2-decimal values', () => {
@@ -161,5 +161,45 @@ describe('YE-06 leave year start month', () => {
   it('ignores an invalid month', () => {
     setLeaveYearStartMonth(13);
     expect(getLeaveYearStartMonth()).toBe(1);
+  });
+});
+
+describe('leave-year changes: one year stretched or shrunk', () => {
+  afterEach(() => setLeaveYearStartMonth(1));
+
+  it('January to April from 2027: 2026 runs to March 2027, then April-March years', () => {
+    setLeaveYearRules(1, [{ fromYear: 2027, startMonth: 4 }]);
+    expect(getLeaveYearStartMonth()).toBe(4);
+    expect(leaveYearStartIso(2026)).toBe('2026-01-01');
+    expect(leaveYearEndIso(2026)).toBe('2027-03-31');
+    expect(leaveYearMonths(2026)).toBe(15);
+    expect(leaveYearLabel(2026)).toBe('Jan 2026 – Mar 2027');
+    expect(leaveYearLabel(2027)).toBe('FY 2027-28');
+    expect(leaveYearLabel(2025)).toBe('2025');
+    expect(leaveYearOf('2027-02-10')).toBe(2026);
+    expect(leaveYearOf('2027-04-01')).toBe(2027);
+    expect(leaveYearOf('2028-03-31')).toBe(2027);
+  });
+
+  it('splits a request at the stretched year\'s new end, and no longer at 31 December', () => {
+    setLeaveYearRules(1, [{ fromYear: 2027, startMonth: 4 }]);
+    expect([...daysByYear('2026-12-30', '2027-01-02', false)]).toEqual([[2026, 4]]);
+    expect([...daysByYear('2027-03-30', '2027-04-02', false)]).toEqual([[2026, 2], [2027, 2]]);
+    expect(yearBreakdownLabel({ 2026: 2, 2027: 2 })).toBe('Jan 2026 – Mar 2027: 2d · FY 2027-28: 2d');
+  });
+
+  it('April to January from 2027: FY 2026 shrinks to December', () => {
+    setLeaveYearRules(4, [{ fromYear: 2027, startMonth: 1 }]);
+    expect(leaveYearEndIso(2026)).toBe('2026-12-31');
+    expect(leaveYearMonths(2026)).toBe(9);
+    expect(leaveYearLabel(2026)).toBe('Apr 2026 – Dec 2026');
+    expect(leaveYearLabel(2027)).toBe('2027');
+    expect(leaveYearOf('2027-02-01')).toBe(2027);
+  });
+
+  it('makes the next year viewable from the last two months of the stretched year', () => {
+    setLeaveYearRules(1, [{ fromYear: 2027, startMonth: 4 }]);
+    expect(viewableBalanceYears(new Date(2026, 11, 21))).toEqual([2026]); // December is mid-year now
+    expect(viewableBalanceYears(new Date(2027, 1, 1))).toEqual([2026, 2027]);
   });
 });

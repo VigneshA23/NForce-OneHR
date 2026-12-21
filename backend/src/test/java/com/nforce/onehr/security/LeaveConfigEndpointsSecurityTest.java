@@ -61,7 +61,7 @@ class LeaveConfigEndpointsSecurityTest {
             return new LeaveConfigController(mock(LeaveTypeService.class), mock(LeaveYearEndService.class), mock(com.nforce.onehr.service.LeaveAccrualService.class), users,
                     mock(com.nforce.onehr.service.LeaveJobMonitor.class), mock(com.nforce.onehr.service.LeaveOpeningBalanceService.class),
                     mock(com.nforce.onehr.service.LeaveService.class), mock(com.nforce.onehr.service.LeaveYearSettingsService.class),
-                    mock(com.nforce.onehr.service.LeaveBalanceService.class));
+                    mock(com.nforce.onehr.service.LeaveYearChangeService.class), mock(com.nforce.onehr.service.LeaveBalanceService.class));
         }
 
         @Bean com.nforce.onehr.controller.LeavePlanController leavePlanController() {
@@ -128,6 +128,12 @@ class LeaveConfigEndpointsSecurityTest {
                 // YE-06 leave year start month
                 Arguments.of("GET", "/api/leave-config/leave-year", null, VIEW),
                 Arguments.of("PUT", "/api/leave-config/leave-year", "{\"startMonth\":4}", CONFIGURE),
+                // changing the leave year after balances exist
+                Arguments.of("GET", "/api/leave-config/leave-year/changes", null, VIEW),
+                Arguments.of("GET", "/api/leave-config/leave-year/change-options?startMonth=4", null, CONFIGURE),
+                Arguments.of("POST", "/api/leave-config/leave-year/change/preview", "{\"startMonth\":4,\"firstNewYearStart\":\"2027-04-01\"}", CONFIGURE),
+                Arguments.of("POST", "/api/leave-config/leave-year/change", "{\"startMonth\":4,\"firstNewYearStart\":\"2027-04-01\",\"reason\":\"FY\"}", CONFIGURE),
+                Arguments.of("POST", "/api/leave-config/leave-year/changes/" + ID + "/undo", null, CONFIGURE),
                 Arguments.of("GET", "/api/leave-config/year-end/runs?fromYear=2026", null, VIEW),
                 Arguments.of("GET", "/api/leave-config/year-end/runs/" + ID, null, VIEW),
                 Arguments.of("POST", "/api/leave-config/year-end/runs", "{\"fromYear\":2026}", CONFIGURE),

@@ -330,6 +330,14 @@ entitlement**: *Below zero up to (days)* in the plan editor's request rules (`ne
 allowed, the default, so existing plans don't change). Regular paid leave with a number of days only (not unpaid,
 per-occurrence, unlimited, earned-only, Comp-Off or Optional Holiday).
 
+- **Ceiling in the editor.** Since V365 the limit only borrows credits still to come this year, so the most it can be
+  is what is still to come after the first credit: quota − quota/12 × months per period (2 decimals, half up), e.g.
+  15 days monthly 13.75, quarterly 11.25, half-yearly 7.5; credited at the end of each period, the whole quota.
+  The label shows it ("max 13.75 days") and saving refuses more (`planRules.ts#advanceCeiling` and
+  `LeavePlanService#advanceCeiling`, kept in step). V372 lowered values saved earlier above it (V365 had set every
+  limit to the type's days) to the ceiling, which changes nothing for employees: the balance check already caps by
+  credits still to come. The employee's balance card says how much of what can be applied for is in advance.
+
 - **Applying.** What can be applied for is the credited balance + credits still to come this year + the limit. The
   Request Leave form says what the request does when it takes the balance below zero: "You will go -1.5 days into
   advance leave, covered by your credits still to come this year", or, when part of it is beyond the year's

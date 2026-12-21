@@ -53,7 +53,6 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class WfhAnchorService {
 
-    static final String CONFIGURE_ALL = "organization_shifts:CONFIGURE:ALL";
     static final String APPROVE_ALL = "attendance_requests:APPROVE:ALL";
     static final String APPROVE_TEAM = "attendance_requests:APPROVE:TEAM";
     public static final String MODE_REMOTE = "REMOTE";
@@ -143,9 +142,13 @@ public class WfhAnchorService {
 
     // ---------------------------------------------------------------- setting the rules
 
-    /** HR Admin (approves for everyone) or anyone who configures organization attendance rules. */
+    /**
+     * HR: approves Work From Home for everyone. Only this opens every team, department and location. Configuring
+     * shifts (organization_shifts:CONFIGURE:ALL) used to count too, which let a manager who was also given shift
+     * administration see and change every team's office days; the Hybrid Roster follows the approval scope instead.
+     */
     private boolean isHr(User actor) {
-        return effectivePermissionService.hasAuthority(actor, APPROVE_ALL) || effectivePermissionService.hasAuthority(actor, CONFIGURE_ALL);
+        return effectivePermissionService.hasAuthority(actor, APPROVE_ALL);
     }
 
     @Transactional(readOnly = true)

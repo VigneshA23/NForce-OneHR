@@ -146,9 +146,29 @@ class LeaveYearEndNoticeServiceTest {
     @Test
     void autoDates_withAJanuaryYear_areTheOldDefaults() {
         assertNull(LeaveYearEndNoticeService.parseDates("AUTO"));
-        assertEquals(java.util.Set.of(java.time.MonthDay.of(12, 1), java.time.MonthDay.of(12, 15)), LeaveYearEndNoticeService.autoReminderDates());
-        assertEquals(java.util.Set.of(java.time.MonthDay.of(12, 1)), LeaveYearEndNoticeService.autoDigestDates());
-        assertEquals(java.util.Set.of(java.time.MonthDay.of(1, 1)), LeaveYearEndNoticeService.autoNewYearDates());
+        LocalDate on = LocalDate.of(2026, 6, 10);
+        assertEquals(java.util.Set.of(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 15)), LeaveYearEndNoticeService.autoReminderDates(on));
+        assertEquals(java.util.Set.of(LocalDate.of(2026, 12, 1)), LeaveYearEndNoticeService.autoDigestDates(on));
+        assertEquals(java.util.Set.of(LocalDate.of(2026, 1, 1)), LeaveYearEndNoticeService.autoNewYearDates(on));
+    }
+
+    @Test
+    void autoDates_inAYearStretchedToMarch_remindInItsLastMarch_notTheFirst() {
+        // 2026 stretched to 31 Mar 2027 (a change to April from FY 2027-28)
+        LeaveYear.setCalendar(LeaveYearCalendar.of(1).with(2027, 4));
+        try {
+            assertEquals(java.util.Set.of(LocalDate.of(2027, 3, 1), LocalDate.of(2027, 3, 15)),
+                    LeaveYearEndNoticeService.autoReminderDates(LocalDate.of(2026, 3, 1)));
+            assertEquals(java.util.Set.of(LocalDate.of(2027, 4, 1)), LeaveYearEndNoticeService.autoNewYearDates(LocalDate.of(2027, 4, 1)));
+            LeaveYearEndNoticeService auto = new LeaveYearEndNoticeService(balances, plans.service(), employeeRepo, historyRepo,
+                    notifications, email, audit, new AuditSnapshotSerializer(new ObjectMapper()), auditLogRepo,
+                    true, true, "AUTO", "AUTO", "", new BigDecimal("5"));
+            assertTrue(auto.runFor(LocalDate.of(2026, 12, 15)).isEmpty()); // December is no longer the last month
+            assertTrue(auto.runFor(LocalDate.of(2026, 3, 15)).isEmpty()); // nor is the first March
+            verifyNoInteractions(notifications);
+        } finally {
+            LeaveYear.setStartMonth(1);
+        }
     }
 
     @Test

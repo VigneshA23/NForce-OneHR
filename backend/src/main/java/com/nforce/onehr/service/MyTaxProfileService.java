@@ -25,7 +25,8 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class MyTaxProfileService {
 
-    public record RegimeView(String regime, boolean isDefault, boolean windowOpen, LocalDate opensOn, LocalDate closesOn) {}
+    /** {@code canChoose} is false when only the payroll admin may set the regime (TX-03); {@code newJoiner} when the new-joiner period applies. */
+    public record RegimeView(String regime, boolean isDefault, boolean windowOpen, LocalDate opensOn, LocalDate closesOn, boolean canChoose, boolean newJoiner) {}
 
     private final JdbcTemplate jdbc;
     private final UserRepository userRepository;
@@ -33,6 +34,7 @@ public class MyTaxProfileService {
     private final StatutoryRuleRepository statutoryRuleRepository;
     private final AuditService auditService;
     private final ObjectMapper objectMapper;
+    private final TaxSettingsService settings;
 
     /** Monthly gross above this makes the caller "Not Eligible" for ESI; null when no ESI rule is configured. */
     @Transactional(readOnly = true)
@@ -57,14 +59,18 @@ public class MyTaxProfileService {
         LocalDate opens = w.isEmpty() ? null : w.get(0)[0], closes = w.isEmpty() ? null : w.get(0)[1];
         LocalDate today = LocalDate.now();
         boolean unlocked = jdbc.queryForObject("SELECT count(*) FROM employee_tax_regime_unlock WHERE employee_user_id = ?", Integer.class, id) > 0;
-        boolean open = unlocked || (opens != null && closes != null && !today.isBefore(opens) && !today.isAfter(closes));
-        return new RegimeView(own.isEmpty() ? "NEW" : own.get(0), own.isEmpty(), open, opens, closes);
+        TaxSettingsService.Settings s = settings.get();
+        LocalDate joined = employeeRepository.findById(id).map(e -> e.getJoiningDate()).orElse(null);
+        boolean newJoiner = TaxDeclarationService.isNewJoiner(today, joined, s.newJoinerRegimeDays(), s.newJoinerRegimeFinalCutoff());
+        boolean open = unlocked || newJoiner || (opens != null && closes != null && !today.isBefore(opens) && !today.isAfter(closes));
+        return new RegimeView(own.isEmpty() ? "NEW" : own.get(0), own.isEmpty(), open, opens, closes, s.allowRegimeChoice(), newJoiner);
     }
 
     @Transactional
     public RegimeView setRegime(String actorEmail, String regime) {
         if (!"OLD".equals(regime) && !"NEW".equals(regime)) throw new IllegalArgumentException("regime must be OLD or NEW");
         RegimeView before = regime(actorEmail);
+        if (!before.canChoose()) throw new AccessDeniedException("Your tax regime is set by the payroll admin");
         if (!before.windowOpen()) throw new AccessDeniedException("The tax regime window is closed");
         UUID id = user(actorEmail).getId();
         jdbc.update("INSERT INTO employee_tax_regime (employee_user_id, regime) VALUES (?, ?) "
@@ -72,6 +78,17 @@ public class MyTaxProfileService {
         jdbc.update("DELETE FROM employee_tax_regime_unlock WHERE employee_user_id = ?", id); // one-time unlock is used up
         auditService.log(id, "TAX_REGIME_CHANGED", id, "{\"regime\":\"" + before.regime() + "\"}", "{\"regime\":\"" + regime + "\"}");
         return regime(actorEmail);
+    }
+
+    /** TX-03: the payroll admin sets an employee's regime - the only way when employees may not opt in or out themselves. Audited. */
+    @Transactional
+    public void setRegimeByAdmin(UUID actor, UUID employeeId, String regime) {
+        if (!"OLD".equals(regime) && !"NEW".equals(regime)) throw new IllegalArgumentException("regime must be OLD or NEW");
+        List<String> own = jdbc.queryForList("SELECT regime FROM employee_tax_regime WHERE employee_user_id = ?", String.class, employeeId);
+        String before = own.isEmpty() ? "NEW" : own.get(0);
+        jdbc.update("INSERT INTO employee_tax_regime (employee_user_id, regime) VALUES (?, ?) "
+                + "ON CONFLICT (employee_user_id) DO UPDATE SET regime = EXCLUDED.regime, updated_at = now()", employeeId, regime);
+        auditService.log(actor, "TAX_REGIME_SET_BY_ADMIN", employeeId, "{\"regime\":\"" + before + "\"}", "{\"regime\":\"" + regime + "\"}");
     }
 
     /** US-F06: Super Admin lets one employee change regime outside the window, once. */

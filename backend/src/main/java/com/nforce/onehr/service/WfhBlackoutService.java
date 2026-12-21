@@ -33,6 +33,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -128,6 +129,7 @@ public class WfhBlackoutService {
         User actor = requireHr(actorEmail);
         WfhBlackout b = WfhBlackout.builder().createdBy(actor.getId()).build();
         apply(b, req, true);
+        refuseDuplicate(b);
         b = blackoutRepository.save(b);
         auditService.log(actor.getId(), "WFH_BLACKOUT_CREATED", b.getId(), null, snapshot(b));
         return afterSave(b);
@@ -139,6 +141,7 @@ public class WfhBlackoutService {
         WfhBlackout b = blackoutRepository.findById(id).orElseThrow(() -> new IllegalArgumentException("Blackout not found."));
         String before = snapshot(b);
         apply(b, req, false);
+        refuseDuplicate(b);
         b.setUpdatedBy(actor.getId());
         b = blackoutRepository.save(b);
         auditService.log(actor.getId(), "WFH_BLACKOUT_UPDATED", b.getId(), before, snapshot(b));
@@ -177,6 +180,17 @@ public class WfhBlackoutService {
         b.setStartDate(req.startDate());
         b.setEndDate(req.endDate());
         b.setReason(reason);
+    }
+
+    /** The same dates for the same scope are already blocked: a second entry would only repeat it (and notify managers twice). */
+    private void refuseDuplicate(WfhBlackout b) {
+        boolean exists = blackoutRepository.findByEndDateGreaterThanEqualAndStartDateLessThanEqual(b.getStartDate(), b.getEndDate()).stream()
+                .anyMatch(o -> !Objects.equals(o.getId(), b.getId())
+                        && o.getStartDate().equals(b.getStartDate()) && o.getEndDate().equals(b.getEndDate())
+                        && o.getScopeType().equals(b.getScopeType()) && Objects.equals(o.getScopeId(), b.getScopeId()));
+        if (exists) {
+            throw new IllegalArgumentException("A blackout for these dates and this scope already exists.");
+        }
     }
 
     private WfhBlackoutDtos.Blackout afterSave(WfhBlackout b) {

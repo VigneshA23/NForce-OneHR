@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { EMPTY_ELIGIBILITY, appliesToSummary, sameEligibility } from './AppliesTo';
 import type { LeavePreview, LeaveRuleSummary, LeaveType, PlanTypeRule } from '../../api/leave';
 import {
+  advanceCeiling,
   DEFAULT_ACCRUAL, DEFAULT_YEAR_END, EMPTY_LIMITS, EMPTY_RULE_ELIGIBILITY, NO_LEAVE_TYPES, accrualSummary, attachmentProblem, creditedAllAtOnce, extensionsOf, fileTypesOf, firstOfNextMonth, formsFor, hourlyDays, isHalfHourStep, limitsPayload, modeFor, previewNotes, prorationExample, ruleLines, summaryOf, toPayload, yearEndPayload, yearEndSummary,
 } from './planRules';
 
@@ -118,11 +119,23 @@ describe('request rules (LV-02)', () => {
       .toContain('Up to 2 days can be taken in advance (balance below zero)');
   });
 
-  it('"below zero" is an advance cap: never on all-at-once credits, never more than the yearly quota', () => {
+  it('"below zero" is an advance cap: never on all-at-once credits, never more than the credits still to come', () => {
     const [form] = formsFor(types, [paidRule]); // 15 days, credited monthly
     const withLimit = (limit: string, extra: object = {}) => ({ ...form, ...extra, limits: { ...form.limits, negativeBalanceLimitDays: limit } });
-    expect(toPayload([withLimit('15')], types).error).toBeUndefined();
-    expect(toPayload([withLimit('20')], types).error).toBe('Paid Leave: "below zero" can\'t be more than the yearly quota of 15 days');
+    const atEnd = { accrual: { ...form.accrual, timing: 'END' as const } };
+    // Monthly: 1.25 is credited on day one, so 13.75 is still to come.
+    expect(toPayload([withLimit('13.75')], types).error).toBeUndefined();
+    expect(toPayload([withLimit('14')], types).error)
+      .toBe('Paid Leave: "below zero" can\'t be more than 13.75 days (the credits still to come after the first credit)');
+    expect(toPayload([withLimit('15')], types).error).toMatch(/can't be more than 13\.75 days/);
+    expect(toPayload([withLimit('11.25', { creditFrequency: 'QUARTERLY' })], types).error).toBeUndefined();
+    expect(toPayload([withLimit('11.5', { creditFrequency: 'QUARTERLY' })], types).error).toMatch(/can't be more than 11\.25 days/);
+    expect(toPayload([withLimit('7.5', { creditFrequency: 'HALF_YEARLY' })], types).error).toBeUndefined();
+    expect(toPayload([withLimit('8', { creditFrequency: 'HALF_YEARLY' })], types).error).toMatch(/can't be more than 7\.5 days/);
+    // Credited at the end of each period: the whole year is still to come.
+    expect(toPayload([withLimit('15', atEnd)], types).error).toBeUndefined();
+    expect(toPayload([withLimit('20', atEnd)], types).error)
+      .toBe('Paid Leave: "below zero" can\'t be more than 15 days (the year\'s days, all still to come)');
     expect(toPayload([withLimit('5', { creditFrequency: 'YEARLY' })], types).error)
       .toBe('Paid Leave: "below zero" isn\'t available when the leave is credited all at once');
     // Yearly but credited at the end of the year: the days still come later, so taking them in advance is allowed.
@@ -130,6 +143,19 @@ describe('request rules (LV-02)', () => {
     expect(creditedAllAtOnce('YEARLY', 'START')).toBe(true);
     expect(creditedAllAtOnce('YEARLY', 'END')).toBe(false);
     expect(creditedAllAtOnce('MONTHLY', 'START')).toBe(false);
+  });
+
+  it('the "below zero" ceiling is what is still to come after the first credit (2 decimals, half up)', () => {
+    expect(advanceCeiling(15, 'MONTHLY', 'START')).toBe(13.75);
+    expect(advanceCeiling(12, 'MONTHLY', 'START')).toBe(11);
+    expect(advanceCeiling(15, 'QUARTERLY', 'START')).toBe(11.25);
+    expect(advanceCeiling(15, 'HALF_YEARLY', 'START')).toBe(7.5);
+    expect(advanceCeiling(15, 'YEARLY', 'START')).toBe(0);
+    expect(advanceCeiling(10, 'MONTHLY', 'START')).toBe(9.17); // 10 / 12 = 0.83 credited first
+    expect(advanceCeiling(1.5, 'QUARTERLY', 'START')).toBe(1.12); // 0.375 rounds up to 0.38, as the backend
+    for (const f of ['MONTHLY', 'QUARTERLY', 'HALF_YEARLY', 'YEARLY'] as const) expect(advanceCeiling(15, f, 'END')).toBe(15);
+    expect(advanceCeiling(null, 'MONTHLY', 'START')).toBeNull();
+    expect(advanceCeiling(NaN, 'MONTHLY', 'START')).toBeNull();
   });
 
   it('earned-only and unlimited paid leave need no days; unlimited leave cannot carry forward', () => {
