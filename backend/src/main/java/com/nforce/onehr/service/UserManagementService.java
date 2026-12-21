@@ -101,6 +101,39 @@ public class UserManagementService {
             throw new AccessDeniedException("Missing employee_sensitive:EDIT:ALL");
     }
 
+    /** Youngest age an employee can be added at. */
+    static final int MINIMUM_WORKING_AGE = 18;
+
+    /** Step 1 of the Create Employee form, enforced on the server too so a direct API call cannot skip it. */
+    void validateBasicDetails(CreateUserRequest req) {
+        String company = req.getEmail() == null ? "" : req.getEmail().trim();
+        String personal = req.getPersonalEmail() == null ? "" : req.getPersonalEmail().trim();
+        if (!personal.isEmpty() && personal.equalsIgnoreCase(company)) {
+            throw new IllegalArgumentException("Personal email must be different from the company email.");
+        }
+        requireTenDigitPhone(req.getPhone(), "Phone number");
+        requireTenDigitPhone(req.getEmergencyContactPhone(), "Emergency contact phone");
+        LocalDate dob = req.getDateOfBirth();
+        if (dob != null) {
+            LocalDate today = LocalDate.now(ZoneId.of(attendanceProperties.getZone()));
+            if (dob.isAfter(today)) {
+                throw new IllegalArgumentException("Date of birth cannot be in the future.");
+            }
+            if (dob.isAfter(today.minusYears(MINIMUM_WORKING_AGE))) {
+                throw new IllegalArgumentException("The employee must be at least " + MINIMUM_WORKING_AGE + " years old.");
+            }
+        }
+    }
+
+    private static void requireTenDigitPhone(String value, String label) {
+        if (value == null) return;
+        String digits = value.replaceAll("\\D", "");
+        if (digits.isEmpty()) return;
+        if (digits.length() != 10) {
+            throw new IllegalArgumentException(label + " must be exactly 10 digits.");
+        }
+    }
+
     /** Super Admin: create a user with any Phase 1 role. */
     @Transactional
     public EmployeeResponse createUser(CreateUserRequest req, String actorEmail) {
@@ -112,6 +145,7 @@ public class UserManagementService {
             throw new IllegalArgumentException("Role '" + roleCode + "' is not a valid Phase 1 role");
         if (userRepository.existsByEmailAndDeletedAtIsNull(req.getEmail().toLowerCase().trim()))
             throw new IllegalArgumentException("A user with this email already exists");
+        validateBasicDetails(req);
 
         Role role = roleRepository.findByCode(roleCode)
                 .orElseThrow(() -> new IllegalArgumentException("Role not found: " + roleCode));

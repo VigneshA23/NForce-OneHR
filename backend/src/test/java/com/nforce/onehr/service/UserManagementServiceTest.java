@@ -554,6 +554,34 @@ class UserManagementServiceTest {
             req.setJoiningDate(LocalDate.now());
         }
 
+        private String refusal() {
+            lenient().when(effectivePermissionService.hasAuthority(any(), eq("employee_sensitive:EDIT:ALL"))).thenReturn(true);
+            return assertThrows(IllegalArgumentException.class, () -> userManagementService.createUser(req, actorEmail)).getMessage();
+        }
+
+        @Test
+        void personalEmailThatMatchesTheCompanyEmail_isRefused() {
+            req.setPersonalEmail("  JANE@nforceone.com ");
+            assertEquals("Personal email must be different from the company email.", refusal());
+        }
+
+        @Test
+        void aPhoneOrEmergencyPhoneThatIsNotTenDigits_isRefused() {
+            req.setPhone("98765");
+            assertEquals("Phone number must be exactly 10 digits.", refusal());
+            req.setPhone("9876543210");
+            req.setEmergencyContactPhone("123456789012");
+            assertEquals("Emergency contact phone must be exactly 10 digits.", refusal());
+        }
+
+        @Test
+        void aFutureOrUnderageDateOfBirth_isRefused() {
+            req.setDateOfBirth(LocalDate.now().plusDays(1));
+            assertEquals("Date of birth cannot be in the future.", refusal());
+            req.setDateOfBirth(LocalDate.now().minusYears(17));
+            assertEquals("The employee must be at least 18 years old.", refusal());
+        }
+
         @Test
         void managerWithoutTeamResponsibility_isRejected_beforeTheCodeSequenceIsConsumed() {
             UUID managerId = UUID.randomUUID();
@@ -773,10 +801,10 @@ class UserManagementServiceTest {
             req.setDateOfBirth(LocalDate.of(1990, 5, 20));
             req.setGender("Female");
             req.setMaritalStatus("Single");
-            req.setPhone(" 555-0100 ");
+            req.setPhone(" 9876543210 ");
             req.setPersonalEmail("jane.personal@example.com");
             req.setEmergencyContactName("John Smith");
-            req.setEmergencyContactPhone("555-0101");
+            req.setEmergencyContactPhone("9876543211");
             req.setEmergencyContactRelationship("Spouse");
             when(effectivePermissionService.hasAuthority(any(), org.mockito.ArgumentMatchers.eq("employee_sensitive:EDIT:ALL")))
                     .thenReturn(true);
@@ -792,10 +820,10 @@ class UserManagementServiceTest {
                             && LocalDate.of(1990, 5, 20).equals(e.getDateOfBirth())
                             && "Female".equals(e.getGender())
                             && "Single".equals(e.getMaritalStatus())
-                            && "555-0100".equals(e.getPhone())
+                            && "9876543210".equals(e.getPhone())
                             && "jane.personal@example.com".equals(e.getPersonalEmail())
                             && "John Smith".equals(e.getEmergencyContactName())
-                            && "555-0101".equals(e.getEmergencyContactPhone())
+                            && "9876543211".equals(e.getEmergencyContactPhone())
                             && "Spouse".equals(e.getEmergencyContactRelationship())));
         }
 

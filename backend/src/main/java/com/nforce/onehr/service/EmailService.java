@@ -79,7 +79,7 @@ public class EmailService {
 
     public void sendInviteEmail(String toEmail, String fullName, String tempPassword) {
         String subject = "Welcome to NForce OneHR: your account is ready";
-        String html = buildInviteHtml(fullName, toEmail, tempPassword);
+        String html = buildInviteHtml(fullName, toEmail, tempPassword, baseUrlOfCurrentRequest());
         sendAsync(toEmail, subject, html);
     }
 
@@ -96,7 +96,7 @@ public class EmailService {
      * shown for their own confidence that this wasn't a mistaken account. */
     public void sendEmailUpdatedEmail(String toEmail, String fullName, String oldEmail) {
         String subject = "NForce OneHR: your account email has been updated";
-        String html = buildEmailUpdatedHtml(fullName, toEmail, oldEmail);
+        String html = buildEmailUpdatedHtml(fullName, toEmail, oldEmail, baseUrlOfCurrentRequest());
         sendAsync(toEmail, subject, html);
     }
 
@@ -113,6 +113,35 @@ public class EmailService {
                 .map(String::trim)
                 .anyMatch(o -> stripTrailingSlash(o).equalsIgnoreCase(normalizedOrigin));
         return allowed ? normalizedOrigin : baseUrl;
+    }
+
+    /**
+     * The sign-in link in an invite goes back to the app the admin is using (the request's Origin, or its Referer),
+     * checked against the CORS allowlist, as the password-reset email does. Before, every invite used the one
+     * configured app.base-url, so on any environment where that was unset or pointed elsewhere (localhost, another
+     * deployment) the emailed "Sign in" button opened the wrong site.
+     */
+    private String baseUrlOfCurrentRequest() {
+        try {
+            if (org.springframework.web.context.request.RequestContextHolder.getRequestAttributes()
+                    instanceof org.springframework.web.context.request.ServletRequestAttributes attrs) {
+                jakarta.servlet.http.HttpServletRequest req = attrs.getRequest();
+                String origin = req.getHeader("Origin");
+                if (origin == null || origin.isBlank() || "null".equals(origin)) {
+                    String referer = req.getHeader("Referer");
+                    if (referer != null && !referer.isBlank()) {
+                        java.net.URI u = java.net.URI.create(referer.trim());
+                        if (u.getScheme() != null && u.getHost() != null) {
+                            origin = u.getScheme() + "://" + u.getHost() + (u.getPort() > 0 ? ":" + u.getPort() : "");
+                        }
+                    }
+                }
+                return resolveBaseUrl(origin);
+            }
+        } catch (RuntimeException e) {
+            log.debug("Could not read the request origin for the email link; using app.base-url", e);
+        }
+        return baseUrl;
     }
 
     private String stripTrailingSlash(String url) {
@@ -500,21 +529,21 @@ public class EmailService {
     private static final String AUTOMATED_NOTE = "This is an automated notice. If you believe this is incorrect, "
             + "contact your manager or HR administrator.";
 
-    private String buildInviteHtml(String fullName, String email, String tempPassword) {
+    private String buildInviteHtml(String fullName, String email, String tempPassword, String appUrl) {
         return layout("Welcome, " + esc(fullName) + "!",
                 "Your NForce OneHR account is ready. Use the temporary password below to sign in with <strong style=\"color:#374151;font-weight:600;\">"
                         + esc(email) + "</strong>. You'll be asked to create a new one on your first login.",
                 passwordBox(tempPassword),
-                "Sign in to OneHR", baseUrl + "/login",
+                "Sign in to OneHR", appUrl + "/login",
                 "Need help? Contact your manager or your HR administrator.<br>This is an automated message, please do not reply.");
     }
 
-    private String buildEmailUpdatedHtml(String fullName, String newEmail, String oldEmail) {
+    private String buildEmailUpdatedHtml(String fullName, String newEmail, String oldEmail, String appUrl) {
         return layout("Your account email was updated",
                 "Hi " + esc(fullName) + ", an administrator has updated the email address on your NForce OneHR account.",
                 details("Previous email", esc(oldEmail), "New email", esc(newEmail))
                         + callout("Sign in using this new email address from now on.", false),
-                "Sign in to OneHR", baseUrl + "/login",
+                "Sign in to OneHR", appUrl + "/login",
                 "If you didn't expect this change, contact your HR administrator immediately.<br>This is an automated message, please do not reply.");
     }
 

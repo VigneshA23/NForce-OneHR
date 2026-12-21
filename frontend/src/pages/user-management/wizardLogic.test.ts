@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildCreateUserPayload, composeFullName, validateStep1, validateStep2, validateStep3 } from './wizardLogic';
+import { buildCreateUserPayload, composeFullName, step1FieldErrors, validateStep1, validateStep2, validateStep3 } from './wizardLogic';
 import type { CreateUserPayload } from '../../api/employees';
 
 function basePayload(overrides: Partial<CreateUserPayload> = {}): CreateUserPayload {
@@ -146,5 +146,34 @@ describe('buildCreateUserPayload', () => {
     expect(built.lastName).toBe('Smith');
     expect(built.weeklyOffPolicyId).toBe('wo-1');
     expect(built.penalisationPolicyId).toBe('pp-1');
+  });
+});
+
+describe('step 1 field validation', () => {
+  const today = '2026-12-21';
+  const ok = { email: 'jane@nforceone.com', phone: '9876543210', emergencyContactPhone: '9876543211', personalEmail: 'jane@gmail.com', dateOfBirth: '1995-06-01' };
+
+  it('accepts valid values', () => {
+    expect(step1FieldErrors(ok, today)).toEqual({});
+  });
+  it('rejects phone numbers that are not 10 digits', () => {
+    expect(step1FieldErrors({ ...ok, phone: '12345' }, today).phone).toMatch(/10 digits/);
+    expect(step1FieldErrors({ ...ok, emergencyContactPhone: '123456789012' }, today).emergencyContactPhone).toMatch(/10 digits/);
+  });
+  it('leaves an empty optional phone alone', () => {
+    expect(step1FieldErrors({ ...ok, phone: undefined, emergencyContactPhone: '' }, today)).toEqual({});
+  });
+  it('rejects a personal email equal to the company email, ignoring case and spaces', () => {
+    expect(step1FieldErrors({ ...ok, personalEmail: ' JANE@nforceone.com ' }, today).personalEmail).toMatch(/different/);
+  });
+  it('rejects a future or underage date of birth, accepts exactly 18', () => {
+    expect(step1FieldErrors({ ...ok, dateOfBirth: '2027-01-01' }, today).dateOfBirth).toMatch(/future/);
+    expect(step1FieldErrors({ ...ok, dateOfBirth: '2010-01-01' }, today).dateOfBirth).toMatch(/at least 18/);
+    expect(step1FieldErrors({ ...ok, dateOfBirth: '2008-12-21' }, today).dateOfBirth).toBeUndefined();
+    expect(step1FieldErrors({ ...ok, dateOfBirth: '2008-12-22' }, today).dateOfBirth).toMatch(/at least 18/);
+  });
+  it('blocks Save & Continue with the first problem', () => {
+    expect(validateStep1({ fullName: 'Jane Smith', ...ok, phone: '1' }, today)).toMatch(/10 digits/);
+    expect(validateStep1({ fullName: 'Jane Smith', ...ok }, today)).toBeNull();
   });
 });

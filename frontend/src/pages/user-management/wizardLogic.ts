@@ -16,8 +16,46 @@ export function composeFullName(firstName: string, middleName: string, lastName:
   return [firstName, middleName, lastName].map(s => s.trim()).filter(Boolean).join(' ');
 }
 
-/** Step 1 — Basic Information. Same checks AddModal's handleSubmit already ran on create. */
-export function validateStep1(form: Pick<CreateUserPayload, 'fullName' | 'email'>): string | null {
+/** Youngest age an employee can be added at (the server enforces the same). */
+export const MINIMUM_WORKING_AGE = 18;
+
+export type Step1FieldErrors = Partial<Record<'phone' | 'emergencyContactPhone' | 'personalEmail' | 'dateOfBirth', string>>;
+
+const tenDigits = (v: string | undefined) => (v ?? '').replace(/\D/g, '');
+
+/**
+ * Per-field checks for the optional Step 1 fields, so each can show its own inline message.
+ * `todayIso` is passed in (not read from the clock) to stay deterministic, like validateStep3.
+ */
+export function step1FieldErrors(
+  form: Pick<CreateUserPayload, 'email' | 'phone' | 'emergencyContactPhone' | 'personalEmail' | 'dateOfBirth'>,
+  todayIso: string,
+): Step1FieldErrors {
+  const errors: Step1FieldErrors = {};
+  if (tenDigits(form.phone) && tenDigits(form.phone).length !== 10) errors.phone = 'Phone number must be exactly 10 digits.';
+  if (tenDigits(form.emergencyContactPhone) && tenDigits(form.emergencyContactPhone).length !== 10) {
+    errors.emergencyContactPhone = 'Emergency phone number must be exactly 10 digits.';
+  }
+  const personal = (form.personalEmail ?? '').trim();
+  if (personal) {
+    if (!EMAIL_PATTERN.test(personal)) errors.personalEmail = 'Enter a valid email address (e.g. name@example.com).';
+    else if (personal.toLowerCase() === (form.email ?? '').trim().toLowerCase()) errors.personalEmail = 'Personal email must be different from the company email.';
+  }
+  const dob = form.dateOfBirth;
+  if (dob) {
+    const [y, m, d] = todayIso.split('-');
+    const youngest = `${Number(y) - MINIMUM_WORKING_AGE}-${m}-${d}`;
+    if (dob > todayIso) errors.dateOfBirth = 'Date of birth cannot be in the future.';
+    else if (dob > youngest) errors.dateOfBirth = `The employee must be at least ${MINIMUM_WORKING_AGE} years old.`;
+  }
+  return errors;
+}
+
+/** Step 1 — Basic Information. Same checks AddModal's handleSubmit already ran on create, plus the field checks above. */
+export function validateStep1(
+  form: Pick<CreateUserPayload, 'fullName' | 'email'> & Partial<Pick<CreateUserPayload, 'phone' | 'emergencyContactPhone' | 'personalEmail' | 'dateOfBirth'>>,
+  todayIso?: string,
+): string | null {
   const trimmedName = form.fullName.trim();
   const rawEmail = form.email;
   if (!trimmedName || !rawEmail) return 'Name and email required.';
@@ -25,6 +63,10 @@ export function validateStep1(form: Pick<CreateUserPayload, 'fullName' | 'email'
   // Checked against the raw value, not trimmed — a leading/trailing space is rejected outright.
   if (rawEmail !== rawEmail.trim()) return 'Email must not have leading or trailing spaces.';
   if (!EMAIL_PATTERN.test(rawEmail)) return 'Enter a valid email address with a proper domain (e.g. name@company.com).';
+  if (todayIso) {
+    const first = Object.values(step1FieldErrors(form, todayIso))[0];
+    if (first) return first;
+  }
   return null;
 }
 

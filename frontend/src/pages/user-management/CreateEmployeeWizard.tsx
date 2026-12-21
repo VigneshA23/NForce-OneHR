@@ -12,7 +12,7 @@ import { BasicInfoStep } from './steps/BasicInfoStep';
 import { EmploymentStep } from './steps/EmploymentStep';
 import { WorkPolicyStep } from './steps/WorkPolicyStep';
 import { CompensationFollowUp } from './CompensationFollowUp';
-import { validateStep1, validateStep2, validateStep3, buildCreateUserPayload } from './wizardLogic';
+import { validateStep1, validateStep2, validateStep3, step1FieldErrors, buildCreateUserPayload } from './wizardLogic';
 
 // Full-page view (replaces the earlier AddModal-style dialog) — rendered inline by
 // UserManagementPage.tsx in place of its normal table content, still inside the Shell's existing
@@ -43,6 +43,8 @@ export function CreateEmployeeWizard({ onClose, onCreated, token, opts, setOpts 
     effectiveFrom: businessTodayIsoDate(),
   });
   const [nameTouched, setNameTouched] = useState(false);
+  // Field-level messages on Step 1 appear once the admin has tried to continue, so an untouched form is not red.
+  const [step1Attempted, setStep1Attempted] = useState(false);
   const [startOnboarding, setStartOnboarding] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -108,7 +110,8 @@ export function CreateEmployeeWizard({ onClose, onCreated, token, opts, setOpts 
   // Step 3 ("Work & Policy Configuration") submits directly via handleSubmit below instead of
   // advancing via validation (Step 4 is reached only after a successful creation — see handleSubmit).
   function handleContinue() {
-    const stepError = step === 0 ? validateStep1(form) : validateStep2(form);
+    if (step === 0) setStep1Attempted(true);
+    const stepError = step === 0 ? validateStep1(form, businessTodayIsoDate()) : validateStep2(form);
     if (stepError) { setError(stepError); return; }
     setError(null);
     setStep(s => Math.min(2, s + 1));
@@ -128,7 +131,7 @@ export function CreateEmployeeWizard({ onClose, onCreated, token, opts, setOpts 
     // Defense-in-depth re-validation of every step before the actual API call — mirrors
     // AddModal's own single-shot handleSubmit validation, just run across all three input steps.
     const today = businessTodayIsoDate();
-    const err = validateStep1(form) ?? validateStep2(form) ?? validateStep3(form, today);
+    const err = validateStep1(form, today) ?? validateStep2(form) ?? validateStep3(form, today);
     if (err) { setError(err); return; }
     setSubmitting(true); setError(null); setEmployeeCodeConflict(false);
     const payload = buildCreateUserPayload(form);
@@ -203,7 +206,8 @@ export function CreateEmployeeWizard({ onClose, onCreated, token, opts, setOpts 
       </div>
       <div className="nf-ce-body">
         {error && <div role="alert" className="nf-ce-error">{error}</div>}
-        {step === 0 && <BasicInfoStep form={form} setForm={setForm} nameTouched={nameTouched} setNameTouched={setNameTouched} />}
+        {step === 0 && <BasicInfoStep form={form} setForm={setForm} nameTouched={nameTouched} setNameTouched={setNameTouched}
+          fieldErrors={step1Attempted ? step1FieldErrors(form, businessTodayIsoDate()) : {}} todayIso={businessTodayIsoDate()} />}
         {step === 1 && (
           <EmploymentStep
             form={form} setForm={setForm} opts={opts} token={token}

@@ -36,9 +36,9 @@ class EmailServiceTemplateTest {
     /** Subject-style title -> rendered HTML, one entry per email OneHR sends. */
     private Map<String, String> allEmails() {
         Map<String, String> m = new LinkedHashMap<>();
-        m.put("Welcome / invite", render("buildInviteHtml", "Aanuj Reddy", "aanuj@nforceone.com", "rZ$!bBcfZpSq"));
+        m.put("Welcome / invite", render("buildInviteHtml", "Aanuj Reddy", "aanuj@nforceone.com", "rZ$!bBcfZpSq", "https://onehr.example.com"));
         m.put("Password reset", render("buildResetHtml", "Aanuj Reddy", "aanuj@nforceone.com", "rZ$!bBcfZpSq", "https://onehr.example.com"));
-        m.put("Account email updated", render("buildEmailUpdatedHtml", "Aanuj Reddy", "new@nforceone.com", "old@nforceone.com"));
+        m.put("Account email updated", render("buildEmailUpdatedHtml", "Aanuj Reddy", "new@nforceone.com", "old@nforceone.com", "https://onehr.example.com"));
         m.put("Late arrival", render("buildLateArrivalHtml", "Aanuj Reddy", date, in, out, 45));
         m.put("Missing check-out", render("buildMissingPunchHtml", "Aanuj Reddy", date, in));
         m.put("Attendance during approved leave", render("buildLeaveAttendanceConflictHtml", "Aanuj Reddy", date, in));
@@ -79,11 +79,37 @@ class EmailServiceTemplateTest {
     @Test
     @DisplayName("invite shows the password and links to the sign-in page; reset links to reset-password")
     void linksAndPassword() {
-        String invite = render("buildInviteHtml", "Vignesh", "v@x.com", "rZ$!bBcfZpSq");
+        String invite = render("buildInviteHtml", "Vignesh", "v@x.com", "rZ$!bBcfZpSq", "https://onehr.example.com");
         assertThat(invite).contains("Welcome, Vignesh!", "rZ$!bBcfZpSq", "href=\"https://onehr.example.com/login\"");
 
         String reset = render("buildResetHtml", "Vignesh", "v@x.com", "pw", "https://onehr.example.com");
         assertThat(reset).contains("href=\"https://onehr.example.com/reset-password?email=v%40x.com\"");
+    }
+
+    @Test
+    @DisplayName("the invite's sign-in link goes back to the app the admin used, not a fixed default")
+    void inviteLinkFollowsTheRequestOrigin() {
+        ReflectionTestUtils.setField(service, "allowedOriginsConfig", "http://localhost:5180,https://nforce-one-hr-git-dev-nforce-one.vercel.app");
+        org.springframework.mock.web.MockHttpServletRequest req = new org.springframework.mock.web.MockHttpServletRequest();
+        req.addHeader("Origin", "https://nforce-one-hr-git-dev-nforce-one.vercel.app/");
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(req));
+        try {
+            assertThat((String) ReflectionTestUtils.invokeMethod(service, "baseUrlOfCurrentRequest"))
+                    .isEqualTo("https://nforce-one-hr-git-dev-nforce-one.vercel.app");
+
+            // an origin that is not on the allowlist is ignored
+            org.springframework.mock.web.MockHttpServletRequest other = new org.springframework.mock.web.MockHttpServletRequest();
+            other.addHeader("Origin", "https://evil.example.com");
+            org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                    new org.springframework.web.context.request.ServletRequestAttributes(other));
+            assertThat((String) ReflectionTestUtils.invokeMethod(service, "baseUrlOfCurrentRequest"))
+                    .isEqualTo("https://onehr.example.com");
+        } finally {
+            org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+        }
+        // outside a request (a scheduled job) it falls back to app.base-url
+        assertThat((String) ReflectionTestUtils.invokeMethod(service, "baseUrlOfCurrentRequest")).isEqualTo("https://onehr.example.com");
     }
 
     @Test
@@ -97,7 +123,7 @@ class EmailServiceTemplateTest {
 
         ReflectionTestUtils.setField(service, "baseUrl", "http://localhost:5173,https://onehr.nforceone.ai");
         ReflectionTestUtils.invokeMethod(service, "normalizeBaseUrl");
-        assertThat((String) render("buildInviteHtml", "Nikhil", "n@x.com", "pw"))
+        assertThat((String) render("buildInviteHtml", "Nikhil", "n@x.com", "pw", ReflectionTestUtils.invokeMethod(service, "baseUrlOfCurrentRequest")))
                 .contains("href=\"https://onehr.nforceone.ai/login\"").doesNotContain("localhost:5173,");
     }
 
