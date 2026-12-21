@@ -442,23 +442,154 @@ export interface LeaveYearInfo {
   label: string;
   start: string;
   end: string;
+  /** 12, or 1–23 for a leave year a leave-year change stretched or shrank. */
+  months: number;
 }
 
-/** YE-06: the organisation's leave year: start month, the current one and the years whose balances can be viewed now. */
+/** From leave year `fromYear` on, leave years start in `startMonth` (a leave-year change). */
+export interface LeaveYearChangeRule {
+  fromYear: number;
+  startMonth: number;
+}
+
+/**
+ * YE-06: the organisation's leave year: start month, the current one, the years whose balances can be viewed now, and
+ * the rules the leave years follow (`baseMonth` before the first change, then each change) for the leaveDays helpers.
+ */
 export interface LeaveYearView {
   startMonth: number;
   startMonthName: string;
   current: LeaveYearInfo;
   viewable: LeaveYearInfo[];
+  baseMonth?: number;
+  changes?: LeaveYearChangeRule[];
 }
 
-/** YE-06: the settings card — plus whether the start month can be changed now and why not. */
+/** YE-06: the settings card — plus whether the start month can be saved directly and why not, and the next leave year. */
 export interface LeaveYearSettings {
   startMonth: number;
   startMonthName: string;
   current: LeaveYearInfo;
   locked: boolean;
   lockReason: string | null;
+  next?: LeaveYearInfo;
+}
+
+/** One way to make leave years start in a new month: which leave year is stretched or shrunk, and to when. */
+export interface LeaveYearChangeOption {
+  firstNewYearStart: string;
+  firstNewYearLabel: string;
+  firstNewYearEnd: string;
+  reshapedYear: number;
+  reshapedLabelBefore: string;
+  reshapedLabelAfter: string;
+  reshapedStart: string;
+  oldEnd: string;
+  newEnd: string;
+  monthsBefore: number;
+  monthsAfter: number;
+  currentYear: boolean;
+}
+
+export interface LeaveYearChangeOptions {
+  startMonth: number;
+  startMonthName: string;
+  currentStartMonth: number;
+  /** No balance or change exists yet: save the month directly instead. */
+  direct: boolean;
+  blockedReason: string | null;
+  options: LeaveYearChangeOption[];
+}
+
+export interface LeaveYearDays {
+  year: number;
+  label: string;
+  days: number;
+}
+
+export interface LeaveYearMovedLeave {
+  requestId: string;
+  employeeUserId: string;
+  employeeName: string | null;
+  employeeCode: string | null;
+  leaveTypeName: string;
+  startDate: string;
+  endDate: string;
+  before: LeaveYearDays[];
+  after: LeaveYearDays[];
+}
+
+export interface LeaveYearCreditChange {
+  employeeUserId: string;
+  employeeName: string | null;
+  employeeCode: string | null;
+  leaveTypeName: string;
+  entitlementBefore: number;
+  entitlementAfter: number;
+  creditedNow: number;
+  creditedAfter: number;
+}
+
+export interface LeaveYearTypeSummary {
+  leaveTypeName: string;
+  employees: number;
+  entitlementChange: number;
+  creditsTakenBack: number;
+}
+
+export interface LeaveYearDebt {
+  employeeUserId: string;
+  employeeName: string | null;
+  employeeCode: string | null;
+  leaveTypeName: string;
+  yearLabel: string;
+  before: number;
+  after: number;
+  upcoming: number;
+  debt: number;
+}
+
+export interface LeaveYearOptionalHolidayWarning {
+  employeeUserId: string;
+  employeeName: string | null;
+  employeeCode: string | null;
+  yearLabel: string;
+  picks: number;
+  allowance: number;
+}
+
+/** What a leave-year change would do; nothing is written. */
+export interface LeaveYearChangePreview {
+  startMonth: number;
+  startMonthName: string;
+  option: LeaveYearChangeOption;
+  approvedMoves: LeaveYearMovedLeave[];
+  pendingMoves: LeaveYearMovedLeave[];
+  credits: LeaveYearTypeSummary[];
+  creditChanges: LeaveYearCreditChange[];
+  leaveDebts: LeaveYearDebt[];
+  optionalHolidays: LeaveYearOptionalHolidayWarning[];
+  employeesNotified: number;
+}
+
+/** A leave-year change in the history (newest first). */
+export interface LeaveYearChangeView {
+  id: string;
+  fromYear: number;
+  startMonth: number;
+  startMonthName: string;
+  previousStartMonth: number;
+  previousStartMonthName: string;
+  reshapedYear: number;
+  oldEnd: string;
+  newEnd: string;
+  status: 'APPLIED' | 'UNDONE';
+  reason: string | null;
+  createdByName: string | null;
+  createdAt: string;
+  undoneAt: string | null;
+  canUndo: boolean;
+  summary: Record<string, unknown>;
 }
 
 export const leaveApi = {
@@ -1097,6 +1228,17 @@ export const leaveConfigApi = {
   /** YE-06: 409 while balances exist for the current leave year. */
   updateLeaveYear: (startMonth: number, token: string) =>
     send<LeaveYearSettings>('PUT', `${CONFIG}/leave-year`, token, { startMonth }),
+  /** Leave-year changes made after balances existed, newest first. */
+  leaveYearChanges: (token: string) => send<LeaveYearChangeView[]>('GET', `${CONFIG}/leave-year/changes`, token),
+  /** The ways to make leave years start in `startMonth` (which leave year is stretched or shrunk). */
+  leaveYearChangeOptions: (startMonth: number, token: string) =>
+    send<LeaveYearChangeOptions>('GET', `${CONFIG}/leave-year/change-options?startMonth=${startMonth}`, token),
+  previewLeaveYearChange: (startMonth: number, firstNewYearStart: string, token: string) =>
+    send<LeaveYearChangePreview>('POST', `${CONFIG}/leave-year/change/preview`, token, { startMonth, firstNewYearStart }),
+  applyLeaveYearChange: (startMonth: number, firstNewYearStart: string, reason: string, token: string) =>
+    send<LeaveYearChangeView>('POST', `${CONFIG}/leave-year/change`, token, { startMonth, firstNewYearStart, reason }),
+  undoLeaveYearChange: (id: string, token: string) =>
+    send<LeaveYearChangeView>('POST', `${CONFIG}/leave-year/changes/${id}/undo`, token),
 
   listTransfers: (fromYear: number, token: string) =>
     send<CarryForwardTransfer[]>('GET', `${CONFIG}/carry-forward/transfers?fromYear=${fromYear}`, token),

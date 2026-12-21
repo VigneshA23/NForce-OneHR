@@ -220,6 +220,12 @@ public class OptionalHolidayService {
         return holiday;
     }
 
+    /** How many optional holidays the employee's location allows per leave year (0 without a location). */
+    @Transactional(readOnly = true)
+    public int allowancePerYear(UUID employeeUserId) {
+        return locationOf(employeeUserId).map(l -> settingsOf(l.getId()).getPerYear()).orElse(0);
+    }
+
     /** Whether the employee's location wants a manager to approve an optional holiday (yes when unknown). */
     @Transactional(readOnly = true)
     public boolean needsApproval(UUID employeeUserId) {

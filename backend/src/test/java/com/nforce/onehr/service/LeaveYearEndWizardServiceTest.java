@@ -163,6 +163,22 @@ class LeaveYearEndWizardServiceTest {
         assertNull(LeaveYearEndService.expiry(Optional.of(rule(false, null, null, 6, null, null, false, null)), FROM));
     }
 
+    @Test
+    void expiry_onAFixedDate_isItsFirstOccurrenceInTheNextLeaveYear() {
+        // April–March: FY 2026-27's carried days, "29 Feb" → February of FY 2027-28 (2028), not February 2027
+        LeaveYear.setStartMonth(4);
+        try {
+            assertEquals(LocalDate.of(2028, 2, 29), LeaveYearEndService.expiry(Optional.of(rule(true, null, null, null, 2, 29, false, null)), 2026));
+            assertEquals(LocalDate.of(2027, 6, 30), LeaveYearEndService.expiry(Optional.of(rule(true, null, null, null, 6, 30, false, null)), 2026));
+            // a stretched 2026 (to March 2027): the next year starts 1 April 2027
+            LeaveYear.setCalendar(LeaveYearCalendar.of(1).with(2027, 4));
+            assertEquals(LocalDate.of(2028, 3, 31), LeaveYearEndService.expiry(Optional.of(rule(true, null, null, null, 3, 31, false, null)), 2026));
+            assertEquals(LocalDate.of(2027, 6, 30), LeaveYearEndService.expiry(Optional.of(rule(true, null, null, 3, null, null, false, null)), 2026));
+        } finally {
+            LeaveYear.setStartMonth(1);
+        }
+    }
+
     // ── preview → adjust → confirm → rollback ──
 
     private void population() {

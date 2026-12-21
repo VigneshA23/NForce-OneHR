@@ -17,6 +17,7 @@ import com.nforce.onehr.service.LeaveAccrualService;
 import com.nforce.onehr.service.LeaveJobMonitor;
 import com.nforce.onehr.service.LeaveOpeningBalanceService;
 import com.nforce.onehr.service.LeaveTypeService;
+import com.nforce.onehr.service.LeaveYearChangeService;
 import com.nforce.onehr.service.LeaveYearEndService;
 import com.nforce.onehr.service.LeaveYearSettingsService;
 import jakarta.validation.Valid;
@@ -49,6 +50,7 @@ public class LeaveConfigController {
     private final LeaveOpeningBalanceService openingBalanceService;
     private final com.nforce.onehr.service.LeaveService leaveService;
     private final LeaveYearSettingsService leaveYearSettingsService;
+    private final LeaveYearChangeService leaveYearChangeService;
     private final com.nforce.onehr.service.LeaveBalanceService leaveBalanceService;
 
     // ── Leave types ──
@@ -139,6 +141,52 @@ public class LeaveConfigController {
         Integer month = body == null ? null : body.get("startMonth");
         if (month == null) throw new IllegalArgumentException("startMonth is required");
         return leaveYearSettingsService.update(month, actor.getId());
+    }
+
+    // ── Changing the leave year after balances exist ──
+
+    /** Body of a leave-year change: the new start month, the first leave year's start date offered, and why. */
+    public record LeaveYearChangeRequest(Integer startMonth, java.time.LocalDate firstNewYearStart, String reason) {}
+
+    /** Every leave-year change, newest first, with whether the latest can still be undone. */
+    @GetMapping("/leave-year/changes")
+    @PreAuthorize("hasAuthority('leave_configuration:VIEW:ALL')")
+    public List<LeaveYearChangeService.ChangeView> leaveYearChanges() {
+        return leaveYearChangeService.history();
+    }
+
+    /** The ways to make leave years start in {@code startMonth}: which leave year is stretched or shrunk, and to when. */
+    @GetMapping("/leave-year/change-options")
+    @PreAuthorize("hasAuthority('leave_configuration:CONFIGURE:ALL')")
+    public LeaveYearChangeService.Options leaveYearChangeOptions(@RequestParam int startMonth) {
+        return leaveYearChangeService.options(startMonth);
+    }
+
+    /** What a change would do (approved leave that moves, credits, balances below zero); nothing is written. */
+    @PostMapping("/leave-year/change/preview")
+    @PreAuthorize("hasAuthority('leave_configuration:CONFIGURE:ALL')")
+    public LeaveYearChangeService.Preview previewLeaveYearChange(@RequestBody LeaveYearChangeRequest body) {
+        if (body == null || body.startMonth() == null) throw new IllegalArgumentException("startMonth is required");
+        return leaveYearChangeService.preview(body.startMonth(), body.firstNewYearStart());
+    }
+
+    /** Applies a change: approved leave and credits move with the new leave years; everyone is told. */
+    @PostMapping("/leave-year/change")
+    @PreAuthorize("hasAuthority('leave_configuration:CONFIGURE:ALL')")
+    public LeaveYearChangeService.ChangeView applyLeaveYearChange(@RequestBody LeaveYearChangeRequest body, Principal principal) {
+        User actor = userRepository.findByEmail(principal.getName())
+                .orElseThrow(() -> new IllegalStateException("Actor not found"));
+        if (body == null || body.startMonth() == null) throw new IllegalArgumentException("startMonth is required");
+        return leaveYearChangeService.apply(body.startMonth(), body.firstNewYearStart(), body.reason(), actor.getId());
+    }
+
+    /** Undoes the latest change while none of the dates it moved has arrived. */
+    @PostMapping("/leave-year/changes/{id}/undo")
+    @PreAuthorize("hasAuthority('leave_configuration:CONFIGURE:ALL')")
+    public LeaveYearChangeService.ChangeView undoLeaveYearChange(@PathVariable UUID id, Principal principal) {
+        User actor = userRepository.findByEmail(principal.getName())
+                .orElseThrow(() -> new IllegalStateException("Actor not found"));
+        return leaveYearChangeService.undo(id, actor.getId());
     }
 
     // ── Crediting ──

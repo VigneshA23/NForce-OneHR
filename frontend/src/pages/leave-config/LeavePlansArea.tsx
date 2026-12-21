@@ -21,7 +21,8 @@ import {
   Badge, ConfirmDialog, currentLeaveYear, Dialog, DialogActions, FormError, Table, days, errMsg, fmtDate, hintS, inputS, labelS,
   primaryBtn, secondaryBtn, tdS, type Confirm,
 } from './leaveConfigUi';
-import { leaveYearStartIso } from '../../utils/leaveDays';
+import { getLeaveYearStartMonth, leaveYearLabel, leaveYearStartIso } from '../../utils/leaveDays';
+import { cycleLabel } from './LeaveYearSetting';
 import {
   accrualSummary, ATTACHMENT_FILE_TYPES, ATTACHMENT_MAX_MB, creditedAllAtOnce, firstOfNextMonth, formsFor, limitsPayload, modeFor, negativeBalanceAllowed, prorationExample, ruleLines, summaryOf, toPayload,
   yearEndSummary, type AccrualForm, type LimitsForm, type RuleForm, type YearEndForm,
@@ -549,10 +550,13 @@ function PlanEditor({ planId, types, token, canConfigure, lookups, onClose, onSa
             <label style={labelS} htmlFor="lp-desc">Description</label>
             <input id="lp-desc" style={inputS} value={description} maxLength={500} disabled={readOnly} onChange={e => setDescription(e.target.value)} />
           </div>
-          <div style={{ width: 150 }}>
-            <label style={labelS}>Leave year</label>
-            <input style={{ ...inputS, opacity: 0.7 }} value="January – December" disabled
-              title="Other leave-year start months are not available yet" />
+          <div style={{ flex: '0 1 240px' }}>
+            <label style={labelS} htmlFor="lp-leave-year">Leave year (company-wide)</label>
+            <input id="lp-leave-year" style={{ ...inputS, opacity: 0.75 }} value={cycleLabel(getLeaveYearStartMonth())} disabled
+              title="Every plan follows the company leave year. Change it in Leave → Year-End → Leave year." />
+            <span style={{ display: 'block', fontSize: 11.5, color: 'var(--txt-dim)', marginTop: 4 }}>
+              Now {leaveYearLabel(currentLeaveYear())}. Set in the Year-End tab.
+            </span>
           </div>
         </div>
 

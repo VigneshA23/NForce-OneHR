@@ -111,6 +111,13 @@ public interface LeaveRequestRepository extends JpaRepository<LeaveRequest, UUID
     @Query("SELECT r FROM LeaveRequest r WHERE r.status = 'PENDING' AND r.startDate <= :to AND r.endDate >= :from")
     List<LeaveRequest> findAllPendingOverlapping(@Param("from") LocalDate from, @Param("to") LocalDate to);
 
+    // Leave-year change (V371): every employee's requests in these statuses overlapping [from, to] — approved leave
+    // whose dates move to another leave year, pending leave to re-check — with the leave type loaded.
+    @Query("SELECT r FROM LeaveRequest r JOIN FETCH r.leaveType WHERE r.status IN :statuses "
+            + "AND r.startDate <= :to AND r.endDate >= :from ORDER BY r.startDate")
+    List<LeaveRequest> findAllInRange(@Param("statuses") Collection<String> statuses,
+                                      @Param("from") LocalDate from, @Param("to") LocalDate to);
+
     // Backs ExpectedWorkHoursService#loadPartialHourLeaveByEmployeeDate: approved HOURLY/
     // QUARTER_DAY leave overlapping [from, to] for a set of employees.
     List<LeaveRequest> findByEmployeeUserIdInAndStatusAndDurationTypeInAndStartDateLessThanEqualAndEndDateGreaterThanEqual(

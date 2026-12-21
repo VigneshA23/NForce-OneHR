@@ -239,15 +239,22 @@ public class LeaveYearEndService {
     }
 
     /**
-     * When carried days expire: on the plan's fixed date of the next year (LV-05; a day past the month's end means its
-     * last day), else N months into the next year, else never (null). Null too without carry-forward.
+     * When carried days expire: on the plan's fixed date in the next leave year — its first occurrence on or after that
+     * year's start, so 30 June is June of FY 2027-28 for an April–March year (LV-05; a day past the month's end means its
+     * last day) — else N months into the next year, else never (null). Null too without carry-forward.
      */
     static LocalDate expiry(Optional<LeavePlanCatalog.TypeRule> rule, int fromYear) {
         if (rule.isEmpty() || !rule.get().carryForwardEnabled()) return null;
         LeavePlanCatalog.YearEnd y = rule.get().yearEnd();
         if (y != null && y.expiryMonth() != null && y.expiryDay() != null) {
-            java.time.YearMonth ym = java.time.YearMonth.of(fromYear + 1, y.expiryMonth());
-            return ym.atDay(Math.min(y.expiryDay(), ym.lengthOfMonth()));
+            LocalDate nextStart = LeaveBalanceService.yearStart(fromYear + 1);
+            java.time.YearMonth ym = java.time.YearMonth.of(nextStart.getYear(), y.expiryMonth());
+            LocalDate date = ym.atDay(Math.min(y.expiryDay(), ym.lengthOfMonth()));
+            if (date.isBefore(nextStart)) {
+                ym = ym.plusYears(1);
+                date = ym.atDay(Math.min(y.expiryDay(), ym.lengthOfMonth()));
+            }
+            return date;
         }
         Integer months = rule.get().carryForwardExpiryMonths();
         return months == null ? null : LeaveBalanceService.yearStart(fromYear + 1).plusMonths(months).minusDays(1);

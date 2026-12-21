@@ -2,62 +2,89 @@ package com.nforce.onehr.service;
 
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.util.function.Supplier;
 
 /**
- * YE-06: the leave year, for the organisation's configured start month ({@code leave_settings}, loaded and kept current
- * by {@link LeaveYearSettingsService}). Every leave-year calculation goes through {@link FiscalYear#containing}, here.
+ * YE-06: the leave year, for the organisation's configured start month ({@code leave_settings}) and, since the guided
+ * leave-year change, the changes applied since ({@code leave_year_changes}); both are loaded and kept current by
+ * {@link LeaveYearSettingsService} into a {@link LeaveYearCalendar}. Every leave-year calculation goes through here.
  * A leave year is identified by its START year — the April 2026 – March 2027 leave year is 2026 — which is what
  * {@code leave_balances.year} stores. Months inside a leave year are numbered by position (1 = its first month), the
- * numbering {@code leave_accrual_credits.month} uses; with the default January start both are the calendar's.
+ * numbering {@code leave_accrual_credits.month} uses; with the default January start both are the calendar's. A year
+ * reshaped by a change has more or fewer than 12 months ({@link #monthsIn}).
  *
  * <p>Static (like the helpers on {@link LeaveBalanceService} that delegate here) because records, pure schedule
- * functions and tests all need it; the default, January, is the behaviour before YE-06.
+ * functions and tests all need it; the default, January, is the behaviour before YE-06. {@link #using} runs code under
+ * another calendar on the current thread only — how a leave-year change is previewed and applied without the rest of
+ * the application seeing the new years before it commits.
  */
 public final class LeaveYear {
 
-    private static volatile int startMonth = 1;
+    private static volatile LeaveYearCalendar global = LeaveYearCalendar.of(1);
+    private static final ThreadLocal<LeaveYearCalendar> OVERRIDE = new ThreadLocal<>();
 
     private LeaveYear() {
     }
 
-    public static int startMonth() {
-        return startMonth;
+    /** The calendar in force on this thread: {@link #using}'s, else the organisation's. */
+    public static LeaveYearCalendar calendar() {
+        LeaveYearCalendar o = OVERRIDE.get();
+        return o != null ? o : global;
     }
 
-    /** Set by {@link LeaveYearSettingsService} (and tests, which must set it back to 1). */
+    /** Set by {@link LeaveYearSettingsService} (and tests, which must set it back to January). */
+    public static void setCalendar(LeaveYearCalendar calendar) {
+        global = calendar;
+    }
+
+    /** Every leave year starts in {@code month}, no changes (tests, and the start month saved before any balance exists). */
     public static void setStartMonth(int month) {
-        if (month < 1 || month > 12) throw new IllegalArgumentException("The leave year start month must be between 1 and 12");
-        startMonth = month;
+        global = LeaveYearCalendar.of(month);
     }
 
-    public static FiscalYear containing(LocalDate date) {
-        return FiscalYear.containing(date, startMonth);
+    /** Runs {@code work} on this thread with {@code calendar} as the leave years. */
+    public static <T> T using(LeaveYearCalendar calendar, Supplier<T> work) {
+        LeaveYearCalendar previous = OVERRIDE.get();
+        OVERRIDE.set(calendar);
+        try {
+            return work.get();
+        } finally {
+            if (previous == null) OVERRIDE.remove();
+            else OVERRIDE.set(previous);
+        }
+    }
+
+    /** The month leave years start in from now on (the latest change's, or the configured one). */
+    public static int startMonth() {
+        return calendar().latestMonth();
     }
 
     /** The leave year (its start year) {@code date} falls in. */
     public static int of(LocalDate date) {
-        return containing(date).start().getYear();
+        return calendar().of(date);
     }
 
     public static LocalDate start(int year) {
-        return LocalDate.of(year, startMonth, 1);
+        return calendar().start(year);
     }
 
     public static LocalDate end(int year) {
-        return start(year).plusYears(1).minusDays(1);
+        return calendar().end(year);
     }
 
-    /**
-     * "2026" while the leave year is the calendar year (unchanged from before YE-06); otherwise
-     * {@link FiscalYear#label}'s "FY 2026-27".
-     */
+    /** 12, or 1 to 23 for a year a leave-year change stretched or shrank. */
+    public static int monthsIn(int year) {
+        return calendar().monthsIn(year);
+    }
+
+    /** See {@link LeaveYearCalendar#label}: "2026", "FY 2026-27", or "Jan 2026 – Mar 2027" for a reshaped year. */
     public static String label(int year) {
-        return startMonth == 1 ? String.valueOf(year) : FiscalYear.containing(start(year), startMonth).label();
+        return calendar().label(year);
     }
 
     /** The calendar month of month {@code m} (1 = first) of leave year {@code year}. */
     public static YearMonth yearMonth(int year, int m) {
-        return YearMonth.from(start(year)).plusMonths(m - 1L);
+        return calendar().yearMonth(year, m);
     }
 
     /** The 1st of month {@code m} (1 = first) of leave year {@code year}. */
@@ -65,9 +92,9 @@ public final class LeaveYear {
         return yearMonth(year, m).atDay(1);
     }
 
-    /** The position (1-12) of {@code date}'s month within its leave year. */
+    /** The position (1 = first) of {@code date}'s month within its leave year. */
     public static int monthIndex(LocalDate date) {
-        return Math.floorMod(date.getMonthValue() - startMonth, 12) + 1;
+        return calendar().monthIndex(date);
     }
 
     /** Whether {@code date} falls in month {@code m} of leave year {@code year}. */

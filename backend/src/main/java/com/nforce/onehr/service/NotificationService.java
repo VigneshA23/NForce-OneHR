@@ -62,6 +62,7 @@ public class NotificationService {
         m.put("LEAVE_YEAR_END_REMINDER",          "MEDIUM");  // unused leave before the year ends (YE-05)
         m.put("LEAVE_NEW_YEAR_BALANCE",           "MEDIUM");  // the new leave year's opening balance (YE-05)
         m.put("LEAVE_TEAM_UNUSED_DIGEST",         "MEDIUM");  // to managers: reports with unused leave (YE-05)
+        m.put("LEAVE_YEAR_CHANGED",               "MEDIUM");  // to everyone: the leave year changed (or the change was undone)
         m.put("EXPENSE_MANAGER_APPROVED",         "MEDIUM");
         m.put("EXPENSE_FINAL_APPROVED",           "MEDIUM");
         m.put("EXPENSE_PAID",                     "MEDIUM");

@@ -586,6 +586,41 @@ public class LeaveBalanceService {
                 "Attendance penalty reversed", actorId);
     }
 
+    // ── Leave-year change ───────────────────────────────────────────────────────────────────────
+
+    /** Ledger source of the entries a leave-year change writes (the change is the source id). */
+    public static final String SOURCE_YEAR_CHANGE = "LEAVE_YEAR_CHANGE";
+
+    /**
+     * Leave-year change (V371): an approved request's days now dated in another leave year leave {@code year}'s
+     * balance — carried-forward first, as a cancellation gives them back. False when there is no balance row.
+     */
+    @Transactional
+    public boolean moveOut(UUID employeeUserId, LeaveType type, int year, BigDecimal days, UUID changeId, String note, UUID actorId) {
+        return creditBack(employeeUserId, type, year, days, LeaveLedgerEntry.YEAR_CHANGE, SOURCE_YEAR_CHANGE, changeId, note, actorId);
+    }
+
+    /**
+     * Leave-year change (V371): the same days arrive in {@code year}'s balance as current-year days used. Never refused:
+     * the leave stays approved; days beyond the year's credits are advance leave, and beyond its credits still to come a
+     * leave debt settled in payroll ({@link LeaveDebtService}).
+     */
+    @Transactional
+    public void moveIn(UUID employeeUserId, LeaveType type, int year, BigDecimal days, UUID changeId, String note, UUID actorId) {
+        if (days.signum() <= 0) return;
+        leaveBalanceRepository.insertIfAbsent(employeeUserId, type.getId(), year, ZERO);
+        LeaveBalance b = leaveBalanceRepository.findByEmployeeUserIdAndLeaveTypeIdAndYear(employeeUserId, type.getId(), year).orElseThrow();
+        b.setUsedDays(b.getUsedDays().add(days));
+        leaveBalanceRepository.save(b);
+        ledger.record(employeeUserId, type, year, today(), LeaveLedgerEntry.YEAR_CHANGE, LeaveLedgerEntry.CURRENT, days.negate(),
+                SOURCE_YEAR_CHANGE, changeId, note, actorId);
+    }
+
+    /** Whether the employee's plan gives {@code type} without limit on {@code date} (nothing was deducted for it). */
+    public boolean unlimitedOn(UUID employeeUserId, LeaveType type, LocalDate date) {
+        return unlimitedInPlan(employeeUserId, type, date);
+    }
+
     /** Puts days back, carried-forward first, then the current year, and records them (see {@link #credit}). */
     private boolean creditBack(UUID employeeUserId, LeaveType type, int year, BigDecimal days, String entryType,
                                String sourceType, UUID sourceId, String note, UUID actorId) {

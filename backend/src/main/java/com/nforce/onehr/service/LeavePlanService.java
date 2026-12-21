@@ -173,7 +173,7 @@ public class LeavePlanService {
         if (planRepository.existsByNameIgnoreCase(name)) {
             throw new IllegalArgumentException("A leave plan named \"" + name + "\" already exists");
         }
-        requireJanuary(req.leaveYearStartMonth());
+        requireCompanyLeaveYear(req.leaveYearStartMonth());
         Map<UUID, LeaveType> types = validateRules(req.rules());
         LeavePlan plan = LeavePlan.builder()
                 .name(name)
@@ -203,7 +203,7 @@ public class LeavePlanService {
         if (planRepository.existsByNameIgnoreCaseAndIdNot(name, planId)) {
             throw new IllegalArgumentException("A leave plan named \"" + name + "\" already exists");
         }
-        requireJanuary(req.leaveYearStartMonth());
+        requireCompanyLeaveYear(req.leaveYearStartMonth());
         String before = auditSnapshot.toJson(planSnapshot(plan, null));
         LeaveAccrualService.Proration prorationBefore = LeaveAccrualService.Proration.of(plan);
         boolean changed = !plan.getName().equals(name) || !Objects.equals(plan.getDescription(), blankToNull(req.description()));
@@ -238,7 +238,7 @@ public class LeavePlanService {
                 r.creditFrequency(), r.carryForwardEnabled(), r.carryForwardMaxDays(), r.carryForwardExpiryMonths(),
                 r.carryForwardPriority(), r.eligibility(), r.limits(), r.accrual(), r.yearEnd())).toList();
         LeavePlan from = requirePlan(planId);
-        PlanDetail created = create(new CreatePlanRequest(req.name(), from.getDescription(), from.getLeaveYearStartMonth(), rules,
+        PlanDetail created = create(new CreatePlanRequest(req.name(), from.getDescription(), null, rules,
                 prorationDto(from), from.isCancellationAutoApprove()), actorEmail);
         User actor = requireActor(actorEmail);
         auditService.log(actor.getId(), "LEAVE_PLAN_CLONED", created.plan().id(), null,
@@ -1250,7 +1250,7 @@ public class LeavePlanService {
     private PlanSummary summary(LeavePlan p, LeavePlanCatalog catalog, LocalDate today, long employees) {
         Optional<LeavePlanVersion> current = catalog.versionAt(p.getId(), today);
         int typeCount = current.map(v -> catalog.rulesOfVersion(v.getId()).size()).orElse(0);
-        return new PlanSummary(p.getId(), p.getName(), p.getDescription(), p.getLeaveYearStartMonth(), p.getStatus(),
+        return new PlanSummary(p.getId(), p.getName(), p.getDescription(), LeaveYear.startMonth(), p.getStatus(),
                 p.isOrgDefault(), current.map(LeavePlanVersion::getVersion).orElse(null),
                 current.map(LeavePlanVersion::getEffectiveFrom).orElse(null), typeCount, employees, p.getUpdatedAt(),
                 prorationDto(p), p.isCancellationAutoApprove());
@@ -1300,9 +1300,15 @@ public class LeavePlanService {
         return m;
     }
 
-    private static void requireJanuary(Integer month) {
-        if (month != null && month != 1) {
-            throw new IllegalArgumentException("The leave year runs January to December for now; other start months are not available yet.");
+    /**
+     * Plans follow the company's leave year (Org Masters → Leave → Year-End); a plan can't have its own. A request may
+     * leave the month out or send the company's current one; anything else is refused. The plan column stays 1 (V321).
+     */
+    private static void requireCompanyLeaveYear(Integer month) {
+        if (month != null && month != LeaveYear.startMonth()) {
+            throw new IllegalArgumentException("Leave plans follow the company leave year, which starts in "
+                    + LeaveYearSettingsService.monthName(LeaveYear.startMonth()) + ". It is set for the whole company in "
+                    + "Org Masters → Leave → Year-End, not per plan.");
         }
     }
 
