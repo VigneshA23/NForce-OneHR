@@ -3792,9 +3792,20 @@ function DayShiftAndActions({ info, config, onRegularize, onApplyPartialDay }: {
         >
           <Pencil size={11} /> Apply Partial Day
         </button>
+        <Link
+          to={requestLeaveHref(info.iso)}
+          style={{ display: 'flex', alignItems: 'center', gap: 5, padding: 0, color: 'var(--brand)', fontSize: 11.5, fontWeight: 600, textDecoration: 'none' }}
+        >
+          <CalendarPlus size={11} /> Request Leave
+        </Link>
       </div>
     </div>
   );
+}
+
+/** The Leave page with its Request Leave form open and this day filled in as the start and end date (still changeable). */
+function requestLeaveHref(iso: string): string {
+  return `/leave?applyFor=${iso}`;
 }
 
 /** " (9 Sep)" appended to a punch's formatted time when its own calendar date differs from the
@@ -4191,6 +4202,7 @@ function DayDetailsDrawerBody({ info, config, punches, workedMinutesToday, busin
               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                 <button onClick={onRegularize} style={actionBtn}><Pencil size={13} /> Regularize</button>
                 <button onClick={onApplyPartialDay} style={actionBtn}><Pencil size={13} /> Apply Partial Day</button>
+                <Link to={requestLeaveHref(info.iso)} style={{ ...actionBtn, textDecoration: 'none' }}><CalendarPlus size={13} /> Request Leave</Link>
               </div>
             </DrawerBlock>
 

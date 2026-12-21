@@ -101,4 +101,8 @@ public class PolicyEvaluationContext {
     // the cycle, inclusive of this one.
     private Integer breakMinutes;
     private Integer excessBreakCountInPeriod;
+
+    // NO_ATTENDANCE only: the share of the day (0 to 1) approved leave doesn't cover — 0.5 on a half-day leave. The
+    // No Attendance deduction is scaled by it; 0 means leave covers the whole day. Null = the whole day (no leave).
+    private java.math.BigDecimal noAttendanceDayShare;
 }
