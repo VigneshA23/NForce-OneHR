@@ -91,6 +91,15 @@ public class ConfiguredAttendancePolicyEngine implements AttendancePolicyEngine 
         if (isRegularized(ctx)) {
             return exempt(v, "A pending or approved regularization covers this date.");
         }
+        java.math.BigDecimal share = ctx.getNoAttendanceDayShare();
+        if (share != null && share.signum() <= 0) {
+            return exempt(v, "Approved leave covers this whole day.");
+        }
+        if (share != null && share.compareTo(java.math.BigDecimal.ONE) < 0 && v.getNaDeductionDays() != null) {
+            // Approved leave covers part of the day (e.g. a half day): only the rest of it is charged.
+            return decideApplyPenalty(v, ctx, v.getNaDeductionDays().multiply(share).setScale(2, java.math.RoundingMode.HALF_UP),
+                    "No attendance was recorded for the part of this working day not covered by approved leave.");
+        }
         return decideApplyPenalty(v, ctx, v.getNaDeductionDays(), "No attendance was recorded for this working day.");
     }
 
