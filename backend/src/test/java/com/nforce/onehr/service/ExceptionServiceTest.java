@@ -709,4 +709,98 @@ class ExceptionServiceTest {
         // never even need to run.
         verifyNoInteractions(attendancePolicyEngine);
     }
+
+    // ── reevaluateForLeaveChange: leave added reduces/reverses, leave removed puts back ──────────
+
+    private AttendancePenalty noAttendancePenalty(LocalDate date, String status, String days, String beforeLeave) {
+        return AttendancePenalty.builder().id(UUID.randomUUID()).employeeUserId(employeeId).incidentDate(date)
+                .discrepancyType(ExceptionType.NO_ATTENDANCE).status(status)
+                .deductionDays(new java.math.BigDecimal(days))
+                .deductionDaysBeforeLeave(beforeLeave == null ? null : new java.math.BigDecimal(beforeLeave)).build();
+    }
+
+    /** Stubs the day: working day / only partly on leave / fully on leave, no punches, and what the engine charges. */
+    private Employee stubLeaveDay(LocalDate date, AttendancePenalty penalty, String dayKind, String engineDays) {
+        when(attendancePenaltyRepository.findByEmployeeUserIdAndIncidentDate(employeeId, date)).thenReturn(List.of(penalty));
+        Employee employee = Employee.builder().userId(employeeId).build();
+        when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(employee));
+        var schedule = com.nforce.onehr.dto.attendance.WorkingDaySchedule.builder().employeeUserId(employeeId);
+        if ("working".equals(dayKind)) schedule.workingDates(Set.of(date));
+        if ("partial".equals(dayKind)) schedule.partialLeaveDates(Set.of(date));
+        when(workingDayService.computeExpectedWorkingDays(employee, date, date)).thenReturn(schedule.build());
+        lenient().when(attendanceRepository.findByEmployeeUserIdAndWorkDate(employeeId, date)).thenReturn(Optional.empty());
+        if (engineDays != null) {
+            lenient().when(attendancePolicyEngine.evaluate(any())).thenReturn(com.nforce.onehr.dto.attendance.PolicyDecision.builder()
+                    .type(com.nforce.onehr.dto.attendance.PolicyDecisionType.APPLY_PENALTY)
+                    .deductionDays(new java.math.BigDecimal(engineDays)).build());
+        }
+        return employee;
+    }
+
+    @Test
+    void reevaluateForLeaveChange_fullDayLeaveApproved_reversesRememberingTheAmount() {
+        LocalDate date = to;
+        UUID actorId = UUID.randomUUID();
+        AttendancePenalty p = noAttendancePenalty(date, AttendancePenaltyStatus.PENDING_REVIEW, "1.00", null);
+        stubLeaveDay(date, p, "leave", null);
+
+        exceptionService.reevaluateForLeaveChange(employeeId, date, actorId, "Leave approved for x");
+
+        verify(attendancePenaltyService).reverseForLeave(p.getId(), actorId, "Leave approved for x");
+        verify(attendancePenaltyService, never()).reverseIfActive(any(), any(), any(), any());
+    }
+
+    @Test
+    void reevaluateForLeaveChange_halfDayLeaveApproved_reducesToTheUncoveredHalf() {
+        LocalDate date = to;
+        UUID actorId = UUID.randomUUID();
+        AttendancePenalty p = noAttendancePenalty(date, AttendancePenaltyStatus.PENDING_REVIEW, "1.00", null);
+        stubLeaveDay(date, p, "partial", "0.50");
+
+        exceptionService.reevaluateForLeaveChange(employeeId, date, actorId, "Leave approved for x");
+
+        verify(attendancePenaltyService).reduceIfActive(p.getId(), new java.math.BigDecimal("0.50"), actorId, "Leave approved for x");
+        verify(attendancePenaltyService, never()).restoreAfterLeave(any(), any(), any(), any());
+    }
+
+    @Test
+    void reevaluateForLeaveChange_halfDayLeaveCancelled_putsTheReducedPenaltyBackUp() {
+        LocalDate date = to;
+        UUID actorId = UUID.randomUUID();
+        AttendancePenalty p = noAttendancePenalty(date, AttendancePenaltyStatus.PENDING_REVIEW, "0.50", "1.00");
+        stubLeaveDay(date, p, "working", "1.00");
+
+        exceptionService.reevaluateForLeaveChange(employeeId, date, actorId, "Leave cancelled for x");
+
+        verify(attendancePenaltyService).restoreAfterLeave(p.getId(), new java.math.BigDecimal("1.00"), actorId, "Leave cancelled for x");
+        verify(attendancePenaltyService, never()).reduceIfActive(any(), any(), any(), any());
+    }
+
+    @Test
+    void reevaluateForLeaveChange_fullDayLeaveCancelled_putsTheReversedPenaltyBack() {
+        LocalDate date = to;
+        UUID actorId = UUID.randomUUID();
+        AttendancePenalty p = noAttendancePenalty(date, AttendancePenaltyStatus.REVERSED, "1.00", "1.00");
+        stubLeaveDay(date, p, "working", "1.00");
+
+        exceptionService.reevaluateForLeaveChange(employeeId, date, actorId, "Leave cancelled for x");
+
+        verify(attendancePenaltyService).restoreAfterLeave(p.getId(), new java.math.BigDecimal("1.00"), actorId, "Leave cancelled for x");
+    }
+
+    @Test
+    void reevaluateForLeaveChange_leaveCancelledButDayRegularizedMeanwhile_staysReversed() {
+        LocalDate date = to;
+        UUID actorId = UUID.randomUUID();
+        AttendancePenalty p = noAttendancePenalty(date, AttendancePenaltyStatus.REVERSED, "1.00", "1.00");
+        stubLeaveDay(date, p, "working", "1.00");
+        // The regularization recorded attendance for the day: No Attendance no longer holds.
+        when(attendanceRepository.findByEmployeeUserIdAndWorkDate(employeeId, date)).thenReturn(Optional.of(
+                Attendance.builder().employeeUserId(employeeId).workDate(date).checkInAt(date.atTime(9, 0)).build()));
+
+        exceptionService.reevaluateForLeaveChange(employeeId, date, actorId, "Leave cancelled for x");
+
+        verify(attendancePenaltyService, never()).restoreAfterLeave(any(), any(), any(), any());
+        verify(attendancePenaltyService, never()).reverseForLeave(any(), any(), any());
+    }
 }

@@ -1514,12 +1514,13 @@ public class LeaveService {
     /**
      * The same per-day re-evaluation for [from, to]; LV-08 runs it over cancelled days (penalties on those days are
      * re-checked against the attendance and leave now on record). {@code reasonPrefix} + the date is the reason.
+     * Both ways: leave approved / recalled reduces or reverses penalties, leave cancelled / reverted puts back the
+     * ones it had reduced or reversed ({@link ExceptionService#reevaluateForLeaveChange}).
      */
     void reevaluatePenalties(UUID employeeUserId, LocalDate from, LocalDate to, String reasonPrefix, User actor) {
         for (LocalDate date = from; !date.isAfter(to); date = date.plusDays(1)) {
-            exceptionService.reevaluateAndReverseIfInvalid(employeeUserId, date,
-                    ExceptionService.LEAVE_REEVALUATION_TYPES, actor.getId(),
-                    reasonPrefix + date.format(NOTIFICATION_DATE_FMT), "ATTENDANCE_PENALTY_REVERSED");
+            exceptionService.reevaluateForLeaveChange(employeeUserId, date, actor.getId(),
+                    reasonPrefix + date.format(NOTIFICATION_DATE_FMT));
         }
     }
 

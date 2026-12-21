@@ -2026,8 +2026,7 @@ class LeaveServiceTest {
 
         leaveService.approve(pending.getId(), managerEmail);
 
-        verify(exceptionService).reevaluateAndReverseIfInvalid(eq(employeeId), eq(leaveDate),
-                eq(ExceptionService.LEAVE_REEVALUATION_TYPES), eq(managerId), any(), eq("ATTENDANCE_PENALTY_REVERSED"));
+        verify(exceptionService).reevaluateForLeaveChange(eq(employeeId), eq(leaveDate), eq(managerId), any());
     }
 
     @Test
@@ -2049,11 +2048,10 @@ class LeaveServiceTest {
 
         leaveService.approve(pending.getId(), managerEmail);
 
-        verify(exceptionService, times(3)).reevaluateAndReverseIfInvalid(eq(employeeId), any(),
-                eq(ExceptionService.LEAVE_REEVALUATION_TYPES), eq(managerId), any(), eq("ATTENDANCE_PENALTY_REVERSED"));
-        verify(exceptionService).reevaluateAndReverseIfInvalid(eq(employeeId), eq(start), any(), any(), any(), any());
-        verify(exceptionService).reevaluateAndReverseIfInvalid(eq(employeeId), eq(start.plusDays(1)), any(), any(), any(), any());
-        verify(exceptionService).reevaluateAndReverseIfInvalid(eq(employeeId), eq(end), any(), any(), any(), any());
+        verify(exceptionService, times(3)).reevaluateForLeaveChange(eq(employeeId), any(), eq(managerId), any());
+        verify(exceptionService).reevaluateForLeaveChange(eq(employeeId), eq(start), any(), any());
+        verify(exceptionService).reevaluateForLeaveChange(eq(employeeId), eq(start.plusDays(1)), any(), any());
+        verify(exceptionService).reevaluateForLeaveChange(eq(employeeId), eq(end), any(), any());
     }
 
     @Test
@@ -3049,10 +3047,8 @@ class LeaveServiceTest {
         LeaveRequestResponse approved = leaveService.approve(pending.getId(), strangerEmail);
 
         assertEquals("APPROVED", approved.getStatus());
-        verify(exceptionService).reevaluateAndReverseIfInvalid(eq(employeeId), eq(pending.getStartDate()),
-                eq(ExceptionService.LEAVE_REEVALUATION_TYPES), eq(strangerId), any(), eq("ATTENDANCE_PENALTY_REVERSED"));
-        verify(exceptionService).reevaluateAndReverseIfInvalid(eq(employeeId), eq(pending.getEndDate()),
-                eq(ExceptionService.LEAVE_REEVALUATION_TYPES), eq(strangerId), any(), eq("ATTENDANCE_PENALTY_REVERSED"));
+        verify(exceptionService).reevaluateForLeaveChange(eq(employeeId), eq(pending.getStartDate()), eq(strangerId), any());
+        verify(exceptionService).reevaluateForLeaveChange(eq(employeeId), eq(pending.getEndDate()), eq(strangerId), any());
     }
 
     // ── LV-12: multi-level approval and delegation ──

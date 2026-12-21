@@ -53,6 +53,11 @@ public class AttendancePenalty {
     @Column(name = "deduction_days")
     private BigDecimal deductionDays;
 
+    // V373: the amount before approved leave reduced or reversed this penalty, so cancelling that leave can put it
+    // back (never higher). Null when leave never changed it, or anything other than leave reversed it since.
+    @Column(name = "deduction_days_before_leave")
+    private BigDecimal deductionDaysBeforeLeave;
+
     // ── Deduction outcome — set by PenaltyDeductionService right after this row is first
     // persisted, in the same transaction. Null for penalties evaluated before this existed. ──
     @Column(name = "deduction_method")
