@@ -24,7 +24,7 @@ import {
 import { getLeaveYearStartMonth, leaveYearLabel, leaveYearStartIso } from '../../utils/leaveDays';
 import { cycleLabel } from './LeaveYearSetting';
 import {
-  accrualSummary, advanceCeiling, ATTACHMENT_FILE_TYPES, ATTACHMENT_MAX_MB, creditedAllAtOnce, firstOfNextMonth, formsFor, limitsPayload, modeFor, negativeBalanceAllowed, prorationExample, ruleLines, summaryOf, toPayload,
+  accrualSummary, advanceCeiling, ATTACHMENT_FILE_TYPES, ATTACHMENT_MAX_MB, creditedAllAtOnce, firstOfNextMonth, formsFor, limitsPayload, modeFor, negativeBalanceAllowed, prorationExample, quarterDayFloor, ruleLines, summaryOf, toPayload,
   yearEndSummary, type AccrualForm, type LimitsForm, type RuleForm, type YearEndForm,
 } from './planRules';
 import type { Lookups } from './LeaveConfigSection';
@@ -68,7 +68,7 @@ function RequestRules({ type, limits, onChange, allTypes, readOnly, allAtOnce, q
         {field('noticeAppliesOverDays', 'Notice only over (days)', 'Always', 0.5, limits.noticeDays.trim() === '')}
         {field('backdateWindowDays', 'Back-dated up to (days)', 'Not allowed', 1)}
         {!allAtOnce && field('negativeBalanceLimitDays',
-          advanceMax != null ? `Below zero up to (max ${advanceMax} days)` : 'Below zero up to (days)', 'Not allowed', 0.5,
+          advanceMax != null ? `Below zero up to (max ${quarterDayFloor(advanceMax)} days)` : 'Below zero up to (days)', 'Not allowed', 0.25,
           belowZeroOff)}
         <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 13 }}>
           <input type="checkbox" checked={limits.allowHalfDay} disabled={readOnly} onChange={e => set({ allowHalfDay: e.target.checked })} />
