@@ -267,7 +267,7 @@ class LeaveServiceTest {
         // suite runs on, so this 2-3 day range never lands on the Saturday/Sunday the Weekly Off
         // Policy default fallback now gates (Phase 4) — this test isn't about weekly-off at all,
         // it just needs "a few days in the future".
-        LocalDate start = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        LocalDate start = weekInOneYear(TemporalAdjusters.next(DayOfWeek.MONDAY));
         LeaveRequestResponse resp = leaveService.submitRequest(request(start, start.plusDays(2), false, "Vacation"), employeeEmail);
 
         assertEquals("PENDING", resp.getStatus());
@@ -286,6 +286,12 @@ class LeaveServiceTest {
     }
 
     /** The Monday on/after {@code date}: a weekday under the default Saturday/Sunday weekly off, with Tue-Fri after it. */
+    /** A Monday whose Monday-to-Friday stays in one calendar year, so a five-day request draws on one balance. */
+    private static LocalDate weekInOneYear(java.time.temporal.TemporalAdjuster adjuster) {
+        LocalDate monday = LocalDate.now().with(adjuster);
+        return monday.plusDays(4).getYear() == monday.getYear() ? monday : monday.plusWeeks(1);
+    }
+
     private static LocalDate weekdayFrom(LocalDate date) {
         return date.with(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY));
     }
@@ -580,7 +586,7 @@ class LeaveServiceTest {
         // suite runs on, so this 2-3 day range never lands on the Saturday/Sunday the Weekly Off
         // Policy default fallback now gates (Phase 4) — this test isn't about weekly-off at all,
         // it just needs "a few days in the future".
-        LocalDate start = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        LocalDate start = weekInOneYear(TemporalAdjusters.next(DayOfWeek.MONDAY));
         leaveService.submitRequest(request(start, start.plusDays(1), false, "Full day"), employeeEmail);
         LocalDate day = LocalDate.now().plusDays(10).with(TemporalAdjusters.nextOrSame(DayOfWeek.WEDNESDAY)); // a weekday
         leaveService.submitRequest(request(day, day, true, "Half day"), employeeEmail);
@@ -662,7 +668,7 @@ class LeaveServiceTest {
         when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
         doThrow(new IllegalArgumentException("Annual Leave requests can be at most 1 day (this one is 2 days)."))
                 .when(ruleValidator).validate(any(), any(), anyBoolean());
-        LocalDate start = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        LocalDate start = weekInOneYear(TemporalAdjusters.next(DayOfWeek.MONDAY));
 
         assertThrows(IllegalArgumentException.class,
                 () -> leaveService.submitRequest(request(start, start.plusDays(1), false, "x"), employeeEmail));
@@ -874,7 +880,7 @@ class LeaveServiceTest {
         // span (anchored to the next Monday-or-today, never a raw "today") still exceeds the
         // 2-day balance just as well, without risking the Saturday/Sunday the Weekly Off Policy
         // default fallback now gates (Phase 4).
-        LocalDate start = LocalDate.now().with(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY));
+        LocalDate start = weekInOneYear(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY));
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
                 () -> leaveService.submitRequest(request(start, start.plusDays(4), false, "Too long"), employeeEmail));
         assertEquals("Not enough " + start.getYear() + " Annual Leave: 2 days available, 5 requested.", ex.getMessage());
@@ -894,7 +900,7 @@ class LeaveServiceTest {
         // suite runs on, so this 2-3 day range never lands on the Saturday/Sunday the Weekly Off
         // Policy default fallback now gates (Phase 4) — this test isn't about weekly-off at all,
         // it just needs "a few days in the future".
-        LocalDate start = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        LocalDate start = weekInOneYear(TemporalAdjusters.next(DayOfWeek.MONDAY));
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
                 () -> leaveService.submitRequest(request("LOP", start, start.plusDays(2), false, "Unpaid trip"), employeeEmail));
         assertEquals("You cannot apply for unpaid leave because you still have paid leave available: 10 days of Annual Leave. Use your paid leave first.", ex.getMessage());
@@ -913,7 +919,7 @@ class LeaveServiceTest {
         // suite runs on, so this 2-3 day range never lands on the Saturday/Sunday the Weekly Off
         // Policy default fallback now gates (Phase 4) — this test isn't about weekly-off at all,
         // it just needs "a few days in the future".
-        LocalDate start = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        LocalDate start = weekInOneYear(TemporalAdjusters.next(DayOfWeek.MONDAY));
         LeaveRequestResponse resp = leaveService.submitRequest(
                 request("LOP", start, start.plusDays(2), false, "Unpaid trip"), employeeEmail);
 
@@ -938,7 +944,7 @@ class LeaveServiceTest {
         // suite runs on, so this 2-3 day range never lands on the Saturday/Sunday the Weekly Off
         // Policy default fallback now gates (Phase 4) — this test isn't about weekly-off at all,
         // it just needs "a few days in the future".
-        LocalDate start = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        LocalDate start = weekInOneYear(TemporalAdjusters.next(DayOfWeek.MONDAY));
         LeaveRequestResponse resp = leaveService.submitRequest(
                 request("LOP", start, start.plusDays(2), false, "Unpaid trip"), employeeEmail);
 
@@ -953,7 +959,7 @@ class LeaveServiceTest {
         stubBalance(balanceOf(annual, new BigDecimal("12"), new BigDecimal("15")));
         stubBalance(balanceOf(casual, new BigDecimal("1.25"), BigDecimal.ZERO));
 
-        LocalDate start = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        LocalDate start = weekInOneYear(TemporalAdjusters.next(DayOfWeek.MONDAY));
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
                 () -> leaveService.submitRequest(request("LOP", start, start.plusDays(2), false, "Unpaid trip"), employeeEmail));
         assertEquals("You cannot apply for unpaid leave because you still have paid leave available: 1.25 days of Casual Leave. Use your paid leave first.", ex.getMessage());
@@ -968,7 +974,7 @@ class LeaveServiceTest {
         stubBalance(balanceOf(casual, new BigDecimal("3"), new BigDecimal("3")));
         when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        LocalDate start = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        LocalDate start = weekInOneYear(TemporalAdjusters.next(DayOfWeek.MONDAY));
         LeaveRequestResponse resp = leaveService.submitRequest(
                 request("LOP", start, start.plusDays(2), false, "Unpaid trip"), employeeEmail);
 
@@ -1014,7 +1020,7 @@ class LeaveServiceTest {
         // suite runs on, so this 2-3 day range never lands on the Saturday/Sunday the Weekly Off
         // Policy default fallback now gates (Phase 4) — this test isn't about weekly-off at all,
         // it just needs "a few days in the future".
-        LocalDate start = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        LocalDate start = weekInOneYear(TemporalAdjusters.next(DayOfWeek.MONDAY));
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
                 () -> leaveService.submitRequest(request("LOP", start, start.plusDays(2), false, "Unpaid trip"), employeeEmail));
         assertEquals("You cannot apply for unpaid leave because you still have paid leave available: 15 days of Annual Leave. Use your paid leave first.", ex.getMessage());
@@ -1032,7 +1038,7 @@ class LeaveServiceTest {
         // suite runs on, so this 2-3 day range never lands on the Saturday/Sunday the Weekly Off
         // Policy default fallback now gates (Phase 4) — this test isn't about weekly-off at all,
         // it just needs "a few days in the future".
-        LocalDate start = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        LocalDate start = weekInOneYear(TemporalAdjusters.next(DayOfWeek.MONDAY));
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
                 () -> leaveService.submitRequest(request("SABBATICAL", start, start.plusDays(1), false, "Career break"), employeeEmail));
         assertEquals("You cannot apply for unpaid leave because you still have paid leave available: 15 days of Annual Leave. Use your paid leave first.", ex.getMessage());
@@ -1053,7 +1059,7 @@ class LeaveServiceTest {
         // suite runs on, so this 2-3 day range never lands on the Saturday/Sunday the Weekly Off
         // Policy default fallback now gates (Phase 4) — this test isn't about weekly-off at all,
         // it just needs "a few days in the future".
-        LocalDate start = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        LocalDate start = weekInOneYear(TemporalAdjusters.next(DayOfWeek.MONDAY));
         LeaveRequestResponse resp = leaveService.submitRequest(request(start, start.plusDays(2), false, "Vacation"), employeeEmail);
 
         assertEquals("PENDING", resp.getStatus());
@@ -1071,7 +1077,7 @@ class LeaveServiceTest {
         // suite runs on, so this 2-3 day range never lands on the Saturday/Sunday the Weekly Off
         // Policy default fallback now gates (Phase 4) — this test isn't about weekly-off at all,
         // it just needs "a few days in the future".
-        LocalDate start = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        LocalDate start = weekInOneYear(TemporalAdjusters.next(DayOfWeek.MONDAY));
         LeaveRequestResponse resp = leaveService.submitRequest(
                 request("LOP", start, start.plusDays(2), false, "Unpaid trip"), employeeEmail);
 
@@ -1090,7 +1096,7 @@ class LeaveServiceTest {
         // suite runs on, so this 2-3 day range never lands on the Saturday/Sunday the Weekly Off
         // Policy default fallback now gates (Phase 4) — this test isn't about weekly-off at all,
         // it just needs "a few days in the future".
-        LocalDate start = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        LocalDate start = weekInOneYear(TemporalAdjusters.next(DayOfWeek.MONDAY));
         LeaveRequestResponse resp = leaveService.submitRequest(
                 request("LOP", start, start.plusDays(2), false, "Unpaid trip"), employeeEmail);
 
@@ -1113,7 +1119,7 @@ class LeaveServiceTest {
                 .thenReturn(Optional.of(balanceOf(new BigDecimal("15"), new BigDecimal("11"))));
         when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        LocalDate start = LocalDate.now().with(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY)); // Mon-Thu, never a weekly off
+        LocalDate start = weekInOneYear(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY)); // Mon-Thu, never a weekly off
         // 15 - 11 = 4 available; request exactly 4 days (inclusive 4-day range).
         LeaveRequestResponse resp = leaveService.submitRequest(request(start, start.plusDays(3), false, "Exact fit"), employeeEmail);
 
@@ -1127,7 +1133,7 @@ class LeaveServiceTest {
         when(leaveBalanceRepository.findByEmployeeUserIdAndLeaveTypeIdAndYear(eq(employeeId), eq(annual.getId()), any()))
                 .thenReturn(Optional.of(balanceOf(new BigDecimal("15"), new BigDecimal("11"))));
 
-        LocalDate start = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        LocalDate start = weekInOneYear(TemporalAdjusters.next(DayOfWeek.MONDAY));
         // 4 available; requesting 5 (one day over) must be rejected.
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
                 () -> leaveService.submitRequest(request(start, start.plusDays(4), false, "One day too many"), employeeEmail));
@@ -1198,7 +1204,7 @@ class LeaveServiceTest {
         stubPendingReserved(new BigDecimal("6")); // 6 pending
         when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        LocalDate start = LocalDate.now().with(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY)); // Mon-Thu, never a weekly off
+        LocalDate start = weekInOneYear(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY)); // Mon-Thu, never a weekly off
         // Available = 15 - 5 - 6 = 4. Requesting 4 succeeds, 4.5 fails (matches section 5 example).
         LeaveRequestResponse ok = leaveService.submitRequest(request(start, start.plusDays(3), false, "Fits exactly"), employeeEmail);
         assertEquals("PENDING", ok.getStatus());
@@ -1213,7 +1219,7 @@ class LeaveServiceTest {
                 .thenReturn(Optional.of(balanceOf(new BigDecimal("15"), new BigDecimal("5"))));
         stubPendingReserved(new BigDecimal("6"));
 
-        LocalDate start = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        LocalDate start = weekInOneYear(TemporalAdjusters.next(DayOfWeek.MONDAY));
         // Available = 4; requesting 5 days (one over) must be rejected — the real-request
         // equivalent of the spec's "4.5 days -> REJECT" (a single request's duration is always a
         // whole-day range or exactly 0.5, per the existing duration calculation; any amount over
@@ -1239,7 +1245,7 @@ class LeaveServiceTest {
         stubPendingReserved(BigDecimal.ZERO); // the earlier REJECTED request contributes nothing here
         when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        LocalDate start = LocalDate.now().with(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY));
+        LocalDate start = weekInOneYear(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY));
         LeaveRequestResponse resp = leaveService.submitRequest(
                 request(start, start.plusDays(4), false, "Full quota, previous request was rejected"), employeeEmail);
 
@@ -1356,7 +1362,7 @@ class LeaveServiceTest {
                 .thenReturn(Optional.of(balanceOf(new BigDecimal("20"), BigDecimal.ZERO)));
         when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        LocalDate start = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY)).plusWeeks(2);
+        LocalDate start = weekInOneYear(TemporalAdjusters.next(DayOfWeek.MONDAY)).plusWeeks(2);
         LocalDate end = start.plusDays(1);
         LeaveRequestResponse resp = leaveService.submitRequest(request(start, end, false, "Future trip"), employeeEmail);
 
@@ -1425,7 +1431,7 @@ class LeaveServiceTest {
         when(leaveTypeRepository.findByCode("ANNUAL")).thenReturn(Optional.of(annual));
         // Anchored to a Monday (plusWeeks) so this 3-day range never lands on the Saturday/Sunday
         // the Weekly Off Policy default fallback now gates (Phase 4).
-        LocalDate day1 = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY)).plusWeeks(4);
+        LocalDate day1 = weekInOneYear(TemporalAdjusters.next(DayOfWeek.MONDAY)).plusWeeks(4);
         LocalDate day3 = day1.plusDays(2);
         when(leaveRequestRepository.existsByEmployeeUserIdAndStatusInAndStartDateLessThanEqualAndEndDateGreaterThanEqual(
                         eq(employeeId), eq(OVERLAP_BLOCKING_STATUSES_FOR_TEST), eq(day3), eq(day1)))
@@ -1449,7 +1455,7 @@ class LeaveServiceTest {
 
         // Anchored to a Monday (plusWeeks) so this 3-day range never lands on the Saturday/Sunday
         // the Weekly Off Policy default fallback now gates (Phase 4).
-        LocalDate day1 = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY)).plusWeeks(4);
+        LocalDate day1 = weekInOneYear(TemporalAdjusters.next(DayOfWeek.MONDAY)).plusWeeks(4);
         LocalDate day3 = day1.plusDays(2);
         LeaveRequestResponse resp = leaveService.submitRequest(
                 request(day1, day3, false, "Prior overlapping request was rejected"), employeeEmail);
@@ -1470,7 +1476,7 @@ class LeaveServiceTest {
 
         // Anchored to a Monday (plusWeeks) so this 3-day range never lands on the Saturday/Sunday
         // the Weekly Off Policy default fallback now gates (Phase 4).
-        LocalDate day3 = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY)).plusWeeks(5);
+        LocalDate day3 = weekInOneYear(TemporalAdjusters.next(DayOfWeek.MONDAY)).plusWeeks(5);
         LocalDate day5 = day3.plusDays(2);
         LeaveRequestResponse resp = leaveService.submitRequest(
                 request(day3, day5, false, "Starts right after the existing request ends"), employeeEmail);
@@ -1517,7 +1523,7 @@ class LeaveServiceTest {
         // on the Saturday/Sunday the Weekly Off Policy default fallback now gates (Phase 4).
         when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
         when(leaveTypeRepository.findByCode("ANNUAL")).thenReturn(Optional.of(annual));
-        LocalDate day0 = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY)).plusWeeks(11);
+        LocalDate day0 = weekInOneYear(TemporalAdjusters.next(DayOfWeek.MONDAY)).plusWeeks(11);
         LocalDate day4 = day0.plusDays(4);
         when(leaveRequestRepository.existsByEmployeeUserIdAndStatusInAndStartDateLessThanEqualAndEndDateGreaterThanEqual(
                         eq(employeeId), eq(OVERLAP_BLOCKING_STATUSES_FOR_TEST), eq(day4), eq(day0)))
@@ -1542,7 +1548,7 @@ class LeaveServiceTest {
 
         // Anchored to a Monday (plusWeeks) so this 5-day Mon-Fri range never lands on the Saturday/
         // Sunday the Weekly Off Policy default fallback now gates (Phase 4).
-        LocalDate newStart = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY)).plusWeeks(7);
+        LocalDate newStart = weekInOneYear(TemporalAdjusters.next(DayOfWeek.MONDAY)).plusWeeks(7);
         LocalDate newEnd = newStart.plusDays(4);
         leaveService.submitRequest(request(newStart, newEnd, false, "Check exact overlap params"), employeeEmail);
 
@@ -1581,7 +1587,7 @@ class LeaveServiceTest {
         when(leaveTypeRepository.findByCode("ANNUAL")).thenReturn(Optional.of(annual));
         // Anchored to a Monday (plusWeeks) so this 4-day range never lands on the Saturday/Sunday
         // the Weekly Off Policy default fallback now gates (Phase 4).
-        LocalDate day0 = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY)).plusWeeks(8);
+        LocalDate day0 = weekInOneYear(TemporalAdjusters.next(DayOfWeek.MONDAY)).plusWeeks(8);
         LocalDate day3 = day0.plusDays(3);
         when(leaveRequestRepository.existsByEmployeeUserIdAndStatusInAndStartDateLessThanEqualAndEndDateGreaterThanEqual(
                         eq(employeeId), eq(OVERLAP_BLOCKING_STATUSES_FOR_TEST), eq(day3), eq(day0)))
@@ -1601,7 +1607,7 @@ class LeaveServiceTest {
         // fallback now gates (Phase 4) — shrunk from the original day0->day6 span accordingly.
         when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
         when(leaveTypeRepository.findByCode("ANNUAL")).thenReturn(Optional.of(annual));
-        LocalDate day0 = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY)).plusWeeks(9);
+        LocalDate day0 = weekInOneYear(TemporalAdjusters.next(DayOfWeek.MONDAY)).plusWeeks(9);
         LocalDate day4 = day0.plusDays(4);
         when(leaveRequestRepository.existsByEmployeeUserIdAndStatusInAndStartDateLessThanEqualAndEndDateGreaterThanEqual(
                         eq(employeeId), eq(OVERLAP_BLOCKING_STATUSES_FOR_TEST), eq(day4), eq(day0)))
@@ -1621,7 +1627,7 @@ class LeaveServiceTest {
         when(leaveTypeRepository.findByCode("ANNUAL")).thenReturn(Optional.of(annual));
         // Anchored to a Monday (plusWeeks) so this 3-day range never lands on the Saturday/Sunday
         // the Weekly Off Policy default fallback now gates (Phase 4).
-        LocalDate day2 = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY)).plusWeeks(10);
+        LocalDate day2 = weekInOneYear(TemporalAdjusters.next(DayOfWeek.MONDAY)).plusWeeks(10);
         LocalDate day4 = day2.plusDays(2);
         when(leaveRequestRepository.existsByEmployeeUserIdAndStatusInAndStartDateLessThanEqualAndEndDateGreaterThanEqual(
                         eq(employeeId), eq(OVERLAP_BLOCKING_STATUSES_FOR_TEST), eq(day4), eq(day2)))
@@ -1786,7 +1792,7 @@ class LeaveServiceTest {
         stubPendingReserved(BigDecimal.ZERO);
         when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        LocalDate start = LocalDate.now().with(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY));
+        LocalDate start = weekInOneYear(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY));
         LeaveRequestResponse resp = leaveService.submitRequest(
                 request(start, start.plusDays(4), false, "Now fits, prior request was rejected"), employeeEmail);
 
@@ -1805,7 +1811,7 @@ class LeaveServiceTest {
         when(leaveBalanceRepository.findByEmployeeUserIdAndLeaveTypeIdAndYear(eq(employeeId), eq(annual.getId()), any()))
                 .thenReturn(Optional.of(balanceOf(new BigDecimal("15"), new BigDecimal("11"))));
 
-        LocalDate start = LocalDate.now().with(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY));
+        LocalDate start = weekInOneYear(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY));
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
                 () -> leaveService.submitRequest(request(start, start.plusDays(4), false, "Fifth day over"), employeeEmail));
         assertEquals("Not enough " + start.getYear() + " Annual Leave: 4 days available, 5 requested.", ex.getMessage());
@@ -1824,7 +1830,7 @@ class LeaveServiceTest {
                 .thenReturn(Optional.of(balanceOf(new BigDecimal("5"), BigDecimal.ZERO)));
         when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        LocalDate start = LocalDate.now().with(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY));
+        LocalDate start = weekInOneYear(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY));
         LeaveRequestResponse resp = leaveService.submitRequest(
                 request(start, start.plusDays(4), false, "Full 5-day quota"), employeeEmail);
 
@@ -1852,7 +1858,7 @@ class LeaveServiceTest {
 
         // Anchored to the next Monday (not raw plusDays offsets) so this 3-day range never lands
         // on the Saturday/Sunday the Weekly Off Policy default fallback now gates (Phase 4).
-        LocalDate newStart = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY)).plusWeeks(1);
+        LocalDate newStart = weekInOneYear(TemporalAdjusters.next(DayOfWeek.MONDAY)).plusWeeks(1);
         LocalDate newEnd = newStart.plusDays(2);
         LeaveRequestResponse resp = leaveService.update(existing.getId(), request(newStart, newEnd, false, "Updated reason"), employeeEmail);
 
@@ -1867,7 +1873,7 @@ class LeaveServiceTest {
 
     @Test
     void update_savedWithoutChanges_isNotMarkedAsEdited() {
-        LocalDate start = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        LocalDate start = weekInOneYear(TemporalAdjusters.next(DayOfWeek.MONDAY));
         LeaveRequest existing = pendingRequest(start, start.plusDays(1), new BigDecimal("2"));
         when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
         when(leaveRequestRepository.findById(existing.getId())).thenReturn(Optional.of(existing));
@@ -1915,7 +1921,7 @@ class LeaveServiceTest {
         // suite runs on, so this 2-3 day range never lands on the Saturday/Sunday the Weekly Off
         // Policy default fallback now gates (Phase 4) — this test isn't about weekly-off at all,
         // it just needs "a few days in the future".
-        LocalDate start = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        LocalDate start = weekInOneYear(TemporalAdjusters.next(DayOfWeek.MONDAY));
         LocalDate end = start.plusDays(4);
         LeaveRequest existing = pendingRequest(start, end, new BigDecimal("5"));
         when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
@@ -1940,7 +1946,7 @@ class LeaveServiceTest {
         when(leaveTypeRepository.findByCode("ANNUAL")).thenReturn(Optional.of(annual));
         // Anchored to the next Monday (not raw plusDays offsets) so this 2-day range never lands
         // on the Saturday/Sunday the Weekly Off Policy default fallback now gates (Phase 4).
-        LocalDate newStart = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY)).plusWeeks(2);
+        LocalDate newStart = weekInOneYear(TemporalAdjusters.next(DayOfWeek.MONDAY)).plusWeeks(2);
         LocalDate newEnd = newStart.plusDays(1);
         when(leaveRequestRepository.existsByEmployeeUserIdAndStatusInAndStartDateLessThanEqualAndEndDateGreaterThanEqualAndIdNot(
                         eq(employeeId), eq(OVERLAP_BLOCKING_STATUSES_FOR_TEST), eq(newEnd), eq(newStart), eq(existing.getId())))
@@ -2128,7 +2134,7 @@ class LeaveServiceTest {
         // suite runs on, so this 2-3 day range never lands on the Saturday/Sunday the Weekly Off
         // Policy default fallback now gates (Phase 4) — this test isn't about weekly-off at all,
         // it just needs "a few days in the future".
-        LocalDate start = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        LocalDate start = weekInOneYear(TemporalAdjusters.next(DayOfWeek.MONDAY));
         leaveService.submitRequest(request(start, start.plusDays(2), false, "Vacation"), employeeEmail);
 
         // employeeRepository has no Employee row for this fixture (see setUp's lenient stub), so
@@ -2155,7 +2161,7 @@ class LeaveServiceTest {
         // suite runs on, so this 2-3 day range never lands on the Saturday/Sunday the Weekly Off
         // Policy default fallback now gates (Phase 4) — this test isn't about weekly-off at all,
         // it just needs "a few days in the future".
-        LocalDate start = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        LocalDate start = weekInOneYear(TemporalAdjusters.next(DayOfWeek.MONDAY));
         LeaveRequestResponse resp = leaveService.submitRequest(request(start, start.plusDays(2), false, "Vacation"), employeeEmail);
 
         assertEquals("PENDING", resp.getStatus());
@@ -2173,7 +2179,7 @@ class LeaveServiceTest {
         // a Mon-Fri working week rather than risking the Saturday/Sunday the Weekly Off Policy
         // default fallback now gates (Phase 4) — the balance check this test actually exercises
         // only needs "exceeds a 2-day balance", not any specific day count.
-        LocalDate start = LocalDate.now().with(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY));
+        LocalDate start = weekInOneYear(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY));
         assertThrows(IllegalArgumentException.class,
                 () -> leaveService.submitRequest(request(start, start.plusDays(4), false, "Too long"), employeeEmail));
 
@@ -2522,7 +2528,7 @@ class LeaveServiceTest {
                         .year(LocalDate.now().getYear()).totalDays(new BigDecimal("15")).usedDays(BigDecimal.ZERO).build()));
         when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        LocalDate start = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        LocalDate start = weekInOneYear(TemporalAdjusters.next(DayOfWeek.MONDAY));
         leaveService.submitRequest(request(start, start.plusDays(1), false, "Vacation"), superAdminEmail);
 
         verify(notificationService).send(eq(managerId), eq("LEAVE_REQUEST_SUBMITTED"), any(), any(), eq("/approvals?type=LEAVE"));
@@ -2550,7 +2556,7 @@ class LeaveServiceTest {
                         .year(LocalDate.now().getYear()).totalDays(new BigDecimal("15")).usedDays(BigDecimal.ZERO).build()));
         when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        LocalDate start = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        LocalDate start = weekInOneYear(TemporalAdjusters.next(DayOfWeek.MONDAY));
         leaveService.submitRequest(request(start, start.plusDays(1), false, "Vacation"), superAdminEmail);
 
         verify(notificationService, times(1)).send(eq(otherSuperAdminId), eq("LEAVE_REQUEST_SUBMITTED"), any(), any(), eq("/approvals?type=LEAVE"));
@@ -2571,7 +2577,7 @@ class LeaveServiceTest {
                 .thenReturn(Optional.of(LeaveBalance.builder().employeeUserId(superAdminId).leaveType(annual)
                         .year(LocalDate.now().getYear()).totalDays(new BigDecimal("15")).usedDays(BigDecimal.ZERO).build()));
 
-        LocalDate start = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        LocalDate start = weekInOneYear(TemporalAdjusters.next(DayOfWeek.MONDAY));
         assertThrows(IllegalArgumentException.class,
                 () -> leaveService.submitRequest(request(start, start.plusDays(1), false, "Vacation"), superAdminEmail));
         verify(leaveRequestRepository, never()).save(any());
@@ -2598,7 +2604,7 @@ class LeaveServiceTest {
                         .year(LocalDate.now().getYear()).totalDays(new BigDecimal("15")).usedDays(BigDecimal.ZERO).build()));
         when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        LocalDate start = LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        LocalDate start = weekInOneYear(TemporalAdjusters.next(DayOfWeek.MONDAY));
         leaveService.submitRequest(request(start, start.plusDays(1), false, "Vacation"), superAdminEmail);
 
         verify(notificationService).send(eq(otherSuperAdminId), eq("LEAVE_REQUEST_SUBMITTED"), any(), any(), any());
