@@ -579,7 +579,11 @@ public class LeaveService {
      */
     private void requireWithinBackdateWindow(UUID employeeUserId, LeaveType type, LocalDate start, LocalDate appliedOn) {
         if (!start.isBefore(appliedOn)) return;
-        int window = planRuleService.ruleFor(employeeUserId, type.getId(), start)
+        // How far back is a rule about applying, so the plan in force on the day the request is made decides it, not
+        // the (older) version covering the leave date: raising the window then reaches back straight away. Only when
+        // the type isn't in that day's plan does the leave date's rule answer.
+        int window = planRuleService.ruleFor(employeeUserId, type.getId(), appliedOn)
+                .or(() -> planRuleService.ruleFor(employeeUserId, type.getId(), start))
                 .map(r -> r.limits().backdateDays()).orElse(0);
         if (window <= 0) {
             throw new IllegalArgumentException("Leave cannot be requested for a date before today");
