@@ -115,6 +115,14 @@ describe('request rules (LV-02)', () => {
     expect(limitsPayload(unpaid, { ...EMPTY_LIMITS, negativeBalanceLimitDays: '2' }, 'QUOTA')).toMatch(/negative balance/);
     expect(limitsPayload(paid, { ...EMPTY_LIMITS, entitlementMode: 'UNLIMITED', negativeBalanceLimitDays: '2' }, 'UNLIMITED')).toMatch(/negative balance/);
     expect(limitsPayload(paid, { ...EMPTY_LIMITS, negativeBalanceLimitDays: '400' }, 'QUOTA')).toMatch(/days below zero/);
+    // Quarter-day steps only.
+    for (const bad of ['0.3', '1.1', '2.37', '0.1']) {
+      expect(limitsPayload(paid, { ...EMPTY_LIMITS, negativeBalanceLimitDays: bad }, 'QUOTA'))
+        .toBe('Paid Leave: "below zero" days must be in steps of 0.25 (e.g. 0.25, 0.5, 0.75, 1)');
+    }
+    for (const ok of ['0.25', '0.5', '0.75', '1', '2.5', '11']) {
+      expect((limitsPayload(paid, { ...EMPTY_LIMITS, negativeBalanceLimitDays: ok }, 'QUOTA') as { negativeBalanceLimitDays: number }).negativeBalanceLimitDays).toBe(Number(ok));
+    }
     expect(ruleLines(summaryOf({ ...(limitsPayload(paid, { ...EMPTY_LIMITS, negativeBalanceLimitDays: '2' }, 'QUOTA') as object) } as never, () => '')))
       .toContain('Up to 2 days can be taken in advance (balance below zero)');
   });
@@ -128,6 +136,9 @@ describe('request rules (LV-02)', () => {
     expect(toPayload([withLimit('14')], types).error)
       .toBe('Paid Leave: "below zero" can\'t be more than 13.75 days (the credits still to come after the first credit)');
     expect(toPayload([withLimit('15')], types).error).toMatch(/can't be more than 13\.75 days/);
+    // A ceiling between quarter steps is shown as the largest step allowed (10 monthly: 10 - 0.83 = 9.17 → 9).
+    expect(toPayload([withLimit('9.25', { days: '10' })], types).error).toMatch(/can't be more than 9 days/);
+    expect(toPayload([withLimit('9', { days: '10' })], types).error).toBeUndefined();
     expect(toPayload([withLimit('11.25', { creditFrequency: 'QUARTERLY' })], types).error).toBeUndefined();
     expect(toPayload([withLimit('11.5', { creditFrequency: 'QUARTERLY' })], types).error).toMatch(/can't be more than 11\.25 days/);
     expect(toPayload([withLimit('7.5', { creditFrequency: 'HALF_YEARLY' })], types).error).toBeUndefined();

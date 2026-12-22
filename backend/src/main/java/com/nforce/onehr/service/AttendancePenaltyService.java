@@ -331,10 +331,13 @@ public class AttendancePenaltyService {
         if (newDeductionDays.compareTo(current) >= 0) {
             return;
         }
+        // Only leave reduces a penalty: remember what it was first, so cancelling the leave can put it back.
+        BigDecimal beforeLeave = penalty.getDeductionDaysBeforeLeave() != null ? penalty.getDeductionDaysBeforeLeave() : current;
         if (newDeductionDays.signum() <= 0) {
-            finalizeReversal(penalty, AttendancePenaltyStatus.REVERSED, actorId, reason, "ATTENDANCE_PENALTY_REVERSED");
+            finalizeReversal(penalty, AttendancePenaltyStatus.REVERSED, actorId, reason, "ATTENDANCE_PENALTY_REVERSED", beforeLeave);
             return;
         }
+        penalty.setDeductionDaysBeforeLeave(beforeLeave);
         Map<String, Object> before = new LinkedHashMap<>();
         before.put("deductionDays", current);
         before.put("leaveDeductionDays", penalty.getLeaveDeductionDays());
@@ -371,6 +374,92 @@ public class AttendancePenaltyService {
         }
         notificationService.send(penalty.getEmployeeUserId(), "ATTENDANCE_PENALTY_REDUCED",
                 "Attendance Penalty Reduced", message.toString(), "/attendance");
+    }
+
+    /**
+     * {@link #reverseIfActive} for a reversal caused by approved leave (the day is now fully on leave): the penalty
+     * remembers its amount, so cancelling that leave can put it back ({@link #restoreAfterLeave}).
+     */
+    @Transactional
+    public void reverseForLeave(UUID penaltyId, UUID actorId, String reason) {
+        attendancePenaltyRepository.findById(penaltyId).ifPresent(penalty -> {
+            if (!CANCELLABLE_STATUSES.contains(penalty.getStatus())) return;
+            BigDecimal beforeLeave = penalty.getDeductionDaysBeforeLeave() != null
+                    ? penalty.getDeductionDaysBeforeLeave() : penalty.getDeductionDays();
+            finalizeReversal(penalty, AttendancePenaltyStatus.REVERSED, actorId, reason, "ATTENDANCE_PENALTY_REVERSED", beforeLeave);
+        });
+    }
+
+    /**
+     * The undo of {@link #reduceIfActive} / {@link #reverseForLeave}: the leave that reduced or reversed this penalty
+     * was cancelled (or cut short), so it goes back up to {@code targetDays} — what the day costs with the leave still
+     * on it — but never above the amount it had before leave changed it. A reversed penalty is put back in force
+     * (PENDING_REVIEW). Same row, and the deduction is applied again exactly as the evaluator does, drawing on the same
+     * leave types in the same order; anything not covered becomes Loss of Pay. A no-op for a penalty leave never
+     * changed (or that something else — a manager, a regularization, a dispute, HR — reversed since), a CANCELLED one,
+     * or a target at or below what is in force. Audited as ATTENDANCE_PENALTY_RESTORED; the employee is notified.
+     */
+    @Transactional
+    public void restoreAfterLeave(UUID penaltyId, BigDecimal targetDays, UUID actorId, String reason) {
+        AttendancePenalty penalty = attendancePenaltyRepository.findLockedById(penaltyId).orElse(null);
+        if (penalty == null || penalty.getDeductionDaysBeforeLeave() == null || targetDays == null) {
+            return;
+        }
+        boolean inForce = CANCELLABLE_STATUSES.contains(penalty.getStatus());
+        if (!inForce && !AttendancePenaltyStatus.REVERSED.equals(penalty.getStatus())) {
+            return;
+        }
+        BigDecimal ceiling = penalty.getDeductionDaysBeforeLeave();
+        BigDecimal target = targetDays.min(ceiling);
+        BigDecimal current = inForce && penalty.getDeductionDays() != null ? penalty.getDeductionDays() : BigDecimal.ZERO;
+        if (target.compareTo(current) <= 0) {
+            return;
+        }
+        Map<String, Object> before = new LinkedHashMap<>();
+        before.put("status", penalty.getStatus());
+        before.put("deductionDays", current);
+        before.put("leaveDeductionDays", inForce ? penalty.getLeaveDeductionDays() : BigDecimal.ZERO);
+        before.put("lopDays", inForce ? penalty.getLopDays() : BigDecimal.ZERO);
+        String priorityOrder = String.join(",", leaveBreakdownOf(penalty).keySet());
+
+        // In force: give back what it holds now before deducting the larger amount. A reversed one already gave it back.
+        if (inForce) restoreLeaveBalance(penalty, actorId);
+        penalty.setStatus(AttendancePenaltyStatus.PENDING_REVIEW);
+        penalty.setCancelledBy(null);
+        penalty.setCancelledAt(null);
+        penalty.setCancellationReason(null);
+        penalty.setDeductionDays(target);
+        penalty.setLeaveBreakdown(null);
+        penaltyDeductionService.apply(penalty, penalty.getDeductionMethod(), priorityOrder);
+        // Fully back: leave no longer has any part in it. Partly back (other leave still on the day): keep the ceiling.
+        penalty.setDeductionDaysBeforeLeave(target.compareTo(ceiling) >= 0 ? null : ceiling);
+        attendancePenaltyRepository.save(penalty);
+
+        Map<String, Object> after = new LinkedHashMap<>();
+        after.put("status", penalty.getStatus());
+        after.put("deductionDays", penalty.getDeductionDays());
+        after.put("leaveDeductionDays", penalty.getLeaveDeductionDays());
+        after.put("lopDays", penalty.getLopDays());
+        if (penalty.getLeaveBreakdown() != null) after.put("leaveBreakdown", penalty.getLeaveBreakdown());
+        after.put("reason", reason);
+        auditService.log(actorId, "ATTENDANCE_PENALTY_RESTORED", penalty.getId(),
+                auditSnapshot.toJson(before), auditSnapshot.toJson(after));
+
+        StringBuilder message = new StringBuilder("Your attendance penalty for ")
+                .append(penalty.getIncidentDate().format(NOTIFICATION_DATE_FMT))
+                .append(inForce ? " has gone back from " + current.stripTrailingZeros().toPlainString() + " to "
+                        : " is back in force at ")
+                .append(target.stripTrailingZeros().toPlainString()).append(" day(s), as the leave that covered it was cancelled.");
+        if (reason != null && !reason.isBlank()) message.append(" Reason: ").append(reason.trim()).append('.');
+        if (penalty.getLeaveDeductionDays() != null && penalty.getLeaveDeductionDays().signum() > 0) {
+            message.append(" ").append(penalty.getLeaveDeductionDays().stripTrailingZeros().toPlainString())
+                    .append(" day(s) of leave balance now deducted.");
+        }
+        if (penalty.getLopDays() != null && penalty.getLopDays().signum() > 0) {
+            message.append(" ").append(penalty.getLopDays().stripTrailingZeros().toPlainString()).append(" day(s) Loss of Pay.");
+        }
+        notificationService.send(penalty.getEmployeeUserId(), "ATTENDANCE_PENALTY_RESTORED",
+                "Attendance Penalty Restored", message.toString(), "/attendance");
     }
 
     /**
@@ -421,6 +510,7 @@ public class AttendancePenaltyService {
         penalty.setCancelledAt(null);
         penalty.setCancellationReason(null);
         penalty.setLeaveBreakdown(null);
+        penalty.setDeductionDaysBeforeLeave(null); // HR put it back as it was: no leave adjustment left to undo
         penaltyDeductionService.apply(penalty, penalty.getDeductionMethod(), priorityOrder);
         attendancePenaltyRepository.save(penalty);
 
@@ -476,6 +566,15 @@ public class AttendancePenaltyService {
      * pre-transition status before either commits.
      */
     private void finalizeReversal(AttendancePenalty penalty, String newStatus, UUID actorId, String reason, String auditAction) {
+        finalizeReversal(penalty, newStatus, actorId, reason, auditAction, null);
+    }
+
+    /**
+     * As above. {@code beforeLeave}: the amount to remember when approved leave is what reversed it (so cancelling the
+     * leave can restore it); null for every other reversal, which also forgets any amount an earlier leave left.
+     */
+    private void finalizeReversal(AttendancePenalty penalty, String newStatus, UUID actorId, String reason, String auditAction,
+                                  BigDecimal beforeLeave) {
         String before = penalty.getStatus();
         LocalDateTime now = LocalDateTime.now();
         int updated = attendancePenaltyRepository.transitionStatus(penalty.getId(), newStatus, actorId, now, reason, CANCELLABLE_STATUSES);
@@ -492,6 +591,10 @@ public class AttendancePenaltyService {
         penalty.setCancelledBy(actorId);
         penalty.setCancelledAt(now);
         penalty.setCancellationReason(reason);
+        if (!java.util.Objects.equals(penalty.getDeductionDaysBeforeLeave(), beforeLeave)) {
+            penalty.setDeductionDaysBeforeLeave(beforeLeave);
+            attendancePenaltyRepository.save(penalty);
+        }
 
         Map<String, BigDecimal> restoredLeave = restoreLeaveBalance(penalty);
 

@@ -7,6 +7,7 @@ import com.nforce.onehr.dto.attendance.PolicyEvaluationContext;
 import com.nforce.onehr.dto.attendance.WorkingDaySchedule;
 import com.nforce.onehr.dto.exceptions.ExceptionResponse;
 import com.nforce.onehr.entity.*;
+import java.math.BigDecimal;
 import com.nforce.onehr.security.EffectivePermissionService;
 import com.nforce.onehr.repository.*;
 import com.nforce.onehr.util.WorkHoursCalculator;
@@ -1160,6 +1161,65 @@ public class ExceptionService {
                     && isDiscrepancyStillActive(type, employee, date, record, version, today);
             if (!stillValid) {
                 attendancePenaltyService.reverseIfActive(penalty.getId(), actorId, reason, auditAction);
+            }
+        }
+    }
+
+    /**
+     * The re-check after approved leave on {@code date} changed — approved, cancelled, cut short, recalled, or reverted
+     * by HR ({@code LeaveService#reevaluatePenalties}). Works both ways for {@link #LEAVE_REEVALUATION_TYPES}:
+     * <ul>
+     *   <li>leave added: a penalty the day no longer justifies is reversed, and a No Attendance one on a day now only
+     *       partly on leave is cut down to the rest of the day — both remembering their amount;</li>
+     *   <li>leave removed: a penalty leave had reduced or reversed goes back up to what the day now costs, never above
+     *       what it was before ({@link AttendancePenaltyService#restoreAfterLeave}).</li>
+     * </ul>
+     * A penalty something else reversed (manager, regularization, dispute, HR) is never brought back; one the facts
+     * no longer support (e.g. the day was regularized meanwhile) isn't either, since the engine is asked again.
+     */
+    @Transactional
+    public void reevaluateForLeaveChange(UUID employeeUserId, LocalDate date, UUID actorId, String reason) {
+        List<AttendancePenalty> candidates = attendancePenaltyRepository
+                .findByEmployeeUserIdAndIncidentDate(employeeUserId, date).stream()
+                .filter(p -> LEAVE_REEVALUATION_TYPES.contains(p.getDiscrepancyType()))
+                .toList();
+        if (candidates.isEmpty()) {
+            return;
+        }
+        Employee employee = employeeRepository.findById(employeeUserId).orElse(null);
+        if (employee == null) {
+            return;
+        }
+        LocalDate today = LocalDateTime.now(ZoneId.of(attendanceProperties.getZone())).toLocalDate();
+        WorkingDaySchedule schedule = workingDayService.computeExpectedWorkingDays(employee, date, date);
+        Attendance record = attendanceRepository.findByEmployeeUserIdAndWorkDate(employeeUserId, date).orElse(null);
+        PenalizationPolicyVersion version = penalizationPolicyResolutionService.resolveEffectiveVersionForEmployee(employee, date);
+
+        for (AttendancePenalty penalty : candidates) {
+            String type = penalty.getDiscrepancyType();
+            BigDecimal dueNow = null; // what the day costs now; null = nothing
+            if (isPenaltyDay(schedule, date, type)) {
+                if (ExceptionType.NO_ATTENDANCE.equals(type)) {
+                    if (record == null) {
+                        // The engine scales No Attendance by the part of the day not on leave.
+                        PolicyDecision decision = attendancePolicyEngine.evaluate(
+                                buildContext(syntheticNoAttendanceRecord(employee, date), type));
+                        if (decision.getType() == PolicyDecisionType.APPLY_PENALTY) dueNow = decision.getDeductionDays();
+                    }
+                } else if (isDiscrepancyStillActive(type, employee, date, record, version, today)) {
+                    // Other types are never scaled: it holds in full, up to what it was before leave changed it.
+                    dueNow = penalty.getDeductionDaysBeforeLeave() != null ? penalty.getDeductionDaysBeforeLeave()
+                            : penalty.getDeductionDays();
+                }
+            }
+            boolean inForce = AttendancePenaltyStatus.PENDING_REVIEW.equals(penalty.getStatus());
+            BigDecimal current = inForce && penalty.getDeductionDays() != null ? penalty.getDeductionDays() : BigDecimal.ZERO;
+            if (dueNow == null || dueNow.signum() <= 0) {
+                if (inForce) attendancePenaltyService.reverseForLeave(penalty.getId(), actorId, reason);
+            } else if (inForce && dueNow.compareTo(current) < 0) {
+                attendancePenaltyService.reduceIfActive(penalty.getId(), dueNow, actorId, reason);
+            } else if (dueNow.compareTo(current) > 0) {
+                attendancePenaltyService.restoreAfterLeave(penalty.getId(), dueNow, actorId, reason);
             }
         }
     }
