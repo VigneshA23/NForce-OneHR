@@ -21,7 +21,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.time.ZoneId;
+import java.util.Locale;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
@@ -70,6 +72,8 @@ public class EarlyWarningService {
     private final PlatformTransactionManager transactionManager;
 
     /** Nightly entry point: one transaction per employee so one failure never blocks the rest. */
+    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH);
+
     public void runNightly() {
         LocalDate today = LocalDate.now(ZoneId.of(attendanceProperties.getZone()));
         Set<UUID> ids = userRepository.findAttendancePolicySubjectIds();
@@ -100,6 +104,24 @@ public class EarlyWarningService {
         sent += missingLogsWarning(employee, v, today);
         sent += shortageWarning(employee, v, today);
         return sent;
+    }
+
+    // -- a penalty that is only waiting for the buffer period to end --------------------------------
+
+    /**
+     * Sent once per occurrence when its penalty is held back for the buffer period, so the employee
+     * can still regularize it. With no buffer period there is nothing to warn ahead of.
+     */
+    public void warnPenaltyPending(UUID employeeUserId, LocalDate date, String exceptionType, LocalDate dueOn) {
+        Employee employee = employeeRepository.findById(employeeUserId).orElse(null);
+        if (employee == null) return;
+        PenalizationPolicyVersion v = policyResolutionService.resolveEffectiveVersionForEmployee(employee, date);
+        if (v == null || !v.isEwEnabled()) return;
+        String what = exceptionType.replace('_', ' ').toLowerCase(Locale.ROOT);
+        String message = "A penalty for " + what + " on " + date.format(DATE) + " will apply on " + dueOn.format(DATE)
+                + ". Regularize that day or apply for leave before then to avoid it.";
+        warn(employee, PenaltyEarlyWarning.PENALTY_PENDING, date, exceptionType, message,
+                "Date", date.format(DATE), "Penalty applies on", dueOn.format(DATE));
     }
 
     // -- late arrival / missing logs: exempt count nearly used ------------------------------------

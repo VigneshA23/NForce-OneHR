@@ -104,7 +104,7 @@ public class PenalizationPolicyService {
         String before = current.map(this::snapshotFields).map(snapshotSerializer::toJson).orElse(null);
 
         LocalDateTime now = LocalDateTime.now(ZoneId.of(attendanceProperties.getZone()));
-        validateBasicInfo(request, current, now.toLocalDate());
+        validateBasicInfo(request, now.toLocalDate());
         // An admin-chosen future effective date (Section 15) wins; omitting it preserves the
         // original behavior exactly — effective the 1st of the calendar month after the save date.
         LocalDate requestedEffectiveFrom = request.getBasicInfo().getRequestedEffectiveFrom();
@@ -131,11 +131,17 @@ public class PenalizationPolicyService {
         // AttendancePenalty yet (nothing evaluates a not-yet-effective policy).
         boolean editingSameDateVersion = current.isPresent() && effectiveFrom.equals(current.get().getEffectiveFrom());
 
+        // A date earlier than the open version's own start: that version was only scheduled, and this
+        // save takes its place (e.g. "from today" while another is queued for next January).
+        boolean replacingScheduled = current.isPresent() && effectiveFrom.isBefore(current.get().getEffectiveFrom());
+
         int versionNumber = editingSameDateVersion
                 ? current.get().getVersion()
                 : current.map(v -> v.getVersion() + 1).orElse(1);
 
-        if (!editingSameDateVersion) {
+        if (replacingScheduled) {
+            supersedeFrom(resolvedPolicyId, effectiveFrom, actor.getId());
+        } else if (!editingSameDateVersion) {
             // Close the version being superseded — a bookkeeping update to its temporal boundary
             // only, never to its configuration values (see EmployeeManagerHistory for the same
             // close-on-supersede convention already used elsewhere in this codebase).
@@ -285,6 +291,23 @@ public class PenalizationPolicyService {
      * evaluated against the version being superseded is unaffected — this is purely an
      * informational heads-up, not a recalculation trigger.
      */
+    /**
+     * Makes room for a version starting at {@code from}: a version still running then ends just before
+     * it, and one that had not started by then is closed with an empty range (never effective, kept for
+     * history because penalties and audit rows may point at it).
+     */
+    private void supersedeFrom(UUID policyId, LocalDateTime from, UUID actorId) {
+        for (PenalizationPolicyVersion v : versionRepository.findByPolicyIdOrderByVersionDesc(policyId)) {
+            if (v.getEffectiveTo() != null && v.getEffectiveTo().isBefore(from)) {
+                continue;
+            }
+            LocalDateTime start = v.getEffectiveFrom().isBefore(from) ? from : v.getEffectiveFrom();
+            v.setEffectiveTo(start.minusNanos(1_000));
+            v.setUpdatedBy(actorId);
+            versionRepository.saveAndFlush(v);
+        }
+    }
+
     private void notifyAffectedEmployeesOfPolicyChange(UUID policyId, PenalizationPolicyVersion newVersion) {
         List<Employee> affected = resolveAffectedEmployees(policyId);
         if (affected.isEmpty()) {
@@ -511,9 +534,8 @@ public class PenalizationPolicyService {
 
     /**
      * Section 15/25: an admin-chosen {@code requestedEffectiveFrom} (optional — see
-     * {@link BasicInfoConfigDto}) must be a genuine future date, and — when a version is already
-     * scheduled or in effect — strictly after that version's own effective date, so two saves can
-     * never produce an inverted or overlapping version chain ("future version conflicts").
+     * {@link BasicInfoConfigDto}) may be today or later. A date before the open version's own start
+     * replaces that scheduled version (see {@code supersedeFrom}), so ranges never overlap.
      * Omitting it entirely preserves the original next-month-1st behavior untouched.
      *
      * <p>Deliberately independent of Penalization Policy Allocation's own Effective From: a
@@ -522,7 +544,7 @@ public class PenalizationPolicyService {
      * policy" — two different HRMS concepts that must resolve together against the attendance
      * date ({@code PenalizationPolicyResolutionService}), not be forced to match each other.
      */
-    private void validateBasicInfo(PenalizationPolicyRequest request, Optional<PenalizationPolicyVersion> current, LocalDate today) {
+    private void validateBasicInfo(PenalizationPolicyRequest request, LocalDate today) {
         BasicInfoConfigDto basicInfo = request.getBasicInfo();
         if ("PAID_LEAVE".equals(basicInfo.getDeductionMethod())
                 && (basicInfo.getLeavePriorityOrder() == null || basicInfo.getLeavePriorityOrder().isEmpty())) {
@@ -531,13 +553,8 @@ public class PenalizationPolicyService {
         }
         LocalDate requested = basicInfo.getRequestedEffectiveFrom();
         if (requested != null) {
-            if (!requested.isAfter(today)) {
-                throw new IllegalArgumentException("Effective date must be in the future");
-            }
-            LocalDate currentEffectiveFrom = current.map(v -> v.getEffectiveFrom().toLocalDate()).orElse(null);
-            if (currentEffectiveFrom != null && !requested.isAfter(currentEffectiveFrom)) {
-                throw new IllegalArgumentException(
-                        "Effective date must be after the currently scheduled version's effective date (" + currentEffectiveFrom + ")");
+            if (requested.isBefore(today)) {
+                throw new IllegalArgumentException("Effective date cannot be in the past");
             }
         }
     }

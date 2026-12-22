@@ -95,18 +95,15 @@ function todayIsoDate(): string {
 // already-shipped example intentionally configures them non-monotonically; see
 // PenalizationPolicyServiceTest#save_validDistinctTiers_accepted_savedInOrder on the backend). ──
 
-function basicInfoErrors(basicInfo: PenalizationPolicyRequest['basicInfo'], currentEffectiveFrom: string | null): string[] {
+function basicInfoErrors(basicInfo: PenalizationPolicyRequest['basicInfo']): string[] {
   const errors: string[] = [];
   if (basicInfo.deductionMethod === 'PAID_LEAVE' && basicInfo.leavePriorityOrder.length === 0) {
     errors.push('At least one leave type must be configured in priority order when deduction method is Paid Leave.');
   }
   const requested = basicInfo.requestedEffectiveFrom;
   if (requested) {
-    const today = todayIsoDate();
-    if (requested <= today) {
-      errors.push('Effective date must be in the future.');
-    } else if (currentEffectiveFrom && requested <= currentEffectiveFrom.slice(0, 10)) {
-      errors.push(`Effective date must be after the currently scheduled version's effective date (${fmtDate(currentEffectiveFrom)}).`);
+    if (requested < todayIsoDate()) {
+      errors.push('Effective date cannot be in the past.');
     }
   }
   return errors;
@@ -145,8 +142,8 @@ function lateHoursTierErrors(tiers: LateHoursTier[], enabled: boolean, basis: st
   return errors;
 }
 
-function sectionErrors(key: SectionKey, form: PenalizationPolicyRequest, currentEffectiveFrom: string | null): string[] {
-  if (key === 'basicInfo') return basicInfoErrors(form.basicInfo, currentEffectiveFrom);
+function sectionErrors(key: SectionKey, form: PenalizationPolicyRequest): string[] {
+  if (key === 'basicInfo') return basicInfoErrors(form.basicInfo);
   if (key === 'workHoursShortage') return workHoursTierErrors(form.workHoursShortage.tiers, form.workHoursShortage.enabled);
   if (key === 'lateArrival') return lateHoursTierErrors(form.lateArrival.lateHoursTiers, form.lateArrival.enabled, form.lateArrival.basis);
   if (key === 'earlyGoing') {
@@ -360,6 +357,7 @@ function VersionsModal({ token, policyId, onClose }: { token: string; policyId?:
   const now = new Date().toISOString();
   function statusOf(v: PenalizationPolicyVersionSummary): { label: string; bg: string; fg: string } {
     if (v.effectiveTo == null && v.effectiveFrom <= now) return { label: 'Current', bg: 'rgba(47,182,124,.15)', fg: 'var(--ok)' };
+    if (v.effectiveTo != null && v.effectiveTo < v.effectiveFrom) return { label: 'Replaced', bg: 'rgba(107,114,128,.15)', fg: 'var(--txt-dim)' };
     if (v.effectiveFrom > now) return { label: 'Future', bg: 'rgba(99,102,241,.18)', fg: 'var(--brand-bright)' };
     return { label: 'Historical', bg: 'rgba(107,114,128,.15)', fg: 'var(--txt-dim)' };
   }
@@ -390,7 +388,7 @@ function VersionsModal({ token, policyId, onClose }: { token: string; policyId?:
               <div key={v.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 12px', border: '1px solid var(--line2)', borderRadius: 8, background: 'var(--raised)' }}>
                 <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--txt)', width: 44 }}>V{v.version}</span>
                 <span style={{ flex: 1, fontSize: 12.5, color: 'var(--txt-mut)' }}>
-                  Effective {fmtDate(v.effectiveFrom)}{v.effectiveTo ? ` → ${fmtDate(v.effectiveTo)}` : ''}
+                  Effective {fmtDate(v.effectiveFrom)}{v.effectiveTo && v.effectiveTo >= v.effectiveFrom ? ` → ${fmtDate(v.effectiveTo)}` : ''}
                 </span>
                 <span style={{ display: 'inline-flex', padding: '2px 8px', borderRadius: 20, fontSize: 10.5, fontWeight: 700, background: s.bg, color: s.fg }}>{s.label}</span>
                 <button type="button" onClick={() => view(v.id)} style={{ padding: '5px 10px', background: 'var(--panel)', border: '1px solid var(--line2)', borderRadius: 6, fontSize: 12, color: 'var(--txt-mut)', cursor: 'pointer' }}>
@@ -548,9 +546,9 @@ function ConfigurationWorkspace({ policy, token, leaveTypes, policyId, initialVi
   const dirty = useMemo(() => !deepEqual(form, savedSnapshot), [form, savedSnapshot]);
   const errorsBySection = useMemo(() => {
     const map = {} as Record<SectionKey, string[]>;
-    for (const key of SECTIONS) map[key] = sectionErrors(key, form, currentEffectiveFrom);
+    for (const key of SECTIONS) map[key] = sectionErrors(key, form);
     return map;
-  }, [form, currentEffectiveFrom]);
+  }, [form]);
   const hasAnyError = SECTIONS.some(k => errorsBySection[k].length > 0);
 
   // Warn before an actual tab/browser close with unsaved edits - never a silent reset.
@@ -826,6 +824,11 @@ function ConfigurationWorkspace({ policy, token, leaveTypes, policyId, initialVi
                     ? `This save becomes effective on ${fmtDate(basicInfo.requestedEffectiveFrom)}. Attendance before that date keeps using the current configuration.`
                     : 'Defaults to the 1st of next calendar month if left blank.'}
                 </div>
+                {basicInfo.requestedEffectiveFrom && currentEffectiveFrom && basicInfo.requestedEffectiveFrom < currentEffectiveFrom.slice(0, 10) && (
+                  <div role="note" style={{ fontSize: 11.5, color: '#E0A93B', marginTop: 4 }}>
+                    This replaces the version scheduled for {fmtDate(currentEffectiveFrom)}; it will not take effect.
+                  </div>
+                )}
               </div>
             </>
           )}

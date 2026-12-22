@@ -332,7 +332,7 @@ export function FieldLabel({ children }: { children: React.ReactNode }) {
 // keystroke — long enough to read, short enough to not linger once the person's moved on.
 const REJECT_HINT_MS = 2000;
 
-export function EditField({ label, value, onChange, type = 'text', placeholder, error, filter, filterHint }: {
+export function EditField({ label, value, onChange, type = 'text', placeholder, error, filter, filterHint, max }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
@@ -345,6 +345,7 @@ export function EditField({ label, value, onChange, type = 'text', placeholder, 
   // rather than the input silently ignoring what was typed.
   filter?: (v: string) => string;
   filterHint?: string;
+  max?: string;
 }) {
   const [showHint, setShowHint] = useState(false);
   const hintTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -363,7 +364,7 @@ export function EditField({ label, value, onChange, type = 'text', placeholder, 
   return (
     <div>
       <FieldLabel>{label}</FieldLabel>
-      <input type={type} value={value} onChange={e => handleChange(e.target.value)} placeholder={placeholder}
+      <input type={type} value={value} max={max} onChange={e => handleChange(e.target.value)} placeholder={placeholder}
         style={{ ...INPUT_STYLE, ...(error ? { borderColor: 'var(--risk)' } : {}) }} />
       {error ? (
         <div style={{ fontSize: 11, color: 'var(--risk)', marginTop: 4 }}>{error}</div>

@@ -564,16 +564,30 @@ class PenalizationPolicyServiceTest {
     }
 
     @Test
-    void save_requestedEffectiveFrom_today_rejected() {
+    void save_requestedEffectiveFrom_today_replacesTheVersionScheduledForLater() {
         when(attendanceProperties.getZone()).thenReturn("Asia/Kolkata");
+        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
+        UUID policyId = UUID.randomUUID();
+        PenalizationPolicyVersion scheduled = PenalizationPolicyVersion.builder()
+                .id(UUID.randomUUID()).policyId(policyId).version(2)
+                .effectiveFrom(today.plusDays(11).atStartOfDay()).build();
+        PenalizationPolicyVersion running = PenalizationPolicyVersion.builder()
+                .id(UUID.randomUUID()).policyId(policyId).version(1)
+                .effectiveFrom(today.minusMonths(6).atStartOfDay())
+                .effectiveTo(today.plusDays(11).atStartOfDay().minusNanos(1_000)).build();
+        lenient().when(versionRepository.findByPolicyIdAndEffectiveToIsNull(policyId)).thenReturn(Optional.of(scheduled));
+        when(versionRepository.findByPolicyIdOrderByVersionDesc(policyId)).thenReturn(java.util.List.of(scheduled, running));
+        lenient().when(userRepository.findByEmail("hr@test.com")).thenReturn(Optional.of(
+                com.nforce.onehr.entity.User.builder().id(UUID.randomUUID()).email("hr@test.com").build()));
         PenalizationPolicyRequest req = minimalRequest();
-        req.getBasicInfo().setRequestedEffectiveFrom(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")));
+        req.getBasicInfo().setRequestedEffectiveFrom(today);
 
-        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
-                () -> service.save(null, req, "hr@test.com"));
+        PenalizationPolicyResponse response = service.save(policyId, req, "hr@test.com");
 
-        assertEquals("Effective date must be in the future", ex.getMessage());
-        verify(versionRepository, never()).save(any());
+        assertEquals(today.atStartOfDay(), response.getEffectiveFrom());
+        // The scheduled one is left with an empty range; the running one now ends just before today.
+        assertTrue(scheduled.getEffectiveTo().isBefore(scheduled.getEffectiveFrom()));
+        assertEquals(today.atStartOfDay().minusNanos(1_000), running.getEffectiveTo());
     }
 
     @Test
@@ -583,26 +597,6 @@ class PenalizationPolicyServiceTest {
         req.getBasicInfo().setRequestedEffectiveFrom(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).minusDays(1));
 
         assertThrows(IllegalArgumentException.class, () -> service.save(null, req, "hr@test.com"));
-        verify(versionRepository, never()).save(any());
-    }
-
-    @Test
-    void save_requestedEffectiveFrom_notAfterAlreadyScheduledVersion_rejected() {
-        when(attendanceProperties.getZone()).thenReturn("Asia/Kolkata");
-        PenalizationPolicyVersion alreadyScheduled = PenalizationPolicyVersion.builder()
-                .id(UUID.randomUUID()).policyId(UUID.randomUUID()).version(1)
-                .effectiveFrom(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).plusMonths(2).atStartOfDay())
-                .build();
-        when(versionRepository.findByPolicyIdAndEffectiveToIsNull(alreadyScheduled.getPolicyId()))
-                .thenReturn(Optional.of(alreadyScheduled));
-        PenalizationPolicyRequest req = minimalRequest();
-        // Same date as the already-scheduled version — not strictly after it.
-        req.getBasicInfo().setRequestedEffectiveFrom(alreadyScheduled.getEffectiveFrom().toLocalDate());
-
-        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
-                () -> service.save(alreadyScheduled.getPolicyId(), req, "hr@test.com"));
-
-        assertTrue(ex.getMessage().contains("must be after the currently scheduled version's effective date"));
         verify(versionRepository, never()).save(any());
     }
 

@@ -34,7 +34,10 @@ public class PenaltyEvaluationScheduler {
     // day) is what lets exception emails, LEAVE_ATTENDANCE_CONFLICT included, reach the employee
     // on the day the conflict happened instead of "the following day". Configurable so ops can
     // move it without a redeploy, same convention as RegularizationService's @Value-backed windows.
-    @Scheduled(cron = "${app.attendance.penalty-evaluation.cron:0 30 23 * * *}")
+    // Also just after midnight, so a day with no attendance at all is penalised (or warned about) by the
+    // next morning instead of the next night. Both times are the business zone, not the server's (UTC in
+    // production, where "23:30" was 05:00 IST). Every step below is safe to run twice.
+    @Scheduled(cron = "${app.attendance.penalty-evaluation.cron:0 30 0,23 * * *}", zone = "${app.attendance.zone:Asia/Kolkata}")
     public void run() {
         log.info("Running scheduled attendance penalty evaluation (lookback={} days)", lookbackDays);
         try {

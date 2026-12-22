@@ -20,6 +20,7 @@ public class PenaltyEarlyWarning {
     public static final String LATE_ARRIVAL = "LATE_ARRIVAL";
     public static final String MISSING_LOGS = "MISSING_LOGS";
     public static final String WORK_HOURS_SHORTAGE = "WORK_HOURS_SHORTAGE";
+    public static final String PENALTY_PENDING = "PENALTY_PENDING";
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)

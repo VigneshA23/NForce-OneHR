@@ -143,7 +143,7 @@ class ExceptionServiceDetectionTest {
                 workingDayService, holidayRepository, policyResolutionService, expectedWorkHoursService,
                 workHoursShortageCalculationService, policyEngine, attendancePenaltyRepository, attendancePenaltyService,
                 shiftVersionResolver, shiftRepository, SeedMatrix.permissionService(), org.mockito.Mockito.mock(org.springframework.transaction.PlatformTransactionManager.class),
-                attendanceRequestRepository, attendanceBreakCalculator);
+                attendanceRequestRepository, attendanceBreakCalculator, org.mockito.Mockito.mock(EarlyWarningService.class));
 
         lenient().when(employeeShiftAssignmentResolver.resolve(any(), any())).thenAnswer(inv ->
                 EmployeeShiftAssignment.builder().employeeUserId(employeeId).shift(currentEmployeeShift).effectiveFrom(LocalDate.MIN).build());

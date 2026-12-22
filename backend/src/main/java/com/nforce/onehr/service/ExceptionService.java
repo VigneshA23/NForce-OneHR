@@ -102,6 +102,7 @@ public class ExceptionService {
     // PN-05: Partial Day (leaving early) exemption and the Excess Break rule's daily total.
     private final AttendanceRequestRepository attendanceRequestRepository;
     private final AttendanceBreakCalculator attendanceBreakCalculator;
+    private final EarlyWarningService earlyWarningService;
 
     /**
      * Gap-033/034: every discrepancy type a corrected Attendance record could invalidate — a
@@ -864,6 +865,10 @@ public class ExceptionService {
         if (!java.util.Objects.equals(dueOn, exception.getPenaltyDueOn())) {
             exception.setPenaltyDueOn(dueOn);
             attendanceExceptionRepository.save(exception);
+        }
+        if (dueOn != null) {
+            // De-duplicated per occurrence, so being re-held on a later run sends nothing new.
+            earlyWarningService.warnPenaltyPending(record.getEmployeeUserId(), record.getWorkDate(), exceptionType, dueOn);
         }
     }
 

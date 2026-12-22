@@ -11,6 +11,9 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.nforce.onehr.config.AttendanceProperties;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -21,6 +24,7 @@ public class EmployeeEducationService {
 
     private final EmployeeEducationRepository repository;
     private final UserRepository userRepository;
+    private final AttendanceProperties attendanceProperties;
 
     @Transactional(readOnly = true)
     public List<EmployeeEducationResponse> listMine(String actorEmail) {
@@ -33,6 +37,7 @@ public class EmployeeEducationService {
     @Transactional
     public EmployeeEducationResponse create(String actorEmail, EmployeeEducationRequest req) {
         UUID actorId = requireActor(actorEmail).getId();
+        requireNoFutureDates(req);
         EmployeeEducation entity = EmployeeEducation.builder()
                 .employeeUserId(actorId)
                 .institutionName(req.getInstitutionName().trim())
@@ -48,6 +53,7 @@ public class EmployeeEducationService {
     public EmployeeEducationResponse update(String actorEmail, UUID id, EmployeeEducationRequest req) {
         UUID actorId = requireActor(actorEmail).getId();
         EmployeeEducation entity = requireOwned(id, actorId);
+        requireNoFutureDates(req);
         entity.setInstitutionName(req.getInstitutionName().trim());
         entity.setDegree(req.getDegree().trim());
         entity.setFieldOfStudy(req.getFieldOfStudy() != null ? req.getFieldOfStudy().trim() : null);
@@ -61,6 +67,17 @@ public class EmployeeEducationService {
         UUID actorId = requireActor(actorEmail).getId();
         EmployeeEducation entity = requireOwned(id, actorId);
         repository.delete(entity);
+    }
+
+    private void requireNoFutureDates(EmployeeEducationRequest req) {
+        LocalDate today = LocalDate.now(ZoneId.of(attendanceProperties.getZone()));
+        if ((req.getStartDate() != null && req.getStartDate().isAfter(today))
+                || (req.getEndDate() != null && req.getEndDate().isAfter(today))) {
+            throw new IllegalArgumentException("Education dates cannot be in the future.");
+        }
+        if (req.getStartDate() != null && req.getEndDate() != null && req.getEndDate().isBefore(req.getStartDate())) {
+            throw new IllegalArgumentException("End date cannot be before start date.");
+        }
     }
 
     // Never trusts a client-supplied employeeId — the acting employee is always resolved from the

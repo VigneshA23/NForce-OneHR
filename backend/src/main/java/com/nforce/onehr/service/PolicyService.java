@@ -66,15 +66,17 @@ public class PolicyService {
 
         return applicable.stream().map(p -> {
             PolicyAcknowledgment ack = myAcks.get(p.getId());
-            return PolicyResponse.from(p, ack != null ? ack.getAcknowledgedAt() != null : null,
+            // No row (e.g. joined after publishing) means not acknowledged, never "unknown".
+            return PolicyResponse.from(p, ack != null && ack.getAcknowledgedAt() != null,
                     ack != null ? ack.getAcknowledgedAt() : null);
         }).collect(Collectors.toList());
     }
 
     @Transactional(readOnly = true)
     public long countPendingRequiredForEmployee(String actorEmail) {
-        UUID actorId = requireUser(actorEmail).getId();
-        return ackRepo.countPendingRequiredForEmployee(actorId);
+        return myPolicies(actorEmail).stream()
+                .filter(p -> p.isRequired() && !Boolean.TRUE.equals(p.getAcknowledged()))
+                .count();
     }
 
     // ── Employee: acknowledge policy ──
@@ -83,7 +85,12 @@ public class PolicyService {
     public void acknowledge(String actorEmail, Long policyId) {
         UUID actorId = requireUser(actorEmail).getId();
         PolicyAcknowledgment ack = ackRepo.findByPolicyIdAndEmployeeUserId(policyId, actorId)
-                .orElseThrow(() -> new NoSuchElementException("Acknowledgment record not found"));
+                .orElseGet(() -> PolicyAcknowledgment.builder()
+                        .policy(policyRepo.findById(policyId)
+                                .filter(Policy::isActive)
+                                .orElseThrow(() -> new NoSuchElementException("Policy not found")))
+                        .employeeUserId(actorId)
+                        .build());
         if (ack.getAcknowledgedAt() != null) return;
         ack.setAcknowledgedAt(Instant.now());
         ackRepo.save(ack);
