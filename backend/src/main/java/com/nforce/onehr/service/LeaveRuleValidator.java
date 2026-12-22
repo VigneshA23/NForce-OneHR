@@ -26,6 +26,10 @@ import java.util.function.Function;
  * LV-02 (ONEHR-887): enforces a leave type's rules from the employee's leave plan on submit, edit and
  * approval. The first rule a request breaks is reported as a 400 with a message naming the type and the
  * limit. Approval re-checks everything except notice (notice is about when the request was made).
+ *
+ * <p>Rules come from the plan version covering the leave's start date, except notice: like the back-dated window
+ * ({@code LeaveService#requireWithinBackdateWindow}) it is about when the request is made, so the plan in force on
+ * {@code today} decides it (the leave date's rule when the type isn't in today's plan).
  */
 @Service
 @RequiredArgsConstructor
@@ -59,6 +63,8 @@ public class LeaveRuleValidator {
         LeavePlanCatalog catalog = planRuleService.catalog(List.of(c.employeeUserId()));
         Optional<LeavePlanCatalog.TypeRule> rule = catalog.ruleFor(c.employeeUserId(), c.type().getId(), c.start());
         if (rule.isEmpty()) return;
+        LeavePlanCatalog.Limits applyingRule = catalog.ruleFor(c.employeeUserId(), c.type().getId(), today)
+                .orElse(rule.get()).limits();
         // Requests near this one: counts need the whole month/year; adjacency looks a few weeks either side.
         int leaveYear = LeaveBalanceService.leaveYearOf(c.start());
         LocalDate from = min(LeaveBalanceService.yearStart(leaveYear), c.start().minusDays(62));
@@ -67,15 +73,26 @@ public class LeaveRuleValidator {
                         requestRepository.findActiveInRange(c.employeeUserId(), ACTIVE, from, to).stream(), unsaved.stream())
                 .filter(r -> !r.getId().equals(c.excludeRequestId())).toList();
         LeaveCalendar.Days days = calendar.forEmployee(c.employeeUserId());
-        check(c, rule.get(), today, atApproval, others, days,
+        check(c, rule.get(), applyingRule, today, atApproval, others, days,
                 (typeId, date) -> catalog.ruleFor(c.employeeUserId(), typeId, date),
                 typeId -> leaveTypeRepository.findById(typeId).map(LeaveType::getName).orElse("another leave type"))
                 .ifPresent(message -> { throw new IllegalArgumentException(message); });
     }
 
-    /** The first rule {@code c} breaks, as the message shown to the employee. */
+    /** The first rule {@code c} breaks, as the message shown to the employee (notice from the same rule). */
     static Optional<String> check(Candidate c, LeavePlanCatalog.TypeRule rule, LocalDate today, boolean atApproval,
                                   List<LeaveRequest> others, LeaveCalendar.Days days,
+                                  BiFunction<UUID, LocalDate, Optional<LeavePlanCatalog.TypeRule>> ruleOfType,
+                                  Function<UUID, String> typeName) {
+        return check(c, rule, rule.limits(), today, atApproval, others, days, ruleOfType, typeName);
+    }
+
+    /**
+     * The first rule {@code c} breaks, as the message shown to the employee. {@code rule} is the leave date's;
+     * {@code applying} holds the limits in force on {@code today}, which decide notice.
+     */
+    static Optional<String> check(Candidate c, LeavePlanCatalog.TypeRule rule, LeavePlanCatalog.Limits applying, LocalDate today,
+                                  boolean atApproval, List<LeaveRequest> others, LeaveCalendar.Days days,
                                   BiFunction<UUID, LocalDate, Optional<LeavePlanCatalog.TypeRule>> ruleOfType,
                                   Function<UUID, String> typeName) {
         LeavePlanCatalog.Limits l = rule.limits();
@@ -99,12 +116,14 @@ public class LeaveRuleValidator {
                     + daysText(requested) + ").");
         }
         // LV-09: notice is about planning ahead; it doesn't apply to back-dated leave (e.g. sick days already taken).
-        if (!atApproval && !c.start().isBefore(today) && l.noticeDays() != null && l.noticeDays() > 0
-                && (l.noticeAppliesOverDays() == null || requested.compareTo(l.noticeAppliesOverDays()) > 0)) {
-            LocalDate applyBy = c.start().minusDays(l.noticeDays());
+        // Notice is about when the request is made: the rule in force today decides it.
+        LeavePlanCatalog.Limits n = applying;
+        if (!atApproval && !c.start().isBefore(today) && n.noticeDays() != null && n.noticeDays() > 0
+                && (n.noticeAppliesOverDays() == null || requested.compareTo(n.noticeAppliesOverDays()) > 0)) {
+            LocalDate applyBy = c.start().minusDays(n.noticeDays());
             if (today.isAfter(applyBy)) {
-                return Optional.of(name + (l.noticeAppliesOverDays() != null ? " over " + daysText(l.noticeAppliesOverDays()) : "")
-                        + " needs " + l.noticeDays() + " day(s)' notice: leave starting " + c.start().format(DAY)
+                return Optional.of(name + (n.noticeAppliesOverDays() != null ? " over " + daysText(n.noticeAppliesOverDays()) : "")
+                        + " needs " + n.noticeDays() + " day(s)' notice: leave starting " + c.start().format(DAY)
                         + " had to be applied for by " + applyBy.format(DAY) + ".");
             }
         }

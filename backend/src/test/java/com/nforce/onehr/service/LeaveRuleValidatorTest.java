@@ -122,6 +122,19 @@ class LeaveRuleValidatorTest {
     }
 
     @Test
+    void notice_comesFromTheRuleInForceToday_notTheLeaveDatesVersion() {
+        var noNotice = LeavePlanCatalog.Limits.NONE;
+        var thirtyDays = limits(m -> { m.put("notice", 30); return m; });
+        var c = candidate(sick, MON, MON.plusDays(1), "2"); // 28 days after TODAY
+        // Today's version asks for 30 days' notice; the version covering the leave date asks for none.
+        assertTrue(LeaveRuleValidator.check(c, rule(sick, noNotice), thirtyDays, TODAY, false, List.of(), days,
+                (typeId, date) -> Optional.empty(), typeId -> sick.getName()).orElseThrow().contains("30 day(s)' notice"));
+        // And the other way round: no notice today, 30 days on the leave date's version.
+        assertTrue(LeaveRuleValidator.check(c, rule(sick, thirtyDays), noNotice, TODAY, false, List.of(), days,
+                (typeId, date) -> Optional.empty(), typeId -> sick.getName()).isEmpty());
+    }
+
+    @Test
     void notice_doesNotApplyToBackdatedLeave() {
         var l = limits(m -> { m.put("notice", 30); return m; });
         var backdated = candidate(sick, TODAY.minusDays(3), TODAY.minusDays(1), "3");
