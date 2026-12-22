@@ -2026,8 +2026,7 @@ class LeaveServiceTest {
 
         leaveService.approve(pending.getId(), managerEmail);
 
-        verify(exceptionService).reevaluateAndReverseIfInvalid(eq(employeeId), eq(leaveDate),
-                eq(ExceptionService.LEAVE_REEVALUATION_TYPES), eq(managerId), any(), eq("ATTENDANCE_PENALTY_REVERSED"));
+        verify(exceptionService).reevaluateForLeaveChange(eq(employeeId), eq(leaveDate), eq(managerId), any());
     }
 
     @Test
@@ -2049,11 +2048,10 @@ class LeaveServiceTest {
 
         leaveService.approve(pending.getId(), managerEmail);
 
-        verify(exceptionService, times(3)).reevaluateAndReverseIfInvalid(eq(employeeId), any(),
-                eq(ExceptionService.LEAVE_REEVALUATION_TYPES), eq(managerId), any(), eq("ATTENDANCE_PENALTY_REVERSED"));
-        verify(exceptionService).reevaluateAndReverseIfInvalid(eq(employeeId), eq(start), any(), any(), any(), any());
-        verify(exceptionService).reevaluateAndReverseIfInvalid(eq(employeeId), eq(start.plusDays(1)), any(), any(), any(), any());
-        verify(exceptionService).reevaluateAndReverseIfInvalid(eq(employeeId), eq(end), any(), any(), any(), any());
+        verify(exceptionService, times(3)).reevaluateForLeaveChange(eq(employeeId), any(), eq(managerId), any());
+        verify(exceptionService).reevaluateForLeaveChange(eq(employeeId), eq(start), any(), any());
+        verify(exceptionService).reevaluateForLeaveChange(eq(employeeId), eq(start.plusDays(1)), any(), any());
+        verify(exceptionService).reevaluateForLeaveChange(eq(employeeId), eq(end), any(), any());
     }
 
     @Test
@@ -2973,11 +2971,65 @@ class LeaveServiceTest {
 
     /** Puts the fixture employee's Annual Leave under a back-dated window of {@code days}. */
     private void stubBackdateWindow(int days) {
+        when(planRuleService.ruleFor(eq(employeeId), eq(annual.getId()), any())).thenReturn(Optional.of(backdateRule(days)));
+    }
+
+    /** As above, but only in the plan version covering {@code date}. */
+    private void stubBackdateWindow(int days, LocalDate date) {
+        // Lenient: which dates the service asks about is what these tests check (today's version first).
+        lenient().when(planRuleService.ruleFor(eq(employeeId), eq(annual.getId()), eq(date))).thenReturn(Optional.of(backdateRule(days)));
+    }
+
+    private LeavePlanCatalog.TypeRule backdateRule(int days) {
         LeavePlanCatalog.Limits l = new LeavePlanCatalog.Limits("QUOTA", null, null, null, null, null, null, null, true, false,
                 null, null, null, null, Set.of(), LeavePlanCatalog.Sandwich.OFF, days);
-        when(planRuleService.ruleFor(eq(employeeId), eq(annual.getId()), any())).thenReturn(Optional.of(new LeavePlanCatalog.TypeRule(
-                UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), annual.getId(), new BigDecimal("20"), "YEARLY",
-                false, null, null, null, null, l)));
+        return new LeavePlanCatalog.TypeRule(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), annual.getId(),
+                new BigDecimal("20"), "YEARLY", false, null, null, null, null, l);
+    }
+
+    @Test
+    void lv09_theWindowInForceTodayDecides_notTheOlderVersionCoveringTheLeaveDate() {
+        // The reported case: the version covering the leave date allows 10 days back, the version in force today 20.
+        when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
+        when(leaveTypeRepository.findByCode("ANNUAL")).thenReturn(Optional.of(annual));
+        LocalDate today = LocalDate.now();
+        LocalDate past = today.minusDays(15);
+        stubBackdateWindow(20, today);
+        stubBackdateWindow(10, past);
+
+        // Whatever else the request runs into, it is no longer the 10-day back-date limit.
+        try {
+            leaveService.submitRequest(request(past, past, false, "Was sick"), employeeEmail);
+        } catch (RuntimeException e) {
+            assertFalse(String.valueOf(e.getMessage()).contains("days back"), e.getMessage());
+        }
+    }
+
+    @Test
+    void lv09_aWindowLoweredToday_appliesToOlderDatesToo() {
+        when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
+        when(leaveTypeRepository.findByCode("ANNUAL")).thenReturn(Optional.of(annual));
+        LocalDate today = LocalDate.now();
+        LocalDate past = today.minusDays(8);
+        stubBackdateWindow(7, today);
+        stubBackdateWindow(20, past);
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> leaveService.submitRequest(request(past, past, false, "Was sick"), employeeEmail));
+        assertTrue(ex.getMessage().contains("up to 7 days back"), ex.getMessage());
+        verify(leaveRequestRepository, never()).save(any());
+    }
+
+    @Test
+    void lv09_typeNotInTodaysPlan_fallsBackToTheLeaveDatesWindow() {
+        when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
+        when(leaveTypeRepository.findByCode("ANNUAL")).thenReturn(Optional.of(annual));
+        LocalDate past = LocalDate.now().minusDays(8);
+        stubBackdateWindow(7, past);
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> leaveService.submitRequest(request(past, past, false, "Was sick"), employeeEmail));
+        assertTrue(ex.getMessage().contains("up to 7 days back"), ex.getMessage());
     }
 
     @Test
@@ -3049,10 +3101,8 @@ class LeaveServiceTest {
         LeaveRequestResponse approved = leaveService.approve(pending.getId(), strangerEmail);
 
         assertEquals("APPROVED", approved.getStatus());
-        verify(exceptionService).reevaluateAndReverseIfInvalid(eq(employeeId), eq(pending.getStartDate()),
-                eq(ExceptionService.LEAVE_REEVALUATION_TYPES), eq(strangerId), any(), eq("ATTENDANCE_PENALTY_REVERSED"));
-        verify(exceptionService).reevaluateAndReverseIfInvalid(eq(employeeId), eq(pending.getEndDate()),
-                eq(ExceptionService.LEAVE_REEVALUATION_TYPES), eq(strangerId), any(), eq("ATTENDANCE_PENALTY_REVERSED"));
+        verify(exceptionService).reevaluateForLeaveChange(eq(employeeId), eq(pending.getStartDate()), eq(strangerId), any());
+        verify(exceptionService).reevaluateForLeaveChange(eq(employeeId), eq(pending.getEndDate()), eq(strangerId), any());
     }
 
     // ── LV-12: multi-level approval and delegation ──

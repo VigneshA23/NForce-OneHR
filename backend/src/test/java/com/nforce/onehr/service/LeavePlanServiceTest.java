@@ -552,6 +552,24 @@ class LeavePlanServiceTest {
     }
 
     @Test
+    void rules_belowZero_onlyInQuarterDaySteps() {
+        java.util.function.Function<String, LeavePlanDtos.RuleLimits> below = v -> new LeavePlanDtos.RuleLimits("QUOTA", null,
+                null, null, null, null, null, null, true, false, null, null, null, null, List.of(), false, "BOTH", null, false,
+                null, new BigDecimal(v));
+        for (String bad : new String[] { "0.3", "1.1", "2.37", "0.1" }) {
+            IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> service.validateRules(List.of(
+                    new TypeRuleRequest(paid.getId(), new BigDecimal("12"), "MONTHLY", false, null, null, null, null, below.apply(bad)))),
+                    bad);
+            assertTrue(e.getMessage().contains("\"below zero\" days must be in steps of 0.25"), e.getMessage());
+        }
+        for (String ok : new String[] { "0", "0.25", "0.5", "0.75", "1", "2.50", "11" }) {
+            assertEquals(1, service.validateRules(List.of(
+                    new TypeRuleRequest(paid.getId(), new BigDecimal("12"), "MONTHLY", false, null, null, null, null, below.apply(ok)))).size(),
+                    ok);
+        }
+    }
+
+    @Test
     void rules_belowZero_notForAllAtOnce_andNeverMoreThanTheQuota() {
         // V365: "below zero" takes credits still to come this year in advance.
         LeavePlanDtos.RuleLimits two = new LeavePlanDtos.RuleLimits("QUOTA", null, null, null, null, null, null, null,
@@ -568,10 +586,11 @@ class LeavePlanServiceTest {
         assertEquals(1, service.validateRules(List.of(
                 new TypeRuleRequest(paid.getId(), BigDecimal.TEN, "YEARLY", false, null, null, null, null, two, atEnd))).size());
 
-        // Never more than the credits still to come after the first credit (1.5 quarterly: 1.5 - 0.38 = 1.12).
+        // Never more than the credits still to come after the first credit (1.5 quarterly: 1.5 - 0.38 = 1.12), shown
+        // as the largest quarter-day step allowed (1).
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> service.validateRules(List.of(
                 new TypeRuleRequest(paid.getId(), new BigDecimal("1.5"), "QUARTERLY", false, null, null, null, null, two))));
-        assertTrue(e.getMessage().contains("can't be more than 1.12 days (the credits still to come after the first credit)"),
+        assertTrue(e.getMessage().contains("can't be more than 1 day (the credits still to come after the first credit)"),
                 e.getMessage());
         // 2 days half-yearly: 1 is credited on day one, so only 1 is still to come.
         e = assertThrows(IllegalArgumentException.class, () -> service.validateRules(List.of(

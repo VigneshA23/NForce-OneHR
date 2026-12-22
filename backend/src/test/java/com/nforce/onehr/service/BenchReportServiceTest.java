@@ -72,8 +72,10 @@ class BenchReportServiceTest {
     void setUp() {
         service = new BenchReportService(benchRepository, bucketRepository, snapshotRepository, employeeRepository,
                 ratingRepository, taxonomyRepository, bandRepository, employeeBandRepository, allocationRepository, projectRepository, profileSkillRepository);
-        lenient().when(benchRepository.findByActiveTrue()).thenReturn(List.of(
-                bench(ann, 40, "31-60 days"), bench(bob, 10, "0-15 days"), bench(cat, 50, "31-60 days")));
+        List<BenchStatus> episodes = List.of(
+                bench(ann, 40, "31-60 days"), bench(bob, 10, "0-15 days"), bench(cat, 50, "31-60 days"));
+        lenient().when(benchRepository.findByActiveTrue()).thenReturn(episodes);
+        lenient().when(benchRepository.findActiveForActiveEmployees()).thenReturn(episodes);
         lenient().when(employeeRepository.findAllById(any())).thenReturn(List.of(
                 emp(ann, "Ann"), emp(bob, "Bob"), emp(cat, "Cat")));
         lenient().when(taxonomyRepository.findAll()).thenReturn(List.of(
@@ -251,5 +253,39 @@ class BenchReportServiceTest {
         assertEquals(2, cost.rows().get(0).benchedCount());
         assertEquals(0, new BigDecimal("2000000.00").compareTo(cost.totalCost()));
         assertEquals(1, cost.unbandedCount());
+    }
+
+    @Test
+    void cost_leavesOutAnEmployeeMadeInactive_fromTheirBandsHeadcountAndCost() {
+        // Bob is still banded and his bench episode is still open, but he has been made inactive.
+        when(benchRepository.findActiveForActiveEmployees()).thenReturn(List.of(
+                bench(ann, 40, "31-60 days"), bench(cat, 50, "31-60 days")));
+        UUID band = UUID.randomUUID();
+        when(employeeBandRepository.findByEmployeeUserIdIn(any())).thenAnswer(inv -> {
+            java.util.Collection<UUID> ids = inv.getArgument(0);
+            assertFalse(ids.contains(bob), "an inactive employee's band is never even looked up");
+            return List.of(EmployeeCompensationBand.builder().employeeUserId(ann).bandId(band).build());
+        });
+        when(bandRepository.findAll()).thenReturn(List.of(
+                CompensationBand.builder().id(band).bandLabel("B2").avgCtc(new BigDecimal("1000000.00")).build()));
+
+        BenchCost cost = service.cost();
+
+        assertEquals(1, cost.rows().get(0).benchedCount());
+        assertEquals(0, new BigDecimal("1000000.00").compareTo(cost.totalCost()));
+        assertEquals(1, cost.unbandedCount(), "Cat (active, no band) is still the only unbanded one");
+    }
+
+    @Test
+    void dashboard_doesNotCountAnInactiveEmployeesOpenEpisode_asOnBench() {
+        when(benchRepository.findActiveForActiveEmployees()).thenReturn(List.of(bench(ann, 40, "31-60 days")));
+        when(employeeRepository.countActiveEmployees()).thenReturn(4L);
+        when(bucketRepository.findAllByOrderByMinDaysAsc()).thenReturn(List.of());
+        when(snapshotRepository.findBySnapshotDateGreaterThanEqualOrderBySnapshotDateAsc(any())).thenReturn(List.of());
+
+        BenchDashboard d = service.dashboard();
+
+        assertEquals(1, d.benchedCount());
+        assertEquals(25.0, d.benchPercent());
     }
 }

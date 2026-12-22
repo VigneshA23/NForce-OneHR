@@ -239,6 +239,16 @@ export function isHalfHourStep(hours: number): boolean {
   return hours > 0 && Number.isInteger(hours * 2);
 }
 
+/** 0, 0.25, 0.5, 0.75, 1, … ("below zero" days are in quarter-day steps, like the smallest leave). */
+export function isQuarterDayStep(days: number): boolean {
+  return Number.isInteger(Math.round(days * 1e6) / 1e6 * 4);
+}
+
+/** The largest quarter-day step not above {@code days}: the most "below zero" can be set to. */
+export function quarterDayFloor(days: number): number {
+  return Math.floor(days * 4 + 1e-9) / 4;
+}
+
 type NumericLimit ='minDaysPerRequest' | 'maxDaysPerRequest' | 'maxRequestsPerMonth' | 'maxConsecutiveDays'
   | 'noticeDays' | 'noticeAppliesOverDays' | 'minHours' | 'attachmentRequiredOverDays' | 'sandwichMinDays'
   | 'backdateWindowDays' | 'negativeBalanceLimitDays';
@@ -270,6 +280,9 @@ export function limitsPayload(t: LeaveType, f: LimitsForm, mode: EntitlementMode
   }
   if (f.allowHourly && out.minHours != null && !isHalfHourStep(out.minHours)) {
     return `${t.name}: minimum hours must be in steps of 0.5 (e.g. 1, 1.5, 2)`;
+  }
+  if (out.negativeBalanceLimitDays != null && !isQuarterDayStep(out.negativeBalanceLimitDays)) {
+    return `${t.name}: "below zero" days must be in steps of 0.25 (e.g. 0.25, 0.5, 0.75, 1)`;
   }
   if (out.minDaysPerRequest != null && out.maxDaysPerRequest != null && out.minDaysPerRequest > out.maxDaysPerRequest) {
     return `${t.name}: the minimum days per request can't be more than the maximum`;
@@ -338,7 +351,8 @@ export function advanceLimitError(t: LeaveType, limit: number | null, days: numb
   }
   const ceiling = advanceCeiling(days, frequency, timing);
   if (ceiling != null && limit > ceiling) {
-    return `${t.name}: "below zero" can't be more than ${dayText(ceiling)} (${timing === 'END'
+    // Shown as the largest quarter-day step allowed: 1.12 still to come means at most 1 can be set.
+    return `${t.name}: "below zero" can't be more than ${dayText(quarterDayFloor(ceiling))} (${timing === 'END'
       ? 'the year\'s days, all still to come' : 'the credits still to come after the first credit'})`;
   }
   return null;

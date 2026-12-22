@@ -966,6 +966,16 @@ public class LeavePlanService {
         return hours.signum() > 0 && hours.multiply(BigDecimal.valueOf(2)).stripTrailingZeros().scale() <= 0;
     }
 
+    /** 0, 0.25, 0.5, 0.75, 1, … ("below zero" days are in quarter-day steps, like the smallest leave). */
+    static boolean isQuarterDayStep(BigDecimal days) {
+        return days.multiply(BigDecimal.valueOf(4)).stripTrailingZeros().scale() <= 0;
+    }
+
+    /** The largest quarter-day step not above {@code days}: the most "below zero" can be set to. */
+    static BigDecimal quarterDayFloor(BigDecimal days) {
+        return days.multiply(BigDecimal.valueOf(4)).setScale(0, RoundingMode.FLOOR).divide(BigDecimal.valueOf(4));
+    }
+
     /**
      * "Below zero up to" days: how much of the year's credits still to come may be taken in advance. Nothing is still to
      * come when the type is credited all at once (at the start of the year), and never more than {@link #advanceCeiling}.
@@ -982,9 +992,11 @@ public class LeavePlanService {
         if (r.days() == null) return;
         BigDecimal ceiling = advanceCeiling(r.days(), frequency, atEnd);
         if (limit.compareTo(ceiling) > 0) {
-            String c = ceiling.stripTrailingZeros().toPlainString();
+            // Shown as the largest quarter-day step allowed: 1.12 still to come means at most 1 can be set.
+            BigDecimal most = quarterDayFloor(ceiling);
+            String c = most.stripTrailingZeros().toPlainString();
             throw new IllegalArgumentException(type.getName() + ": \"below zero\" can't be more than " + c
-                    + (ceiling.compareTo(BigDecimal.ONE) == 0 ? " day" : " days")
+                    + (most.compareTo(BigDecimal.ONE) == 0 ? " day" : " days")
                     + (atEnd ? " (the year's days, all still to come)." : " (the credits still to come after the first credit)."));
         }
     }
@@ -1025,6 +1037,9 @@ public class LeavePlanService {
         }
         if (l.minHours() != null && !isHalfHourStep(l.minHours())) {
             throw new IllegalArgumentException(n + "minimum hours must be at least 0.5 and in steps of 0.5 (e.g. 1, 1.5, 2).");
+        }
+        if (l.negativeBalanceLimitDays() != null && !isQuarterDayStep(l.negativeBalanceLimitDays())) {
+            throw new IllegalArgumentException(n + "\"below zero\" days must be in steps of 0.25 (e.g. 0.25, 0.5, 0.75, 1).");
         }
         if (l.negativeBalanceLimitDays() != null && l.negativeBalanceLimitDays().signum() > 0
                 && (!type.isAnnualBalance() || !LeavePlanTypeRule.MODE_QUOTA.equals(modeOf(type, l)))) {
