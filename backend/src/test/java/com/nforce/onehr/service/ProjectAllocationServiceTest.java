@@ -5,6 +5,8 @@ import com.nforce.onehr.dto.allocation.BulkProjectAllocationRequest;
 import com.nforce.onehr.dto.allocation.EmployeeCapacityResponse;
 import com.nforce.onehr.dto.allocation.ProjectAllocationRequest;
 import com.nforce.onehr.dto.allocation.ProjectAllocationResponse;
+import com.nforce.onehr.entity.BenchReasonCode;
+import com.nforce.onehr.entity.BenchStatus;
 import com.nforce.onehr.entity.Department;
 import com.nforce.onehr.entity.Employee;
 import com.nforce.onehr.entity.Project;
@@ -12,6 +14,7 @@ import com.nforce.onehr.entity.ProjectAllocation;
 import com.nforce.onehr.entity.ProjectStatus;
 import com.nforce.onehr.entity.Role;
 import com.nforce.onehr.entity.User;
+import com.nforce.onehr.repository.BenchStatusRepository;
 import com.nforce.onehr.repository.EmployeeRepository;
 import com.nforce.onehr.repository.ProjectAllocationRepository;
 import com.nforce.onehr.repository.ProjectRepository;
@@ -55,6 +58,7 @@ class ProjectAllocationServiceTest {
     @Mock private ProjectRepository projectRepository;
     @Mock private UserRepository userRepository;
     @Mock private DirectReportScopeService directReportScopeService;
+    @Mock private BenchStatusRepository benchStatusRepository;
 
     // Real seed matrix (V241: project_allocations:VIEW is MANAGER TEAM, HR_ADMIN/SUPER_ADMIN ALL) plus two custom roles.
     private final EffectivePermissionService effectivePermissionService = SeedMatrix.permissionService(Map.of(
@@ -75,7 +79,7 @@ class ProjectAllocationServiceTest {
     @BeforeEach
     void setUp() {
         service = new ProjectAllocationService(allocationRepository, employeeRepository, projectRepository,
-                userRepository, directReportScopeService, effectivePermissionService);
+                userRepository, directReportScopeService, effectivePermissionService, benchStatusRepository);
         lenient().when(userRepository.findByEmail(HR_EMAIL)).thenReturn(Optional.of(User.builder()
                 .id(UUID.randomUUID()).email(HR_EMAIL).roles(Set.of(Role.builder().code("HR_ADMIN").build())).build()));
         lenient().when(userRepository.findByEmail(OWNER_EMAIL)).thenReturn(Optional.of(User.builder()
@@ -306,6 +310,89 @@ class ProjectAllocationServiceTest {
         assertEquals(2, res.size());
         assertTrue(idsOf(res).containsAll(List.of(empA, empB)));
         verify(employeeRepository, never()).findAll();
+    }
+
+    // ── capacityView() — "active projects" filtering + onBench flag ───────────
+
+    private BenchStatus activeBenchStatus(UUID employeeUserId) {
+        return BenchStatus.builder().id(UUID.randomUUID()).employeeUserId(employeeUserId)
+                .reasonCode(BenchReasonCode.PROJECT_ENDED).startDate(LocalDate.now()).build();
+    }
+
+    @Test
+    void capacityView_excludesPastDatedAllocation_fromTotalAndBreakdown() {
+        UUID empA = UUID.randomUUID();
+        when(userRepository.findByEmail(MANAGER_EMAIL)).thenReturn(Optional.of(userWithRole("MANAGER")));
+        when(directReportScopeService.directReportIds(MANAGER_EMAIL)).thenReturn(Set.of(empA));
+        when(employeeRepository.findAllById(Set.of(empA))).thenReturn(List.of(employee(empA)));
+        ProjectAllocation pastAllocation = ProjectAllocation.builder()
+                .employeeUserId(empA).projectId(projectId).capacityPercent(60)
+                .startDate(LocalDate.now().minusDays(60)).endDate(LocalDate.now().minusDays(1)).build();
+        when(allocationRepository.findByEmployeeUserIdIn(any())).thenReturn(List.of(pastAllocation));
+        when(projectRepository.findAllById(Set.of(projectId))).thenReturn(List.of(activeProject()));
+        when(benchStatusRepository.findByActiveTrueAndEmployeeUserIdIn(any())).thenReturn(List.of());
+
+        List<EmployeeCapacityResponse> res = service.capacityView(MANAGER_EMAIL, null, null);
+
+        assertEquals(0, res.get(0).getTotalCapacityPercent());
+        assertTrue(res.get(0).getAllocations().isEmpty());
+    }
+
+    @Test
+    void capacityView_excludesAllocationAgainstNoLongerActiveProject() {
+        UUID empA = UUID.randomUUID();
+        when(userRepository.findByEmail(MANAGER_EMAIL)).thenReturn(Optional.of(userWithRole("MANAGER")));
+        when(directReportScopeService.directReportIds(MANAGER_EMAIL)).thenReturn(Set.of(empA));
+        when(employeeRepository.findAllById(Set.of(empA))).thenReturn(List.of(employee(empA)));
+        ProjectAllocation currentAllocation = ProjectAllocation.builder()
+                .employeeUserId(empA).projectId(projectId).capacityPercent(60)
+                .startDate(LocalDate.now().minusDays(5)).endDate(LocalDate.now().plusDays(5)).build();
+        when(allocationRepository.findByEmployeeUserIdIn(any())).thenReturn(List.of(currentAllocation));
+        Project closedProject = Project.builder().id(projectId).name("Phoenix").status(ProjectStatus.CLOSED).build();
+        when(projectRepository.findAllById(Set.of(projectId))).thenReturn(List.of(closedProject));
+        when(benchStatusRepository.findByActiveTrueAndEmployeeUserIdIn(any())).thenReturn(List.of());
+
+        List<EmployeeCapacityResponse> res = service.capacityView(MANAGER_EMAIL, null, null);
+
+        assertEquals(0, res.get(0).getTotalCapacityPercent());
+        assertTrue(res.get(0).getAllocations().isEmpty());
+    }
+
+    @Test
+    void capacityView_includesCurrentAllocationAgainstActiveProject_inTotalAndBreakdown() {
+        UUID empA = UUID.randomUUID();
+        when(userRepository.findByEmail(MANAGER_EMAIL)).thenReturn(Optional.of(userWithRole("MANAGER")));
+        when(directReportScopeService.directReportIds(MANAGER_EMAIL)).thenReturn(Set.of(empA));
+        when(employeeRepository.findAllById(Set.of(empA))).thenReturn(List.of(employee(empA)));
+        ProjectAllocation currentAllocation = ProjectAllocation.builder()
+                .employeeUserId(empA).projectId(projectId).capacityPercent(60)
+                .startDate(LocalDate.now().minusDays(5)).endDate(LocalDate.now().plusDays(5)).build();
+        when(allocationRepository.findByEmployeeUserIdIn(any())).thenReturn(List.of(currentAllocation));
+        when(projectRepository.findAllById(Set.of(projectId))).thenReturn(List.of(activeProject()));
+        when(benchStatusRepository.findByActiveTrueAndEmployeeUserIdIn(any())).thenReturn(List.of());
+
+        List<EmployeeCapacityResponse> res = service.capacityView(MANAGER_EMAIL, null, null);
+
+        assertEquals(60, res.get(0).getTotalCapacityPercent());
+        assertEquals(1, res.get(0).getAllocations().size());
+        assertFalse(res.get(0).isOnBench());
+    }
+
+    @Test
+    void capacityView_onBenchFlag_trueOnlyForEmployeesWithAnActiveBenchStatusRow() {
+        UUID empA = UUID.randomUUID();
+        UUID empB = UUID.randomUUID();
+        when(userRepository.findByEmail(MANAGER_EMAIL)).thenReturn(Optional.of(userWithRole("MANAGER")));
+        when(directReportScopeService.directReportIds(MANAGER_EMAIL)).thenReturn(Set.of(empA, empB));
+        when(employeeRepository.findAllById(Set.of(empA, empB))).thenReturn(
+                List.of(employee(empA), employee(empB)));
+        when(allocationRepository.findByEmployeeUserIdIn(any())).thenReturn(List.of());
+        when(benchStatusRepository.findByActiveTrueAndEmployeeUserIdIn(any())).thenReturn(List.of(activeBenchStatus(empA)));
+
+        List<EmployeeCapacityResponse> res = service.capacityView(MANAGER_EMAIL, null, null);
+
+        assertTrue(res.stream().filter(r -> r.getEmployeeId().equals(empA)).findFirst().orElseThrow().isOnBench());
+        assertFalse(res.stream().filter(r -> r.getEmployeeId().equals(empB)).findFirst().orElseThrow().isOnBench());
     }
 
     @Test

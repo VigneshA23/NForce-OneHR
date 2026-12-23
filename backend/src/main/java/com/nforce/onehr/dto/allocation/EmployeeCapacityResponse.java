@@ -15,6 +15,10 @@ public class EmployeeCapacityResponse {
     private String departmentName;
     private int totalCapacityPercent;
     private List<AllocationSummary> allocations;
+    /** True when the employee has an active {@code BenchStatus} row — drives the "no bench status"
+     *  amber-flag exception on the manager capacity view (an under-100% total is expected, not
+     *  unaccounted, while the employee is intentionally on bench). */
+    private boolean onBench;
 
     @Getter @Setter @NoArgsConstructor @AllArgsConstructor @Builder
     public static class AllocationSummary {

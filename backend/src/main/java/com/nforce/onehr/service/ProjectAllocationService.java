@@ -6,11 +6,13 @@ import com.nforce.onehr.dto.allocation.BulkProjectAllocationRequest;
 import com.nforce.onehr.dto.allocation.EmployeeCapacityResponse;
 import com.nforce.onehr.dto.allocation.ProjectAllocationRequest;
 import com.nforce.onehr.dto.allocation.ProjectAllocationResponse;
+import com.nforce.onehr.entity.BenchStatus;
 import com.nforce.onehr.entity.Employee;
 import com.nforce.onehr.entity.Project;
 import com.nforce.onehr.entity.ProjectAllocation;
 import com.nforce.onehr.entity.ProjectStatus;
 import com.nforce.onehr.entity.User;
+import com.nforce.onehr.repository.BenchStatusRepository;
 import com.nforce.onehr.repository.EmployeeRepository;
 import com.nforce.onehr.repository.ProjectAllocationRepository;
 import com.nforce.onehr.repository.ProjectRepository;
@@ -56,6 +58,7 @@ public class ProjectAllocationService {
     private final UserRepository userRepository;
     private final DirectReportScopeService directReportScopeService;
     private final EffectivePermissionService effectivePermissionService;
+    private final BenchStatusRepository benchStatusRepository;
 
     @Transactional
     public ProjectAllocationResponse allocate(String actorEmail, ProjectAllocationRequest req) {
@@ -168,19 +171,38 @@ public class ProjectAllocationService {
 
         List<UUID> employeeIds = employees.stream().map(Employee::getUserId).toList();
         List<ProjectAllocation> allocations = allocationRepository.findByEmployeeUserIdIn(employeeIds);
-        Map<UUID, List<ProjectAllocation>> allocationsByEmployee = allocations.stream()
-                .collect(Collectors.groupingBy(ProjectAllocation::getEmployeeUserId));
         Map<UUID, Project> projectsById = projectRepository
                 .findAllById(allocations.stream().map(ProjectAllocation::getProjectId).collect(Collectors.toSet()))
                 .stream().collect(Collectors.toMap(Project::getId, p -> p));
 
+        // "Across all their active projects": today falls within the allocation's date range, and
+        // the project itself hasn't since gone ON_HOLD/CLOSED — a past-dated or now-closed-project
+        // allocation row no longer reflects the employee's current load, so it's excluded here
+        // rather than left for the UI to filter (keeps totalCapacityPercent and the allocations
+        // breakdown list always consistent with each other).
+        LocalDate today = LocalDate.now();
+        Map<UUID, List<ProjectAllocation>> allocationsByEmployee = allocations.stream()
+                .filter(a -> isCurrentlyActive(a, projectsById.get(a.getProjectId()), today))
+                .collect(Collectors.groupingBy(ProjectAllocation::getEmployeeUserId));
+
+        Set<UUID> onBenchEmployeeIds = new HashSet<>(
+                benchStatusRepository.findByActiveTrueAndEmployeeUserIdIn(employeeIds).stream()
+                        .map(BenchStatus::getEmployeeUserId)
+                        .toList());
+
         return employees.stream()
-                .map(e -> toCapacityResponse(e, allocationsByEmployee.getOrDefault(e.getUserId(), List.of()), projectsById))
+                .map(e -> toCapacityResponse(e, allocationsByEmployee.getOrDefault(e.getUserId(), List.of()),
+                        projectsById, onBenchEmployeeIds.contains(e.getUserId())))
                 .toList();
     }
 
+    private static boolean isCurrentlyActive(ProjectAllocation allocation, Project project, LocalDate today) {
+        return project != null && project.getStatus() == ProjectStatus.ACTIVE
+                && !today.isBefore(allocation.getStartDate()) && !today.isAfter(allocation.getEndDate());
+    }
+
     private EmployeeCapacityResponse toCapacityResponse(Employee e, List<ProjectAllocation> allocations,
-                                                          Map<UUID, Project> projectsById) {
+                                                          Map<UUID, Project> projectsById, boolean onBench) {
         List<EmployeeCapacityResponse.AllocationSummary> summaries = allocations.stream()
                 .map(a -> EmployeeCapacityResponse.AllocationSummary.builder()
                         .projectId(a.getProjectId())
@@ -197,6 +219,7 @@ public class ProjectAllocationService {
                 .departmentName(e.getDepartment() != null ? e.getDepartment().getName() : null)
                 .totalCapacityPercent(allocations.stream().mapToInt(ProjectAllocation::getCapacityPercent).sum())
                 .allocations(summaries)
+                .onBench(onBench)
                 .build();
     }
 

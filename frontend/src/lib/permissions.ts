@@ -81,6 +81,7 @@ const NAV_ITEM_REQUIREMENTS: Partial<Record<string, PermissionRequirement[]>> = 
   roles: [{ module: 'roles', action: 'VIEW', scope: 'ALL' }],
   bench: [{ module: 'bench', action: 'VIEW', scope: 'TEAM' }],
   allocations: [{ module: 'project_allocations', action: 'CREATE', scope: 'ALL' }],
+  'team-capacity': [{ module: 'project_allocations', action: 'VIEW', scope: 'TEAM' }],
   workflows: [{ module: 'approval_rules', action: 'VIEW', scope: 'ALL' }],
   'api-usage': [{ module: 'ai_assistant', action: 'VIEW', scope: 'ALL' }],
 };
