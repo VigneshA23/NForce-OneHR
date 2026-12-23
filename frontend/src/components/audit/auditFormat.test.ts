@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { affectedPersonText, fmtSnapshotValue, plain } from './auditFormat';
+import { affectedPersonText, affectedRoleName, fmtSnapshotValue, plain } from './auditFormat';
 
 describe('fmtSnapshotValue', () => {
   it('shows a changed value as "before to after"', () => {
@@ -33,5 +33,16 @@ describe('affectedPersonText', () => {
   it('falls back to the name, or a dash, never an id', () => {
     expect(affectedPersonText(null, 'Neha Joshi')).toBe('Neha Joshi');
     expect(affectedPersonText('', '—')).toBe('-');
+  });
+});
+
+describe('affectedRoleName', () => {
+  it('reads the role out of a role-level entry\'s label', () => {
+    expect(affectedRoleName('Role: Sales Lead')).toBe('Sales Lead');
+  });
+  it('is null for an entry about a person, or with no label', () => {
+    expect(affectedRoleName('Asha Rao')).toBeNull();
+    expect(affectedRoleName('—')).toBeNull();
+    expect(affectedRoleName(null)).toBeNull();
   });
 });

@@ -27,6 +27,7 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 /**
  * Pure Mockito unit tests, mirroring RegularizationServiceTest/LeaveServiceTest's isolation
@@ -39,6 +40,7 @@ class AuditQueryServiceTest {
     @Mock private UserRepository userRepository;
     @Mock private EmployeeRepository employeeRepository;
     @Mock private AuditTargetResolver targetResolver;
+    @Mock private com.nforce.onehr.repository.RoleRepository roleRepository;
     // Deep stubs so the getCriteriaBuilder()/createQuery()/... chain used by the grouped stats
     // aggregate query resolves to further mocks all the way down to getResultList(), which
     // Mockito's default answer resolves to an empty list — equivalent to "no rows matched"
@@ -188,5 +190,53 @@ class AuditQueryServiceTest {
         AuditLogStatsDto stats = auditQueryService.stats(null, null, null, null, true, CALLER_EMAIL);
 
         assertTrue(stats.getByGroup().containsKey("ACCESS"));
+    }
+
+    // ── Role-level entries name the role (they have no affected user) ──
+
+    private java.util.List<com.nforce.onehr.dto.audit.AuditLogEntryDto> accessRows(com.nforce.onehr.entity.AuditLog... logs) {
+        when(auditLogRepository.findAll(any(org.springframework.data.jpa.domain.Specification.class),
+                any(org.springframework.data.domain.Pageable.class)))
+                .thenReturn(new org.springframework.data.domain.PageImpl<>(java.util.List.of(logs)));
+        return auditQueryService.accessChangesAll(null, null, null, null, null);
+    }
+
+    @Test
+    void roleRestored_namesTheRoleFromItsSnapshot() {
+        var log = com.nforce.onehr.entity.AuditLog.builder().id(1L).action("ROLE_RESTORED")
+                .beforeState("{\"role\":\"CUSTOM_SALES\",\"name\":\"Sales\"}")
+                .afterState("{\"role\":\"CUSTOM_SALES\",\"name\":\"Sales Lead\",\"restoredFromVersion\":2}")
+                .occurredAt(java.time.Instant.now()).build();
+
+        var row = accessRows(log).get(0);
+
+        assertEquals("Role: Sales Lead", row.getTargetLabel());
+        assertEquals("", row.getTargetEmployeeCode());
+        verifyNoInteractions(roleRepository); // the snapshot already had the name
+    }
+
+    @Test
+    void olderRoleEntryWithOnlyTheCode_looksTheNameUp() {
+        var log = com.nforce.onehr.entity.AuditLog.builder().id(2L).action("ROLE_PERMISSIONS_UPDATED")
+                .afterState("{\"role\":\"CUSTOM_SALES\",\"permissions\":[]}")
+                .occurredAt(java.time.Instant.now()).build();
+        com.nforce.onehr.entity.Role role = new com.nforce.onehr.entity.Role();
+        role.setId(7);
+        role.setCode("CUSTOM_SALES");
+        role.setDisplayName("Sales Lead");
+        when(roleRepository.findAll()).thenReturn(java.util.List.of(role));
+
+        assertEquals("Role: Sales Lead", accessRows(log).get(0).getTargetLabel());
+    }
+
+    @Test
+    void roleChangedForAUser_stillShowsThePerson() {
+        UUID userId = UUID.randomUUID();
+        var log = com.nforce.onehr.entity.AuditLog.builder().id(3L).action("ROLE_CHANGED").targetId(userId)
+                .afterState("{\"roles\":[\"HR_ADMIN\"]}").occurredAt(java.time.Instant.now()).build();
+        when(targetResolver.affectedUsers(any(), any(), any())).thenReturn(null); // one person, not a set
+        when(targetResolver.resolve("ROLE_CHANGED", userId)).thenReturn("Asha Rao");
+
+        assertEquals("Asha Rao", accessRows(log).get(0).getTargetLabel());
     }
 }

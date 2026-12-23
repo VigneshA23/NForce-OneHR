@@ -74,6 +74,7 @@ export function summarizeChange(action: string, beforeState: string | null, afte
     return [added.length ? `+ ${added.join(', ')}` : '', removed.length ? `- ${removed.join(', ')}` : ''].filter(Boolean).join('  ');
   }
   const fields = strings(after?.fields);
-  if (fields.length) return `Fields: ${fields.join(', ')}`;
+  const source = typeof after?.source === 'string' && after.source.trim() ? ` (on ${after.source.trim()})` : '';
+  if (fields.length) return `Fields: ${fields.join(', ')}${source}`;
   return '';
 }

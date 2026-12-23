@@ -54,6 +54,7 @@ public class AuditQueryService {
     private final UserRepository userRepository;
     private final EmployeeRepository employeeRepository;
     private final AuditTargetResolver targetResolver;
+    private final com.nforce.onehr.repository.RoleRepository roleRepository;
     private final EntityManager entityManager;
 
     @Transactional(readOnly = true)
@@ -298,9 +299,40 @@ public class AuditQueryService {
                 actorEmails.put(u.getId(), u.getEmail());
             }
         }
+        // Role-level entries name the role; older ones recorded only its code (or id), looked up once per page.
+        Map<AuditLog, AuditTargetResolver.RoleRef> roleRefs = new java.util.IdentityHashMap<>();
+        for (AuditLog log : rows) {
+            AuditTargetResolver.RoleRef ref = AuditTargetResolver.roleOf(log.getAction(), log.getTargetId(), log.getBeforeState(), log.getAfterState());
+            if (ref != null) roleRefs.put(log, ref);
+        }
+        Map<String, String> roleNameByCode = new HashMap<>();
+        Map<Integer, String> roleNameById = new HashMap<>();
+        if (roleRefs.values().stream().anyMatch(r -> r.name() == null)) {
+            for (com.nforce.onehr.entity.Role role : roleRepository.findAll()) {
+                roleNameByCode.put(role.getCode(), role.getDisplayName());
+                roleNameById.put(role.getId(), role.getDisplayName());
+            }
+        }
         return log -> {
+            AuditTargetResolver.RoleRef role = roleRefs.get(log);
+            if (role != null) {
+                String name = role.name() != null ? role.name()
+                        : role.code() != null && roleNameByCode.containsKey(role.code()) ? roleNameByCode.get(role.code())
+                        : role.roleId() != null && roleNameById.containsKey(role.roleId()) ? roleNameById.get(role.roleId())
+                        : role.code();
+                if (name != null) return toDto(log, actorNames, actorEmails, AuditTargetResolver.roleLabel(name), "", null);
+            }
             List<AffectedUserDto> affected = targetResolver.affectedUsers(log.getAction(), log.getTargetId(), log.getAfterState());
-            return AuditLogEntryDto.builder()
+            return toDto(log, actorNames, actorEmails,
+                    affected != null ? AuditTargetResolver.countLabel(affected.size()) : targetResolver.resolve(log.getAction(), log.getTargetId()),
+                    affected != null ? "" : targetResolver.resolveEmployeeCode(log.getAction(), log.getTargetId()),
+                    affected);
+        };
+    }
+
+    private static AuditLogEntryDto toDto(AuditLog log, Map<UUID, String> actorNames, Map<UUID, String> actorEmails,
+                                          String targetLabel, String targetEmployeeCode, List<AffectedUserDto> affected) {
+        return AuditLogEntryDto.builder()
                 .id(log.getId())
                 .actorId(log.getActorId())
                 .actorName(log.getActorId() != null ? actorNames.get(log.getActorId()) : null)
@@ -309,15 +341,13 @@ public class AuditQueryService {
                 .actionCategory(AuditActionCategory.of(log.getAction()).name())
                 .actionGroup(AuditActionGroup.of(log.getAction()).name())
                 .targetId(log.getTargetId())
-                .targetLabel(affected != null ? AuditTargetResolver.countLabel(affected.size())
-                        : targetResolver.resolve(log.getAction(), log.getTargetId()))
-                .targetEmployeeCode(affected != null ? "" : targetResolver.resolveEmployeeCode(log.getAction(), log.getTargetId()))
+                .targetLabel(targetLabel)
+                .targetEmployeeCode(targetEmployeeCode)
                 .affectedUsers(affected)
                 .affectedUserCount(affected != null ? affected.size() : null)
                 .beforeState(log.getBeforeState())
                 .afterState(AuditTargetResolver.withoutRecordedIds(log.getAfterState()))
                 .occurredAt(log.getOccurredAt())
                 .build();
-        };
     }
 }

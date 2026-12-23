@@ -192,7 +192,7 @@ export const financeAdminApi = (token: string) => {
     // the server treats the PF/ESI switches as always-sent, so callers send the whole record back
     saveFinancialDetails: (uid: string, d: Omit<FinancialDetails, 'employeeId' | 'employeeCode' | 'employeeName'>) =>
       call<FinancialDetails>('PUT', `/api/payroll/employees/${uid}/financial-details`, token, d),
-    missingBank: () => call<{ employeeId: string; employeeCode: string; employeeName: string }[]>('GET', '/api/payroll/employees/missing-bank-details', token),
+    missingBank: () => call<{ employeeId: string; employeeCode: string; employeeName: string; missingFields: string[] }[]>('GET', '/api/payroll/employees/missing-bank-details', token),
     // income-tax / salary / payslips for any employee
     salaryTimeline: (uid: string) => call<import('./myPay').SalaryTimeline>('GET', `${b}/${uid}/salary-timeline`, token),
     incomeTax: (uid: string, fy?: number) => call<import('./myPay').IncomeTax>('GET', `${b}/${uid}/income-tax${fyQ(fy)}`, token),
