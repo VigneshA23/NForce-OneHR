@@ -174,6 +174,9 @@ export const usersApi = {
   list: (token: string) =>
     fetch(`${BASE}/users`, { headers: authHeaders(token) }).then(handle<EmployeeRecord[]>),
 
+  emailAvailable: (email: string, token: string) =>
+    fetch(`${BASE}/users/email-available?email=${encodeURIComponent(email)}`, { headers: authHeaders(token) }).then(handle<{ available: boolean }>),
+
   create: (payload: CreateUserPayload, token: string) =>
     withHighRiskConfirm(c => fetch(`${BASE}/users`, { method: 'POST', headers: authHeaders(token),
       body: JSON.stringify({ ...payload, ...c }) }).then(handle<EmployeeRecord>)),

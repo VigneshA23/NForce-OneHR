@@ -26,6 +26,13 @@ public class UserManagementController {
         return userManagementService.listUsers();
     }
 
+    /** Lets the Create Employee form refuse a taken company email on Step 1, not at the final submit. */
+    @GetMapping("/email-available")
+    @PreAuthorize("hasAuthority('user_management:CREATE:ALL')")
+    public Map<String, Boolean> emailAvailable(@RequestParam String email) {
+        return Map.of("available", userManagementService.isEmailAvailable(email));
+    }
+
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("hasAuthority('user_management:CREATE:ALL')")

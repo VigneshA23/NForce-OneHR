@@ -160,6 +160,9 @@ describe('step 1 field validation', () => {
     expect(step1FieldErrors({ ...ok, phone: '12345' }, today).phone).toMatch(/10 digits/);
     expect(step1FieldErrors({ ...ok, emergencyContactPhone: '123456789012' }, today).emergencyContactPhone).toMatch(/10 digits/);
   });
+  it('rejects the same number for phone and emergency contact', () => {
+    expect(step1FieldErrors({ ...ok, emergencyContactPhone: ok.phone }, today).emergencyContactPhone).toMatch(/different/);
+  });
   it('leaves an empty optional phone alone', () => {
     expect(step1FieldErrors({ ...ok, phone: undefined, emergencyContactPhone: '' }, today)).toEqual({});
   });

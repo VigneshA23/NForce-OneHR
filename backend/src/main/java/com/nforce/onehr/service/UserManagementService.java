@@ -101,6 +101,12 @@ public class UserManagementService {
             throw new AccessDeniedException("Missing employee_sensitive:EDIT:ALL");
     }
 
+    /** The same test createUser applies before refusing an email. */
+    @Transactional(readOnly = true)
+    public boolean isEmailAvailable(String email) {
+        return !userRepository.existsByEmailAndDeletedAtIsNull(email.toLowerCase().trim());
+    }
+
     /** Youngest age an employee can be added at. */
     static final int MINIMUM_WORKING_AGE = 18;
 
@@ -113,6 +119,10 @@ public class UserManagementService {
         }
         requireTenDigitPhone(req.getPhone(), "Phone number");
         requireTenDigitPhone(req.getEmergencyContactPhone(), "Emergency contact phone");
+        String phone = digitsOf(req.getPhone());
+        if (!phone.isEmpty() && phone.equals(digitsOf(req.getEmergencyContactPhone()))) {
+            throw new IllegalArgumentException("Emergency contact phone must be different from the phone number.");
+        }
         LocalDate dob = req.getDateOfBirth();
         if (dob != null) {
             LocalDate today = LocalDate.now(ZoneId.of(attendanceProperties.getZone()));
@@ -123,6 +133,10 @@ public class UserManagementService {
                 throw new IllegalArgumentException("The employee must be at least " + MINIMUM_WORKING_AGE + " years old.");
             }
         }
+    }
+
+    private static String digitsOf(String value) {
+        return value == null ? "" : value.replaceAll("\\D", "");
     }
 
     private static void requireTenDigitPhone(String value, String label) {

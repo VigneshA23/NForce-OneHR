@@ -12,7 +12,7 @@ import { BasicInfoStep } from './steps/BasicInfoStep';
 import { EmploymentStep } from './steps/EmploymentStep';
 import { WorkPolicyStep } from './steps/WorkPolicyStep';
 import { CompensationFollowUp } from './CompensationFollowUp';
-import { validateStep1, validateStep2, validateStep3, step1FieldErrors, buildCreateUserPayload } from './wizardLogic';
+import { validateStep1, validateStep2, validateStep3, step1FieldErrors, buildCreateUserPayload, EMAIL_PATTERN } from './wizardLogic';
 
 // Full-page view (replaces the earlier AddModal-style dialog) — rendered inline by
 // UserManagementPage.tsx in place of its normal table content, still inside the Shell's existing
@@ -45,6 +45,9 @@ export function CreateEmployeeWizard({ onClose, onCreated, token, opts, setOpts 
   const [nameTouched, setNameTouched] = useState(false);
   // Field-level messages on Step 1 appear once the admin has tried to continue, so an untouched form is not red.
   const [step1Attempted, setStep1Attempted] = useState(false);
+  // The company email the server last reported as already registered (lower-cased).
+  const [takenEmail, setTakenEmail] = useState<string | null>(null);
+  const [checkingEmail, setCheckingEmail] = useState(false);
   const [startOnboarding, setStartOnboarding] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -109,10 +112,32 @@ export function CreateEmployeeWizard({ onClose, onCreated, token, opts, setOpts 
   // Only ever called from Step 1 ("Basic Information") or Step 2 ("Employment & Job Details") —
   // Step 3 ("Work & Policy Configuration") submits directly via handleSubmit below instead of
   // advancing via validation (Step 4 is reached only after a successful creation — see handleSubmit).
-  function handleContinue() {
+  const emailTaken = takenEmail !== null && form.email.trim().toLowerCase() === takenEmail;
+  const EMAIL_TAKEN = 'An account with this company email already exists.';
+
+  /** False only when the server says the email is taken; if the check itself fails, the create call still refuses it. */
+  async function checkEmail(): Promise<boolean> {
+    const email = form.email.trim().toLowerCase();
+    if (!EMAIL_PATTERN.test(email)) return true;
+    try {
+      const { available } = await usersApi.emailAvailable(email, token);
+      setTakenEmail(available ? null : email);
+      return available;
+    } catch {
+      return true;
+    }
+  }
+
+  async function handleContinue() {
     if (step === 0) setStep1Attempted(true);
     const stepError = step === 0 ? validateStep1(form, businessTodayIsoDate()) : validateStep2(form);
     if (stepError) { setError(stepError); return; }
+    if (step === 0) {
+      setCheckingEmail(true);
+      const available = await checkEmail();
+      setCheckingEmail(false);
+      if (!available) { setError(EMAIL_TAKEN); return; }
+    }
     setError(null);
     setStep(s => Math.min(2, s + 1));
   }
@@ -207,7 +232,8 @@ export function CreateEmployeeWizard({ onClose, onCreated, token, opts, setOpts 
       <div className="nf-ce-body">
         {error && <div role="alert" className="nf-ce-error">{error}</div>}
         {step === 0 && <BasicInfoStep form={form} setForm={setForm} nameTouched={nameTouched} setNameTouched={setNameTouched}
-          fieldErrors={step1Attempted ? step1FieldErrors(form, businessTodayIsoDate()) : {}} todayIso={businessTodayIsoDate()} />}
+          fieldErrors={{ ...(step1Attempted ? step1FieldErrors(form, businessTodayIsoDate()) : {}), ...(emailTaken ? { email: EMAIL_TAKEN } : {}) }}
+          todayIso={businessTodayIsoDate()} onEmailBlur={() => { void checkEmail(); }} />}
         {step === 1 && (
           <EmploymentStep
             form={form} setForm={setForm} opts={opts} token={token}
@@ -246,7 +272,7 @@ export function CreateEmployeeWizard({ onClose, onCreated, token, opts, setOpts 
             {compensationAssigned ? 'Continue' : 'Skip for Now'}
           </button>
         ) : step < 2 ? (
-          <button type="button" onClick={handleContinue} className="nf-ce-next">Continue <ArrowRight size={15} /></button>
+          <button type="button" onClick={() => { void handleContinue(); }} disabled={checkingEmail} className="nf-ce-next">Continue <ArrowRight size={15} /></button>
         ) : (
           <button type="button" onClick={handleSubmit} disabled={submitting} className="nf-ce-next">
             {submitting ? 'Creating…' : <>Save &amp; Continue <CheckIcon size={15} /></>}

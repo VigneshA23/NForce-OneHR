@@ -19,7 +19,7 @@ export function composeFullName(firstName: string, middleName: string, lastName:
 /** Youngest age an employee can be added at (the server enforces the same). */
 export const MINIMUM_WORKING_AGE = 18;
 
-export type Step1FieldErrors = Partial<Record<'phone' | 'emergencyContactPhone' | 'personalEmail' | 'dateOfBirth', string>>;
+export type Step1FieldErrors = Partial<Record<'email' | 'phone' | 'emergencyContactPhone' | 'personalEmail' | 'dateOfBirth', string>>;
 
 const tenDigits = (v: string | undefined) => (v ?? '').replace(/\D/g, '');
 
@@ -35,6 +35,8 @@ export function step1FieldErrors(
   if (tenDigits(form.phone) && tenDigits(form.phone).length !== 10) errors.phone = 'Phone number must be exactly 10 digits.';
   if (tenDigits(form.emergencyContactPhone) && tenDigits(form.emergencyContactPhone).length !== 10) {
     errors.emergencyContactPhone = 'Emergency phone number must be exactly 10 digits.';
+  } else if (tenDigits(form.phone) && tenDigits(form.phone) === tenDigits(form.emergencyContactPhone)) {
+    errors.emergencyContactPhone = 'Emergency phone number must be different from the phone number.';
   }
   const personal = (form.personalEmail ?? '').trim();
   if (personal) {

@@ -11,13 +11,14 @@ interface BasicInfoStepProps {
   setNameTouched: (v: boolean) => void;
   fieldErrors?: Step1FieldErrors;
   todayIso?: string;
+  onEmailBlur?: () => void;
 }
 
 function FieldError({ message }: { message?: string }) {
   return message ? <div role="alert" style={{ color: 'var(--risk)', fontSize: 11.5, marginTop: 4 }}>{message}</div> : null;
 }
 
-export function BasicInfoStep({ form, setForm, nameTouched, setNameTouched, fieldErrors = {}, todayIso }: BasicInfoStepProps) {
+export function BasicInfoStep({ form, setForm, nameTouched, setNameTouched, fieldErrors = {}, todayIso, onEmailBlur }: BasicInfoStepProps) {
   // The latest date of birth that is old enough, for the date picker's own limit.
   const youngestDob = todayIso ? `${Number(todayIso.slice(0, 4)) - MINIMUM_WORKING_AGE}${todayIso.slice(4)}` : undefined;
   // While the admin hasn't directly edited Full Name (nameTouched false), it auto-composes from
@@ -42,7 +43,7 @@ export function BasicInfoStep({ form, setForm, nameTouched, setNameTouched, fiel
         <input style={inputStyle} value={form.fullName} onChange={e => { setNameTouched(true); setForm(f => ({ ...f, fullName: e.target.value })); }} placeholder="Jane Smith" />
       </Field>
       <Field label="Company Email *" span="full">
-        <input type="email" style={inputStyle} value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} placeholder="jane@nforceone.com" />
+        <input type="email" style={inputStyle} value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} onBlur={onEmailBlur} placeholder="jane@nforceone.com" /><FieldError message={fieldErrors.email} />
       </Field>
       </Section>
       <Section icon={IdCard} title="Personal details">

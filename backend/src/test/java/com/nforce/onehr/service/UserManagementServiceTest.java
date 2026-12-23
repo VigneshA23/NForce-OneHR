@@ -575,6 +575,13 @@ class UserManagementServiceTest {
         }
 
         @Test
+        void theSameNumberForPhoneAndEmergencyContact_isRefused() {
+            req.setPhone("9876543210");
+            req.setEmergencyContactPhone("9876543210");
+            assertEquals("Emergency contact phone must be different from the phone number.", refusal());
+        }
+
+        @Test
         void aFutureOrUnderageDateOfBirth_isRefused() {
             req.setDateOfBirth(LocalDate.now().plusDays(1));
             assertEquals("Date of birth cannot be in the future.", refusal());
