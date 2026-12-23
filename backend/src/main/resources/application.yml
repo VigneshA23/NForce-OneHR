@@ -101,6 +101,14 @@ spring:
     out-of-order: true
 
 app:
+  # Break-glass: set to an existing active user's email to restore Super Admin ONLY when none is active (see
+  # SuperAdminRecoveryRunner). Leave unset normally.
+  recovery:
+    super-admin-email: ${ONEHR_RECOVERY_SUPER_ADMIN_EMAIL:}
+  # Sets the FIRST Account Owner (an active Super Admin's email) ONLY when no Account Owner exists (see
+  # AccountOwnerBootstrapRunner). Leave unset normally.
+  governance:
+    bootstrap-owner-email: ${ONEHR_BOOTSTRAP_ACCOUNT_OWNER_EMAIL:}
   jwt:
     secret: ${JWT_SECRET}
   cors:
@@ -111,6 +119,24 @@ app:
     # set EMPLOYEE_CREATION_LOCKED=true only for the duration of a live Employee ID migration
     # window, then unset it (or redeploy without it) once the migration is verified complete.
     locked: ${EMPLOYEE_CREATION_LOCKED:false}
+  payroll:
+    # Month (1-12) the fiscal year starts in, used by the Year-to-Date payroll view (US-C17).
+    # 4 = April-March, the Indian standard. 1 = calendar year. UNCONFIRMED for this org
+    # (Decision #13) — flipping it later is this one value, no code change.
+    fiscal-year-start-month: ${PAYROLL_FISCAL_YEAR_START_MONTH:4}
+  leave:
+    # Year-end leave notices (LeaveYearEndNoticeService, YE-05), in-app + email. Checked daily at the
+    # cron time (business timezone); each kind is sent at most once per configured date (MM-dd list).
+    # AUTO (YE-06) follows the leave year: reminders on the 1st and 15th of its last month, the manager digest on
+    # the 1st of its last month, the new-year summary on its first day (12-01,12-15 / 12-01 / 01-01 for January).
+    notices:
+      enabled: ${LEAVE_NOTICES_ENABLED:true}
+      email: ${LEAVE_NOTICES_EMAIL:true}
+      cron: ${LEAVE_NOTICES_CRON:0 0 9 * * *}
+      reminder-dates: ${LEAVE_NOTICES_REMINDER_DATES:AUTO}
+      manager-digest-dates: ${LEAVE_NOTICES_MANAGER_DIGEST_DATES:AUTO}
+      new-year-dates: ${LEAVE_NOTICES_NEW_YEAR_DATES:AUTO}
+      manager-threshold-days: ${LEAVE_NOTICES_MANAGER_THRESHOLD_DAYS:5}
   attendance:
     # How many reverse proxies sit in front of the backend and append to X-Forwarded-For.
     # 0 = ignore the header and use the TCP peer address (local dev). Browser -> Railway = 1;

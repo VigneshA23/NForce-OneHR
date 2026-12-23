@@ -1,6 +1,6 @@
 import type { LucideIcon } from 'lucide-react';
 import {
-  Home, Clock, Calendar, HelpCircle, FileText, Users, GitBranch, Shield, AlertTriangle, Package, Activity, Briefcase, TrendingUp, UserX, Sparkles, Handshake, KeyRound, Gauge,
+  Home, Clock, Calendar, HelpCircle, FileText, Users, GitBranch, Shield, AlertTriangle, Package, Activity, Briefcase, TrendingUp, UserX, Sparkles, Handshake, KeyRound, Gauge, Wallet, Settings, ShieldCheck, BarChart3, Timer, CalendarCheck, LogOut, RotateCcw, Landmark,
 } from 'lucide-react';
 
 export type Role = 'Employee' | 'Manager' | 'HR Admin' | 'Super Admin';
@@ -49,10 +49,12 @@ export const NAV: Record<Role, NavItem[]> = {
     item('leave', 'Leave & Holidays', Calendar, 1),
     item('requests', 'My Requests', HelpCircle, 1),
     item('assets', 'Assets & Expenses', Package, 1),
+    item('myfinances', 'My Finances', Wallet, 1),
     item('performance', 'Performance & Growth', GitBranch, 2),
     item('my-skills', 'My Skills', Sparkles, 1),
     item('bench-opportunities', 'Internal Opportunities', Handshake, 1),
     item('my-documents', 'My Documents & Policies', FileText, 1),
+    item('exit', 'Exit', LogOut, 1),
     item('help', 'Help & Guidance', HelpCircle, 1),
   ],
   Manager: [
@@ -64,14 +66,17 @@ export const NAV: Record<Role, NavItem[]> = {
     item('hierarchy', 'Org Hierarchy', GitBranch, 1),
     item('attendance', 'Team Attendance', Clock, 1),
     item('leave', 'Team Leave & Holidays', Calendar, 1),
+    item('comp-off-management', 'Comp-Off Management', CalendarCheck, 1),
     item('requests', 'My Requests', HelpCircle, 1),
     item('approvals', 'Approval Center', FileText, 1),
     item('exceptions', 'Exception Dashboard', AlertTriangle, 1),
     item('performance', 'Team Performance', GitBranch, 2),
     item('assets', 'Team Assets & Expenses', Package, 1),
+    item('myfinances', 'My Finances', Wallet, 1),
     item('my-skills', 'My Skills', Sparkles, 1),
     item('bench-opportunities', 'Internal Opportunities', Handshake, 1),
     item('my-documents', 'My Documents & Policies', FileText, 1),
+    item('exit', 'Exit', LogOut, 1),
     item('reports', 'Reports & Analytics', FileText, 1),
     item('audit', 'Audit History', Clock, 1),
     item('help', 'Help & Guidance', HelpCircle, 1),
@@ -84,18 +89,28 @@ export const NAV: Record<Role, NavItem[]> = {
     item('hierarchy', 'Org Hierarchy', GitBranch, 1),
     item('onboarding', 'Onboarding', Users, 1),
     item('attendance', 'Attendance Administration', Clock, 1),
+    item('overtime-management', 'Overtime Management', Timer, 1),
     item('leave', 'Leave Administration', Calendar, 1),
+    item('comp-off-management', 'Comp-Off Management', CalendarCheck, 1),
     item('approvals', 'Approval Center', FileText, 1),
     item('exceptions', 'Exception Dashboard', AlertTriangle, 1),
     item('documents', 'Documents & Compliance', FileText, 1),
     item('policies', 'Policies & Announcements', FileText, 1),
     item('bench-opportunities', 'Internal Opportunities', Handshake, 1),
     item('my-documents', 'My Documents & Policies', FileText, 1),
+    item('exit', 'Exit', LogOut, 1),
     item('organization', 'Organization Structure', GitBranch, 1),
     item('allocations', 'Project Allocations', Briefcase, 1),
     item('bench', 'Bench Management', UserX, 1),
     item('talent-performance', 'Performance', TrendingUp, 1),
     item('assets', 'Assets & Expenses', Package, 1),
+    item('payroll-runs', 'Payroll Runs', Wallet, 1),
+    item('payroll-setup', 'Payroll Setup', Settings, 1),
+    item('statutory-compliance', 'Statutory Compliance', ShieldCheck, 1),
+    item('payroll-reports', 'Payroll Reports', BarChart3, 1),
+    item('payroll-lop-reversal', 'LOP Reversal', RotateCcw, 1),
+    item('finances', 'Employee Finances', Wallet, 1),
+    item('myfinances', 'My Finances', Wallet, 1),
     item('requests', 'HR Service Requests', HelpCircle, 1),
     item('reports', 'Reports & Analytics', FileText, 1),
     item('audit', 'Audit History', Clock, 1),
@@ -108,15 +123,27 @@ export const NAV: Record<Role, NavItem[]> = {
     item('talent-performance', 'Performance', TrendingUp, 1),
     item('access', 'User Management', Shield, 1),
     item('roles', 'Roles & Permissions', KeyRound, 1),
+    // Account Owners only (not a role): lib/access.ts shows it when /api/me/permissions says accountOwner.
+    item('governance', 'Account Governance', Landmark, 1),
     item('attendance', 'Attendance Administration', Clock, 1),
+    item('overtime-management', 'Overtime Management', Timer, 1),
     item('leave', 'Leave & Holidays', Calendar, 1),
+    item('comp-off-management', 'Comp-Off Management', CalendarCheck, 1),
     item('approvals', 'Approval Center', FileText, 1),
     item('assets', 'Assets & Expenses', Package, 1),
+    item('payroll-runs', 'Payroll Runs', Wallet, 1),
+    item('payroll-setup', 'Payroll Setup', Settings, 1),
+    item('statutory-compliance', 'Statutory Compliance', ShieldCheck, 1),
+    item('payroll-reports', 'Payroll Reports', BarChart3, 1),
+    item('payroll-lop-reversal', 'LOP Reversal', RotateCcw, 1),
+    item('finances', 'Employee Finances', Wallet, 1),
+    item('myfinances', 'My Finances', Wallet, 1),
     item('workflows', 'Workflow Studio', GitBranch, 1),
     item('masters', 'Organization Masters', FileText, 1),
     item('policies', 'Policies & Announcements', FileText, 1),
     item('bench-opportunities', 'Internal Opportunities', Handshake, 1),
     item('my-documents', 'My Documents & Policies', FileText, 1),
+    item('exit', 'Exit', LogOut, 1),
     item('requests', 'HR Service Requests', HelpCircle, 1),
     item('integrations', 'Integrations', FileText, 2),
     item('audit', 'Audit & Security', Clock, 1),
@@ -176,11 +203,13 @@ const NAV_HIERARCHY: HierarchyEntry[] = [
       { key: 'people-organization', label: 'Organization', icon: GitBranch, children: ['hierarchy', 'organization', 'directory', 'talent-performance'] },
     ],
   },
-  { key: 'administration', label: 'Administration', icon: Shield, children: ['access', 'roles', 'masters', 'workflows', 'templates', 'integrations', 'featurelab'] },
-  { key: 'time-leave', label: 'Time & Leave', icon: Clock, children: ['attendance', 'leave', 'exceptions'] },
+  { key: 'administration', label: 'Administration', icon: Shield, children: ['access', 'roles', 'governance', 'masters', 'workflows', 'templates', 'integrations', 'featurelab'] },
+  { key: 'time-leave', label: 'Time & Leave', icon: Clock, children: ['attendance', 'overtime-management', 'leave', 'comp-off-management', 'exceptions'] },
   { key: 'requests-approvals', label: 'Requests & Approvals', icon: FileText, children: ['approvals', 'requests'] },
   { key: 'insights', label: 'Insights', icon: FileText, children: ['audit', 'reports', 'api-usage'] },
-  { key: 'employee-services', label: 'Employee Services', icon: Package, children: ['onboarding', 'assets', 'allocations', 'bench', 'bench-opportunities', 'my-skills', 'performance', 'documents', 'policies', 'my-documents'] },
+  { key: 'employee-services', label: 'Employee Services', icon: Package, children: ['onboarding', 'assets', 'allocations', 'bench', 'bench-opportunities', 'my-skills', 'performance', 'documents', 'policies', 'my-documents', 'exit'] },
+  { key: 'payroll', label: 'Payroll', icon: Wallet, children: ['payroll-runs', 'payroll-setup', 'statutory-compliance', 'payroll-reports', 'payroll-lop-reversal'] },
+  { key: 'finance', label: 'Finance', icon: Wallet, children: ['myfinances', 'finances'] },
   'help',
 ];
 
@@ -228,15 +257,27 @@ function resolveEntry(entry: HierarchyEntry, itemsByKey: Map<string, NavItem>): 
  * regardless of any one user's live, possibly-narrower permissions.
  *
  * `extraItems` are items outside NAV[role] that this user's custom roles grant (see
- * permissions.ts customRoleNavItems) — slotted into the same hierarchy.
+ * permissions.ts permissionNavItems) — slotted into the same hierarchy.
  */
 export function buildRoleNav(role: Role, isVisible?: (item: NavItem) => boolean, extraItems: NavItem[] = []): ResolvedNavNode[] {
   const all = [...NAV[role], ...extraItems];
-  const candidates = isVisible ? all.filter(isVisible) : all;
-  const itemsByKey = new Map(candidates.map((i) => [i.key, i] as const));
+  return buildNavTree(isVisible ? all.filter(isVisible) : all);
+}
+
+/**
+ * Slots an already-decided list of items into the global hierarchy. The list is the whole access
+ * decision (see lib/access.ts visibleNavItems — permissions, not roles); this only groups it.
+ */
+export function buildNavTree(items: NavItem[]): ResolvedNavNode[] {
+  const itemsByKey = new Map(items.map((i) => [i.key, i] as const));
   return NAV_HIERARCHY
     .map((entry) => resolveEntry(entry, itemsByKey))
     .filter((n): n is ResolvedNavNode => n !== null);
+}
+
+/** True when `pathname` is this item's page or lives under it ('/bench' must not claim '/bench-opportunities'). */
+export function pathBelongsTo(pathname: string, itemPath: string): boolean {
+  return pathname === itemPath || pathname.startsWith(itemPath + '/');
 }
 
 /**

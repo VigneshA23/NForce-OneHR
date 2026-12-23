@@ -10,6 +10,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -203,9 +204,10 @@ public interface EmployeeRepository extends JpaRepository<Employee, UUID>, JpaSp
     void clearWeeklyOffPolicyReferences(@Param("id") UUID id);
 
     // Backs OnboardingService#eligibleEmployeesPaged — the Onboarding page's Pending tab
-    // (ONEHR-488/489), server-side search + pagination instead of loading every EMPLOYEE-role
-    // staff member into the browser to filter/paginate client-side. Same EMPLOYEE-role and
-    // not-deleted scoping as EmployeeService#listEmployees, plus excluding anyone who already
+    // (ONEHR-488/489), server-side search + pagination instead of loading every staff
+    // member into the browser to filter/paginate client-side. Same not-deleted scoping as
+    // EmployeeService#listEmployees (every employee — no EMPLOYEE role row is required, baseline
+    // access never depended on one), plus excluding anyone who already
     // has an onboarding checklist (any status) — same exclusion listEmployees' caller
     // (OnboardingService#eligibleEmployees) applies today. `pattern` is a pre-lowercased
     // "%term%" wrapper built by the service, or "%" (matches every row) when there's no search —
@@ -215,12 +217,10 @@ public interface EmployeeRepository extends JpaRepository<Employee, UUID>, JpaSp
     @Query(
             value = "SELECT e FROM Employee e JOIN e.user u "
                     + "WHERE u.deletedAt IS NULL "
-                    + "AND u.id IN (SELECT u2.id FROM User u2 JOIN u2.roles r WHERE r.code = 'EMPLOYEE') "
                     + "AND e.userId NOT IN (SELECT c.employeeUserId FROM OnboardingChecklist c) "
                     + "AND (LOWER(e.fullName) LIKE :pattern OR LOWER(e.employeeCode) LIKE :pattern)",
             countQuery = "SELECT COUNT(e) FROM Employee e JOIN e.user u "
                     + "WHERE u.deletedAt IS NULL "
-                    + "AND u.id IN (SELECT u2.id FROM User u2 JOIN u2.roles r WHERE r.code = 'EMPLOYEE') "
                     + "AND e.userId NOT IN (SELECT c.employeeUserId FROM OnboardingChecklist c) "
                     + "AND (LOWER(e.fullName) LIKE :pattern OR LOWER(e.employeeCode) LIKE :pattern)")
     Page<Employee> findEligibleForOnboarding(@Param("pattern") String pattern, Pageable pageable);
@@ -228,4 +228,49 @@ public interface EmployeeRepository extends JpaRepository<Employee, UUID>, JpaSp
     /** US-A03: the Employee-module headcount the bench dashboard reconciles against. */
     @Query("SELECT COUNT(e) FROM Employee e WHERE e.user.deletedAt IS NULL AND e.user.active = true")
     long countActiveEmployees();
+
+    // Backs PayrollJoinersExitsService — scoped to a run's own employee set (ids) rather than a
+    // bare date-range scan of the whole table, same "ids" convention as findAllByIdWithDepartment
+    // etc. above.
+    @Query("SELECT e FROM Employee e WHERE e.userId IN :ids AND e.joiningDate BETWEEN :start AND :end")
+    List<Employee> findJoinersInRange(@Param("ids") Collection<UUID> ids, @Param("start") LocalDate start, @Param("end") LocalDate end);
+
+    @Query("SELECT e FROM Employee e WHERE e.userId IN :ids AND e.lastWorkingDay BETWEEN :start AND :end")
+    List<Employee> findExitsInRange(@Param("ids") Collection<UUID> ids, @Param("start") LocalDate start, @Param("end") LocalDate end);
+
+    /** Lightweight [userId, fullName, employeeCode] rows of every non-deleted employee — the Leave Configuration employee picker. */
+    @Query("SELECT e.userId, e.fullName, e.employeeCode FROM Employee e JOIN e.user u WHERE u.deletedAt IS NULL ORDER BY e.fullName")
+    List<Object[]> findDirectoryRows();
+
+    /** User ids of every active, non-deleted employee — the leave year-end carry-forward population. */
+    @Query("SELECT e.userId FROM Employee e JOIN e.user u WHERE u.deletedAt IS NULL AND u.active = true")
+    List<java.util.UUID> findActiveEmployeeUserIds();
+
+    /** [userId, employeeCode, fullName] of every active, non-deleted employee — leave opening-balance upload (YE-02). */
+    @Query("SELECT e.userId, e.employeeCode, e.fullName FROM Employee e JOIN e.user u WHERE u.deletedAt IS NULL AND u.active = true ORDER BY e.employeeCode")
+    List<Object[]> findActiveCodeRows();
+
+    /** [userId, fullName, email] of every active, non-deleted employee — leave year-end notices (YE-05). */
+    @Query("SELECT e.userId, e.fullName, u.email FROM Employee e JOIN e.user u WHERE u.deletedAt IS NULL AND u.active = true ORDER BY e.fullName")
+    List<Object[]> findActiveNoticeRecipients();
+
+    String LEAVE_PROFILE_SELECT = "SELECT new com.nforce.onehr.dto.LeaveEmployeeProfile(e.userId, e.gender, d.id, l.id, "
+            + "e.employmentType, e.joiningDate, e.lastWorkingDay, u.active, u.deletedAt, e.maritalStatus, des.grade, "
+            + "e.probationEndDate, e.confirmationDate) "
+            + "FROM Employee e JOIN e.user u LEFT JOIN e.department d LEFT JOIN e.location l LEFT JOIN e.designation des ";
+
+    /** Leave crediting / "applies to" facts of every non-deleted employee (V314). */
+    @Query(LEAVE_PROFILE_SELECT + "WHERE u.deletedAt IS NULL")
+    List<com.nforce.onehr.dto.LeaveEmployeeProfile> findLeaveProfiles();
+
+    @Query(LEAVE_PROFILE_SELECT + "WHERE e.userId = :userId")
+    Optional<com.nforce.onehr.dto.LeaveEmployeeProfile> findLeaveProfile(@Param("userId") UUID userId);
+
+    /** When the employee exited (US-E13); null for a current employee or an unknown id. Called on every request of an ex-employee check. */
+    @Query("SELECT e.exitedAt FROM Employee e WHERE e.userId = :userId")
+    java.time.LocalDateTime findExitedAt(@Param("userId") UUID userId);
+
+    /** Ex-employees sign in with their personal email (US-E13). */
+    @Query("SELECT e FROM Employee e JOIN FETCH e.user WHERE lower(e.personalEmail) = lower(:email) AND e.exitedAt IS NOT NULL")
+    List<Employee> findExitedByPersonalEmail(@Param("email") String email);
 }

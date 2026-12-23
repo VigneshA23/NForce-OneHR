@@ -54,6 +54,9 @@ class OvertimeRequestServiceTest {
     @Mock private AuditService auditService;
     @Mock private NotificationService notificationService;
     @Mock private AuditSnapshotSerializer auditSnapshot;
+    @Mock private OtConfigService otConfigService;
+    @Mock private CompOffPolicyService compOffPolicyService;
+    @Mock private com.nforce.onehr.repository.CompOffClaimRepository compOffClaimRepository;
     // The real seed, plus custom roles: one granted overtime:APPROVE at TEAM, one at ALL, and one
     // granted only an unrelated module's APPROVE.
     @Spy private EffectivePermissionService effectivePermissionService = SeedMatrix.permissionService(Map.of(
@@ -62,6 +65,9 @@ class OvertimeRequestServiceTest {
             "CUSTOM_OTHER", Map.of("leave:APPROVE", "ALL")));
 
     @InjectMocks private OvertimeRequestService service;
+
+    @Mock private com.nforce.onehr.service.revert.RevertJournal revertJournal;
+
 
     private final UUID employeeId = UUID.randomUUID();
     private final UUID hrAdminId = UUID.randomUUID();
@@ -79,6 +85,30 @@ class OvertimeRequestServiceTest {
         lenient().when(requestRepository.save(any(OvertimeRequest.class))).thenAnswer(inv -> inv.getArgument(0));
         lenient().when(employeeRepository.findById(any())).thenReturn(Optional.empty());
         lenient().when(userRepository.findById(any())).thenReturn(Optional.empty());
+        lenient().when(compOffPolicyService.overtimeEnabled()).thenReturn(true);
+        lenient().when(otConfigService.settings()).thenReturn(com.nforce.onehr.entity.OtSettings.builder()
+                .maxRequestMinutes(720).allowDuplicateRequests(false).build());
+    }
+
+    @org.junit.jupiter.api.Test
+    void submit_rejectsSecondPendingRequestForSameDate() {
+        LocalDate date = LocalDate.of(2026, 8, 10);
+        when(requestRepository.findByEmployeeUserIdOrderByCreatedAtDesc(employeeId)).thenReturn(List.of(
+                OvertimeRequest.builder().employeeUserId(employeeId).workDate(date).status("PENDING").build()));
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> service.submit(overtimeRequest(date), employeeEmail));
+        verify(requestRepository, never()).save(any(OvertimeRequest.class));
+    }
+
+    @org.junit.jupiter.api.Test
+    void submit_rejectsRequestLongerThanConfiguredMaximum() {
+        LocalDate date = LocalDate.of(2026, 8, 10);
+        when(otConfigService.settings()).thenReturn(com.nforce.onehr.entity.OtSettings.builder()
+                .maxRequestMinutes(60).allowDuplicateRequests(false).build());
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> service.submit(overtimeRequest(date), employeeEmail)); // 2h request, 1h cap
     }
 
     private CreateOvertimeRequest overtimeRequest(LocalDate workDate) {
@@ -157,6 +187,19 @@ class OvertimeRequestServiceTest {
 
         assertDoesNotThrow(() -> service.reject(req.getId(), null, hrAdminEmail));
         verify(notificationService, times(1)).send(eq(employeeId), eq("OVERTIME_REJECTED"), any(), any(), any());
+    }
+
+    @Test
+    void approve_andReject_ownRequestIsRefused_evenForTheOrgWideHolder() {
+        OvertimeRequest own = pendingRequest();
+        own.setEmployeeUserId(hrAdminId);
+        when(requestRepository.findById(own.getId())).thenReturn(Optional.of(own));
+
+        assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                () -> service.approve(own.getId(), "ok", hrAdminEmail));
+        assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                () -> service.reject(own.getId(), "no", hrAdminEmail));
+        assertEquals("PENDING", own.getStatus());
     }
 
     @Test

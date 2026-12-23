@@ -1,0 +1,146 @@
+/* WFH-05: hybrid roster. Container-query layout, so it holds at any width and browser zoom. */
+.wr-wrap { container-type: inline-size; container-name: wr; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.wr-card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 16px 18px; min-width: 0;
+  box-shadow: 0 1px 2px rgba(0,0,0,.05), 0 12px 28px -20px rgba(0,0,0,.28); }
+.wr-head { display: flex; flex-direction: column; gap: 4px; }
+.wr-title { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 700; color: var(--txt); }
+.wr-title svg { color: var(--brand); flex-shrink: 0; }
+.wr-card-title { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 700; color: var(--txt); margin-bottom: 6px; }
+.wr-sub { margin: 4px 0 0; font-size: 13px; line-height: 1.5; color: var(--txt-mut); }
+.wr-hint { margin: 8px 0 0; font-size: 12px; line-height: 1.5; color: var(--txt-mut); }
+
+.wr-controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; margin-top: 14px; }
+.wr-field { display: flex; flex-direction: column; gap: 5px; min-width: 130px; }
+.wr-field--grow { flex: 1 1 200px; }
+.wr-input { background: var(--raised); border: 1px solid var(--line2); border-radius: 8px; padding: 8px 10px; font-size: 13px; color: var(--txt);
+  width: 100%; box-sizing: border-box; height: 36px; cursor: pointer; font-family: inherit; }
+.wr-input:focus-visible, .wr-btn:focus-visible, .wr-day:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.wr-static { height: 36px; display: flex; align-items: center; font-size: 13px; font-weight: 600; color: var(--txt); }
+.wr-week { display: inline-flex; gap: 6px; margin-left: auto; }
+.wr-range { margin-top: 10px; font-size: 12.5px; font-weight: 600; color: var(--txt-mut); }
+
+.wr-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 36px; padding: 0 14px; border-radius: 8px;
+  border: 1px solid var(--line2); background: var(--raised); color: var(--txt); font-size: 13px; font-weight: 600; cursor: pointer; font-family: inherit; }
+.wr-btn:hover:not(:disabled) { border-color: var(--brand); }
+.wr-btn:disabled { opacity: .5; cursor: not-allowed; }
+.wr-btn--icon { padding: 0; width: 36px; }
+.wr-btn--primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+.wr-btn--danger { color: var(--risk); }
+
+.wr-msg { border-radius: 10px; padding: 10px 14px; font-size: 13px; }
+.wr-msg--err { background: color-mix(in srgb, var(--risk) 10%, var(--panel)); border: 1px solid color-mix(in srgb, var(--risk) 35%, var(--line)); color: var(--txt); }
+.wr-msg--ok { background: color-mix(in srgb, var(--ok) 10%, var(--panel)); border: 1px solid color-mix(in srgb, var(--ok) 35%, var(--line)); color: var(--txt); }
+
+/* day chips: seven equal columns, long names at width, short names when narrow */
+.wr-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; margin-top: 12px; }
+.wr-day { height: 38px; border-radius: 9px; border: 1px solid var(--line2); background: var(--raised); color: var(--txt); font-size: 12.5px; font-weight: 600;
+  cursor: pointer; padding: 0 4px; font-family: inherit; min-width: 0; overflow: hidden; }
+.wr-day:hover:not(:disabled) { border-color: var(--brand); }
+.wr-day.is-on { background: color-mix(in srgb, var(--brand) 16%, var(--panel)); border-color: var(--brand); color: var(--brand); }
+.wr-day:disabled { cursor: not-allowed; opacity: .6; }
+.wr-day-short { display: none; }
+@container wr (max-width: 640px) { .wr-day-long { display: none; } .wr-day-short { display: inline; } }
+.wr-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
+
+.wr-stats { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 12px; }
+.wr-stat { font-size: 12px; color: var(--txt-mut); background: var(--raised); border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px; }
+.wr-stat b { color: var(--txt); font-weight: 700; }
+.wr-stat--warn { border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); background: color-mix(in srgb, var(--warn) 10%, var(--panel)); }
+
+/* the matrix: every row shares one template, so header, members and headcount line up */
+.wr-matrix { display: flex; flex-direction: column; gap: 6px; }
+.wr-row { display: grid; grid-template-columns: minmax(84px, 1.7fr) repeat(var(--wr-cols, 5), minmax(0, 1fr)); gap: 6px; align-items: center; min-width: 0; }
+.wr-name-h { font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--txt-dim); overflow-wrap: anywhere; min-width: 0; }
+.wr-dayh { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 6px 2px; border-radius: 9px; min-width: 0; text-align: center; }
+.wr-dayh.is-anchor { background: color-mix(in srgb, var(--brand) 12%, var(--panel)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand) 40%, var(--line)); }
+.wr-dayh-name { font-size: 12px; font-weight: 700; color: var(--txt); }
+.wr-dayh-date { font-size: 11px; color: var(--txt-mut); }
+.wr-dayh-tag { font-size: 10px; font-weight: 700; color: var(--brand); text-transform: uppercase; letter-spacing: .04em; }
+.wr-name { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
+.wr-name-main { font-size: 13px; font-weight: 600; color: var(--txt); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wr-name-mode { font-size: 10.5px; color: var(--txt-dim); letter-spacing: .04em; }
+
+.wr-cell { height: 36px; border-radius: 9px; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600;
+  border: 1px solid transparent; min-width: 0; overflow: hidden; white-space: nowrap; }
+.wr-short { display: none; }
+.tone-ok { background: color-mix(in srgb, var(--ok) 14%, var(--panel)); color: var(--txt); border-color: color-mix(in srgb, var(--ok) 28%, var(--line)); }
+.tone-info { background: color-mix(in srgb, var(--info) 18%, var(--panel)); color: var(--txt); border-color: color-mix(in srgb, var(--info) 40%, var(--line)); }
+.tone-pend { background: transparent; color: var(--txt); border: 1px dashed color-mix(in srgb, var(--info) 60%, var(--line)); }
+.tone-warn { background: color-mix(in srgb, var(--warn) 16%, var(--panel)); color: var(--txt); border-color: color-mix(in srgb, var(--warn) 34%, var(--line)); }
+.tone-off { background: var(--raised); color: var(--txt-dim); border-color: var(--line); }
+.tone-remote { background: color-mix(in srgb, var(--brand) 10%, var(--panel)); color: var(--txt); border-color: color-mix(in srgb, var(--brand) 26%, var(--line)); }
+.wr-cell.is-anchor { box-shadow: 0 0 0 1px color-mix(in srgb, var(--brand) 55%, transparent); }
+.wr-cell.is-exception { box-shadow: 0 0 0 2px var(--warn); }
+
+.wr-row--occ { margin-top: 4px; padding-top: 10px; border-top: 1px solid var(--line); align-items: start; }
+.wr-occ { display: flex; flex-direction: column; gap: 3px; align-items: center; font-size: 12px; min-width: 0; }
+.wr-occ-line { display: inline-flex; align-items: baseline; gap: 4px; }
+.wr-occ-line b { font-weight: 700; color: var(--txt); font-variant-numeric: tabular-nums; }
+.wr-occ-line i { font-style: normal; font-size: 10.5px; color: var(--txt-mut); }
+.wr-occ-line--office b { color: var(--ok); }
+.wr-occ-line--wfh b { color: var(--info); }
+
+.wr-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 14px; }
+.wr-legend-item { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--txt-mut); }
+.wr-dot { width: 12px; height: 12px; border-radius: 4px; display: inline-block; border: 1px solid var(--line); }
+.wr-dot.wr-dot--ring { background: transparent; box-shadow: 0 0 0 1px color-mix(in srgb, var(--brand) 55%, transparent); }
+
+.wr-rules { display: flex; flex-direction: column; gap: 8px; }
+.wr-rule { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; align-items: center; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); }
+.wr-rule-main { display: flex; flex-direction: column; min-width: 0; }
+.wr-rule-name { font-size: 13px; font-weight: 600; color: var(--txt); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wr-rule-meta { font-size: 11.5px; color: var(--txt-mut); }
+.wr-rule-days { font-size: 12.5px; font-weight: 600; color: var(--brand); white-space: nowrap; }
+
+/* narrow container (small screen or heavy zoom): short cell labels, tighter rows */
+@container wr (max-width: 640px) {
+  .wr-card { padding: 14px; }
+  .wr-full { display: none; }
+  .wr-short { display: inline; }
+  .wr-row { grid-template-columns: minmax(72px, 1.5fr) repeat(var(--wr-cols, 5), minmax(0, 1fr)); gap: 4px; }
+  .wr-dayh-tag, .wr-dayh-date { display: none; }
+  .wr-occ-line i { display: none; }
+  .wr-week { margin-left: 0; width: 100%; }
+  .wr-week .wr-btn:nth-child(2) { flex: 1; }
+  .wr-rule { grid-template-columns: minmax(0, 1fr) auto; }
+  .wr-rule-days { grid-column: 1; }
+}
+@container wr (max-width: 420px) {
+  .wr-name-mode { display: none; }
+  .wr-name-main { font-size: 12px; }
+  .wr-cell { height: 32px; font-size: 11.5px; border-radius: 7px; }
+}
+
+/* WFH-06: blackout dates panel */
+.wb-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.wb-form { margin-top: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--raised); }
+.wb-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: 10px; }
+.wb-text { height: auto; resize: vertical; font-family: inherit; line-height: 1.45; cursor: text; }
+.wb-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.wb-item { display: grid; grid-template-columns: minmax(150px, 1.1fr) minmax(0, 1.6fr) minmax(150px, auto) auto; gap: 12px; align-items: center;
+  padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); }
+.wb-item.is-past { opacity: .65; }
+.wb-when { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
+.wb-dates { font-size: 13px; font-weight: 700; color: var(--txt); }
+.wb-scope { font-size: 11.5px; color: var(--txt-mut); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-reason { font-size: 13px; color: var(--txt); min-width: 0; overflow-wrap: anywhere; line-height: 1.4; }
+.wb-tag { display: inline-block; font-size: 11.5px; font-weight: 600; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); color: var(--txt-mut); background: var(--panel); max-width: 100%; overflow-wrap: anywhere; }
+.wb-tag--warn { color: var(--txt); border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); background: color-mix(in srgb, var(--warn) 14%, var(--panel)); }
+.wb-tag--ok { color: var(--txt-mut); }
+.wb-actions { display: inline-flex; gap: 6px; }
+@container wr (max-width: 760px) {
+  .wb-item { grid-template-columns: minmax(0, 1fr) auto; }
+  .wb-reason { grid-column: 1 / -1; grid-row: 2; }
+  .wb-flag { grid-column: 1; grid-row: 3; }
+  .wb-actions { grid-column: 2; grid-row: 1; }
+}
+
+/* WFH-06: the Approval Center card for approved days that fall on a blackout */
+.bf-wrap { container-type: inline-size; container-name: bf; margin-top: 18px; }
+.bf-title { font-size: 14px; font-weight: 700; margin: 0 0 4px; color: var(--txt); }
+.bf-sub { margin: 0 0 10px; font-size: 12.5px; line-height: 1.5; color: var(--txt-mut); }
+.bf-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 10px; }
+.bf-card { border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--line)); border-radius: 10px; padding: 10px 12px; background: color-mix(in srgb, var(--warn) 8%, var(--panel)); min-width: 0; }
+.bf-name { font-size: 13px; font-weight: 600; color: var(--txt); overflow-wrap: anywhere; }
+.bf-line { font-size: 13px; color: var(--txt); }
+.bf-meta { font-size: 12px; color: var(--txt-mut); margin-top: 4px; overflow-wrap: anywhere; line-height: 1.45; }

@@ -1,5 +1,7 @@
 package com.nforce.onehr.service;
 
+import com.nforce.onehr.dto.ApprovalItemDto;
+import com.nforce.onehr.dto.LeaveRequestResponse;
 import com.nforce.onehr.dto.asset.AssetRequestResponse;
 import com.nforce.onehr.entity.Role;
 import com.nforce.onehr.entity.User;
@@ -13,7 +15,10 @@ import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.util.TreeMap;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -28,8 +33,8 @@ import static org.mockito.Mockito.*;
 /**
  * Which module queues the Approval Center fetches for a caller: by APPROVE permission per module
  * (the old Manager/HR/Super Admin gate for system roles), so a custom role sees exactly the
- * modules it was granted (assets via V242's assets:APPROVE). FAQs & Guides stay on the role gate —
- * that approval follows the author's manager chain.
+ * modules it was granted (assets via V242's assets:APPROVE). FAQs & Guides follow the author's manager
+ * chain but, like every other queue, need the permission (hr_help_content:APPROVE:TEAM, V271) — no role code.
  */
 @ExtendWith(MockitoExtension.class)
 class ApprovalCenterServiceTest {
@@ -37,21 +42,32 @@ class ApprovalCenterServiceTest {
     private static final String EMAIL = "actor@test.com";
 
     @Mock private LeaveService leaveService;
+    @Mock private LeaveCancellationService leaveCancellationService;
     @Mock private RegularizationService regularizationService;
     @Mock private ExpenseService expenseService;
     @Mock private AssetService assetService;
     @Mock private AttendanceRequestService attendanceRequestService;
     @Mock private OvertimeRequestService overtimeRequestService;
+    @Mock private CompOffPolicyService compOffPolicyService;
     @Mock private HelpContentService helpContentService;
+    @Mock private ProfileChangeRequestService profileChangeRequestService;
     @Mock private UserRepository userRepo;
     @Spy private EffectivePermissionService effectivePermissionService = SeedMatrix.permissionService(Map.of(
             "CUSTOM_OVERTIME", Map.of("overtime:APPROVE", "TEAM"),
             "CUSTOM_EXPENSE_TEAM", Map.of("expenses:APPROVE", "TEAM"),
             "CUSTOM_EXPENSE_ALL", Map.of("expenses:APPROVE", "ALL"),
             "CUSTOM_NOTHING", Map.of("leave:VIEW", "ALL"),
-            "CUSTOM_ASSET_TEAM", Map.of("assets:APPROVE", "TEAM")));
+            "CUSTOM_ASSET_TEAM", Map.of("assets:APPROVE", "TEAM"),
+            "CUSTOM_CONTENT_TEAM", Map.of("hr_help_content:APPROVE", "TEAM"),
+            "CUSTOM_PROFILE_APPROVER", Map.of("employee_sensitive:APPROVE", "ALL")));
 
     @InjectMocks private ApprovalCenterService service;
+
+    @org.junit.jupiter.api.BeforeEach
+    void policyDefaults() {
+        lenient().when(compOffPolicyService.compOffEnabled()).thenReturn(true);
+        lenient().when(compOffPolicyService.overtimeEnabled()).thenReturn(true);
+    }
 
     private void actorWith(String... codes) {
         int[] customId = {100};
@@ -71,12 +87,61 @@ class ApprovalCenterServiceTest {
     }
 
     @Test
+    void compOffLeave_isHiddenWhenCompOffIsOff_andOvertimeQueueWhenOvertimeIsOff() {
+        actorWith("EMPLOYEE", "MANAGER");
+        when(compOffPolicyService.compOffEnabled()).thenReturn(false);
+        when(compOffPolicyService.overtimeEnabled()).thenReturn(false);
+        when(leaveService.listPendingApprovals(EMAIL)).thenReturn(List.of(
+                LeaveRequestResponse.builder().id(UUID.randomUUID()).employeeUserId(UUID.randomUUID()).employeeName("Emp")
+                        .leaveTypeCode("COMP_OFF").leaveTypeName("Comp-Off").startDate(LocalDate.of(2026, 12, 1)).endDate(LocalDate.of(2026, 12, 1)).totalDays(BigDecimal.ONE).build(),
+                LeaveRequestResponse.builder().id(UUID.randomUUID()).employeeUserId(UUID.randomUUID()).employeeName("Emp")
+                        .leaveTypeCode("PAID").leaveTypeName("Paid Leave").startDate(LocalDate.of(2026, 12, 2)).endDate(LocalDate.of(2026, 12, 2)).totalDays(BigDecimal.ONE).build()));
+
+        List<ApprovalItemDto> items = service.pendingApprovals(EMAIL);
+
+        assertEquals(List.of("Paid Leave"), items.stream().map(ApprovalItemDto::getLeaveTypeName).toList());
+        verify(overtimeRequestService, never()).listPendingForApprover(EMAIL);
+    }
+
+    @Test
+    void leaveItem_carriesThePerYearDaysActuallyCharged_soTheScreenNeverRecomputesThemFromTheDateRange() {
+        actorWith("EMPLOYEE", "MANAGER");
+        when(leaveService.listPendingApprovals(EMAIL)).thenReturn(List.of(LeaveRequestResponse.builder()
+                .id(UUID.randomUUID()).employeeUserId(UUID.randomUUID()).employeeName("Emp")
+                .leaveTypeName("Paid Leave").startDate(LocalDate.of(2026, 12, 24)).endDate(LocalDate.of(2027, 1, 2))
+                .totalDays(new BigDecimal("7"))
+                .daysByYear(new TreeMap<>(Map.of(2026, new BigDecimal("6"), 2027, BigDecimal.ONE))).build(),
+                LeaveRequestResponse.builder().id(UUID.randomUUID()).employeeUserId(UUID.randomUUID()).employeeName("Emp")
+                        .leaveTypeName("Paid Leave").startDate(LocalDate.of(2026, 12, 1)).endDate(LocalDate.of(2026, 12, 3))
+                        .totalDays(new BigDecimal("3")).build()));
+
+        List<ApprovalItemDto> leave = service.pendingApprovals(EMAIL).stream()
+                .filter(i -> "LEAVE".equals(i.getRequestType())).toList();
+
+        assertEquals(2, leave.size());
+        assertEquals(Map.of(2026, new BigDecimal("6"), 2027, BigDecimal.ONE), leave.get(0).getLeaveDaysByYear());
+        assertNull(leave.get(1).getLeaveDaysByYear(), "a single-year request has no breakdown");
+    }
+
+    @Test
     void employee_getsNothing() {
         actorWith("EMPLOYEE");
 
         assertTrue(service.pendingApprovals(EMAIL).isEmpty());
         verifyModuleQueues(false, false, false, false);
         verifyNoInteractions(expenseService, assetService, helpContentService);
+    }
+
+    @Test
+    void helpContentQueue_isPermissionDriven_customTeamApproverYes_rolesOnlyNo_noRoleCodeInvolved() {
+        actorWith("CUSTOM_CONTENT_TEAM");
+        service.pendingApprovals(EMAIL);
+        verify(helpContentService).listPendingApprovalsForApprover(EMAIL);
+
+        clearInvocations(helpContentService);
+        actorWith("CUSTOM_NOTHING");
+        service.pendingApprovals(EMAIL);
+        verifyNoInteractions(helpContentService);
     }
 
     @Test
@@ -108,6 +173,29 @@ class ApprovalCenterServiceTest {
             verify(expenseService, never()).pendingForManager(any());
             verify(helpContentService).listPendingApprovalsForApprover(EMAIL);
         }
+    }
+
+    @Test
+    void profileChangeQueue_followsEmployeeSensitiveApprove_andNothingElse() {
+        actorWith("CUSTOM_PROFILE_APPROVER");
+        when(profileChangeRequestService.listPending(EMAIL)).thenReturn(List.of(
+                com.nforce.onehr.dto.ProfileChangeRequestResponse.builder().id(UUID.randomUUID())
+                        .employeeUserId(UUID.randomUUID()).employeeName("Pat").fields(List.of()).build()));
+
+        List<com.nforce.onehr.dto.ApprovalItemDto> items = service.pendingApprovals(EMAIL);
+
+        assertEquals(1, items.size());
+        assertEquals("PROFILE_CHANGE", items.get(0).getRequestType());
+        verifyModuleQueues(false, false, false, false);
+    }
+
+    @Test
+    void withoutEmployeeSensitiveApprove_theProfileChangeQueueIsNeverQueried() {
+        actorWith("EMPLOYEE", "MANAGER");
+
+        service.pendingApprovals(EMAIL);
+
+        verify(profileChangeRequestService, never()).listPending(any());
     }
 
     @Test
@@ -177,6 +265,34 @@ class ApprovalCenterServiceTest {
         verify(expenseService).hasFinalApproverQueue(EMAIL);
         verifyNoMoreInteractions(expenseService);
         verifyNoInteractions(assetService, helpContentService);
+    }
+
+    // WFH-03: the days of one multi-day request arrive as one approval item the manager can decide day by day.
+    private static com.nforce.onehr.dto.attendance.AttendanceRequestResponse wfhRow(UUID group, java.time.LocalDate date, String mode) {
+        return com.nforce.onehr.dto.attendance.AttendanceRequestResponse.builder().id(UUID.randomUUID()).employeeUserId(UUID.randomUUID())
+                .employeeName("Asha Rao").requestType("WFH").requestDate(date).partialDayMode(mode).wfhDayFraction(new java.math.BigDecimal("1.00"))
+                .reason("Offsite").status("PENDING").requestGroupId(group).build();
+    }
+
+    @Test
+    void aMultiDayWfhRequest_isOneApprovalItemListingItsDays() {
+        actorWith("EMPLOYEE", "MANAGER");
+        UUID group = UUID.randomUUID();
+        java.time.LocalDate mon = java.time.LocalDate.of(2026, 12, 7);
+        var single = com.nforce.onehr.dto.attendance.AttendanceRequestResponse.builder().id(UUID.randomUUID()).employeeUserId(UUID.randomUUID())
+                .employeeName("Ravi").requestType("WFH").requestDate(mon).reason("x").status("PENDING").build();
+        when(attendanceRequestService.listPendingForApprover(EMAIL)).thenReturn(new java.util.ArrayList<>(List.of(
+                wfhRow(group, mon.plusDays(2), "FULL_DAY"), single, wfhRow(group, mon, "FULL_DAY"), wfhRow(group, mon.plusDays(1), "FIRST_HALF"))));
+
+        var items = service.pendingApprovals(EMAIL).stream().filter(i -> "WFH".equals(i.getRequestType())).toList();
+
+        assertEquals(2, items.size(), "three days of one request plus one separate single day");
+        var grouped = items.stream().filter(i -> i.getWfhGroupId() != null).findFirst().orElseThrow();
+        assertEquals(group.toString(), grouped.getId());
+        assertEquals(List.of(mon, mon.plusDays(1), mon.plusDays(2)), grouped.getWfhDays().stream().map(d -> d.date()).toList(), "days in date order");
+        assertEquals("FIRST_HALF", grouped.getWfhDays().get(1).mode());
+        assertEquals(mon, grouped.getAttendanceDate());
+        assertNull(items.stream().filter(i -> i.getWfhGroupId() == null).findFirst().orElseThrow().getWfhDays(), "a plain request has no day list");
     }
 
     private static AssetRequestResponse asset(Long id, String status) {

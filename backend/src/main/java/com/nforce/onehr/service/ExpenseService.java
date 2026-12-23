@@ -25,6 +25,9 @@ public class ExpenseService {
     //   APPROVE:ALL / VIEW:ALL / CONFIGURE:ALL -> HR_ADMIN + SUPER_ADMIN (MANAGER's TEAM grant doesn't reach ALL)
     //   OVERRIDE (expenses_override:APPROVE:ALL, V236) -> SUPER_ADMIN only
     private static final String APPROVE_ALL = "expenses:APPROVE:ALL";
+    // Manager-stage approval needs this permission AND the reporting line — see requireCurrentManagerOf.
+    private static final String APPROVE_TEAM = "expenses:APPROVE:TEAM";
+    private static final String VIEW_TEAM = "expenses:VIEW:TEAM";
     private static final String VIEW_ALL = "expenses:VIEW:ALL";
     private static final String CONFIGURE_ALL = "expenses:CONFIGURE:ALL";
     private static final String OVERRIDE = "expenses_override:APPROVE:ALL";
@@ -43,6 +46,7 @@ public class ExpenseService {
     private final ApprovalRuleEvaluationService approvalRuleEvaluationService;
     private final EffectivePermissionService effectivePermissionService;
     private final RoleRepository roleRepo;
+    private final com.nforce.onehr.service.revert.RevertJournal revertJournal;
 
     // ── Categories ────────────────────────────────────────
 
@@ -205,11 +209,11 @@ public class ExpenseService {
         BigDecimal openAmount = open.stream().map(ExpenseClaim::getAmount)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        // Windowed on expenseDate (a plain LocalDate, the day the expense was actually incurred),
-        // not the claim's decision/clearance timestamp - see the repository query's own comment.
+        // Windowed on when the claim was cleared for payroll (not the expense date): the clearance month
+        // is the payroll month the employee is paid in - see the repository query's own comment.
         YearMonth now = YearMonth.now(ZoneId.of("UTC"));
-        LocalDate from = now.atDay(1);
-        LocalDate to = now.atEndOfMonth().plusDays(1);
+        Instant from = now.atDay(1).atStartOfDay(ZoneId.of("UTC")).toInstant();
+        Instant to = now.atEndOfMonth().plusDays(1).atStartOfDay(ZoneId.of("UTC")).toInstant();
         BigDecimal approvedAmt = claimRepo.sumApprovedThisMonth(actorId, from, to);
         long approvedCount = claimRepo.countApprovedThisMonth(actorId, from, to);
 
@@ -226,6 +230,7 @@ public class ExpenseService {
     @Transactional(readOnly = true)
     public List<ExpenseClaimResponse> pendingForManager(String actorEmail) {
         User actor = requireActor(actorEmail);
+        requirePermission(actor, APPROVE_TEAM);
         List<UUID> reportIds = historyRepo.findCurrentDirectReportIds(actor.getId());
         if (reportIds.isEmpty()) return List.of();
         return toClaimResponses(claimRepo.findSummaryByEmployeeUserIdInAndStatus(reportIds, "SUBMITTED"));
@@ -235,6 +240,7 @@ public class ExpenseService {
     public ExpenseClaimResponse managerApprove(UUID claimId, String actorEmail) {
         User actor = requireActor(actorEmail);
         ExpenseClaim claim = requireClaimInStatus(claimId, "SUBMITTED");
+        Map<String, Object> revertBefore = com.nforce.onehr.service.revert.ExpenseRevertHandler.state(claim);
         requireCurrentManagerOf(approver(actor), claim.getEmployeeUserId());
         String approverRole = resolveManagerStageApproverRole(actor, claim.getEmployeeUserId());
 
@@ -258,6 +264,7 @@ public class ExpenseService {
         claimRepo.save(claim);
         String after = auditSnapshot.toJson(Map.of("status", claim.getStatus(), "managerDecidedBy", actor.getId().toString(), "managerApprovedByRole", approverRole));
         auditService.log(actor.getId(), "EXPENSE_MANAGER_APPROVED", claimId, before, after);
+        journalDecision(claim, actor, revertBefore, "approved by the manager");
 
         String amountStr = String.format("₹%.2f", claim.getAmount());
         String catName = categoryName(claim.getCategoryId());
@@ -266,7 +273,7 @@ public class ExpenseService {
             notificationService.send(claim.getEmployeeUserId(), "EXPENSE_MANAGER_APPROVED",
                     "Expense Claim Approved",
                     "Your " + catName + " claim for " + amountStr + " was approved " + approverPhrase + ".",
-                    "/assets");
+                    "/assets?tab=claims");
         } else {
             // No HR/final stage required for this claim — Manager approval was the only approval
             // needed, so tell the employee it's fully cleared rather than "approved by your
@@ -274,7 +281,7 @@ public class ExpenseService {
             notificationService.send(claim.getEmployeeUserId(), "EXPENSE_MANAGER_APPROVED",
                     "Expense Cleared for Payroll",
                     "Your " + catName + " claim for " + amountStr + " was approved " + approverPhrase + " and cleared for payroll — no further approval required.",
-                    "/assets");
+                    "/assets?tab=claims");
         }
         return toClaimResponse(claim, catName);
     }
@@ -283,6 +290,7 @@ public class ExpenseService {
     public ExpenseClaimResponse managerReject(UUID claimId, String reason, String actorEmail) {
         User actor = requireActor(actorEmail);
         ExpenseClaim claim = requireClaimInStatus(claimId, "SUBMITTED");
+        Map<String, Object> revertBefore = com.nforce.onehr.service.revert.ExpenseRevertHandler.state(claim);
         requireCurrentManagerOf(approver(actor), claim.getEmployeeUserId());
         String approverRole = resolveManagerStageApproverRole(actor, claim.getEmployeeUserId());
 
@@ -295,10 +303,11 @@ public class ExpenseService {
         claimRepo.save(claim);
         String after = auditSnapshot.toJson(Map.of("status", "MANAGER_REJECTED", "managerRejectionReason", claim.getManagerRejectionReason(), "managerApprovedByRole", approverRole));
         auditService.log(actor.getId(), "EXPENSE_MANAGER_REJECTED", claimId, before, after);
+        journalDecision(claim, actor, revertBefore, "rejected by the manager");
         notificationService.send(claim.getEmployeeUserId(), "EXPENSE_MANAGER_REJECTED",
                 "Expense Claim Rejected",
                 "Your " + categoryName(claim.getCategoryId()) + " claim for " + String.format("₹%.2f", claim.getAmount()) + " was rejected. Reason: " + reason.trim(),
-                "/assets");
+                "/assets?tab=claims");
         return toClaimResponse(claim, categoryName(claim.getCategoryId()));
     }
 
@@ -345,7 +354,9 @@ public class ExpenseService {
         Approver approver = approver(actor);
         requireFinalStageAccess(approver);
         ExpenseClaim claim = requireClaimInStatus(claimId, "MANAGER_APPROVED");
+        Map<String, Object> revertBefore = com.nforce.onehr.service.revert.ExpenseRevertHandler.state(claim);
         requireCanActAtFinalStage(approver, claim);
+        requireNotOwnClaim(actor, claim.getEmployeeUserId());
         requireNotSameApproverAsManagerStage(actor, claim);
 
         // Multi-layer approval: this approval satisfies the current stage, plus any immediately
@@ -362,11 +373,12 @@ public class ExpenseService {
             claimRepo.save(claim);
             String after = auditSnapshot.toJson(Map.of("status", "MANAGER_APPROVED", "pendingFinalStage", next, "approvedBy", actor.getId().toString()));
             auditService.log(actor.getId(), "EXPENSE_STAGE_APPROVED", claimId, before, after);
+            journalDecision(claim, actor, revertBefore, "approved at a stage");
             notificationService.send(claim.getEmployeeUserId(), "EXPENSE_MANAGER_APPROVED",
                     "Expense Claim Approved",
                     "Your " + categoryName(claim.getCategoryId()) + " claim for " + String.format("₹%.2f", claim.getAmount())
                             + " was approved and is now awaiting " + stageLabel(next) + " approval.",
-                    "/assets");
+                    "/assets?tab=claims");
             return toClaimResponse(claim, categoryName(claim.getCategoryId()));
         }
 
@@ -378,10 +390,11 @@ public class ExpenseService {
         claimRepo.save(claim);
         String after = auditSnapshot.toJson(Map.of("status", "CLEARED_FOR_PAYROLL", "finalDecidedBy", actor.getId().toString()));
         auditService.log(actor.getId(), "EXPENSE_FINAL_APPROVED", claimId, before, after);
+        journalDecision(claim, actor, revertBefore, "cleared for payroll");
         notificationService.send(claim.getEmployeeUserId(), "EXPENSE_FINAL_APPROVED",
                 "Expense Cleared for Payroll",
                 "Your " + categoryName(claim.getCategoryId()) + " claim for " + String.format("₹%.2f", claim.getAmount()) + " has been cleared for payroll.",
-                "/assets");
+                "/assets?tab=claims");
         return toClaimResponse(claim, categoryName(claim.getCategoryId()));
     }
 
@@ -391,7 +404,9 @@ public class ExpenseService {
         Approver approver = approver(actor);
         requireFinalStageAccess(approver);
         ExpenseClaim claim = requireClaimInStatus(claimId, "MANAGER_APPROVED");
+        Map<String, Object> revertBefore = com.nforce.onehr.service.revert.ExpenseRevertHandler.state(claim);
         requireCanActAtFinalStage(approver, claim);
+        requireNotOwnClaim(actor, claim.getEmployeeUserId());
         requireNotSameApproverAsManagerStage(actor, claim);
 
         String before = auditSnapshot.toJson(Map.of("status", "MANAGER_APPROVED"));
@@ -403,11 +418,23 @@ public class ExpenseService {
         claimRepo.save(claim);
         String after = auditSnapshot.toJson(Map.of("status", "FINAL_REJECTED", "finalRejectionReason", claim.getFinalRejectionReason()));
         auditService.log(actor.getId(), "EXPENSE_FINAL_REJECTED", claimId, before, after);
+        journalDecision(claim, actor, revertBefore, "rejected at the final stage");
         notificationService.send(claim.getEmployeeUserId(), "EXPENSE_FINAL_REJECTED",
                 "Expense Claim Rejected",
                 "Your " + categoryName(claim.getCategoryId()) + " claim for " + String.format("₹%.2f", claim.getAmount()) + " was rejected by HR. Reason: " + reason.trim(),
-                "/assets");
+                "/assets?tab=claims");
         return toClaimResponse(claim, categoryName(claim.getCategoryId()));
+    }
+
+    /** HR Revert (expenses:REVERT): every approval-stage decision is journaled with the claim's exact prior state. */
+    private void journalDecision(ExpenseClaim claim, User actor, Map<String, Object> before, String what) {
+        revertJournal.record(com.nforce.onehr.service.revert.RevertJournal.entry("expenses",
+                        com.nforce.onehr.service.revert.ExpenseRevertHandler.EXPENSE_DECISION, "EXPENSE_CLAIM", claim.getId())
+                .subject(claim.getEmployeeUserId()).actor(actor.getId())
+                .summary(categoryName(claim.getCategoryId()) + " claim of " + String.format("₹%.2f", claim.getAmount()) + " " + what)
+                .before(before)
+                .after(com.nforce.onehr.service.revert.ExpenseRevertHandler.state(claim))
+                .redoable(true));
     }
 
     // ── Mark as Paid (HR Admin / Super Admin) ─────────────
@@ -433,7 +460,7 @@ public class ExpenseService {
         notificationService.send(claim.getEmployeeUserId(), "EXPENSE_PAID",
                 "Expense Paid",
                 "Your " + categoryName(claim.getCategoryId()) + " claim for " + String.format("₹%.2f", claim.getAmount()) + " has been paid.",
-                "/assets");
+                "/assets?tab=claims");
         return toClaimResponse(claim, categoryName(claim.getCategoryId()));
     }
 
@@ -442,6 +469,7 @@ public class ExpenseService {
     @Transactional(readOnly = true)
     public List<ExpenseClaimResponse> allTeamClaims(String actorEmail) {
         User actor = requireActor(actorEmail);
+        requirePermission(actor, VIEW_TEAM);
         List<UUID> reportIds = historyRepo.findCurrentDirectReportIds(actor.getId());
         if (reportIds.isEmpty()) return List.of();
         return toClaimResponses(claimRepo.findSummaryByEmployeeUserIdInOrderByCreatedAtDesc(reportIds));
@@ -452,6 +480,7 @@ public class ExpenseService {
     @Transactional(readOnly = true)
     public Map<String, Object> managerTileSummary(String actorEmail) {
         User actor = requireActor(actorEmail);
+        requirePermission(actor, VIEW_TEAM);
         List<UUID> reportIds = historyRepo.findCurrentDirectReportIds(actor.getId());
         long pendingCount = reportIds.isEmpty() ? 0 :
                 claimRepo.countByEmployeeUserIdInAndStatus(reportIds, "SUBMITTED");
@@ -492,7 +521,7 @@ public class ExpenseService {
 
     private Approver approver(User actor) {
         List<Role> active = EffectivePermissionService.activeRoles(actor.getRoles());
-        return new Approver(actor, effectivePermissionService.coverage(actor.getRoles()),
+        return new Approver(actor, effectivePermissionService.coverageOf(actor),
                 active.stream().map(Role::getCode).collect(Collectors.toSet()),
                 active.stream().anyMatch(r -> !r.isSystem()));
     }
@@ -606,17 +635,29 @@ public class ExpenseService {
         return "by " + stageLabel(approverRole) + " on behalf of your manager";
     }
 
+    /**
+     * Manager-stage gate — permission AND eligibility, never the reporting line alone:
+     * nobody decides their own claim; expenses:APPROVE:ALL holders (HR_ADMIN/SUPER_ADMIN by
+     * default, or a custom role granted it) may decide any claim; everyone else needs
+     * expenses:APPROVE:TEAM (Manager, or any custom role granted it — no built-in role required)
+     * AND must be the employee's current reporting manager.
+     */
     private void requireCurrentManagerOf(Approver approver, UUID employeeUserId) {
-        // expenses:APPROVE:ALL holders (HR_ADMIN/SUPER_ADMIN by default) may decide the manager
-        // stage too, not just the final stage — same override convention as every other approval
-        // workflow in the app (Regularization/Asset/Overtime/AttendanceRequest/WebClockIn).
-        // ONEHR-140 follow-up: this manager-stage check was the one place in this service missing
-        // that override, causing HR Admin "Access Denied" on managerApprove/managerReject.
+        requireNotOwnClaim(approver.user(), employeeUserId);
         if (approver.can(APPROVE_ALL)) return;
+        if (!approver.can(APPROVE_TEAM)) {
+            throw new AccessDeniedException("Permission required: " + APPROVE_TEAM);
+        }
         EmployeeManagerHistory current = historyRepo.findByEmployeeUserIdAndEffectiveToIsNull(employeeUserId)
                 .orElseThrow(() -> new AccessDeniedException("Employee has no assigned manager"));
         if (!current.getManagerUserId().equals(approver.user().getId())) {
             throw new AccessDeniedException("You are not the current manager of this employee");
+        }
+    }
+
+    private void requireNotOwnClaim(User actor, UUID claimOwnerUserId) {
+        if (actor.getId().equals(claimOwnerUserId)) {
+            throw new AccessDeniedException("You cannot decide on your own expense claim");
         }
     }
 

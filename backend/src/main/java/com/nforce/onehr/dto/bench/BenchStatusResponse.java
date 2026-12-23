@@ -15,8 +15,10 @@ public class BenchStatusResponse {
     private BenchReasonCode reasonCode;
     private LocalDate startDate;
     private LocalDate endDate;
+    private Long durationDays;
     private boolean active;
     private String agingBucket;
     private BenchCloseReason closeReason;
     private UUID allocationId;
+    private String closeNote;
 }

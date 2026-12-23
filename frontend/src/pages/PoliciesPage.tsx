@@ -3,7 +3,9 @@ import { createPortal } from 'react-dom';
 import { usePaged } from '../components/usePaged';
 import { TablePagination } from '../components/TablePagination';
 import PageTitleBlock from '../components/PageTitleBlock';
-import { Plus, Megaphone, CheckCircle, Clock, Search, X, Users, Info, Paperclip, FileCheck2, ClipboardCheck, CopyPlus, Pencil, Power, PowerOff, Send, Trash2 } from 'lucide-react';
+import { Plus, Megaphone, CheckCircle, Clock, Search, X, Users, Info, Paperclip, FileCheck2, ClipboardCheck, CopyPlus, Pencil, Power, PowerOff, Send, Trash2, FileSpreadsheet, Undo2 } from 'lucide-react';
+import { RecentChangesButton, useRecordRevert } from '../components/revert/RevertActions';
+import { BulkAddPoliciesModal } from './policies/BulkAddPoliciesModal';
 import DashTile from '../components/DashTile';
 import { KebabMenu } from '../components/KebabMenu';
 import { PersonCellById } from '../components/PersonCell';
@@ -11,15 +13,16 @@ import './policyAck.css';
 import './policyForms.css';
 import { ActionDock } from '../components/ActionDock';
 import { useAuthStore } from '../store/authStore';
+import { useCan } from '../lib/access';
 import { useToast } from '../context/ToastContext';
 import { TabBar } from '../components/TabBar';
 import {
-  listAllPolicies, publishPolicy, editPolicy, publishPolicyVersion, policyVersionHistory,
+  listAllPolicies, listArchivedPolicies, publishPolicy, editPolicy, publishPolicyVersion, policyVersionHistory,
   deactivatePolicy, reactivatePolicy, deletePolicy,
   listAcknowledgments, listAllAnnouncements, createAnnouncement, publishAnnouncement,
   updateAnnouncement, deactivateAnnouncement, reactivateAnnouncement, deleteAnnouncement,
   resetAcknowledgment, remindEmployee, globalPendingAckCount,
-  validateAttachmentFile, fetchPolicyAttachment,
+  validateAttachmentFile, fetchPolicyAttachment, uploadPolicyAttachment,
   type Policy, type PolicyAcknowledgment, type Announcement,
 } from '../api/policies';
 
@@ -106,7 +109,7 @@ function modalSubtitleFor(title: string): string {
   const t = title.toLowerCase();
   if (t.includes('announcement')) return t.startsWith('edit') ? 'Update the message employees see.' : 'Broadcast a message to the roles you choose.';
   if (t.includes('new version')) return 'Replace the current version and ask employees to acknowledge again.';
-  if (t.startsWith('edit')) return 'Correct the title, description or audience.';
+  if (t.startsWith('edit')) return 'Correct the title, description or audience, or attach a document.';
   return 'Publish a company policy for employees to read and acknowledge.';
 }
 
@@ -294,6 +297,7 @@ function EditPolicyModal({ policy, onClose, onSaved }: { policy: Policy; onClose
   const [title, setTitle] = useState(policy.title);
   const [description, setDescription] = useState(policy.description);
   const [audience, setAudience] = useState<string[]>(parseAudienceToArr(policy.audience));
+  const { file, onFileChange } = useAttachmentField();
   const [loading, setLoading] = useState(false);
 
   async function submit(e: React.FormEvent) {
@@ -302,7 +306,17 @@ function EditPolicyModal({ policy, onClose, onSaved }: { policy: Policy; onClose
     setLoading(true);
     try {
       const audienceStr = audience.length === 4 ? 'ALL' : audience.join(',');
-      const p = await editPolicy(token, policy.id, { title, description, audience: audienceStr });
+      let p = await editPolicy(token, policy.id, { title, description, audience: audienceStr });
+      // Attach-only endpoint: same version, acknowledgments untouched (unlike Publish New Version).
+      if (file) {
+        try {
+          p = await uploadPolicyAttachment(token, policy.id, file);
+        } catch (err) {
+          onSaved(p); // the text changes did save — keep the list in sync
+          showToast('error', `Changes saved, but the document could not be uploaded (${err instanceof Error ? err.message : 'upload failed'}). Open Edit again to retry.`);
+          return;
+        }
+      }
       onSaved(p);
       showToast('success', 'Policy updated');
       onClose();
@@ -329,6 +343,10 @@ function EditPolicyModal({ policy, onClose, onSaved }: { policy: Policy; onClose
         <textarea style={{ ...inputS, resize: 'vertical' }} rows={5} value={description} onChange={e => setDescription(e.target.value)} required />
       </FormField>
       <AudienceField value={audience} onChange={setAudience} />
+      <AttachmentField file={file} onFileChange={onFileChange}
+        hint={policy.hasAttachment
+          ? `optional - replaces the current document${policy.attachmentFileName ? ` (${policy.attachmentFileName})` : ''}; version stays the same`
+          : 'optional - Image, PDF, or Word document; version stays the same'} />
     </PolicyFormModal>
   );
 }
@@ -457,6 +475,7 @@ function AnnounceModal({ initial, onClose, onSaved }: {
 
 function AckDrawer({ policy, onClose, onReset }: { policy: Policy; onClose(): void; onReset(): void }) {
   const token = useAuthStore(s => s.token)!;
+  const can = useCan();
   const { showToast } = useToast();
   const [versions, setVersions] = useState<Policy[]>([policy]);
   const [selected, setSelected] = useState<Policy>(policy);
@@ -572,10 +591,10 @@ function AckDrawer({ policy, onClose, onReset }: { policy: Policy; onClose(): vo
                     </td>
                     <td style={tdS}>{a.acknowledgedAt ? new Date(a.acknowledgedAt).toLocaleDateString() : '-'}</td>
                     <td style={{ ...tdS, width: 48 }}>
-                      <KebabMenu items={[
+                      {can('policies', 'EDIT') && <KebabMenu items={[
                         ...(!a.pending ? [{ label: 'Reset Acknowledgment', onClick: () => doReset(a.employeeUserId) }] : []),
                         { label: actionLoading === a.employeeUserId + '_r' ? 'Sending…' : 'Send Reminder', onClick: () => doRemind(a.employeeUserId) },
-                      ]} />
+                      ]} />}
                     </td>
                   </tr>
                 ))}
@@ -604,6 +623,7 @@ export function PolicyStatTiles({ activePolicies, pendingAck, announcements }: {
 
 export default function PoliciesPage() {
   const token = useAuthStore(s => s.token)!;
+  const can = useCan();
   const { showToast } = useToast();
   const [tab, setTab] = useState<'policies' | 'announcements'>('policies');
   const [policies, setPolicies] = useState<Policy[]>([]);
@@ -611,6 +631,7 @@ export default function PoliciesPage() {
   const [pendingAckTotal, setPendingAckTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [showPublish, setShowPublish] = useState(false);
+  const [showBulkAdd, setShowBulkAdd] = useState(false);
   const [showAnnounce, setShowAnnounce] = useState(false);
   const [editPolicyTarget, setEditPolicyTarget] = useState<Policy | null>(null);
   const [publishVersionTarget, setPublishVersionTarget] = useState<Policy | null>(null);
@@ -623,6 +644,9 @@ export default function PoliciesPage() {
   const [annSearch, setAnnSearch] = useState('');
   const [annStatusFilter, setAnnStatusFilter] = useState<'all' | 'published' | 'draft'>('all');
   const [annAudienceFilter, setAnnAudienceFilter] = useState('');
+  // D7: delete archives. "Deleted" lists archived policies (read-only; HR Revert can restore them).
+  const [policyView, setPolicyView] = useState<'current' | 'archived'>('current');
+  const [archived, setArchived] = useState<Policy[] | null>(null);
 
   useEffect(() => {
     setLoading(true);
@@ -631,6 +655,18 @@ export default function PoliciesPage() {
       .catch(e => showToast('error', e instanceof Error ? e.message : 'Load failed'))
       .finally(() => setLoading(false));
   }, [token]);
+
+  function reloadPolicies() {
+    listAllPolicies(token).then(setPolicies).catch(e => showToast('error', e instanceof Error ? e.message : 'Load failed'));
+    if (policyView === 'archived') listArchivedPolicies(token).then(setArchived).catch(() => setArchived([]));
+    refreshPendingAckTotal();
+  }
+
+  useEffect(() => {
+    if (policyView !== 'archived') return;
+    setArchived(null);
+    listArchivedPolicies(token).then(setArchived).catch(e => { setArchived([]); showToast('error', e instanceof Error ? e.message : 'Load failed'); });
+  }, [policyView, token]);
 
   function refreshPendingAckTotal() {
     globalPendingAckCount(token)
@@ -715,7 +751,8 @@ export default function PoliciesPage() {
   const uniqueAudiences = [...new Set(announcements.map(a => a.audience))];
 
   const pq = policySearch.trim().toLowerCase();
-  const filteredPolicies = policies.filter(p => {
+  const policyRows = policyView === 'archived' ? (archived ?? []) : policies;
+  const filteredPolicies = policyRows.filter(p => {
     if (policyFilter === 'required' && !p.required) return false;
     if (policyFilter === 'optional' && p.required) return false;
     if (policyAudienceFilter) {
@@ -734,7 +771,8 @@ export default function PoliciesPage() {
     if (aq && !a.title.toLowerCase().includes(aq)) return false;
     return true;
   });
-  const polPaged = usePaged(filteredPolicies, [policySearch, policyFilter, policyAudienceFilter]);
+  const polPaged = usePaged(filteredPolicies, [policySearch, policyFilter, policyAudienceFilter, policyView]);
+  const policyRevert = useRecordRevert('policies', 'POLICY', polPaged.pageRows.map(p => String(p.id)), reloadPolicies);
   const annPaged = usePaged(filteredAnn, [annSearch, annStatusFilter, annAudienceFilter]);
 
   if (loading) return <p style={{ color: 'var(--txt-dim)', padding: 20 }}>Loading…</p>;
@@ -746,15 +784,20 @@ export default function PoliciesPage() {
           <h1 style={{ fontSize: 22, fontWeight: 800, margin: 0, color: 'var(--txt)', fontFamily: 'Inter, sans-serif' }}>Policies & Announcements</h1>
           <p style={{ color: 'var(--txt-dim)', fontSize: 13, marginTop: 4 }}>Publish company policies and broadcast announcements.</p>
         </PageTitleBlock>
-        <div className="nf-policy-actions" style={{ display: 'flex', gap: 10 }}>
-          <button onClick={() => setShowAnnounce(true)}
+        <div className="nf-policy-actions" style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+          <RecentChangesButton module="policies" title="Recent policy changes" onChanged={reloadPolicies} />
+          {can('announcements', 'CREATE') && <button onClick={() => setShowAnnounce(true)}
             style={{ display: 'flex', alignItems: 'center', gap: 7, padding: '9px 18px', background: 'var(--panel)', border: '1px solid var(--line2)', borderRadius: 10, color: 'var(--txt)', cursor: 'pointer', fontSize: 13, fontWeight: 700 }}>
             <Megaphone size={14} /> New Announcement
-          </button>
-          <button onClick={() => setShowPublish(true)}
+          </button>}
+          {can('policies', 'CREATE') && <button onClick={() => setShowBulkAdd(true)}
+            style={{ display: 'flex', alignItems: 'center', gap: 7, padding: '9px 18px', background: 'var(--panel)', border: '1px solid color-mix(in srgb, var(--brand) 40%, var(--line2))', borderRadius: 10, color: 'var(--brand)', cursor: 'pointer', fontSize: 13, fontWeight: 700 }}>
+            <FileSpreadsheet size={14} /> Bulk Add Policies
+          </button>}
+          {can('policies', 'CREATE') && <button onClick={() => setShowPublish(true)}
             style={{ display: 'flex', alignItems: 'center', gap: 7, padding: '9px 18px', background: 'linear-gradient(135deg, var(--brand), color-mix(in srgb, var(--brand) 70%, #000))', boxShadow: '0 6px 14px color-mix(in srgb, var(--brand) 30%, transparent)', border: 'none', borderRadius: 10, color: '#fff', cursor: 'pointer', fontSize: 13, fontWeight: 700 }}>
             <Plus size={14} /> New Policy
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -790,6 +833,10 @@ export default function PoliciesPage() {
               <option value="">All audiences</option>
               {AUDIENCE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
+            <select className="nf-filter-select" aria-label="Current or deleted policies" value={policyView} onChange={e => setPolicyView(e.target.value as 'current' | 'archived')}>
+              <option value="current">Current policies</option>
+              <option value="archived">Deleted (archived)</option>
+            </select>
           </div>
           <div style={card}>
             <div className="nf-doc-table-scroll">
@@ -808,7 +855,9 @@ export default function PoliciesPage() {
                 <tbody>
                   {filteredPolicies.length === 0 ? (
                     <tr><td colSpan={7} style={{ ...tdS, textAlign: 'center', padding: 28 }}>
-                      {pq || policyFilter !== 'all' || policyAudienceFilter ? 'No policies match the filter.' : 'No policies yet.'}
+                      {policyView === 'archived' && archived === null ? 'Loading…'
+                        : pq || policyFilter !== 'all' || policyAudienceFilter ? 'No policies match the filter.'
+                        : policyView === 'archived' ? 'No deleted policies.' : 'No policies yet.'}
                     </td></tr>
                   ) : polPaged.pageRows.map(p => (
                     <tr key={p.id}>
@@ -826,7 +875,7 @@ export default function PoliciesPage() {
                       <td style={tdS}><span className="nf-aud-chip">{audienceLabel(p.audience)}</span></td>
                       <td style={{ ...tdS, color: 'var(--txt)', whiteSpace: 'nowrap' }}>{new Date(p.publishedAt).toLocaleDateString()}</td>
                       <td style={tdS}>
-                        <span className={`nf-rep-pill${p.active ? '' : ' is-off'}`}>{p.active ? 'Active' : 'Inactive'}</span>
+                        <span className={`nf-rep-pill${p.active ? '' : ' is-off'}`}>{policyView === 'archived' ? 'Deleted' : p.active ? 'Active' : 'Inactive'}</span>
                       </td>
                       <td style={tdS}>
                         {p.required && (
@@ -837,10 +886,13 @@ export default function PoliciesPage() {
                       </td>
                       <td className="nf-dock-cell" style={tdS}>
                         <ActionDock items={[
-                          { label: 'Edit', icon: Pencil, onClick: () => setEditPolicyTarget(p) },
-                          { label: 'Publish New Version', icon: CopyPlus, onClick: () => setPublishVersionTarget(p) },
-                          ...(p.active ? [{ label: 'Deactivate', icon: PowerOff, onClick: () => doDeactivatePolicy(p.id) }] : [{ label: 'Reactivate', icon: Power, onClick: () => doReactivatePolicy(p.id) }]),
-                          { label: 'Delete', icon: Trash2, onClick: () => doDeletePolicy(p.id), danger: true },
+                          ...(policyView === 'current' && can('policies', 'EDIT') ? [
+                            { label: 'Edit', icon: Pencil, onClick: () => setEditPolicyTarget(p) },
+                            { label: 'Publish New Version', icon: CopyPlus, onClick: () => setPublishVersionTarget(p) },
+                            ...(p.active ? [{ label: 'Deactivate', icon: PowerOff, onClick: () => doDeactivatePolicy(p.id) }] : [{ label: 'Reactivate', icon: Power, onClick: () => doReactivatePolicy(p.id) }]),
+                          ] : []),
+                          ...(policyView === 'current' && can('policies', 'DELETE') ? [{ label: 'Delete', icon: Trash2, onClick: () => doDeletePolicy(p.id), danger: true }] : []),
+                          ...(policyRevert.has(String(p.id)) ? [{ label: 'Revert…', icon: Undo2, onClick: () => policyRevert.open(String(p.id), `${p.title} (v${p.version})`) }] : []),
                         ]} />
                       </td>
                     </tr>
@@ -850,6 +902,7 @@ export default function PoliciesPage() {
             </div>
             <TablePagination {...polPaged.pagerProps} noun="policies" />
           </div>
+          {policyRevert.modal}
         </>
       )}
 
@@ -908,10 +961,12 @@ export default function PoliciesPage() {
                       </td>
                       <td className="nf-dock-cell" style={tdS}>
                         <ActionDock items={[
-                          ...(!a.published ? [{ label: publishingAnn === a.id ? 'Publishing…' : 'Publish Now', icon: Send, onClick: () => doPublishAnn(a.id) }] : []),
-                          { label: 'Edit', icon: Pencil, onClick: () => setEditAnnouncement(a) },
-                          ...(a.active ? [{ label: 'Deactivate', icon: PowerOff, onClick: () => doDeactivateAnn(a.id) }] : [{ label: 'Reactivate', icon: Power, onClick: () => doReactivateAnn(a.id) }]),
-                          { label: 'Delete', icon: Trash2, onClick: () => doDeleteAnn(a.id), danger: true },
+                          ...(can('announcements', 'EDIT') ? [
+                            ...(!a.published ? [{ label: publishingAnn === a.id ? 'Publishing…' : 'Publish Now', icon: Send, onClick: () => doPublishAnn(a.id) }] : []),
+                            { label: 'Edit', icon: Pencil, onClick: () => setEditAnnouncement(a) },
+                            ...(a.active ? [{ label: 'Deactivate', icon: PowerOff, onClick: () => doDeactivateAnn(a.id) }] : [{ label: 'Reactivate', icon: Power, onClick: () => doReactivateAnn(a.id) }]),
+                          ] : []),
+                          ...(can('announcements', 'DELETE') ? [{ label: 'Delete', icon: Trash2, onClick: () => doDeleteAnn(a.id), danger: true }] : []),
                         ]} />
                       </td>
                     </tr>
@@ -929,6 +984,16 @@ export default function PoliciesPage() {
           policies={policies}
           onClose={() => setShowPublish(false)}
           onPublished={p => { setPolicies(prev => [p, ...prev.map(old => old.title === p.title ? { ...old, active: false } : old)]); refreshPendingAckTotal(); }}
+        />
+      )}
+      {showBulkAdd && (
+        <BulkAddPoliciesModal
+          token={token}
+          onClose={() => setShowBulkAdd(false)}
+          onImported={() => {
+            listAllPolicies(token).then(setPolicies).catch(e => showToast('error', e instanceof Error ? e.message : 'Load failed'));
+            refreshPendingAckTotal();
+          }}
         />
       )}
       {showAnnounce && (

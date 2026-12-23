@@ -4,7 +4,9 @@ import com.nforce.onehr.dto.MyPermissionsResponse;
 import com.nforce.onehr.entity.Role;
 import com.nforce.onehr.entity.User;
 import com.nforce.onehr.repository.UserRepository;
+import com.nforce.onehr.dto.AccessCatalogueResponse;
 import com.nforce.onehr.security.EffectivePermissionService;
+import com.nforce.onehr.security.PermissionCatalogue;
 import com.nforce.onehr.util.RoleUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.Authentication;
@@ -26,18 +28,46 @@ public class MeController {
 
     private final UserRepository userRepository;
     private final EffectivePermissionService effectivePermissionService;
+    private final PermissionCatalogue permissionCatalogue;
+    private final com.nforce.onehr.security.GovernanceFenceService governanceFenceService;
+    private final com.nforce.onehr.repository.EmployeeRepository employeeRepository;
+
+    /**
+     * Which pages need which permission, from permission-catalogue.yml, so the sidebar and the route guard
+     * read the same definition the backend ships rather than a hand-copied table. Carries no role or user
+     * data and nothing sensitive, so it is open to every signed-in user (the page lists are not secrets; the
+     * data behind them is still enforced per endpoint).
+     */
+    @GetMapping("/api/me/access-catalogue")
+    public AccessCatalogueResponse accessCatalogue() {
+        return new AccessCatalogueResponse(permissionCatalogue.routes().stream()
+                .map(r -> new AccessCatalogueResponse.RouteRequirement(r.path(), r.requires())).toList());
+    }
 
     @GetMapping("/api/me/permissions")
     public MyPermissionsResponse myPermissions(Authentication auth) {
         User user = userRepository.findByEmail(auth.getName())
                 .orElseThrow(() -> new NoSuchElementException("User not found: " + auth.getName()));
 
+        // US-E13: an ex-employee has no permissions and a single "Ex-employee" role.
+        if (employeeRepository.findExitedAt(user.getId()) != null) {
+            return new MyPermissionsResponse(com.nforce.onehr.service.ExitAccessService.EX_EMPLOYEE_ROLE,
+                    List.of(com.nforce.onehr.service.ExitAccessService.EX_EMPLOYEE_ROLE), java.util.Map.of(), java.util.Map.of());
+        }
+
         List<String> roleCodes = user.getRoles().stream().map(Role::getCode).sorted().toList();
         String primaryRole = RoleUtils.primaryRoleCode(user.getRoles(), "EMPLOYEE");
 
+        boolean owner = governanceFenceService.isOwner(user.getId());
+        List<String> fenced = governanceFenceService.rules().keySet().stream().sorted().toList();
+        // An Account Owner assigns every fenced permission without a delegation (the catalogue range still caps the scope).
+        java.util.Map<String, String> delegable = new java.util.TreeMap<>(owner
+                ? fenced.stream().collect(java.util.stream.Collectors.toMap(k -> k, k -> "ALL"))
+                : governanceFenceService.delegationScopes(user.getId()));
         return new MyPermissionsResponse(primaryRole, roleCodes,
-                effectivePermissionService.effectivePermissions(user.getRoles()),
+                effectivePermissionService.effectivePermissionsOf(user),
                 effectivePermissionService.effectivePermissions(
-                        user.getRoles().stream().filter(r -> !r.isSystem()).toList()));
+                        user.getRoles().stream().filter(r -> !r.isSystem()).toList()),
+                owner, fenced, delegable);
     }
 }

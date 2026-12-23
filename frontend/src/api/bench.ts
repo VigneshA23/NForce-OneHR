@@ -45,10 +45,26 @@ export interface BenchStatusRecord {
   reasonCode: BenchReasonCode;
   startDate: string;
   endDate: string | null;
+  durationDays?: number | null;
   active: boolean;
   agingBucket: string | null;
   closeReason: BenchCloseReason | null;
+  closeNote?: string | null;
   allocationId: string | null;
+}
+
+/** One ended bench episode, kept for reporting (US-A06). */
+export interface BenchHistoryRow {
+  id: string;
+  employeeId: string;
+  employeeName: string | null;
+  reasonCode: BenchReasonCode;
+  startDate: string;
+  endDate: string;
+  durationDays: number;
+  closeReason: BenchCloseReason | null;
+  closeNote: string | null;
+  projectName: string | null;
 }
 
 export interface TeamBenchRecord {
@@ -106,19 +122,28 @@ export interface EndBenchPayload {
 export interface CompensationBand { id: string; bandLabel: string; avgCtc: number }
 export interface BandAssignment { employeeId: string; employeeName: string; bandId: string; bandLabel: string }
 
+export interface EligibleEmployee { userId: string; fullName: string; employeeCode: string; }
+
 export const benchApi = {
+  eligibleEmployees: (token: string) =>
+    send<EligibleEmployee[]>(token, '/api/bench-status/eligible-employees', 'GET'),
+
   start: (token: string, payload: { employeeId: string; reasonCode: BenchReasonCode; startDate?: string }) =>
     send<BenchStatusRecord>(token, '/api/bench-status', 'POST', payload),
 
   end: (token: string, id: string, payload: EndBenchPayload) =>
     send<BenchStatusRecord>(token, `/api/bench-status/${id}/end`, 'PATCH', payload),
 
+  history: (token: string) => send<BenchHistoryRow[]>(token, '/api/bench-status/history', 'GET'),
+
   team: (token: string) => send<TeamBenchRecord[]>(token, '/api/bench-status/team', 'GET'),
 
-  list: (token: string, filter: { bucket?: string; skillIds?: string[]; mode?: 'AND' | 'OR' }) => {
+  /** ONEHR-1121: `skills` are skill names (any skill from My Skills); `skillIds` are taxonomy ids. */
+  list: (token: string, filter: { bucket?: string; skillIds?: string[]; skills?: string[]; mode?: 'AND' | 'OR' }) => {
     const q = new URLSearchParams();
     if (filter.bucket) q.set('bucket', filter.bucket);
     (filter.skillIds ?? []).forEach(id => q.append('skillIds', id));
+    (filter.skills ?? []).forEach(name => q.append('skills', name));
     if (filter.mode) q.set('mode', filter.mode);
     const qs = q.toString();
     return send<BenchListRow[]>(token, `/api/bench-status${qs ? `?${qs}` : ''}`, 'GET');

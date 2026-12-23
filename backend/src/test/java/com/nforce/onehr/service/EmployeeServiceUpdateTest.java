@@ -42,7 +42,7 @@ class EmployeeServiceUpdateTest {
     @Mock private RoleRepository roleRepository;
     @Mock private EmployeeRepository employeeRepository;
     @Mock private EmployeeManagerHistoryRepository historyRepository;
-    @Mock private ManagerRoleSyncService managerRoleSyncService;
+    @Mock private com.nforce.onehr.security.EffectivePermissionService effectivePermissionService;
     @Mock private BusinessUnitRepository businessUnitRepository;
     @Mock private DepartmentRepository departmentRepository;
     @Mock private DesignationRepository designationRepository;
@@ -55,6 +55,9 @@ class EmployeeServiceUpdateTest {
     @Mock private LeaveService leaveService;
     @Mock private EmployeeCodeGenerator employeeCodeGenerator;
 
+    @Mock private org.springframework.context.ApplicationEventPublisher applicationEventPublisher;
+    @Mock com.nforce.onehr.service.revert.RevertJournal revertJournal;
+    @Mock ProbationService probationService;
     @InjectMocks private EmployeeService employeeService;
 
     private final UUID targetUserId = UUID.randomUUID();

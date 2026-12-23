@@ -4,6 +4,7 @@ import com.nforce.onehr.dto.asset.*;
 import com.nforce.onehr.entity.*;
 import com.nforce.onehr.entity.Location;
 import com.nforce.onehr.repository.*;
+import com.nforce.onehr.security.ApprovalGuards;
 import com.nforce.onehr.security.EffectivePermissionService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.AccessDeniedException;
@@ -37,6 +38,7 @@ public class AssetService {
     private final AuditSnapshotSerializer auditSnapshot;
     private final NotificationService notificationService;
     private final EffectivePermissionService effectivePermissionService;
+    private final com.nforce.onehr.service.revert.RevertJournal revertJournal;
 
     // ── Categories ────────────────────────────────────────
 
@@ -139,6 +141,10 @@ public class AssetService {
             // HR/Super Admin (assets:APPROVE:ALL) see PENDING (to approve) + APPROVED (ready to fulfill)
             return toRequestResponses(requestRepo.findByStatusIn(List.of("PENDING", "APPROVED")));
         }
+        // A reporting line alone never exposes a team's requests: the approver permission is required too.
+        if (!effectivePermissionService.hasAuthority(actor, APPROVE_TEAM)) {
+            throw new AccessDeniedException("Not authorized to view asset requests awaiting approval");
+        }
         // Manager: only own direct reports, only PENDING
         List<AssetRequest> pending = requestRepo.findByStatus("PENDING");
         List<UUID> reportIds = historyRepo.findCurrentDirectReportIds(actor.getId());
@@ -153,11 +159,13 @@ public class AssetService {
         AssetRequest req = requirePendingRequest(requestId);
         assertCanDecideRequest(actor, req.getEmployeeUserId());
 
+        Map<String, Object> revertBefore = com.nforce.onehr.service.revert.AssetRequestRecallHandler.state(req);
         String before = auditSnapshot.toJson(Map.of("status", "PENDING"));
         req.setStatus("APPROVED");
         req.setManagerDecidedBy(actor.getId());
         req.setManagerDecidedAt(Instant.now());
         requestRepo.save(req);
+        journalDecision(req, actor, revertBefore, "approved");
         String after = auditSnapshot.toJson(Map.of("status", "APPROVED", "managerDecidedBy", actor.getId().toString()));
         auditService.log(actor.getId(), "ASSET_REQUEST_APPROVED", req.getEmployeeUserId(), before, after);
         notificationService.send(req.getEmployeeUserId(), "ASSET_REQUEST_APPROVED",
@@ -173,12 +181,14 @@ public class AssetService {
         AssetRequest req = requirePendingRequest(requestId);
         assertCanDecideRequest(actor, req.getEmployeeUserId());
 
+        Map<String, Object> revertBefore = com.nforce.onehr.service.revert.AssetRequestRecallHandler.state(req);
         String before = auditSnapshot.toJson(Map.of("status", "PENDING"));
         req.setStatus("REJECTED");
         req.setManagerDecidedBy(actor.getId());
         req.setManagerDecidedAt(Instant.now());
         req.setRejectionReason(reason != null ? reason.trim() : null);
         requestRepo.save(req);
+        journalDecision(req, actor, revertBefore, "rejected");
         String after = auditSnapshot.toJson(Map.of(
                 "status", "REJECTED", "rejectionReason", req.getRejectionReason() != null ? req.getRejectionReason() : ""));
         auditService.log(actor.getId(), "ASSET_REQUEST_REJECTED", req.getEmployeeUserId(), before, after);
@@ -187,6 +197,16 @@ public class AssetService {
                 "Your " + categoryName(req.getCategoryId()) + " request was rejected." + (reason != null && !reason.isBlank() ? " Reason: " + reason.trim() : ""),
                 "/assets");
         return toRequestResponse(req, categoryName(req.getCategoryId()));
+    }
+
+    /** HR Revert (approvals:REVERT): an Approval Center decision on an asset request can be recalled to Pending. */
+    private void journalDecision(AssetRequest req, User actor, Map<String, Object> before, String what) {
+        revertJournal.record(com.nforce.onehr.service.revert.RevertJournal.entry("approvals",
+                        com.nforce.onehr.service.revert.AssetRequestRecallHandler.ASSET_REQUEST_DECISION, "ASSET_REQUEST", req.getId())
+                .subject(req.getEmployeeUserId()).actor(actor.getId())
+                .summary(categoryName(req.getCategoryId()) + " request " + what + " for " + employeeName(req.getEmployeeUserId()))
+                .before(before)
+                .after(com.nforce.onehr.service.revert.AssetRequestRecallHandler.state(req)));
     }
 
     // ── HR: Asset Inventory Management ───────────────────
@@ -213,6 +233,35 @@ public class AssetService {
         if (assetRepo.existsByAssetTag(req.getAssetTag())) {
             throw new IllegalArgumentException("Asset tag already exists: " + req.getAssetTag());
         }
+        Asset asset = assetRepo.save(newAvailableAsset(req));
+        UUID actorId = requireActor(actorEmail).getId();
+        auditService.log(actorId, "ASSET_CREATED", actorId);
+        return toAssetResponse(asset);
+    }
+
+    /** Gate for the bulk-import endpoints (template / validate / import) — same permission as single create. */
+    public void requireCanCreate(String actorEmail) {
+        requireAuthority(actorEmail, CREATE_ALL);
+    }
+
+    /**
+     * Bulk Add: inserts every already-validated request in ONE transaction (any failure — including a
+     * concurrent insert tripping the asset_tag unique constraint — rolls the whole batch back) and
+     * writes a single bulk audit event instead of one ASSET_CREATED per row.
+     */
+    @Transactional
+    public int bulkCreateAssets(List<CreateAssetRequest> reqs, String actorEmail) {
+        requireAuthority(actorEmail, CREATE_ALL);
+        List<Asset> saved = assetRepo.saveAll(reqs.stream().map(this::newAvailableAsset).toList());
+        UUID actorId = requireActor(actorEmail).getId();
+        auditService.log(actorId, "ASSETS_BULK_CREATED", actorId, null, auditSnapshot.toJson(Map.of(
+                "count", saved.size(),
+                "assetTags", saved.stream().map(Asset::getAssetTag).toList())));
+        return saved.size();
+    }
+
+    // Shared by createAsset and bulkCreateAssets so both follow the same persistence rules.
+    private Asset newAvailableAsset(CreateAssetRequest req) {
         AssetCategory category = categoryRepo.findById(req.getCategoryId())
                 .orElseThrow(() -> new IllegalArgumentException("Unknown asset category"));
         Location location = req.getLocationId() != null
@@ -220,7 +269,7 @@ public class AssetService {
                         .orElseThrow(() -> new IllegalArgumentException("Unknown location"))
                 : null;
 
-        Asset asset = Asset.builder()
+        return Asset.builder()
                 .assetTag(req.getAssetTag())
                 .category(category)
                 .brand(req.getBrand())
@@ -233,10 +282,6 @@ public class AssetService {
                 .status("AVAILABLE")
                 .location(location)
                 .build();
-        asset = assetRepo.save(asset);
-        UUID actorId = requireActor(actorEmail).getId();
-        auditService.log(actorId, "ASSET_CREATED", actorId);
-        return toAssetResponse(asset);
     }
 
     @Transactional
@@ -470,6 +515,9 @@ public class AssetService {
     @Transactional(readOnly = true)
     public Map<String, Object> managerTileSummary(String actorEmail) {
         User actor = requireActor(actorEmail);
+        if (!effectivePermissionService.hasAuthority(actor, APPROVE_TEAM)) {
+            throw new AccessDeniedException("Not authorized to view team asset figures");
+        }
         List<UUID> reportIds = historyRepo.findCurrentDirectReportIds(actor.getId());
         long assigned = reportIds.isEmpty() ? 0 :
                 assignmentRepo.findByEmployeeUserIdInAndEffectiveToIsNull(reportIds).size();
@@ -520,16 +568,13 @@ public class AssetService {
     }
 
     private void assertCanDecideRequest(User actor, UUID requestOwnerUserId) {
-        Set<String> authorities = effectivePermissionService.coverage(actor.getRoles());
-        if (authorities.contains(APPROVE_ALL)) return;
-        if (authorities.contains(APPROVE_TEAM)) {
-            boolean isReport = historyRepo.findByEmployeeUserIdAndEffectiveToIsNull(requestOwnerUserId)
-                    .map(EmployeeManagerHistory::getManagerUserId)
-                    .map(actor.getId()::equals)
-                    .orElse(false);
-            if (isReport) return;
-        }
-        throw new AccessDeniedException("Not authorized to decide on this request");
+        ApprovalGuards.assertCanDecide(actor, effectivePermissionService.coverageOf(actor), "assets",
+                requestOwnerUserId, null,
+                () -> historyRepo.findByEmployeeUserIdAndEffectiveToIsNull(requestOwnerUserId)
+                        .map(EmployeeManagerHistory::getManagerUserId)
+                        .map(actor.getId()::equals)
+                        .orElse(false),
+                "asset request", "Not authorized to decide on this request");
     }
 
     private AssetRequest requirePendingRequest(Long requestId) {

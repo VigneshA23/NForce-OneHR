@@ -155,6 +155,8 @@ export interface AttendanceConfig {
   /** Null for the same no-Shift-assigned case as {@link shiftName}, or for an assigned Shift with
    * no scheduled end. */
   shiftEnd: string | null;
+  /** Effective shift length in minutes: start to end minus the shift's allowed break. Null with no shift. */
+  shiftWorkMinutes?: number | null;
   lateGraceMinutes: number;
   /** Sourced from the persisted, Admin-editable Attendance Rules setting — see orgApi.getAttendanceRules. */
   halfDayMaxHours: number;
@@ -172,10 +174,11 @@ export interface AttendanceExceptionRecord {
 }
 
 // PARTIALLY_APPROVED: the Manager stage has approved, awaiting HR/Super Admin final approval.
-export type RegularizationStatus = 'PENDING' | 'PARTIALLY_APPROVED' | 'APPROVED' | 'REJECTED';
+// REVERTED: an approval undone by HR Revert (attendance:REVERT); the attendance record is back as it was.
+export type RegularizationStatus = 'PENDING' | 'PARTIALLY_APPROVED' | 'APPROVED' | 'REJECTED' | 'REVERTED';
 
 export interface ApprovalHistoryEntry {
-  actionType: 'APPROVED' | 'REJECTED';
+  actionType: 'APPROVED' | 'REJECTED' | 'REVERTED' | 'REDONE';
   actorName: string;
   /** Authority actually exercised for this action — not necessarily every role the actor holds. */
   actorRole: 'MANAGER' | 'HR_ADMIN' | 'SUPER_ADMIN' | null;
@@ -458,6 +461,160 @@ export const attendanceApi = {
   teamPunctuality: (from: string, to: string, token: string) =>
     fetch(`${BASE}/attendance/team-punctuality?from=${from}&to=${to}`, { headers: authHeaders(token) })
       .then(handle<TeamPunctualityResponse>),
+};
+
+/** PN-01 — employee's own penalty view. IN_BUFFER = detected, still inside the buffer period, may yet be penalized. */
+export type MyPenaltyStatus = 'PENDING_REVIEW' | 'CANCELLED' | 'REVERSED' | 'IN_BUFFER';
+
+export interface MyPenaltyRow {
+  id: string;
+  incidentDate: string;
+  discrepancyType: string;
+  /** Late Arrival / Shortage / No Attendance / Missing Logs */
+  rule: string;
+  /** e.g. "Arrived 10:42, grace ended 10:15" */
+  details: string;
+  status: MyPenaltyStatus;
+  deductionDays: number | null;
+  leaveDeductionDays: number | null;
+  lopDays: number | null;
+  leaveBreakdown: { leaveTypeCode: string; leaveTypeName: string; days: number }[];
+  penalizedOn: string | null;
+  /** Last day (inclusive) the employee can still correct the day. */
+  correctableUntil: string | null;
+  /** Regularize / Apply Leave are offered (inside the buffer period, nothing open yet). */
+  correctable: boolean;
+  regularizationOpen: boolean;
+  cancellationReason: string | null;
+  /** PN-02: can still be disputed (active, undisputed, payroll not locked). */
+  disputable: boolean;
+  /** PN-02: the dispute raised on this penalty, if any. */
+  dispute: PenaltyDispute | null;
+}
+
+/** PN-02 */
+export type PenaltyDisputeStatus = "PENDING_MANAGER" | "PENDING_HR" | "UPHELD" | "REVERSED";
+
+export interface PenaltyDispute {
+  id: string;
+  penaltyId: string;
+  employeeUserId?: string | null;
+  employeeName?: string | null;
+  employeeCode?: string | null;
+  incidentDate?: string | null;
+  rule?: string | null;
+  deductionDays?: number | null;
+  reason: string;
+  evidence: string | null;
+  status: PenaltyDisputeStatus;
+  managerRecommendation: "UPHOLD" | "REVERSE" | null;
+  managerComment: string | null;
+  managerActedAt: string | null;
+  resolutionComment: string | null;
+  resolvedAt: string | null;
+  createdAt: string;
+}
+
+export interface MyPenaltiesSummary {
+  period: 'MONTH' | 'WEEK';
+  periodFrom: string;
+  periodTo: string;
+  lateRuleEnabled: boolean;
+  lateMarks: number;
+  lateMarksExempt: number | null;
+  bufferPeriodDays: number;
+  activePenalties: number;
+  deductionDays: number;
+  leaveDays: number;
+  lopDays: number;
+}
+
+export interface MyPenalties {
+  summary: MyPenaltiesSummary;
+  rows: MyPenaltyRow[];
+}
+
+export const penaltyDisputeApi = {
+  raise: (penaltyId: string, body: { reason: string; evidence?: string }, token: string) =>
+    fetch(`${BASE}/attendance/penalties/${penaltyId}/dispute`, { method: "POST", headers: authHeaders(token), body: JSON.stringify(body) })
+      .then(r => handle<PenaltyDispute>(r)),
+  /** Manager: their reports disputes awaiting review; HR: those awaiting the final decision too. */
+  queue: (token: string) =>
+    fetch(`${BASE}/attendance/penalty-disputes/queue`, { headers: authHeaders(token) }).then(handle<PenaltyDispute[]>),
+  forward: (id: string, body: { recommendation: "UPHOLD" | "REVERSE"; comment: string }, token: string) =>
+    fetch(`${BASE}/attendance/penalty-disputes/${id}/forward`, { method: "POST", headers: authHeaders(token), body: JSON.stringify(body) })
+      .then(r => handle<PenaltyDispute>(r)),
+  decide: (id: string, body: { decision: "UPHELD" | "REVERSED"; comment: string }, token: string) =>
+    fetch(`${BASE}/attendance/penalty-disputes/${id}/decide`, { method: "POST", headers: authHeaders(token), body: JSON.stringify(body) })
+      .then(r => handle<PenaltyDispute>(r)),
+};
+
+export const myPenaltiesApi = {
+  get: (from: string, to: string, token: string) =>
+    fetch(`${BASE}/attendance/my-penalties?from=${from}&to=${to}`, { headers: authHeaders(token) })
+      .then(handle<MyPenalties>),
+};
+
+// ── PN-06: penalty analytics ─────────────────────────────────────────────────────────────
+
+export interface PenaltyAnalyticsBucket {
+  /** Rule code, department name or yyyy-MM. */
+  key: string;
+  label: string;
+  total: number;
+  /** Still in force (PENDING_REVIEW). */
+  standing: number;
+  cancelled: number;
+  reversed: number;
+  /** Days of the standing penalties only. */
+  deductionDays: number;
+}
+
+export interface PenaltyAnalyticsEmployee {
+  employeeUserId: string;
+  fullName: string;
+  employeeCode: string | null;
+  department: string;
+  total: number;
+  standing: number;
+  cancelled: number;
+  reversed: number;
+  deductionDays: number;
+  topRule: string | null;
+}
+
+export interface PenaltyAnalytics {
+  from: string;
+  to: string;
+  /** ORGANISATION for HR, TEAM for a manager. */
+  scope: 'ORGANISATION' | 'TEAM';
+  summary: { total: number; standing: number; cancelled: number; reversed: number; deductionDays: number; employeesAffected: number };
+  byRule: PenaltyAnalyticsBucket[];
+  byDepartment: PenaltyAnalyticsBucket[];
+  byMonth: PenaltyAnalyticsBucket[];
+  byEmployee: PenaltyAnalyticsEmployee[];
+  /** Departments of everyone in scope, for the filter. */
+  departments: string[];
+}
+
+export interface PenaltyAnalyticsFilters {
+  from: string;
+  to: string;
+  rule?: string;
+  department?: string;
+  /** PENDING_REVIEW | CANCELLED | REVERSED; omitted = all. */
+  status?: string;
+}
+
+export const penaltyAnalyticsApi = {
+  get: (filters: PenaltyAnalyticsFilters, token: string) => {
+    const params = new URLSearchParams({ from: filters.from, to: filters.to });
+    if (filters.rule) params.set('rule', filters.rule);
+    if (filters.department) params.set('department', filters.department);
+    if (filters.status) params.set('status', filters.status);
+    return fetch(`${BASE}/attendance/penalty-analytics?${params.toString()}`, { headers: authHeaders(token) })
+      .then(r => handle<PenaltyAnalytics>(r));
+  },
 };
 
 export const penaltiesApi = {

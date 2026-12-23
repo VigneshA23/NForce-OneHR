@@ -39,6 +39,22 @@ public class SalaryComponent {
     @Builder.Default
     private boolean taxable = true;
 
+    // TX-01: also exempt under the new tax regime (Rule 2BB(3)). Meaningful only when taxable = false and the type is
+    // EARNING, REIMBURSEMENT or DEDUCTION.
+    @Column(name = "exempt_new_regime", nullable = false)
+    @Builder.Default
+    private boolean exemptNewRegime = false;
+
+    // TX-02: paid outside the annual salary (bonus, one-time payouts). Always true for AD_HOC_EARNING.
+    @Column(name = "paid_outside_annual", nullable = false)
+    @Builder.Default
+    private boolean paidOutsideAnnual = false;
+
+    // TX-02: whether a paid-outside-annual component counts in the tax computation.
+    @Column(name = "include_in_tax", nullable = false)
+    @Builder.Default
+    private boolean includeInTax = true;
+
     // E.g. "10(13A)" for HRA — which exemption section applies, when taxable is false (or
     // partially exempt). Null until Finance/Payroll Admin fills it in via the admin UI — not
     // hardcoded here, since exact section applicability is a tax-compliance call this story
@@ -67,6 +83,18 @@ public class SalaryComponent {
     @Column(nullable = false)
     @Builder.Default
     private boolean active = true;
+
+    // Explicit display order — the single source of truth everywhere a component list is shown
+    // (payslip, pay register, reports, salary breakup). Set only via SalaryComponentService#reorder,
+    // never inferred from name/type, matching Keka's "Order of components" screen (§3.8).
+    @Column(name = "display_order", nullable = false)
+    @Builder.Default
+    private int displayOrder = 0;
+
+    // Optional ledger/GL code, admin-entered — never computed or validated against an external
+    // chart of accounts (no such integration exists), matching Keka's "Accounting code" screen.
+    @Column(name = "accounting_code", length = 30)
+    private String accountingCode;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;

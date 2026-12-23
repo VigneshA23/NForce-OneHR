@@ -55,6 +55,12 @@ public class AttendanceException {
     @Column(name = "notified_at")
     private LocalDateTime notifiedAt;
 
+    // Set when the policy held this occurrence's penalty back for its buffer period (BUFFER_PENDING):
+    // the first day the penalty may apply. The nightly job re-evaluates it from then on and clears it.
+    // Only buffer-held occurrences are re-evaluated - never ones the policy decided not to penalise.
+    @Column(name = "penalty_due_on")
+    private LocalDate penaltyDueOn;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

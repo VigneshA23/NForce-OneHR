@@ -82,10 +82,11 @@ class MultiPolicyAssignmentIsolationTest {
     void setUp() {
         AttendancePolicyEngine policyEngine = new ConfiguredAttendancePolicyEngine(versionRepository, tierRepository, lateHoursTierRepository);
         AuditSnapshotSerializer snapshotSerializer = new AuditSnapshotSerializer(new ObjectMapper());
-        PenaltyDeductionService penaltyDeductionService = new PenaltyDeductionService(leaveTypeRepository, leaveBalanceRepository, snapshotSerializer);
+        PenaltyDeductionService penaltyDeductionService = new PenaltyDeductionService(leaveTypeRepository, TestLeaveBalances.over(leaveTypeRepository, leaveBalanceRepository), snapshotSerializer);
         AttendancePenaltyEvaluationService penaltyEvaluationService =
                 new AttendancePenaltyEvaluationService(policyEngine, attendancePenaltyRepository, penaltyDeductionService,
-                        notificationService, employeeService, employeeRepository, emailService, auditService, snapshotSerializer);
+                        notificationService, employeeService, employeeRepository, auditService, snapshotSerializer,
+                        org.mockito.Mockito.mock(com.nforce.onehr.service.revert.RevertJournal.class));
         WorkingDayService workingDayService = new WorkingDayService(holidayRepository, leaveRequestRepository,
                 mock(EmployeeWeeklyOffPolicyAssignmentResolver.class), mock(WeeklyOffPolicyVersionResolver.class));
         PenalizationPolicyService penalizationPolicyService = new PenalizationPolicyService(versionRepository, tierRepository,
@@ -93,7 +94,7 @@ class MultiPolicyAssignmentIsolationTest {
                 attendanceProperties, employeeRepository, notificationService);
         lenient().when(allocationRepository.findEffectiveAt(any(), any())).thenReturn(List.of());
         PenalizationPolicyResolutionService policyResolutionService =
-                new PenalizationPolicyResolutionService(versionRepository, allocationRepository, penalizationPolicyService, employeeRepository, attendanceProperties);
+                new PenalizationPolicyResolutionService(versionRepository, allocationRepository, penalizationPolicyService, employeeRepository, attendanceProperties, org.mockito.Mockito.mock(com.nforce.onehr.service.assignment.AssignmentRuleEngine.class));
         ExpectedWorkHoursService expectedWorkHoursService = new ExpectedWorkHoursService(leaveRequestRepository, shiftVersionResolver, employeeShiftAssignmentResolver);
         WorkHoursShortageCalculationService workHoursShortageCalculationService =
                 new WorkHoursShortageCalculationService(attendanceRepository, expectedWorkHoursService, workingDayService, shiftVersionResolver, shiftRepository);
@@ -102,10 +103,11 @@ class MultiPolicyAssignmentIsolationTest {
                 regularizationRequestRepository, attendanceProperties, emailService, penaltyEvaluationService,
                 workingDayService, holidayRepository, policyResolutionService, expectedWorkHoursService,
                 workHoursShortageCalculationService, policyEngine, attendancePenaltyRepository, attendancePenaltyService,
-                shiftVersionResolver, shiftRepository, SeedMatrix.permissionService());
+                shiftVersionResolver, shiftRepository, SeedMatrix.permissionService(), org.mockito.Mockito.mock(org.springframework.transaction.PlatformTransactionManager.class),
+                org.mockito.Mockito.mock(com.nforce.onehr.repository.AttendanceRequestRepository.class), org.mockito.Mockito.mock(AttendanceBreakCalculator.class), org.mockito.Mockito.mock(EarlyWarningService.class));
 
         lenient().when(attendanceProperties.getZone()).thenReturn("Asia/Kolkata");
-        lenient().when(userRepository.findEmployeeRoleUserIds()).thenReturn(Set.of(employeeAId, employeeBId));
+        lenient().when(userRepository.findAttendancePolicySubjectIds()).thenReturn(Set.of(employeeAId, employeeBId));
         lenient().when(userRepository.findByEmail(hrEmail)).thenReturn(Optional.of(hrUser()));
         lenient().when(leaveRequestRepository.findByEmployeeUserIdInAndStatusAndStartDateLessThanEqualAndEndDateGreaterThanEqual(
                 any(), anyString(), any(), any())).thenReturn(List.of());
@@ -224,7 +226,7 @@ class MultiPolicyAssignmentIsolationTest {
         when(employeeRepository.findById(employeeAId)).thenReturn(Optional.of(employee(employeeAId, null)));
         when(attendanceRepository.findByEmployeeUserIdInAndWorkDateBetween(List.of(employeeAId), date, date))
                 .thenReturn(List.of(lateAttendance(employeeAId, 20)));
-        lenient().when(userRepository.findEmployeeRoleUserIds()).thenReturn(Set.of(employeeAId));
+        lenient().when(userRepository.findAttendancePolicySubjectIds()).thenReturn(Set.of(employeeAId));
         when(employeeRepository.findAllByIdWithScheduleDetails(any()))
                 .thenReturn(List.of(employee(employeeAId, null)));
 

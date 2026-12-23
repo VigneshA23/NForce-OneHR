@@ -17,6 +17,13 @@ public class ApprovalRuleResponse {
     private String conditionValue;
     private List<String> approvalStages;
     private boolean active;
+    /** LV-12 (LEAVE only): the leave type the rule is limited to (null = every type) and its name. */
+    private UUID leaveTypeId;
+    private String leaveTypeName;
+    /** LV-12 (LEAVE only): order among active LEAVE rules (lower first). */
+    private Integer priority;
+    /** LV-12 (LEAVE only): the levels in order; empty for other request types. */
+    private List<ApprovalRuleLevelDto> levels;
     private String createdByName;
     private Instant createdAt;
     private String updatedByName;

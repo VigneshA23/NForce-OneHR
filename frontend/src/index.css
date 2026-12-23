@@ -1037,7 +1037,7 @@ input[type="date"] {
     width: 100%;
     justify-content: center;
   }
-  .nf-leave-filter-bar { width: 100%; }
+  .nf-leave-filter-bar { width: 100% !important; flex-wrap: wrap !important; }
   .nf-leave-filter-bar > * { flex: 1 1 auto; }
 }
 
@@ -1493,10 +1493,13 @@ input[type="date"] {
 .nf-tabs {
   display: flex; align-items: flex-end; gap: var(--tabbar-gap);
   box-shadow: inset 0 -1px 0 var(--line);
-  overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; scrollbar-color: var(--line2) transparent;
   -webkit-overflow-scrolling: touch;
 }
-.nf-tabs::-webkit-scrollbar { display: none; }
+.nf-tabs::-webkit-scrollbar { height: 5px; }
+.nf-tabs::-webkit-scrollbar-track { background: transparent; }
+.nf-tabs::-webkit-scrollbar-thumb { background: var(--line2); border-radius: 4px; }
+.nf-tabs::-webkit-scrollbar-thumb:hover { background: var(--txt-dim); }
 .nf-tab {
   display: inline-flex; align-items: center; gap: var(--tabbar-icon-gap); flex: 0 0 auto;
   background: none; border: none; border-bottom: var(--tabbar-indicator) solid transparent;
@@ -1545,7 +1548,7 @@ input[type="date"] {
    scale with the tile itself and never cross its outline at narrow widths or higher browser zoom. */
 .nf-dash-tile { container-type: inline-size; overflow: hidden; transition: transform .15s, box-shadow .15s; }
 .nf-dash-tile:hover { transform: translateY(-2px); }
-.nf-dash-value { font-size: clamp(20px, 17cqw, 30px); }
+.nf-dash-value { font-size: clamp(14px, min(17cqw, calc(86cqw / (var(--nf-dv-chars, 4) * .62))), 30px); }
 .nf-dash-icon { width: clamp(30px, 22cqw, 42px); height: clamp(30px, 22cqw, 42px); }
 .nf-dash-icon > svg { width: 50%; height: 50%; }
 @media (prefers-reduced-motion: reduce) { .nf-dash-tile:hover { transform: none; } }
@@ -1718,7 +1721,7 @@ select, input, textarea, button { touch-action: manipulation; }
 .nf-audit-table tbody tr:hover .nf-audit-go { transform: translateX(3px); color: var(--pc, var(--brand)); }
 
 /* Audit Event Details popup */
-.nf-audit-modal { --pc: var(--brand); width: 94vw; max-width: 560px; max-height: 90vh; overflow-y: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 28px 70px rgba(0,0,0,.5); font-family: Inter, "Segoe UI", sans-serif; animation: nf-audit-pop .18s ease-out; }
+.nf-audit-modal { --pc: var(--brand); width: 94vw; max-width: 560px; max-height: 90vh; overflow-y: auto; overflow-x: hidden; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 28px 70px rgba(0,0,0,.5); font-family: Inter, "Segoe UI", sans-serif; animation: nf-audit-pop .18s ease-out; }
 @keyframes nf-audit-pop { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
 .nf-audit-modal-hd { display: flex; align-items: flex-start; gap: 14px; padding: 20px 20px 18px; border-radius: 18px 18px 0 0; background: linear-gradient(135deg, color-mix(in srgb, var(--pc) 22%, var(--panel)) 0%, color-mix(in srgb, var(--pc) 6%, var(--panel)) 100%); border-bottom: 1px solid color-mix(in srgb, var(--pc) 25%, var(--line)); }
 .nf-audit-modal-ico { flex-shrink: 0; width: 48px; height: 48px; border-radius: 14px; display: inline-flex; align-items: center; justify-content: center; color: #fff; background: linear-gradient(135deg, var(--pc), color-mix(in srgb, var(--pc) 65%, #000)); box-shadow: 0 8px 18px color-mix(in srgb, var(--pc) 38%, transparent); }
@@ -1728,13 +1731,13 @@ select, input, textarea, button { touch-action: manipulation; }
 .nf-audit-modal-x:hover { color: var(--txt); background: var(--raised2); }
 .nf-audit-modal-body { padding: 18px 20px 20px; display: flex; flex-direction: column; gap: 12px; }
 .nf-audit-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
-.nf-audit-card { padding: 13px 15px; border-radius: 12px; background: linear-gradient(180deg, var(--raised), var(--panel)); border: 1px solid var(--line); }
+.nf-audit-card { min-width: 0; padding: 13px 15px; border-radius: 12px; background: linear-gradient(180deg, var(--raised), var(--panel)); border: 1px solid var(--line); }
 .nf-audit-lbl { display: flex; align-items: center; gap: 6px; font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .08em; color: var(--pc); margin-bottom: 7px; }
 .nf-audit-val { font-size: 14px; font-weight: 600; color: var(--txt); line-height: 1.4; word-break: break-word; }
 .nf-audit-changes { display: flex; flex-direction: column; gap: 8px; }
-.nf-audit-change { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; padding: 9px 12px; border-radius: 10px; background: color-mix(in srgb, var(--pc) 7%, var(--panel)); border: 1px solid color-mix(in srgb, var(--pc) 18%, var(--line)); }
+.nf-audit-change { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; padding: 9px 12px; border-radius: 10px; background: color-mix(in srgb, var(--pc) 7%, var(--panel)); border: 1px solid color-mix(in srgb, var(--pc) 18%, var(--line)); }
 .nf-audit-change-k { font-size: 12.5px; font-weight: 700; color: var(--txt-mut); }
-.nf-audit-change-v { font-size: 13px; font-weight: 700; color: var(--txt); }
+.nf-audit-change-v { flex: 1 1 auto; min-width: 0; max-width: 100%; font-size: 13px; font-weight: 700; color: var(--txt); overflow-wrap: anywhere; word-break: break-word; }
 .nf-audit-modal-close { padding: 9px 22px; border-radius: 10px; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; color: #fff; border: none; background: linear-gradient(135deg, var(--pc), color-mix(in srgb, var(--pc) 68%, #000)); box-shadow: 0 6px 14px color-mix(in srgb, var(--pc) 30%, transparent); }
 .nf-audit-modal-close:hover { filter: brightness(1.08); }
 
@@ -1809,7 +1812,7 @@ select, input, textarea, button { touch-action: manipulation; }
 .nf-req-tag { margin-left: 8px; padding: 2px 9px; border-radius: 999px; font-size: 10.5px; font-weight: 800; letter-spacing: .03em; color: var(--risk); background: color-mix(in srgb, var(--risk) 11%, var(--panel)); border: 1px solid color-mix(in srgb, var(--risk) 28%, transparent); }
 .nf-aud-chip { display: inline-block; padding: 3px 11px; border-radius: 999px; font-size: 12px; font-weight: 600; color: var(--txt-mut); background: var(--raised); border: 1px solid var(--line2); }
 .nf-rep-pill.is-warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 13%, var(--panel)); border-color: color-mix(in srgb, var(--warn) 32%, transparent); }
-.nf-dock-cell { width: 132px; min-width: 132px; text-align: right; }
+.nf-dock-cell { width: 132px; min-width: 132px; text-align: right; position: sticky; right: 0; background: var(--panel); border-left: 1px solid var(--line); z-index: 2; }
 .nf-dock { position: relative; display: inline-flex; align-items: center; vertical-align: middle; z-index: 3; }
 .nf-dock-items { position: absolute; right: 100%; top: 50%; transform: translateY(-50%); display: flex; align-items: center; gap: 6px; max-width: 0; opacity: 0; pointer-events: none; overflow: hidden; padding: 0; border-radius: 999px; background: var(--panel); border: 1px solid transparent; transition: max-width .22s ease, opacity .18s ease, padding .22s ease, border-color .18s; }
 .nf-dock:hover .nf-dock-items, .nf-dock:focus-within .nf-dock-items, .nf-dock.is-open .nf-dock-items { max-width: 520px; opacity: 1; pointer-events: auto; padding: 4px 12px 4px 6px; border-color: var(--line2); box-shadow: 0 8px 22px rgba(16,24,40,.16); }
@@ -1851,7 +1854,9 @@ select, input, textarea, button { touch-action: manipulation; }
 .nf-faq-ico { flex-shrink: 0; width: 34px; height: 34px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; color: var(--brand); background: color-mix(in srgb, var(--brand) 11%, var(--panel)); border: 1px solid color-mix(in srgb, var(--brand) 26%, transparent); }
 .nf-faq-chev { flex-shrink: 0; color: var(--txt-dim); transition: transform .2s, color .2s; }
 .nf-faq-item.is-open .nf-faq-chev { transform: rotate(180deg); color: var(--brand); }
-.nf-faq-a { padding: 0 18px 16px 66px; font-size: 13.5px; color: var(--txt-mut); line-height: 1.65; }
+.nf-faq-a { padding: 0 18px 16px 66px; font-size: 13.5px; color: var(--txt-mut); line-height: 1.65; font-family: inherit; font-weight: 400; overflow-wrap: break-word; text-wrap: pretty; }
+.nf-faq-a strong { color: var(--txt); font-weight: 700; }
+.nf-faq-q > span:nth-child(2) { min-width: 0; overflow-wrap: break-word; line-height: 1.35; }
 .nf-dock-btn--publish { color: #fff; border-color: transparent; background: linear-gradient(135deg, var(--brand), color-mix(in srgb, var(--brand) 68%, #000)); box-shadow: 0 5px 12px color-mix(in srgb, var(--brand) 30%, transparent); }
 .nf-dock-btn--publish:hover { color: #fff; background: linear-gradient(135deg, var(--brand), color-mix(in srgb, var(--brand) 60%, #000)); }
 
@@ -1898,3 +1903,36 @@ input[placeholder^="Search"]:not([style*="border: none"]):not(:is(.nf-filter-sea
   position: absolute !important; left: 12px !important; top: 50% !important; transform: translateY(-50%) !important;
   width: 15px !important; height: 15px !important; color: var(--txt-dim); pointer-events: none;
 }
+
+/* Card-style tab bar (add className="nf-tabs-card" to a TabBar). Used by My Team and Attendance. Follows the selected theme colour
+   (--brand): tinted card and border, active tab as a theme-coloured pill. */
+.nf-tabs.nf-tabs-card {
+  gap: 4px; padding: 8px 10px; align-items: center;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--brand) 9%, var(--panel)) 0%, var(--panel) 70%);
+  border: 1px solid color-mix(in srgb, var(--brand) 22%, var(--line)); border-radius: 16px;
+  box-shadow: 0 6px 18px -10px color-mix(in srgb, var(--brand) 45%, transparent);
+}
+.nf-tabs.nf-tabs-card .nf-tab { flex: 1 1 auto; justify-content: center; padding: 9px 16px; border-bottom: none; border-radius: 10px; transition: color .15s, background .15s; }
+.nf-tabs.nf-tabs-card .nf-tab:hover:not(:disabled):not([aria-selected="true"]) { background: color-mix(in srgb, var(--brand) 8%, transparent); color: var(--txt); }
+.nf-tabs.nf-tabs-card .nf-tab[aria-selected="true"] {
+  color: #fff; background: linear-gradient(135deg, var(--brand), color-mix(in srgb, var(--brand) 72%, #000));
+  box-shadow: 0 4px 12px -4px color-mix(in srgb, var(--brand) 60%, transparent);
+}
+
+/* ── Fit at any browser zoom: card-style tab bars wrap onto a second row instead of scrolling sideways,
+   and table headers and cells wrap their text so a table shrinks to its card instead of running past the edge. ── */
+.nf-tabs, .apv-tabs { flex-wrap: wrap; overflow-x: visible; overflow-y: visible; }
+.nf-main-content table th { white-space: normal !important; }
+.nf-main-content table th, .nf-main-content table td { overflow-wrap: anywhere; }
+@media (max-width: 1600px) {
+  .nf-main-content table th, .nf-main-content table td { padding-left: 10px !important; padding-right: 10px !important; }
+}
+@media (max-width: 1300px) {
+  .nf-main-content table th, .nf-main-content table td { padding-left: 7px !important; padding-right: 7px !important; }
+}
+
+/* Row action control (Manage): the button never breaks its label, and any table cell that holds it keeps enough width for it, so the
+   "text may wrap anywhere" table rule above can no longer squeeze the Actions column and push the button past the table edge. */
+.nf-dock-trigger { white-space: nowrap; }
+td:has(.nf-dock) { min-width: 124px; overflow-wrap: normal !important; word-break: normal; }
+

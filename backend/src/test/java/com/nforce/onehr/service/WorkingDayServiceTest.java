@@ -140,6 +140,20 @@ class WorkingDayServiceTest {
     }
 
     @Test
+    void optionalHoliday_staysAWorkingDay_unlessTakenAsLeave() {
+        // LV-14: an optional holiday is a day off only for the employees who took it — as approved leave.
+        LocalDate wednesday = monday.plusDays(2);
+        when(holidayRepository.findByLocation_IdInAndActiveTrue(Set.of(locationA.getId())))
+                .thenReturn(List.of(Holiday.builder().holidayDate(wednesday).location(locationA).active(true).optional(true).build()));
+        Employee employee = employee(locationA, null, null);
+
+        WorkingDaySchedule schedule = service.computeExpectedWorkingDays(employee, monday, sunday);
+
+        assertEquals(5, schedule.getExpectedWorkingDays());
+        assertTrue(schedule.getWorkingDates().contains(wednesday));
+    }
+
+    @Test
     void multipleLocations_bulk_appliesEachEmployeesOwnLocationHolidaysOnly() {
         LocalDate wednesday = monday.plusDays(2);
         LocalDate thursday = monday.plusDays(3);
@@ -195,6 +209,44 @@ class WorkingDayServiceTest {
 
         assertFalse(schedule.getWorkingDates().contains(tuesday));
         assertEquals(4, schedule.getExpectedWorkingDays());
+        // ...but it is recorded as only partly on leave, for the No Attendance penalty.
+        assertEquals(Set.of(tuesday), schedule.getPartialLeaveDates());
+    }
+
+    @Test
+    void partialLeaveDates_holdHalfAndHourlyDays_notWholeDaysOrDaysOff() {
+        LocalDate tuesday = monday.plusDays(1);
+        LocalDate wednesday = monday.plusDays(2);
+        LocalDate thursday = monday.plusDays(3);
+        LocalDate friday = monday.plusDays(4);
+        LocalDate saturday = monday.plusDays(5);
+        when(leaveRequestRepository
+                .findByEmployeeUserIdInAndStatusAndStartDateLessThanEqualAndEndDateGreaterThanEqual(any(), any(), any(), any()))
+                .thenReturn(List.of(
+                        // Tue-Thu, afternoon of Tue only (start session SECOND_HALF): Tue partial, Wed/Thu whole.
+                        LeaveRequest.builder().employeeUserId(empId).leaveType(new LeaveType())
+                                .startDate(tuesday).endDate(thursday).startSession("SECOND_HALF")
+                                .totalDays(java.math.BigDecimal.valueOf(2.5)).employeeReason("x").build(),
+                        // A half day on Thursday too: Thursday stays whole (the range covers it).
+                        LeaveRequest.builder().employeeUserId(empId).leaveType(new LeaveType())
+                                .startDate(thursday).endDate(thursday).halfDay(true)
+                                .totalDays(java.math.BigDecimal.valueOf(0.5)).employeeReason("x").build(),
+                        // Hourly leave on Friday: partial.
+                        LeaveRequest.builder().employeeUserId(empId).leaveType(new LeaveType())
+                                .startDate(friday).endDate(friday).durationType("HOURLY")
+                                .leaveHours(java.math.BigDecimal.valueOf(2))
+                                .totalDays(java.math.BigDecimal.valueOf(0.25)).employeeReason("x").build(),
+                        // A half day on a weekly off: never a working day, so not partial either.
+                        LeaveRequest.builder().employeeUserId(empId).leaveType(new LeaveType())
+                                .startDate(saturday).endDate(saturday).halfDay(true)
+                                .totalDays(java.math.BigDecimal.valueOf(0.5)).employeeReason("x").build()));
+        Employee employee = employee(null, null, null);
+
+        WorkingDaySchedule schedule = service.computeExpectedWorkingDays(employee, monday, sunday);
+
+        assertEquals(Set.of(monday), schedule.getWorkingDates());
+        assertEquals(Set.of(tuesday, friday), schedule.getPartialLeaveDates());
+        assertFalse(schedule.getPartialLeaveDates().contains(wednesday));
     }
 
     @Test

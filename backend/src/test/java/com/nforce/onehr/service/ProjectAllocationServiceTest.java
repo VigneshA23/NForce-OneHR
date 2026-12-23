@@ -60,6 +60,7 @@ class ProjectAllocationServiceTest {
     @Mock private UserRepository userRepository;
     @Mock private DirectReportScopeService directReportScopeService;
     @Mock private BenchStatusRepository benchStatusRepository;
+    @Mock private EmployeeService employeeService;
 
     // Real seed matrix (V241: project_allocations:VIEW is MANAGER TEAM, HR_ADMIN/SUPER_ADMIN ALL) plus two custom roles.
     private final EffectivePermissionService effectivePermissionService = SeedMatrix.permissionService(Map.of(
@@ -80,7 +81,7 @@ class ProjectAllocationServiceTest {
     @BeforeEach
     void setUp() {
         service = new ProjectAllocationService(allocationRepository, employeeRepository, projectRepository,
-                userRepository, directReportScopeService, effectivePermissionService, benchStatusRepository);
+                userRepository, directReportScopeService, effectivePermissionService, benchStatusRepository, employeeService);
         lenient().when(userRepository.findByEmail(HR_EMAIL)).thenReturn(Optional.of(User.builder()
                 .id(UUID.randomUUID()).email(HR_EMAIL).roles(Set.of(Role.builder().code("HR_ADMIN").build())).build()));
         lenient().when(userRepository.findByEmail(OWNER_EMAIL)).thenReturn(Optional.of(User.builder()
@@ -125,7 +126,7 @@ class ProjectAllocationServiceTest {
     void allocate_savesWhenWithinCapacity() {
         when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(employee(employeeId)));
         when(projectRepository.findById(projectId)).thenReturn(Optional.of(activeProject()));
-        when(allocationRepository.findOverlapping(employeeId, start, end)).thenReturn(List.of());
+        when(allocationRepository.sumOverlappingCapacity(employeeId, start, end)).thenReturn(0L);
 
         ProjectAllocationResponse res = service.allocate(HR_EMAIL, request(employeeId, 60, start, end));
 
@@ -165,16 +166,44 @@ class ProjectAllocationServiceTest {
     }
 
     @Test
-    void allocate_throwsWhenCapacityExceeds100Percent() {
+    void allocate_over100Percent_warnsAndDoesNotSave() {
         when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(employee(employeeId)));
         when(projectRepository.findById(projectId)).thenReturn(Optional.of(activeProject()));
-        ProjectAllocation existing = ProjectAllocation.builder()
-                .employeeUserId(employeeId).projectId(UUID.randomUUID())
-                .capacityPercent(70).startDate(start).endDate(end).build();
-        when(allocationRepository.findOverlapping(employeeId, start, end)).thenReturn(List.of(existing));
+        when(allocationRepository.sumOverlappingCapacity(employeeId, start, end)).thenReturn(70L);
 
-        assertThrows(IllegalArgumentException.class, () -> service.allocate(HR_EMAIL, request(employeeId, 40, start, end)));
+        ProjectAllocationResponse res = service.allocate(HR_EMAIL, request(employeeId, 40, start, end));
+
+        assertNull(res.getId());
+        assertEquals(110, res.getProjectedCapacityPercent());
+        assertNotNull(res.getWarning());
         verify(allocationRepository, never()).save(any());
+    }
+
+    @Test
+    void allocate_over100Percent_confirmed_savesWithWarning() {
+        when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(employee(employeeId)));
+        when(projectRepository.findById(projectId)).thenReturn(Optional.of(activeProject()));
+        when(allocationRepository.sumOverlappingCapacity(employeeId, start, end)).thenReturn(70L);
+        ProjectAllocationRequest req = request(employeeId, 40, start, end);
+        req.setConfirm(true);
+
+        ProjectAllocationResponse res = service.allocate(HR_EMAIL, req);
+
+        assertNotNull(res.getId());
+        assertNotNull(res.getWarning());
+        verify(allocationRepository).save(any());
+    }
+
+    @Test
+    void allocate_exactly100Percent_savesWithoutWarning() {
+        when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(employee(employeeId)));
+        when(projectRepository.findById(projectId)).thenReturn(Optional.of(activeProject()));
+        when(allocationRepository.sumOverlappingCapacity(employeeId, start, end)).thenReturn(60L);
+
+        ProjectAllocationResponse res = service.allocate(HR_EMAIL, request(employeeId, 40, start, end));
+
+        assertNotNull(res.getId());
+        assertNull(res.getWarning());
     }
 
     @Test
@@ -188,11 +217,8 @@ class ProjectAllocationServiceTest {
         when(employeeRepository.findById(overAllocatedEmployee)).thenReturn(Optional.of(employee(overAllocatedEmployee)));
         when(employeeRepository.findById(missingEmployee)).thenReturn(Optional.empty());
 
-        when(allocationRepository.findOverlapping(okEmployee, start, end)).thenReturn(List.of());
-        ProjectAllocation existing = ProjectAllocation.builder()
-                .employeeUserId(overAllocatedEmployee).projectId(UUID.randomUUID())
-                .capacityPercent(80).startDate(start).endDate(end).build();
-        when(allocationRepository.findOverlapping(overAllocatedEmployee, start, end)).thenReturn(List.of(existing));
+        when(allocationRepository.sumOverlappingCapacity(okEmployee, start, end)).thenReturn(0L);
+        when(allocationRepository.sumOverlappingCapacity(overAllocatedEmployee, start, end)).thenReturn(80L);
 
         BulkProjectAllocationRequest req = new BulkProjectAllocationRequest();
         req.setEmployeeIds(List.of(okEmployee, overAllocatedEmployee, missingEmployee));
@@ -205,9 +231,15 @@ class ProjectAllocationServiceTest {
 
         assertEquals(3, res.getResults().size());
         assertEquals("SUCCESS", statusFor(res, okEmployee));
-        assertEquals("FAILED", statusFor(res, overAllocatedEmployee));
+        assertEquals("WARNING", statusFor(res, overAllocatedEmployee));
         assertEquals("FAILED", statusFor(res, missingEmployee));
         verify(allocationRepository, times(1)).save(any());
+
+        // Resubmitting just the warned employee with confirm=true persists it.
+        req.setEmployeeIds(List.of(overAllocatedEmployee));
+        req.setConfirm(true);
+        assertEquals("SUCCESS", statusFor(service.bulkAllocate(HR_EMAIL, req), overAllocatedEmployee));
+        verify(allocationRepository, times(2)).save(any());
     }
 
     private String statusFor(BulkAllocationResponse res, UUID employeeId) {
@@ -235,12 +267,59 @@ class ProjectAllocationServiceTest {
     void allocate_managerWhoOwnsProject_isAllowed() {
         when(projectRepository.findById(projectId)).thenReturn(Optional.of(projectOwnedBy(managerId)));
         when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(employee(employeeId)));
-        when(allocationRepository.findOverlapping(employeeId, start, end)).thenReturn(List.of());
+        when(directReportScopeService.directReportIds(OWNER_EMAIL)).thenReturn(Set.of(employeeId));
+        when(allocationRepository.sumOverlappingCapacity(employeeId, start, end)).thenReturn(0L);
 
         ProjectAllocationResponse res = service.allocate(OWNER_EMAIL, request(employeeId, 50, start, end));
 
         assertEquals(projectId, res.getProjectId());
         verify(allocationRepository).save(any());
+    }
+
+    @Test
+    void allocate_ownerManager_cannotAllocateSomeoneOutsideTheirTeam() {
+        when(projectRepository.findById(projectId)).thenReturn(Optional.of(projectOwnedBy(managerId)));
+        when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(employee(employeeId)));
+        when(directReportScopeService.directReportIds(OWNER_EMAIL)).thenReturn(Set.of(UUID.randomUUID()));
+
+        assertThrows(AccessDeniedException.class,
+                () -> service.allocate(OWNER_EMAIL, request(employeeId, 50, start, end)));
+        verify(allocationRepository, never()).save(any());
+    }
+
+    @Test
+    void bulkAllocate_ownerManager_outOfTeamEmployeeFailsOthersSucceed() {
+        UUID mine = UUID.randomUUID();
+        UUID notMine = UUID.randomUUID();
+        when(projectRepository.findById(projectId)).thenReturn(Optional.of(projectOwnedBy(managerId)));
+        when(employeeRepository.findById(mine)).thenReturn(Optional.of(employee(mine)));
+        when(employeeRepository.findById(notMine)).thenReturn(Optional.of(employee(notMine)));
+        when(directReportScopeService.directReportIds(OWNER_EMAIL)).thenReturn(Set.of(mine));
+        when(allocationRepository.sumOverlappingCapacity(mine, start, end)).thenReturn(0L);
+        BulkProjectAllocationRequest req = new BulkProjectAllocationRequest();
+        req.setEmployeeIds(List.of(mine, notMine));
+        req.setProjectId(projectId);
+        req.setCapacityPercent(50);
+        req.setStartDate(start);
+        req.setEndDate(end);
+
+        BulkAllocationResponse res = service.bulkAllocate(OWNER_EMAIL, req);
+
+        assertEquals("SUCCESS", statusFor(res, mine));
+        assertEquals("FAILED", statusFor(res, notMine));
+        verify(allocationRepository, times(1)).save(any());
+    }
+
+    @Test
+    void allocatableEmployees_teamScopeGetsDirectReports_organizationGetsAll() {
+        UUID report = UUID.randomUUID();
+        when(directReportScopeService.directReportIds(OWNER_EMAIL)).thenReturn(Set.of(report));
+        service.allocatableEmployees(OWNER_EMAIL);
+        verify(employeeService).listEmployees(Set.of(report));
+        verify(employeeService, never()).listEmployees();
+
+        service.allocatableEmployees(HR_EMAIL);
+        verify(employeeService).listEmployees();
     }
 
     @Test
@@ -264,7 +343,7 @@ class ProjectAllocationServiceTest {
     void allocate_hrAdmin_mayAllocateOnAnyonesProject() {
         when(projectRepository.findById(projectId)).thenReturn(Optional.of(projectOwnedBy(UUID.randomUUID())));
         when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(employee(employeeId)));
-        when(allocationRepository.findOverlapping(employeeId, start, end)).thenReturn(List.of());
+        when(allocationRepository.sumOverlappingCapacity(employeeId, start, end)).thenReturn(0L);
 
         service.allocate(HR_EMAIL, request(employeeId, 50, start, end));
 

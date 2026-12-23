@@ -11,6 +11,7 @@ import {
   PieChart, Pie, Cell,
 } from 'recharts';
 import DashTile from '../components/DashTile';
+import { tidyDashes } from '../lib/richText';
 import './dashboardPolish.css';
 import { usePreviewMode } from '../lib/previewMode';
 import { previewMonthHistory, PREVIEW_CONFIG, PREVIEW_STATS, PREVIEW_BALANCES, previewRequests, previewHolidays } from './dashboard-ui-preview/dashboardPreviewData';
@@ -37,7 +38,7 @@ import { RecentNotificationsWidget } from '../components/RecentNotificationsWidg
 import { StatusBadge, inactiveDimStyle } from '../components/EmployeeStatus';
 import { PieHoverTooltip } from '../components/PieHoverTooltip';
 import { EmployeeAvatar } from '../components/EmployeeAvatar';
-import { roundDays } from '../utils/leaveDays';
+import { roundDays, hasYearlyQuota, yearlyQuota } from '../utils/leaveDays';
 
 // ── Helpers ─────────────────────────────────────────────────────────────────────
 
@@ -83,7 +84,7 @@ function monthFromOffset(offset: number): { year: number; month: number; from: s
 }
 
 function formatWorkedMinutes(mins: number | null): string {
-  if (mins == null) return '–';
+  if (mins == null) return '-';
   const h = Math.floor(mins / 60);
   const m = mins % 60;
   if (h === 0) return `${m}m`;
@@ -351,7 +352,7 @@ function TeamJoinersModal({ joiners, onClose, modalTitle = 'Team Joiners · Last
                   {!j.active && <StatusBadge active={j.active} />}
                 </div>
                 <div style={{ fontSize: 11.5, color: 'var(--txt-mut)', marginTop: 1 }}>
-                  {j.designationName ?? '–'}{j.departmentName ? ` · ${j.departmentName}` : ''}
+                  {j.designationName ?? '-'}{j.departmentName ? ` · ${j.departmentName}` : ''}
                 </div>
                 <div style={{ fontSize: 11, color: 'var(--txt-dim)', fontFamily: 'Inter, sans-serif', marginTop: 2 }}>{j.employeeCode}</div>
                 <div style={{ fontSize: 11.5, color: 'var(--brand)', marginTop: 6 }}>
@@ -425,7 +426,7 @@ function PresentTodayModal({ records, loading, scopeLabel, onClose }: {
                 {/* sessionStartedAt is the latest check-in of the day; checkInAt is fixed to the
                     day's first one and never updated on a same-day checkout+checkin resume · see
                     AttendanceService.checkIn. Same fallback as AttendanceHeroBanner/AttendancePage. */}
-                <div style={{ fontSize: 11.5, color: 'var(--ok)' }}>Checked in {formatClockTime(r.sessionStartedAt ?? r.checkInAt) ?? '–'}</div>
+                <div style={{ fontSize: 11.5, color: 'var(--ok)' }}>Checked in {formatClockTime(r.sessionStartedAt ?? r.checkInAt) ?? '-'}</div>
                 {r.status === 'LATE' && (
                   <div style={{ fontSize: 10.5, fontWeight: 600, color: 'var(--risk)', marginTop: 2 }}>
                     Late{r.lateByMinutes ? ` by ${formatWorkedMinutes(r.lateByMinutes)}` : ''}
@@ -458,7 +459,7 @@ function LeaveSection({ title, accent, rows }: { title: string; accent: string; 
               <EmployeeCard userId={r.employeeUserId} name={r.employeeName} code={r.employeeCode} />
               <div style={{ fontSize: 11.5, color: 'var(--txt-mut)', marginTop: 6 }}>
                 {r.leaveTypeName} · {new Date(r.startDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
-                {r.startDate !== r.endDate ? ` – ${new Date(r.endDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` : ''}
+                {r.startDate !== r.endDate ? ` to ${new Date(r.endDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` : ''}
               </div>
             </div>
           ))}
@@ -544,7 +545,7 @@ function useTeamAttendanceToday(token: string, scope: DashboardScope) {
 }
 
 function formatRole(code: string | null | undefined): string {
-  if (!code) return '–';
+  if (!code) return '-';
   return code.split('_').map(w => w[0] + w.slice(1).toLowerCase()).join(' ');
 }
 
@@ -630,24 +631,24 @@ function TeamDashboardView({ scope }: { scope: DashboardScope }) {
         <DashTile
           icon={<Users size={16} />} accent="#4E9EE8"
           label={isHr ? 'Total Employees' : 'Direct Reports'}
-          value={String(loading ? '–' : error ? '–' : (data?.directReportCount ?? 0))}
+          value={String(loading ? '-' : error ? '-' : (data?.directReportCount ?? 0))}
           sub={isHr ? 'across the organization' : 'current reports from HR record'}
         />
         <DashTile
           icon={<UserCheck size={16} />} accent="#2FB67C" label="Active"
-          value={String(loading ? '–' : error ? '–' : (data?.directReports.filter(r => r.active).length ?? 0))}
+          value={String(loading ? '-' : error ? '-' : (data?.directReports.filter(r => r.active).length ?? 0))}
           sub={isHr ? 'active org-wide' : 'active in team'}
         />
         <DashTile
           icon={<Clock size={16} />} accent="var(--brand)" label="Present Today"
-          value={teamLoading ? '–' : `${presentCount}/${teamToday.length}`}
-          sub="checked in so far today · view list →"
+          value={teamLoading ? '-' : `${presentCount}/${teamToday.length}`}
+          sub="checked in so far today · view list"
           onClick={() => setShowPresentModal(true)}
         />
         <DashTile
           icon={<Calendar size={16} />} accent="#8B5CF6" label="On Leave"
-          value={String(onLeaveLoading ? '–' : onLeaveCount)}
-          sub="on leave today · view list →"
+          value={String(onLeaveLoading ? '-' : onLeaveCount)}
+          sub="on leave today · view list"
           onClick={() => setShowLeaveModal(true)}
         />
       </div>
@@ -700,7 +701,7 @@ function TeamDashboardView({ scope }: { scope: DashboardScope }) {
                         <div style={{ fontWeight: 600, color: 'var(--txt)', marginBottom: 1, overflowWrap: 'break-word' }}>{r.fullName}</div>
                         <div style={{ fontSize: 11, color: 'var(--txt-dim)', fontFamily: 'Inter, sans-serif' }}>{r.employeeCode}</div>
                       </td>
-                      <td style={{ padding: '10px 14px', fontSize: 12, color: 'var(--txt-mut)', overflowWrap: 'break-word' }}>{r.designationName ?? '–'}</td>
+                      <td style={{ padding: '10px 14px', fontSize: 12, color: 'var(--txt-mut)', overflowWrap: 'break-word' }}>{r.designationName ?? '-'}</td>
                       {isHr && (
                         <td style={{ padding: '10px 14px', fontSize: 12, color: 'var(--txt-mut)', overflowWrap: 'break-word' }}>{formatRole(r.roleCode)}</td>
                       )}
@@ -749,7 +750,7 @@ function TeamDashboardView({ scope }: { scope: DashboardScope }) {
             onClick={() => navigate('/attendance')}
             className="nf-dash-link" style={{ alignSelf: 'flex-start', marginLeft: 0 }}
           >
-            {isHr ? 'View organization attendance →' : 'View team attendance →'}
+            {isHr ? 'View organization attendance' : 'View team attendance'}
           </button>
         </div>
         <div className="nf-dash-card" style={{ background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 10, padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -765,7 +766,7 @@ function TeamDashboardView({ scope }: { scope: DashboardScope }) {
             onClick={() => navigate('/approvals?type=LEAVE')}
             className="nf-dash-link" style={{ alignSelf: 'flex-start', marginLeft: 0 }}
           >
-            Review in Approval Center →
+            Review in Approval Center
           </button>
         </div>
         <PendingCard
@@ -854,7 +855,7 @@ function usableRemaining(balances: LeaveBalance[]): number {
   // roundDays strips the IEEE-754 noise summing several BigDecimal-derived values can reintroduce
   // (e.g. 13.75 + 0.5 + 0 rendering as 14.249999999999998) - see utils/leaveDays.ts.
   return roundDays(balances
-    .filter(b => b.totalDays > 0)
+    .filter(hasYearlyQuota)
     .reduce((sum, b) => sum + Math.max(0, Number(b.remainingDays)), 0));
 }
 
@@ -874,32 +875,32 @@ export function EmployeeStatTiles({
     {
       icon: <CalendarCheck size={16} />,
       label: 'Present this month',
-      value: statsLoading ? '–' : String(stats?.me.presentDays ?? 0),
+      value: statsLoading ? '-' : String(stats?.me.presentDays ?? 0),
       sub: 'working days checked in',
       accent: '#2FB67C',
     },
     {
       icon: <Clock size={16} />,
       label: 'Avg hours per day',
-      value: statsLoading ? '–' : stats?.me.avgHoursPerDay != null
+      value: statsLoading ? '-' : stats?.me.avgHoursPerDay != null
         ? formatWorkedMinutes(Math.round(stats.me.avgHoursPerDay * 60))
-        : '–',
+        : '-',
       sub: 'on days you were present',
       accent: '#4E9EE8',
     },
     {
       icon: <BarChart2 size={16} />,
       label: 'On-time arrival',
-      value: statsLoading ? '–' : stats?.me.onTimeArrivalPercent != null
+      value: statsLoading ? '-' : stats?.me.onTimeArrivalPercent != null
         ? `${Math.round(stats.me.onTimeArrivalPercent)}%`
-        : '–',
+        : '-',
       sub: 'of present days',
       accent: '#E0A93B',
     },
     {
       icon: <Calendar size={16} />,
       label: 'Leave remaining',
-      value: balances.length === 0 && !statsLoading ? '–' : String(totalLeaveRemaining),
+      value: balances.length === 0 && !statsLoading ? '-' : String(totalLeaveRemaining),
       sub: 'days across all leave types',
       accent: 'var(--brand)',
     },
@@ -1079,10 +1080,10 @@ function AttendanceCalendar({ token, config }: { token: string; config: Attendan
 const LEAVE_DONUT_COLORS = { available: '#7A0C10', consumed: '#E8B4B6' };
 
 function LeaveBalancePanel({ balances }: { balances: LeaveBalance[] }) {
-  const configured = useMemo(() => balances.filter(b => b.totalDays > 0), [balances]);
+  const configured = useMemo(() => balances.filter(hasYearlyQuota), [balances]);
 
   const totalRemaining = usableRemaining(balances);
-  const totalQuota = roundDays(configured.reduce((s, b) => s + Number(b.totalDays), 0));
+  const totalQuota = roundDays(configured.reduce((s, b) => s + yearlyQuota(b), 0));
   const totalConsumed = roundDays(Math.max(0, totalQuota - totalRemaining));
   const data = [
     { name: 'Available', value: totalRemaining },
@@ -1242,7 +1243,7 @@ function ActionNeeded({ requests }: { requests: MyRequestItem[] }) {
         onClick={() => navigate('/requests')}
         style={{ marginTop: 'auto', padding: 0, paddingTop: 12, fontSize: 12, fontWeight: 600, color: 'var(--brand)', background: 'none', border: 'none', cursor: 'pointer' }}
       >
-        View all requests →
+        View all requests
       </button>
     </div>
   );
@@ -1324,7 +1325,7 @@ function RecentRequests({ requests }: { requests: MyRequestItem[] }) {
         onClick={() => navigate('/requests')}
         style={{ marginTop: 'auto', padding: 0, paddingTop: 10, fontSize: 12, fontWeight: 600, color: 'var(--brand)', background: 'none', border: 'none', cursor: 'pointer' }}
       >
-        View all →
+        View all
       </button>
     </div>
   );
@@ -1397,7 +1398,7 @@ function UpcomingHolidays({ holidays }: { holidays: HolidayRow[] }) {
                 </div>
                 <div>
                   <div className="nf-holiday-name" style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--txt)', marginBottom: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {h.holidayName}
+                    {tidyDashes(h.holidayName)}
                   </div>
                   <div className="nf-holiday-date" style={{ fontSize: 11, color: 'var(--txt-dim)' }}>
                     {d.toLocaleDateString('en-US', { weekday: 'long' })}
@@ -1744,32 +1745,32 @@ function SuperAdminDashboardView() {
     {
       icon: <Users size={16} />,
       label: 'Total Users',
-      value: usersLoading ? '–' : String(allUsers.length),
-      sub: usersLoading ? '' : `${activeUsers} active · ${inactiveUsers} inactive · view directory →`,
+      value: usersLoading ? '-' : String(allUsers.length),
+      sub: usersLoading ? '' : `${activeUsers} active · ${inactiveUsers} inactive · view directory`,
       accent: '#4E9EE8',
       onClick: () => navigate('/directory'),
     },
     {
       icon: <UserCheck size={16} />,
       label: 'Present Today',
-      value: attendanceLoading ? '–' : `${presentCount}/${todayRecords.length}`,
-      sub: 'org-wide check-ins · view list →',
+      value: attendanceLoading ? '-' : `${presentCount}/${todayRecords.length}`,
+      sub: 'org-wide check-ins · view list',
       accent: '#2FB67C',
       onClick: () => setShowPresentModal(true),
     },
     {
       icon: <Package size={16} />,
       label: 'Total Assets',
-      value: assetsLoading ? '–' : totalAssets === null ? '–' : String(totalAssets),
-      sub: 'company-wide inventory · view inventory →',
+      value: assetsLoading ? '-' : totalAssets === null ? '-' : String(totalAssets),
+      sub: 'company-wide inventory · view inventory',
       accent: '#F97316',
       onClick: () => navigate('/assets'),
     },
     {
       icon: <ShieldCheck size={16} />,
       label: 'Audit Events Today',
-      value: auditStatsLoading ? '–' : auditStats ? String(auditStats.todayCount) : '–',
-      sub: 'security events logged · view log →',
+      value: auditStatsLoading ? '-' : auditStats ? String(auditStats.todayCount) : '-',
+      sub: 'security events logged · view log',
       accent: 'var(--brand)',
       onClick: () => {
         const today = todayIsoDate();
@@ -1897,7 +1898,7 @@ function SuperAdminDashboardView() {
         <div className="nf-dash-card" style={cardStyle}>
           {cardTitle('Account Health')}
           {/* Each row is fed by its own independent fetch (see loadSuperAdminData), so it shows
-              its own '–' placeholder only while ITS source is still loading, instead of the
+              its own '-' placeholder only while ITS source is still loading, instead of the
               whole card waiting on the slowest of four unrelated calls. */}
           <div style={{ display: 'flex', flexDirection: 'column', flex: 1, justifyContent: 'space-between', gap: 16 }}>
               <div>
@@ -1905,14 +1906,14 @@ function SuperAdminDashboardView() {
                 {[
                   {
                     label: 'Docs Pending Verification',
-                    value: docKpisLoading ? '–' : docKpis?.pendingVerification ?? '–',
+                    value: docKpisLoading ? '-' : docKpis?.pendingVerification ?? '-',
                     sub: docKpisLoading ? 'loading…' : docKpis ? `${docKpis.employeesWithPending} employees affected` : 'unavailable',
                     color: '#E0A93B',
                     onClick: () => navigate('/documents'),
                   },
                   {
                     label: 'Employees Without Manager',
-                    value: usersLoading ? '–' : noManagerCount,
+                    value: usersLoading ? '-' : noManagerCount,
                     sub: usersLoading ? 'loading…' : 'active employees with no reporting line',
                     color: '#F97316',
                     onClick: () => navigate('/directory'),
@@ -1952,28 +1953,28 @@ function SuperAdminDashboardView() {
                 {[
                   {
                     label: 'Joined This Month',
-                    value: usersLoading ? '–' : joinedThisMonth,
+                    value: usersLoading ? '-' : joinedThisMonth,
                     sub: usersLoading ? 'loading…' : 'new accounts by joining date',
                     color: '#2FB67C',
                     onClick: () => navigate('/directory'),
                   },
                   {
                     label: 'Inactive Accounts',
-                    value: usersLoading ? '–' : inactiveUsers,
+                    value: usersLoading ? '-' : inactiveUsers,
                     sub: usersLoading ? 'loading…' : 'deactivated in system',
                     color: '#6B7280',
                     onClick: () => navigate('/access'),
                   },
                   {
                     label: 'Role Changes This Month',
-                    value: roleChangesLoading ? '–' : roleChangesMonth ?? '–',
+                    value: roleChangesLoading ? '-' : roleChangesMonth ?? '-',
                     sub: roleChangesLoading ? 'loading…' : 'users with role updated',
                     color: '#8B5CF6',
                     onClick: () => navigate('/audit'),
                   },
                   {
                     label: 'Password Resets This Month',
-                    value: passwordResetsLoading ? '–' : passwordResetsMonth ?? '–',
+                    value: passwordResetsLoading ? '-' : passwordResetsMonth ?? '-',
                     sub: passwordResetsLoading ? 'loading…' : 'admin-initiated resets',
                     color: '#B11116',
                     onClick: () => navigate('/audit'),
@@ -2089,7 +2090,7 @@ function SuperAdminDashboardView() {
         <div className="nf-dash-title">
           <span className="nf-dash-ico"><Shield size={18} /></span>
           <h3>Recent Audit Events</h3>
-          <button type="button" className="nf-dash-link" onClick={() => navigate('/audit')}>View all in Audit &amp; Security →</button>
+          <button type="button" className="nf-dash-link" onClick={() => navigate('/audit')}>View all in Audit &amp; Security</button>
         </div>
         {recentAuditLoading ? (
           <div style={{ fontSize: 12.5, color: 'var(--txt-mut)', padding: '12px 0' }}>Loading…</div>

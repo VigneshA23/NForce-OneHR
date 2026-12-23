@@ -107,6 +107,25 @@
             <version>5.3.0</version>
         </dependency>
 
+        <!-- OpenPDF — payslip PDF generation (US-C12). Picked over PDFBox: it has a high-level
+             table/paragraph API, which suits a tabular payslip; PDFBox is a low-level
+             coordinate-positioning API better suited to editing existing PDFs. -->
+        <dependency>
+            <groupId>com.github.librepdf</groupId>
+            <artifactId>openpdf</artifactId>
+            <version>2.0.3</version>
+        </dependency>
+
+        <!-- Required at runtime by OpenPDF's PdfWriter#setEncryption (Keka restyle's "password
+             protect a payslip" setting, §3.9) — PdfEncryption's constructor references BouncyCastle
+             classes unconditionally even for the classic RC4/AES standard security handler, so
+             encryption throws NoClassDefFoundError without this on the classpath. -->
+        <dependency>
+            <groupId>org.bouncycastle</groupId>
+            <artifactId>bcprov-jdk18on</artifactId>
+            <version>1.78.1</version>
+        </dependency>
+
         <!-- Test -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -173,8 +192,13 @@
                          new JDKs (25+), so inline mocking fails with "Could not modify all
                          classes" before a single test runs. This opts ByteBuddy into its
                          experimental unsupported-JDK-version path. Harmless no-op on older
-                         JDKs where ByteBuddy already has native support. -->
-                    <argLine>-Dnet.bytebuddy.experimental=true</argLine>
+                         JDKs where ByteBuddy already has native support.
+                         user.timezone: the app decides "today" in Asia/Kolkata
+                         (attendance.zone), while tests use LocalDate.now(). On a UTC CI runner
+                         the two disagree between 18:30 and 24:00 UTC, failing every
+                         "effective today" / "N days out" test. Pinning the test JVM to IST
+                         keeps them on the same calendar day wherever the tests run. -->
+                    <argLine>-Dnet.bytebuddy.experimental=true -Duser.timezone=Asia/Kolkata</argLine>
                 </configuration>
             </plugin>
         </plugins>

@@ -37,6 +37,9 @@ class ApprovalRuleServiceTest {
     @Mock private UserRepository userRepository;
     @Mock private EmployeeRepository employeeRepository;
     @Mock private RoleRepository roleRepository;
+    @Mock private com.nforce.onehr.repository.ApprovalRuleLevelRepository levelRepository;
+    @Mock private com.nforce.onehr.repository.LeaveTypeRepository leaveTypeRepository;
+    @Mock private com.nforce.onehr.security.EffectivePermissionService effectivePermissionService;
 
     @InjectMocks
     private ApprovalRuleService service;
@@ -107,7 +110,7 @@ class ApprovalRuleServiceTest {
     void create_unsupportedRequestType_rejected() {
         when(userRepository.findByEmail(actorEmail)).thenReturn(Optional.of(actor));
         ApprovalRuleRequest req = validExpenseRuleRequest();
-        req.setRequestType("LEAVE");
+        req.setRequestType("ASSET");
 
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
                 () -> service.create(req, actorEmail));
@@ -436,5 +439,126 @@ class ApprovalRuleServiceTest {
         assertEquals("HR Admin", md.getApprovalRoleLabels().get("HR_ADMIN"));
         assertEquals("Finance", md.getApprovalRoleLabels().get("CUSTOM_FIN"));
         assertEquals("SUPER_ADMIN", md.getApprovalRoleLabels().get("SUPER_ADMIN"), "falls back to the code");
+    }
+
+    // ── LV-12: LEAVE rules ──
+
+    private com.nforce.onehr.dto.workflow.ApprovalRuleLevelDto lvl(String type, UUID user, Integer sla) {
+        return com.nforce.onehr.dto.workflow.ApprovalRuleLevelDto.builder().approverType(type).approverUserId(user).slaHours(sla).build();
+    }
+
+    private ApprovalRuleRequest leaveRule(List<com.nforce.onehr.dto.workflow.ApprovalRuleLevelDto> levels) {
+        ApprovalRuleRequest req = new ApprovalRuleRequest();
+        req.setRuleName("Long leave");
+        req.setRequestType("LEAVE");
+        req.setConditionField("DAYS");
+        req.setOperator(">");
+        req.setConditionValue("5");
+        req.setApprovalStages(List.of("REPORTING_MANAGER"));
+        req.setLevels(levels);
+        return req;
+    }
+
+    @Test
+    void leave_create_savesTheLevelsInOrder_withTheirSla_andADefaultPriority() {
+        stubCreateSucceeds();
+        when(ruleRepository.save(any(ApprovalRule.class))).thenAnswer(inv -> {
+            ApprovalRule r = inv.getArgument(0);
+            if (r.getId() == null) r.setId(UUID.randomUUID());
+            return r;
+        });
+
+        service.create(leaveRule(List.of(lvl("REPORTING_MANAGER", null, 48), lvl("HR", null, 24))), actorEmail);
+
+        org.mockito.ArgumentCaptor<List<com.nforce.onehr.entity.ApprovalRuleLevel>> saved = org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(levelRepository).saveAll(saved.capture());
+        assertEquals(2, saved.getValue().size());
+        assertEquals("HR", saved.getValue().get(1).getApproverType());
+        assertEquals(2, saved.getValue().get(1).getLevelNo());
+        assertEquals(48, saved.getValue().get(0).getSlaHours());
+        org.mockito.ArgumentCaptor<ApprovalRule> rule = org.mockito.ArgumentCaptor.forClass(ApprovalRule.class);
+        verify(ruleRepository).save(rule.capture());
+        assertEquals(100, rule.getValue().getPriority());
+        assertEquals("REPORTING_MANAGER,HR", rule.getValue().getApprovalStages());
+        assertFalse(rule.getValue().isActive());
+    }
+
+    @Test
+    void leave_aNamedUser_mustBeAnActiveUserWhoCanApproveLeave() {
+        when(userRepository.findByEmail(actorEmail)).thenReturn(Optional.of(actor));
+        User clerk = User.builder().id(UUID.randomUUID()).email("clerk@test.com").active(true).build();
+        when(userRepository.findById(clerk.getId())).thenReturn(Optional.of(clerk));
+        when(effectivePermissionService.hasAuthority(clerk, "leave:APPROVE:TEAM")).thenReturn(false);
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> service.create(leaveRule(List.of(lvl("USER", clerk.getId(), null))), actorEmail));
+        assertTrue(ex.getMessage().contains("can't approve leave"));
+        verify(ruleRepository, never()).save(any());
+    }
+
+    @Test
+    void leave_levelsAreChecked_count_sla_andRepeats() {
+        when(userRepository.findByEmail(actorEmail)).thenReturn(Optional.of(actor));
+        assertThrows(IllegalArgumentException.class, () -> service.create(leaveRule(List.of()), actorEmail));
+        assertThrows(IllegalArgumentException.class, () -> service.create(leaveRule(List.of(
+                lvl("REPORTING_MANAGER", null, null), lvl("SKIP_LEVEL_MANAGER", null, null), lvl("HR", null, null),
+                lvl("REPORTING_MANAGER", null, 1), lvl("HR", null, 2), lvl("SKIP_LEVEL_MANAGER", null, 3))), actorEmail));
+        IllegalArgumentException sla = assertThrows(IllegalArgumentException.class,
+                () -> service.create(leaveRule(List.of(lvl("HR", null, 721))), actorEmail));
+        assertTrue(sla.getMessage().contains("SLA"));
+        IllegalArgumentException twice = assertThrows(IllegalArgumentException.class,
+                () -> service.create(leaveRule(List.of(lvl("HR", null, null), lvl("HR", null, 24))), actorEmail));
+        assertTrue(twice.getMessage().contains("already a level"));
+        IllegalArgumentException field = assertThrows(IllegalArgumentException.class, () -> {
+            ApprovalRuleRequest r = leaveRule(List.of(lvl("HR", null, null)));
+            r.setConditionField("AMOUNT");
+            service.create(r, actorEmail);
+        });
+        assertTrue(field.getMessage().contains("Invalid condition field"));
+        verify(ruleRepository, never()).save(any());
+    }
+
+    @Test
+    void leave_activating_leavesTheOtherActiveLeaveRulesActive() {
+        when(userRepository.findByEmail(actorEmail)).thenReturn(Optional.of(actor));
+        ApprovalRule rule = ApprovalRule.builder().id(UUID.randomUUID()).ruleName("Long leave").requestType("LEAVE")
+                .conditionField("DAYS").operator(">").conditionValue("5").approvalStages("HR").active(false)
+                .createdBy(actor.getId()).createdAt(java.time.Instant.now()).updatedAt(java.time.Instant.now()).build();
+        when(ruleRepository.findById(rule.getId())).thenReturn(Optional.of(rule));
+        when(ruleRepository.save(any(ApprovalRule.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        assertTrue(service.activate(rule.getId(), actorEmail).isActive());
+        verify(ruleRepository, never()).findByRequestTypeAndActiveTrue(any());
+        verify(ruleRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void leave_preview_matchesOnTheLeaveTypeAndTheDays() {
+        UUID paid = UUID.randomUUID();
+        UUID sick = UUID.randomUUID();
+        when(leaveTypeRepository.findById(paid)).thenReturn(Optional.of(
+                com.nforce.onehr.entity.LeaveType.builder().id(paid).code("PAID").name("Paid Leave").build()));
+        when(leaveTypeRepository.findById(sick)).thenReturn(Optional.of(
+                com.nforce.onehr.entity.LeaveType.builder().id(sick).code("SICK").name("Sick Leave").build()));
+        when(evaluationService.evaluateLeave(any(), any())).thenReturn(Optional.empty());
+        ApprovalRulePreviewRequest req = new ApprovalRulePreviewRequest();
+        req.setRequestType("LEAVE");
+        req.setConditionField("DAYS");
+        req.setOperator(">");
+        req.setConditionValue("5");
+        req.setApprovalStages(List.of("REPORTING_MANAGER", "HR"));
+        req.setLeaveTypeId(paid);
+        req.setLevels(List.of(lvl("REPORTING_MANAGER", null, 48), lvl("HR", null, null)));
+        req.setSampleValue(new java.math.BigDecimal("6"));
+
+        ApprovalRulePreviewResponse match = service.preview(req);
+        assertTrue(match.isConditionResult());
+        assertEquals(List.of("Reporting manager (48h)", "HR"), match.getNewRouting());
+        assertEquals(List.of("Reporting manager"), match.getCurrentRouting());
+
+        req.setSampleLeaveTypeId(sick);
+        ApprovalRulePreviewResponse otherType = service.preview(req);
+        assertFalse(otherType.isConditionResult());
+        assertEquals(List.of("Reporting manager"), otherType.getNewRouting());
     }
 }

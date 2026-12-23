@@ -24,6 +24,10 @@ public class LeaveRequest {
     @JoinColumn(name = "leave_type_id", nullable = false)
     private LeaveType leaveType;
 
+    /** The type's name before V314 merged every type into Paid / Unpaid (e.g. "Sick Leave"); null otherwise. */
+    @Column(name = "original_leave_type_name", length = 50)
+    private String originalLeaveTypeName;
+
     @Column(name = "start_date", nullable = false)
     private LocalDate startDate;
 
@@ -38,8 +42,27 @@ public class LeaveRequest {
     @Column(name = "half_day_session", length = 20)
     private String halfDaySession;
 
+    /**
+     * A multi-day request that starts in the afternoon: SECOND_HALF (its first date counts half a day); null = the
+     * first date is a full day. Only SECOND_HALF is stored (V342).
+     */
+    @Column(name = "start_session", length = 20)
+    private String startSession;
+
+    /**
+     * A multi-day request that ends at midday: FIRST_HALF (its last date counts half a day); null = the last date is
+     * a full day. Only FIRST_HALF is stored (V342).
+     */
+    @Column(name = "end_session", length = 20)
+    private String endSession;
+
     @Column(name = "total_days", nullable = false)
     private BigDecimal totalDays;
+
+    /** V354: days of this request not covered by credited (or carried-forward) days — taken in advance; 0 = none. */
+    @Column(name = "advance_days", nullable = false)
+    @Builder.Default
+    private BigDecimal advanceDays = BigDecimal.ZERO;
 
     // Backfilled from is_half_day (see V140__add_leave_duration_type.sql); is_half_day remains
     // authoritative for every pre-existing consumer. Only ExpectedWorkHoursService reads this, to
@@ -53,6 +76,14 @@ public class LeaveRequest {
     // Hours requested for HOURLY leave only; null for every other duration type.
     @Column(name = "leave_hours")
     private BigDecimal leaveHours;
+
+    /**
+     * LV-07: the dates this request is charged for, {"working": {date: days}, "sandwiched": {date: days}}
+     * (see {@code LeaveDayCounts}); null for requests made before V323, which held only working days.
+     */
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.JSON)
+    @Column(name = "day_counts", columnDefinition = "jsonb")
+    private String dayCounts;
 
     @Column(nullable = false, length = 20)
     @Builder.Default
@@ -70,11 +101,30 @@ public class LeaveRequest {
     @Column(name = "decided_at")
     private LocalDateTime decidedAt;
 
+    /** LV-12: the Workflow Studio LEAVE rule that routed this request through levels; null = single-level routing. */
+    @Column(name = "approval_rule_id")
+    private UUID approvalRuleId;
+
+    /** LV-14: the optional holiday an Optional Holiday request takes; null for every other request. */
+    @Column(name = "holiday_id")
+    private UUID holidayId;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
     @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt;
+
+    /** When the employee last changed this request while it was pending; null = never edited since it was submitted. */
+    @Column(name = "edited_at")
+    private LocalDateTime editedAt;
+
+    /** Whether only half of {@code date} is leave: a single half day, or the half-day first / last date of a range. */
+    public boolean isHalfOn(LocalDate date) {
+        if (halfDay) return date.equals(startDate);
+        return (LeaveHalfDaySession.SECOND_HALF.equals(startSession) && date.equals(startDate))
+                || (LeaveHalfDaySession.FIRST_HALF.equals(endSession) && date.equals(endDate));
+    }
 
     @PrePersist
     protected void onCreate() {

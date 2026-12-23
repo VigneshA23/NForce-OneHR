@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useToast } from '../../../context/ToastContext';
 import { profileEducationApi, type EducationEntry } from '../../../api/profile';
 import { EditModal, EditField } from '../shared';
+import { businessTodayIsoDate } from '../../../utils/businessDate';
 
 export function EducationModal({ token, existing, onClose, onSaved }: {
   token: string;
@@ -17,12 +18,15 @@ export function EducationModal({ token, existing, onClose, onSaved }: {
   const [endDate, setEndDate] = useState(existing?.endDate ?? '');
   const [saving, setSaving] = useState(false);
 
-  const dateError = startDate && endDate && endDate < startDate ? 'End date cannot be before start date' : null;
-  const hasErrors = !institutionName.trim() || !degree.trim() || !!dateError;
+  const today = businessTodayIsoDate();
+  const startError = startDate > today ? 'Start date cannot be in the future' : null;
+  const dateError = endDate > today ? 'End date cannot be in the future'
+    : startDate && endDate && endDate < startDate ? 'End date cannot be before start date' : null;
+  const hasErrors = !institutionName.trim() || !degree.trim() || !!startError || !!dateError;
 
   async function handleSave() {
     if (hasErrors) {
-      showToast('error', dateError ?? 'Institution and degree are required');
+      showToast('error', startError ?? dateError ?? 'Institution and degree are required');
       return;
     }
     setSaving(true);
@@ -54,8 +58,8 @@ export function EducationModal({ token, existing, onClose, onSaved }: {
         <EditField label="Degree / Qualification" value={degree} onChange={setDegree} />
         <EditField label="Field of Study" value={fieldOfStudy} onChange={setFieldOfStudy} />
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-          <EditField label="Start Date" value={startDate} onChange={setStartDate} type="date" />
-          <EditField label="End Date" value={endDate} onChange={setEndDate} type="date" error={dateError} />
+          <EditField label="Start Date" value={startDate} onChange={setStartDate} type="date" max={today} error={startError} />
+          <EditField label="End Date" value={endDate} onChange={setEndDate} type="date" max={today} error={dateError} />
         </div>
       </div>
     </EditModal>

@@ -1,34 +1,45 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { usePaged } from '../components/usePaged';
 import { TablePagination } from '../components/TablePagination';
+import { halfDayEdgesLabel, partialDayLabel, yearBreakdownLabel } from '../utils/leaveDays';
+import { cancellationLine } from '../utils/leaveCancel';
+import { leaveTypeLabel } from '../utils/optionalHolidays';
 import PageTitleBlock from '../components/PageTitleBlock';
 import DashTile from '../components/DashTile';
 import { createPortal } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
-  AlertCircle, CheckCircle2, CalendarDays, ClipboardList, ClockAlert, Eye, House, Hourglass, Inbox, Layers, Timer, X,
-  Plus, ChevronDown, Search, ArrowRight, Send, Smile, type LucideIcon,
+  AlertCircle, CheckCircle2, CalendarClock, CalendarDays, ClipboardList, ClockAlert, Eye, House, Hourglass, Inbox, Layers, Timer, X,
+  Plus, ChevronDown, Search, ArrowRight, Send, Smile, Clock, XCircle, UserCheck, Sun, type LucideIcon,
 } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import { myRequestsApi, type MyRequestItem, type RequestType } from '../api/myRequests';
+import { attendanceRequestApi } from '../api/attendanceRequests';
 import { formatDurationMinutes } from '../context/TimeFormatContext';
 import { subscribeToNewNotifications } from '../lib/notificationEvents';
 import { TabBar } from '../components/TabBar';
 import './RequestsPage.css';
+import { ApprovalSteps } from '../components/leave/ApprovalSteps';
+import { UpdatedTag, latestSubmitted } from '../components/leave/UpdatedTag';
 
 // Every notification type the backend emits for a decision on one of this page's request types
-// (see NotificationService) — mirrors the LEAVE_APPROVED/LEAVE_REJECTED pattern LeavePage already
+// (see NotificationService) - mirrors the LEAVE_APPROVED/LEAVE_REJECTED pattern LeavePage already
 // uses to react to the app-wide notification poll (Shell's bell) instead of running its own
 // separate polling loop. WFH/PARTIAL_DAY are both decided through AttendanceRequestService, which
 // emits ATTENDANCE_REQUEST_APPROVED/REJECTED for either.
 const REQUEST_DECISION_NOTIFICATION_TYPES = new Set([
-  'LEAVE_APPROVED', 'LEAVE_REJECTED',
+  'LEAVE_APPROVED', 'LEAVE_REJECTED', 'LEAVE_CANCELLED', 'LEAVE_CANCELLATION_REJECTED',
   'REGULARIZATION_APPROVED', 'REGULARIZATION_PARTIALLY_APPROVED', 'REGULARIZATION_REJECTED',
-  'ATTENDANCE_REQUEST_APPROVED', 'ATTENDANCE_REQUEST_REJECTED',
+  'ATTENDANCE_REQUEST_APPROVED', 'ATTENDANCE_REQUEST_REJECTED', 'ATTENDANCE_REQUEST_CANCELLED',
   'OVERTIME_APPROVED', 'OVERTIME_REJECTED',
 ]);
 
-const TYPE_LABELS: Record<RequestType, string> = {
+/** Tabs / badges: a request type, plus Comp-Off (a leave request of type COMP_OFF shown as its own kind). */
+type Tab = RequestType | 'COMP_OFF';
+const tabOf = (i: MyRequestItem): Tab => i.requestType === 'LEAVE' && i.leaveTypeCode === 'COMP_OFF' ? 'COMP_OFF' : i.requestType;
+
+const TYPE_LABELS: Record<Tab, string> = {
+  COMP_OFF: 'Comp-Off',
   LEAVE: 'Leave',
   REGULARIZATION: 'Attendance Reg.',
   WFH: 'Work From Home',
@@ -37,7 +48,8 @@ const TYPE_LABELS: Record<RequestType, string> = {
 };
 
 // Presentational only — icon + tone class per request type (see RequestsPage.css).
-const TYPE_ICONS: Record<RequestType, LucideIcon> = {
+const TYPE_ICONS: Record<Tab, LucideIcon> = {
+  COMP_OFF: CalendarClock,
   LEAVE: CalendarDays,
   REGULARIZATION: ClockAlert,
   WFH: House,
@@ -45,7 +57,8 @@ const TYPE_ICONS: Record<RequestType, LucideIcon> = {
   OVERTIME: Timer,
 };
 
-const TYPE_TONES: Record<RequestType, string> = {
+const TYPE_TONES: Record<Tab, string> = {
+  COMP_OFF: 'tone-teal',
   LEAVE: 'tone-indigo',
   REGULARIZATION: 'tone-warn',
   WFH: 'tone-info',
@@ -53,29 +66,30 @@ const TYPE_TONES: Record<RequestType, string> = {
   OVERTIME: 'tone-rose',
 };
 
-// Second line under the Type column's main label — the request's own specific flavor. Leave has
+// Second line under the Type column's main label - the request's own specific flavor. Leave has
 // a real one (the leave type); the rest don't carry a further subtype in the data model, so this
 // is just a fixed, short descriptor matching how the reference design labels them.
 function typeSubLabel(item: MyRequestItem): string {
-  if (item.requestType === 'LEAVE') return item.leaveTypeName ?? 'Leave';
+  if (item.requestType === 'LEAVE') return item.leaveTypeName ? leaveTypeLabel(item.leaveTypeName, item.leaveHolidayName) : 'Leave';
   if (item.requestType === 'REGULARIZATION') return 'Regularization';
   if (item.requestType === 'WFH') return 'WFH';
   if (item.requestType === 'PARTIAL_DAY') return 'Partial Day';
   return 'Regular';
 }
 
-// Where "+ New Request" / the Quick Actions sidebar send each request type — Leave has its own
+// Where "+ New Request" / the Quick Actions sidebar send each request type - Leave has its own
 // page; WFH/Partial Day/Overtime are all submitted from the Attendance page's own insight-tile
 // buttons (no deep-link query param exists for those yet, so this lands the employee on the page
 // rather than auto-opening the modal).
-const NEW_REQUEST_LINKS: { type: RequestType; label: string; path: string }[] = [
-  { type: 'LEAVE', label: 'Apply Leave', path: '/leave' },
-  { type: 'WFH', label: 'WFH Request', path: '/attendance' },
-  { type: 'PARTIAL_DAY', label: 'Partial Day', path: '/attendance' },
-  { type: 'OVERTIME', label: 'Overtime', path: '/attendance' },
+const NEW_REQUEST_LINKS: { type: Tab; label: string; path: string; hint: string }[] = [
+  { type: 'LEAVE', label: 'Apply Leave', path: '/leave', hint: 'Time off for one or more days' },
+  { type: 'COMP_OFF', label: 'Comp-Off Request', path: '/leave', hint: 'Leave against extra hours worked' },
+  { type: 'WFH', label: 'WFH Request', path: '/attendance', hint: 'Work from home for a day' },
+  { type: 'PARTIAL_DAY', label: 'Partial Day', path: '/attendance', hint: 'A few hours, not a full day' },
+  { type: 'OVERTIME', label: 'Overtime', path: '/attendance', hint: 'Claim extra hours worked' },
 ];
 
-function TypeIcon({ type, size = 17 }: { type: RequestType; size?: number }) {
+function TypeIcon({ type, size = 17 }: { type: Tab; size?: number }) {
   const Icon = TYPE_ICONS[type];
   return <span className={`nf-rq-type-icon ${TYPE_TONES[type]}`}><Icon size={size} /></span>;
 }
@@ -83,9 +97,9 @@ function TypeIcon({ type, size = 17 }: { type: RequestType; size?: number }) {
 function TypeBadge({ item }: { item: MyRequestItem }) {
   return (
     <div className="nf-rq-type">
-      <TypeIcon type={item.requestType} />
+      <TypeIcon type={tabOf(item)} />
       <div>
-        <div className="nf-rq-type-label">{TYPE_LABELS[item.requestType]}</div>
+        <div className="nf-rq-type-label">{TYPE_LABELS[tabOf(item)]}</div>
         <div className="nf-rq-type-sub">{typeSubLabel(item)}</div>
       </div>
     </div>
@@ -98,6 +112,13 @@ const STATUS_TONES: Record<string, string> = {
   PARTIALLY_APPROVED: 'tone-info',
   APPROVED: 'tone-ok',
   REJECTED: 'tone-risk',
+  // WFH / Partial Day: taken back by the employee (pending) or cancelled (approved), by them or by HR.
+  WITHDRAWN: 'tone-mute',
+  CANCELLED: 'tone-mute',
+  // Leave-only: a read-only row for leave debited by an attendance penalty (LeaveService#penaltyDeductionRows).
+  PENALIZED: 'tone-risk',
+  // LV-08 (leave): a cancellation waiting for the manager; withdrawn while pending; every day cancelled.
+  CANCEL_REQUESTED: 'tone-warn',
 };
 
 function StatusBadge({ status }: { status: string }) {
@@ -110,11 +131,11 @@ function StatusBadge({ status }: { status: string }) {
 
 // `s` is either a plain date ("2026-10-20", from leaveStartDate/attendanceDate) or a full ISO
 // instant ("2026-10-06T08:03:54...", from createdAt/decidedAt). A plain date has no timezone, so
-// `new Date("2026-10-20")` parses it as UTC midnight — displaying it in a negative-offset zone
+// `new Date("2026-10-20")` parses it as UTC midnight - displaying it in a negative-offset zone
 // rolls it back a day. Parsing its Y/M/D into a *local* Date avoids that; a real timestamp already
 // carries its own offset/Z, so it's left to parse normally.
 function fmtDate(s?: string | null) {
-  if (!s) return '–';
+  if (!s) return '-';
   const d = s.includes('T')
     ? new Date(s)
     : (([y, m, day]) => new Date(y, m - 1, day))(s.split('-').map(Number));
@@ -122,22 +143,22 @@ function fmtDate(s?: string | null) {
 }
 
 function fmtTime(s?: string | null) {
-  if (!s) return '–';
+  if (!s) return '-';
   return new Date(s).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
 }
 
-/** Overtime's requested duration ("Overtime Hours") — derived from requestedCheckIn/Out rather
+/** Overtime's requested duration ("Overtime Hours") - derived from requestedCheckIn/Out rather
  * than shown as raw clock times, since the employee-facing concept is hours claimed, not when. */
 function fmtOvertimeHours(startIso?: string | null, endIso?: string | null) {
-  if (!startIso || !endIso) return '–';
+  if (!startIso || !endIso) return '-';
   const minutes = Math.round((new Date(endIso).getTime() - new Date(startIso).getTime()) / 60000);
-  if (minutes <= 0) return '–';
+  if (minutes <= 0) return '-';
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
   return h > 0 ? `${h}h ${m}m` : `${m}m`;
 }
 
-// The single date that makes a request "happen on" a day — leave uses its start date, everything
+// The single date that makes a request "happen on" a day - leave uses its start date, everything
 // else (regularization/WFH/partial day/overtime) is already a single-day attendance record.
 function itemDate(item: MyRequestItem): string | undefined {
   return item.requestType === 'LEAVE' ? item.leaveStartDate : item.attendanceDate;
@@ -158,10 +179,10 @@ function ItemDetail({ item }: { item: MyRequestItem }) {
   if (item.requestType === 'LEAVE') {
     return (
       <div className="nf-rq-summary">
-        <div className="nf-rq-strong">{item.leaveTypeName}</div>
+        <div className="nf-rq-strong">{leaveTypeLabel(item.leaveTypeName ?? 'Leave', item.leaveHolidayName)}</div>
         <SummaryLine>
-          {item.leaveStartDate}{item.leaveStartDate !== item.leaveEndDate ? ` → ${item.leaveEndDate}` : ''}
-          {' '}({item.leaveTotalDays} day{item.leaveTotalDays !== 1 ? 's' : ''}{item.leaveHalfDay ? ', half' : ''})
+          {item.leaveStartDate}{item.leaveStartDate !== item.leaveEndDate ? ` to ${item.leaveEndDate}` : ''}
+          {' '}({item.leaveTotalDays} day{item.leaveTotalDays !== 1 ? 's' : ''}{item.leaveHalfDay ? ', half' : ''}{halfDayEdgesLabel(item.leaveStartSession, item.leaveEndSession) ? `, ${halfDayEdgesLabel(item.leaveStartSession, item.leaveEndSession)}` : ''})
         </SummaryLine>
       </div>
     );
@@ -179,7 +200,7 @@ function ItemDetail({ item }: { item: MyRequestItem }) {
   if (item.requestType === 'WFH' || item.requestType === 'PARTIAL_DAY') {
     return (
       <div className="nf-rq-summary">
-        <div className="nf-rq-strong">{TYPE_LABELS[item.requestType]}</div>
+        <div className="nf-rq-strong">{TYPE_LABELS[tabOf(item)]}</div>
         <SummaryLine>
           {item.attendanceDate}
           {item.requestType === 'PARTIAL_DAY' && item.partialDayHours != null && ` (${formatDurationMinutes(Math.round(item.partialDayHours * 60))})`}
@@ -192,7 +213,7 @@ function ItemDetail({ item }: { item: MyRequestItem }) {
       <div className="nf-rq-summary">
         <div className="nf-rq-strong">Overtime</div>
         <SummaryLine>
-          {item.attendanceDate} · {item.requestedCheckIn ? fmtTime(item.requestedCheckIn) : '–'} → {item.requestedCheckOut ? fmtTime(item.requestedCheckOut) : '–'}
+          {item.attendanceDate} · {item.requestedCheckIn ? fmtTime(item.requestedCheckIn) : '-'} to {item.requestedCheckOut ? fmtTime(item.requestedCheckOut) : '-'}
         </SummaryLine>
       </div>
     );
@@ -202,7 +223,7 @@ function ItemDetail({ item }: { item: MyRequestItem }) {
 
 // ── Request Overview (ring stats) ─────────────────────────
 // Clickable: picking a ring filters the table below to that status group (click the active one
-// again, or "Total", to clear it) — makes the overview a real shortcut instead of a static summary.
+// again, or "Total", to clear it) - makes the overview a real shortcut instead of a static summary.
 
 export type StatusFilter = 'ALL' | 'PENDING' | 'APPROVED' | 'REJECTED';
 
@@ -214,14 +235,14 @@ const RING_ICON: Record<string, React.ReactNode> = {
 };
 
 // Same tile as the Home dashboard (components/DashTile). Still a button: picking one filters the table below.
-export function StatRing({ value, total, pct, label, caption, tone, active, onClick }: {
-  value: number; total: number; pct: number; label: string; caption: string; tone: string;
+export function StatRing({ value, total, pct, label, short, caption, tone, active, onClick }: {
+  value: number; total: number; pct: number; label: string; short?: string; caption: string; tone: string;
   active: boolean; onClick: () => void;
 }) {
   return (
     <DashTile
       icon={RING_ICON[tone] ?? <ClipboardList size={20} />} accent={RING_ACCENT[tone] ?? 'var(--brand)'}
-      label={label} value={String(value)} sub={`${caption} · ${pct}%`}
+      label={<><span className="nf-rq-lbl-full">{label}</span><span className="nf-rq-lbl-short">{short ?? label}</span></>} value={String(value)} sub={`${caption} · ${pct}%`}
       active={active} onClick={onClick}
       title={`${label}: ${value} of ${total} request${total !== 1 ? 's' : ''} (${pct}%)`}
     />
@@ -246,14 +267,14 @@ function RequestOverviewCard({ items, statusFilter, onFilter }: {
           <div className="nf-rq-panel-meta">Track your requests at a glance - click a stat to filter</div>
         </div>
       </div>
-      <div className="nf-rq-panel-body nf-rq-ring-row">
-        <StatRing value={total} total={total} pct={100} label="Total Requests" caption="All time" tone="tone-indigo"
+      <div className="nf-rq-panel-body nf-rq-ring-row nf-rq-ring-row--one">
+        <StatRing value={total} total={total} pct={100} label="Total Requests" short="Total" caption="All time" tone="tone-indigo"
           active={statusFilter === 'ALL'} onClick={() => onFilter('ALL')} />
-        <StatRing value={pending} total={total} pct={pct(pending)} label="Pending" caption="Awaiting action" tone="tone-warn"
+        <StatRing value={pending} total={total} pct={pct(pending)} label="Pending" short="Pending" caption="Awaiting action" tone="tone-warn"
           active={statusFilter === 'PENDING'} onClick={() => toggle('PENDING')} />
-        <StatRing value={approved} total={total} pct={pct(approved)} label="Approved" caption="Granted" tone="tone-ok"
+        <StatRing value={approved} total={total} pct={pct(approved)} label="Approved" short="Granted" caption="Granted" tone="tone-ok"
           active={statusFilter === 'APPROVED'} onClick={() => toggle('APPROVED')} />
-        <StatRing value={needsAction} total={total} pct={pct(needsAction)} label="Needs Action" caption="Requires your attention" tone="tone-risk"
+        <StatRing value={needsAction} total={total} pct={pct(needsAction)} label="Needs Action" short="Action" caption="Requires your attention" tone="tone-risk"
           active={statusFilter === 'REJECTED'} onClick={() => toggle('REJECTED')} />
       </div>
     </div>
@@ -262,11 +283,11 @@ function RequestOverviewCard({ items, statusFilter, onFilter }: {
 
 // ── Next Request (soonest upcoming approved request) ──────
 
-// Small flat-style palm-tree-on-island illustration — decorative only (aria-hidden), colors are
+// Small flat-style palm-tree-on-island illustration - decorative only (aria-hidden), colors are
 // fixed rather than theme-driven since it's meant to read as a little vacation/time-off scene
 // regardless of the user's chosen accent color.
 // Carries its own sky background (a gradient tile, clipped to rounded corners) rather than
-// floating bare shapes on the panel — those light pastel cloud/sun colors had no readable
+// floating bare shapes on the panel - those light pastel cloud/sun colors had no readable
 // backdrop against a dark-theme panel before, just loose washed-out blobs. Self-contained like a
 // little postcard, it now reads the same way in both themes regardless of --panel's own color.
 function PalmIslandIllustration() {
@@ -300,7 +321,7 @@ function PalmIslandIllustration() {
 }
 
 function computeNextRequest(items: MyRequestItem[]): MyRequestItem | null {
-  // Local calendar date, not toISOString's UTC one — late evening in a negative-offset zone would
+  // Local calendar date, not toISOString's UTC one - late evening in a negative-offset zone would
   // otherwise compare against tomorrow's UTC date and could drop today's own approved request.
   const now = new Date();
   const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -323,7 +344,7 @@ function NextRequestCard({ item, onView }: { item: MyRequestItem | null; onView:
         {item ? (
           <>
             <div className="nf-rq-next-info">
-              <div className="nf-rq-next-title">{item.requestType === 'LEAVE' ? item.leaveTypeName : TYPE_LABELS[item.requestType]}</div>
+              <div className="nf-rq-next-title">{item.requestType === 'LEAVE' ? leaveTypeLabel(item.leaveTypeName ?? 'Leave', item.leaveHolidayName) : TYPE_LABELS[item.requestType]}</div>
               <div className="nf-rq-next-date">
                 {fmtDate(itemDate(item))}
                 {item.requestType === 'LEAVE' && item.leaveTotalDays != null && ` (${item.leaveTotalDays} day${item.leaveTotalDays !== 1 ? 's' : ''})`}
@@ -359,7 +380,7 @@ function NewRequestMenu() {
 
   // Portaled to <body> (see below): .nf-rq-header is `overflow: hidden` (to round its own
   // corners), which clips a plain absolutely-positioned child the instant it extends past the
-  // header's own edge — same class of bug EditModal had with .nf-profile-card's hover transform.
+  // header's own edge - same class of bug EditModal had with .nf-profile-card's hover transform.
   // Button and menu live in different DOM subtrees once portaled, so the outside-click check
   // tests both refs rather than one ancestor `contains()`.
   useEffect(() => {
@@ -384,16 +405,19 @@ function NewRequestMenu() {
           ref={menuRef}
           className="nf-rq-new-request-menu"
           role="menu"
-          style={{ position: 'fixed', top: anchorRect.bottom + 6, left: anchorRect.right - 190 }}
+          style={{ position: 'fixed', top: anchorRect.bottom + 8, left: Math.max(8, anchorRect.right - 290) }}
         >
-          {NEW_REQUEST_LINKS.map(l => {
-            const Icon = TYPE_ICONS[l.type];
-            return (
-              <Link key={l.type} to={l.path} role="menuitem" className="nf-rq-new-request-item" onClick={() => setOpen(false)}>
-                <Icon size={15} /> {l.label}
-              </Link>
-            );
-          })}
+          <div className="nf-rq-new-request-head">Raise a new request</div>
+          {NEW_REQUEST_LINKS.map(l => (
+            <Link key={l.type} to={l.path} role="menuitem" className={`nf-rq-new-request-item ${TYPE_TONES[l.type]}`} onClick={() => setOpen(false)}>
+              <TypeIcon type={l.type} size={17} />
+              <span className="nf-rq-new-request-txt">
+                <span className="nf-rq-new-request-label">{l.label}</span>
+                <span className="nf-rq-new-request-hint">{l.hint}</span>
+              </span>
+              <ArrowRight size={14} className="nf-rq-new-request-go" aria-hidden="true" />
+            </Link>
+          ))}
         </div>,
         document.body
       )}
@@ -452,75 +476,139 @@ function NeedHelpPanel() {
 
 // ── Detail modal (read-only) ───────────────────────────────
 
-function Row({ label, value, wide }: { label: string; value?: string | null; wide?: boolean }) {
-  return (
-    <div style={wide ? { gridColumn: '1 / -1' } : undefined}>
-      <div className="nf-rq-field-label">{label}</div>
-      <div className="nf-rq-field-value">{value ?? '–'}</div>
-    </div>
-  );
+type Fact = { icon: LucideIcon; label: string; value: string; wide?: boolean };
+
+function requestFacts(item: MyRequestItem): Fact[] {
+  if (item.requestType === 'LEAVE') {
+    const partial = partialDayLabel(item.leaveDurationType, item.leaveHours, item.leaveTotalDays);
+    const range = `${fmtDate(item.leaveStartDate)}${item.leaveStartDate !== item.leaveEndDate ? ` to ${fmtDate(item.leaveEndDate)}` : ''}${item.leaveHalfDay ? ' (half day)' : ''}${halfDayEdgesLabel(item.leaveStartSession, item.leaveEndSession) ? ` (${halfDayEdgesLabel(item.leaveStartSession, item.leaveEndSession)})` : ''}${partial ? ` (${partial})` : ''}`;
+    return [
+      { icon: Layers, label: 'Leave type', value: item.leaveTypeName ? leaveTypeLabel(item.leaveTypeName, item.leaveHolidayName) : '-' },
+      { icon: Sun, label: 'Days', value: `${item.leaveTotalDays ?? '-'}${yearBreakdownLabel(item.leaveDaysByYear) ? ` (${yearBreakdownLabel(item.leaveDaysByYear)})` : ''}` },
+      { icon: CalendarDays, label: 'Dates', value: range, wide: true },
+    ];
+  }
+  if (item.requestType === 'REGULARIZATION') {
+    return [
+      { icon: CalendarDays, label: 'Attendance date', value: fmtDate(item.attendanceDate), wide: true },
+      { icon: Clock, label: 'Requested check-in', value: item.requestedCheckIn ? fmtTime(item.requestedCheckIn) : 'Not provided' },
+      { icon: Clock, label: 'Requested check-out', value: item.requestedCheckOut ? fmtTime(item.requestedCheckOut) : 'Not provided' },
+    ];
+  }
+  if (item.requestType === 'OVERTIME') {
+    return [
+      { icon: CalendarDays, label: 'Date', value: fmtDate(item.attendanceDate) },
+      { icon: Timer, label: 'Overtime hours', value: fmtOvertimeHours(item.requestedCheckIn, item.requestedCheckOut) },
+    ];
+  }
+  const facts: Fact[] = [{ icon: CalendarDays, label: 'Date', value: fmtDate(item.attendanceDate) }];
+  if (item.requestType === 'PARTIAL_DAY') {
+    facts.push({ icon: Timer, label: 'Duration', value: item.partialDayHours != null ? (formatDurationMinutes(Math.round(item.partialDayHours * 60)) ?? '-') : '-' });
+  }
+  return facts;
 }
 
 function RequestDetailModal({ item, onClose }: { item: MyRequestItem; onClose: () => void }) {
   // Same per-type field set as before; Reason is pulled out into its own quoted block below.
   const reason = item.requestType === 'LEAVE' ? item.leaveReason : item.regularizationReason;
-  return (
+  const facts = requestFacts(item);
+  // LV-08: a cancelled (or cancel-requested) leave was approved first; its cancellations follow as further steps.
+  // WFH-04: a withdrawn or cancelled WFH / Partial Day request is shown as taken back.
+  const isLeave = item.requestType === 'LEAVE';
+  const wasApproved = item.status === 'APPROVED' || item.status === 'CANCEL_REQUESTED' || (item.status === 'CANCELLED' && isLeave);
+  const takenBack = item.status === 'CANCELLED' && !isLeave;
+  const decided = wasApproved || takenBack || item.status === 'REJECTED' || item.status === 'PENALIZED' || item.status === 'WITHDRAWN';
+  const tone = wasApproved ? 'tone-ok' : STATUS_TONES[item.status] ?? 'tone-mute';
+  const StepIcon = wasApproved ? CheckCircle2 : item.status === 'REJECTED' || item.status === 'PENALIZED' || takenBack || item.status === 'WITHDRAWN' ? XCircle : Hourglass;
+  const stepTitle = wasApproved ? 'Approved'
+    : takenBack ? (item.statusBeforeCancel === 'APPROVED' ? 'Cancelled after approval' : 'Cancelled')
+    : item.status === 'REJECTED' ? 'Rejected'
+    : item.status === 'WITHDRAWN' ? 'Withdrawn by you'
+    : item.status === 'PENALIZED' ? 'Leave deducted by attendance penalty'
+    : item.status === 'PARTIALLY_APPROVED' ? 'Manager approved, awaiting final approval'
+    : 'Awaiting decision';
+  const cancellations = (item.leaveCancellations ?? []).filter(c => c.status !== 'WITHDRAWN');
+
+  return createPortal(
     <div className="nf-rq-overlay">
       <div className="nf-rq-modal" role="dialog" aria-modal="true" aria-labelledby="nf-rq-modal-title">
-        <div className="nf-rq-modal-head">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0 }}>
-            <TypeIcon type={item.requestType} size={19} />
+        <div className="nf-rq-modal-head nf-rq-md-head">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14, minWidth: 0, flex: 1 }}>
+            <TypeIcon type={item.requestType} size={20} />
             <div style={{ minWidth: 0 }}>
-              <h2 id="nf-rq-modal-title" className="nf-rq-modal-title">Request Details</h2>
-              <div className="nf-rq-modal-sub">{TYPE_LABELS[item.requestType]}</div>
+              <h2 id="nf-rq-modal-title" className="nf-rq-modal-title">{TYPE_LABELS[item.requestType]} request</h2>
+              <div className="nf-rq-modal-sub">
+                Submitted on {fmtDate(item.createdAt)}{item.editedAt && <> · Updated on {fmtDate(item.editedAt)}</>}
+              </div>
             </div>
           </div>
+          <StatusBadge status={item.status} />
           <button onClick={onClose} className="nf-rq-close" aria-label="Close"><X size={16} /></button>
         </div>
 
-        <div className="nf-rq-modal-body">
-          <div className="nf-rq-fields">
-            {item.requestType === 'LEAVE' && (
-              <>
-                <Row label="Type" value={item.leaveTypeName} />
-                <Row label="Days" value={String(item.leaveTotalDays)} />
-                <Row label="Dates" wide value={`${item.leaveStartDate}${item.leaveStartDate !== item.leaveEndDate ? ` → ${item.leaveEndDate}` : ''}${item.leaveHalfDay ? ' (half day)' : ''}`} />
-              </>
-            )}
-
-            {item.requestType === 'REGULARIZATION' && (
-              <>
-                <Row label="Attendance Date" wide value={item.attendanceDate} />
-                <Row label="Requested Check-in" value={item.requestedCheckIn ? fmtTime(item.requestedCheckIn) : 'Not provided'} />
-                <Row label="Requested Check-out" value={item.requestedCheckOut ? fmtTime(item.requestedCheckOut) : 'Not provided'} />
-              </>
-            )}
-
-            {(item.requestType === 'WFH' || item.requestType === 'PARTIAL_DAY') && (
-              <>
-                <Row label="Date" value={item.attendanceDate} />
-                {item.requestType === 'PARTIAL_DAY' && <Row label="Duration" value={item.partialDayHours != null ? (formatDurationMinutes(Math.round(item.partialDayHours * 60)) ?? undefined) : undefined} />}
-              </>
-            )}
-
-            {item.requestType === 'OVERTIME' && (
-              <>
-                <Row label="Date" value={item.attendanceDate} />
-                <Row label="Overtime Hours" value={fmtOvertimeHours(item.requestedCheckIn, item.requestedCheckOut)} />
-              </>
-            )}
+        <div className="nf-rq-modal-body nf-rq-md-body">
+          <div className="nf-rq-md-facts">
+            {facts.map((f) => (
+              <div key={f.label} className={`nf-rq-md-fact${f.wide ? ' wide' : ''}`}>
+                <span className="nf-rq-md-fact-ico"><f.icon size={16} /></span>
+                <div className="nf-rq-md-fact-txt">
+                  <div className="nf-rq-field-label">{f.label}</div>
+                  <div className="nf-rq-field-value">{f.value}</div>
+                </div>
+              </div>
+            ))}
           </div>
 
-          <div className="nf-rq-section-label">Reason</div>
-          <div className="nf-rq-quote">{reason ?? '–'}</div>
+          <div>
+            <div className="nf-rq-section-label">Reason</div>
+            <div className="nf-rq-quote">{reason ?? '-'}</div>
+          </div>
 
-          <div className="nf-rq-decision">
-            <div>
-              <div className="nf-rq-field-label">Status</div>
-              <StatusBadge status={item.status} />
-            </div>
-            {item.decisionReason && <Row label="Decision Reason" value={item.decisionReason} />}
-            {item.decidedByName && <Row label="Decided By" value={`${item.decidedByName}${item.decidedAt ? ` on ${fmtDate(item.decidedAt)}` : ''}`} />}
+          <div>
+            <div className="nf-rq-section-label">Progress</div>
+            <ol className="nf-rq-md-steps">
+              <li className="nf-rq-md-step is-done">
+                <span className="nf-rq-md-dot tone-ok"><Send size={13} /></span>
+                <div>
+                  <div className="nf-rq-md-step-t">Submitted</div>
+                  <div className="nf-rq-md-step-s">
+                    {fmtDate(item.createdAt)}{item.editedAt && <> · updated {fmtDate(item.editedAt)}</>}
+                  </div>
+                </div>
+              </li>
+              <li className={`nf-rq-md-step ${decided ? 'is-done' : 'is-now'}`}>
+                <span className={`nf-rq-md-dot ${tone}`}><StepIcon size={13} /></span>
+                <div className="nf-rq-md-step-main">
+                  <div className="nf-rq-md-step-t">{stepTitle}</div>
+                  {(item.leaveApprovalSteps?.length ?? 0) > 0 && (
+                    <div style={{ margin: '6px 0' }}><ApprovalSteps steps={item.leaveApprovalSteps} compact /></div>
+                  )}
+                  {decided && (item.decidedByName || item.decidedAt) && (
+                    <div className="nf-rq-md-step-s">
+                      <UserCheck size={12} /> {item.decidedByName ?? 'System'}{item.decidedAt ? ` on ${fmtDate(item.decidedAt)}` : ''}
+                    </div>
+                  )}
+                  {item.decisionReason && (
+                    <div className={`nf-rq-md-decision ${tone}`}>
+                      <div className="nf-rq-field-label">{takenBack ? 'Reason' : 'Decision reason'}</div>
+                      <div className="nf-rq-field-value">{item.decisionReason}</div>
+                    </div>
+                  )}
+                </div>
+              </li>
+              {cancellations.map(c => (
+                <li key={c.id} className={`nf-rq-md-step ${c.status === 'PENDING' ? 'is-now' : 'is-done'}`}>
+                  <span className={`nf-rq-md-dot ${c.status === 'PENDING' ? 'tone-warn' : c.status === 'REJECTED' ? 'tone-risk' : 'tone-mute'}`}>
+                    {c.status === 'PENDING' ? <Hourglass size={13} /> : <XCircle size={13} />}
+                  </span>
+                  <div className="nf-rq-md-step-main">
+                    <div className="nf-rq-md-step-t">{c.status === 'PENDING' ? 'Cancellation requested' : c.status === 'REJECTED' ? 'Cancellation not approved' : 'Cancelled'}</div>
+                    <div className="nf-rq-md-step-s">{cancellationLine(c)}</div>
+                    <div className="nf-rq-md-step-s">Reason: {c.reason}</div>
+                  </div>
+                </li>
+              ))}
+            </ol>
           </div>
         </div>
 
@@ -528,13 +616,75 @@ function RequestDetailModal({ item, onClose }: { item: MyRequestItem; onClose: (
           <button onClick={onClose} className="nf-rq-btn nf-rq-btn--ghost">Close</button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
+  );
+}
+
+// WFH-04: withdraw a pending request or cancel an approved one. A past date is HR's to cancel, so the
+// employee is told that instead of being offered a button that would fail.
+function cancelLabel(item: MyRequestItem): string | null {
+  if (item.requestType !== 'WFH' && item.requestType !== 'PARTIAL_DAY') return null;
+  if (item.cancelAction === 'WITHDRAW') return 'Withdraw';
+  if (item.cancelAction === 'CANCEL') return 'Cancel';
+  return null;
+}
+
+function CancelRequestModal({ item, token, onClose, onDone }: {
+  item: MyRequestItem; token: string; onClose: () => void; onDone: (message: string) => void;
+}) {
+  const withdrawing = item.cancelAction === 'WITHDRAW';
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const noun = TYPE_LABELS[item.requestType];
+
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await attendanceRequestApi.cancel(item.id, reason.trim() || undefined, token);
+      onDone(withdrawing ? `${noun} request withdrawn. Your quota is restored.` : `${noun} request cancelled. Your quota is restored.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not complete this. Please try again.');
+      setBusy(false);
+    }
+  };
+
+  return createPortal(
+    <div className="nf-rq-overlay">
+      <div className="nf-rq-modal" role="dialog" aria-modal="true" aria-labelledby="nf-rq-cancel-title" style={{ maxWidth: 480 }}>
+        <div className="nf-rq-modal-head">
+          <h2 id="nf-rq-cancel-title" className="nf-rq-modal-title">{withdrawing ? 'Withdraw request' : 'Cancel request'}</h2>
+          <button onClick={onClose} className="nf-rq-close" aria-label="Close"><X size={16} /></button>
+        </div>
+        <div className="nf-rq-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div>
+            {noun} on <strong>{fmtDate(item.attendanceDate)}</strong>.{' '}
+            {withdrawing
+              ? 'It has not been reviewed yet, so it is withdrawn at once and your approver is told.'
+              : 'It was approved. Cancelling restores your quota and tells your manager.'}
+          </div>
+          <label className="nf-rq-field-label" htmlFor="nf-rq-cancel-reason">Reason (optional)</label>
+          <textarea id="nf-rq-cancel-reason" className="nf-rq-input" rows={3} value={reason} onChange={e => setReason(e.target.value)}
+            placeholder="Why are you taking this back?" style={{ width: '100%', resize: 'vertical', fontFamily: 'inherit', fontSize: 13, boxSizing: 'border-box' }} />
+          {error && <div role="alert" data-testid="cancel-error" style={{ color: 'var(--risk, #e5484d)', fontSize: 13 }}>{error}</div>}
+        </div>
+        <div className="nf-rq-modal-foot">
+          <button onClick={onClose} className="nf-rq-btn nf-rq-btn--ghost" disabled={busy}>Keep request</button>
+          <button onClick={submit} className="nf-rq-btn nf-rq-btn--outline" disabled={busy} data-testid="cancel-confirm">
+            {busy ? 'Working…' : withdrawing ? 'Withdraw request' : 'Cancel request'}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
   );
 }
 
 // ── Main page ─────────────────────────────────────────────
 
-const ALL_TYPES: RequestType[] = ['LEAVE', 'REGULARIZATION', 'WFH', 'PARTIAL_DAY', 'OVERTIME'];
+const ALL_TYPES: Tab[] = ['LEAVE', 'COMP_OFF', 'REGULARIZATION', 'WFH', 'PARTIAL_DAY', 'OVERTIME'];
 const SKELETON_ROWS = 5;
 type SortOrder = 'latest' | 'oldest';
 
@@ -543,14 +693,16 @@ export default function MyRequestsPage() {
   const [searchParams] = useSearchParams();
   const [items, setItems] = useState<MyRequestItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [typeFilter, setTypeFilter] = useState<RequestType | 'ALL'>(() => {
+  const [typeFilter, setTypeFilter] = useState<Tab | 'ALL'>(() => {
     const t = searchParams.get('type');
-    return (ALL_TYPES as string[]).includes(t ?? '') ? (t as RequestType) : 'ALL';
+    return (ALL_TYPES as string[]).includes(t ?? '') ? (t as Tab) : 'ALL';
   });
   const [search, setSearch] = useState('');
   const [sortOrder, setSortOrder] = useState<SortOrder>('latest');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [viewing, setViewing] = useState<MyRequestItem | null>(null);
+  const [cancelling, setCancelling] = useState<MyRequestItem | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     myRequestsApi.list(token)
@@ -558,7 +710,7 @@ export default function MyRequestsPage() {
       .finally(() => setLoading(false));
   }, [token]);
 
-  // Re-fetch without disturbing `loading` (no full-page skeleton flash on a background refresh) —
+  // Re-fetch without disturbing `loading` (no full-page skeleton flash on a background refresh) -
   // same pattern as LeavePage's refreshLeaveData. Overlap-safe: a refresh that arrives while one
   // is already in flight is coalesced into a single trailing re-run rather than firing a second
   // concurrent request.
@@ -581,8 +733,8 @@ export default function MyRequestsPage() {
   // React to this employee's own request decisions as the app-wide notification poll (Shell)
   // detects them, so the table/badges here don't stay stale for the rest of the session when a
   // manager acts on a request while this page remains open. Notifications for other employees
-  // never reach this listener — the backend's /api/notifications endpoints are scoped to the
-  // authenticated caller — and unrelated notification types (expense/asset/help-content/...) are
+  // never reach this listener - the backend's /api/notifications endpoints are scoped to the
+  // authenticated caller - and unrelated notification types (expense/asset/help-content/...) are
   // filtered out and never trigger a refresh. Unsubscribes on unmount.
   useEffect(() => {
     return subscribeToNewNotifications(items => {
@@ -592,7 +744,7 @@ export default function MyRequestsPage() {
     });
   }, [refreshItems]);
 
-  const byType = typeFilter === 'ALL' ? items : items.filter(i => i.requestType === typeFilter);
+  const byType = typeFilter === 'ALL' ? items : items.filter(i => tabOf(i) === typeFilter);
   const byStatus = statusFilter === 'ALL' ? byType
     : statusFilter === 'PENDING' ? byType.filter(i => i.status === 'PENDING' || i.status === 'PARTIALLY_APPROVED')
     : byType.filter(i => i.status === statusFilter);
@@ -601,21 +753,22 @@ export default function MyRequestsPage() {
     const q = search.trim().toLowerCase();
     if (!q) return byStatus;
     return byStatus.filter(i => {
-      const haystack = [TYPE_LABELS[i.requestType], i.leaveTypeName, i.leaveReason, i.regularizationReason, i.attendanceDate, i.status]
+      const haystack = [TYPE_LABELS[tabOf(i)], i.leaveTypeName, i.leaveReason, i.regularizationReason, i.attendanceDate, i.status]
         .filter(Boolean).join(' ').toLowerCase();
       return haystack.includes(q);
     });
   }, [byStatus, search]);
 
   const filtered = useMemo(() => {
-    const sorted = [...searched].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    // By the date the Submitted column shows: an edited leave request sorts by the date it was changed.
+    const sorted = [...searched].sort((a, b) => Date.parse(latestSubmitted(a)) - Date.parse(latestSubmitted(b)));
     if (sortOrder === 'latest') sorted.reverse();
     return sorted;
   }, [searched, sortOrder]);
   const reqPaged = usePaged(filtered);
 
   const counts: Record<string, number> = { ALL: items.length };
-  ALL_TYPES.forEach(t => { counts[t] = items.filter(i => i.requestType === t).length; });
+  ALL_TYPES.forEach(t => { counts[t] = items.filter(i => tabOf(i) === t).length; });
 
   const nextRequest = useMemo(() => computeNextRequest(items), [items]);
 
@@ -636,17 +789,19 @@ export default function MyRequestsPage() {
 
       <div className="nf-rq-split">
         <div className="nf-rq-card">
-          {/* Type filter bar */}
-          <TabBar
-            ariaLabel="Filter by request type"
-            style={{ padding: '0 14px' }}
-            active={typeFilter}
-            onChange={setTypeFilter}
-            tabs={(['ALL', ...ALL_TYPES] as const).map(t => {
-              const Icon = t === 'ALL' ? Layers : TYPE_ICONS[t];
-              return { key: t, label: t === 'ALL' ? 'All' : TYPE_LABELS[t], icon: <Icon size={14} />, count: counts[t] };
-            })}
-          />
+          {/* Type filter bar: one line at any width, the tab names shrink away before the tabs wrap */}
+          <div className="nf-rq-tabs-box">
+            <TabBar
+              ariaLabel="Filter by request type"
+              className="nf-tabs-card nf-rq-tabs"
+              active={typeFilter}
+              onChange={setTypeFilter}
+              tabs={(['ALL', ...ALL_TYPES] as const).map(t => {
+                const Icon = t === 'ALL' ? Layers : TYPE_ICONS[t];
+                return { key: t, label: <span className="nf-rq-tab-label">{t === 'ALL' ? 'All' : TYPE_LABELS[t]}</span>, icon: <Icon size={14} />, count: counts[t] };
+              })}
+            />
+          </div>
 
           <div className="nf-rq-filters">
             <div className="nf-rq-search">
@@ -702,7 +857,7 @@ export default function MyRequestsPage() {
                 </thead>
                 <tbody>
                   {/* No row-level onClick (unlike HelpDeskAdminPage's own table, which shares this
-                      CSS) — the details view opens only from "View Details" now, so the inherited
+                      CSS) - the details view opens only from "View Details" now, so the inherited
                       row cursor/hover styling is overridden to not imply the whole row is clickable. */}
                   {reqPaged.pageRows.map(item => (
                     <tr key={`${item.requestType}:${item.id}`} style={{ cursor: 'default' }}>
@@ -710,17 +865,29 @@ export default function MyRequestsPage() {
                       <td data-label="Summary"><ItemDetail item={item} /></td>
                       <td data-label="Status"><StatusBadge status={item.status} /></td>
                       <td data-label="Submitted" className="nf-rq-nowrap">
-                        <div className="nf-rq-strong">{fmtDate(item.createdAt)}</div>
-                        <div className="nf-rq-sub">{fmtTime(item.createdAt)}</div>
+                        <div className="nf-rq-strong">{fmtDate(latestSubmitted(item))}</div>
+                        {item.editedAt && <div style={{ marginTop: 5 }}><UpdatedTag submittedOn={fmtDate(item.createdAt)} /></div>}
                       </td>
                       <td className="nf-rq-td-actions">
-                        <button
-                          type="button"
-                          className="nf-rq-btn nf-rq-btn--outline nf-rq-btn--sm nf-rq-view-btn"
-                          onClick={() => setViewing(item)}
-                        >
-                          <Eye size={14} /> <span className="nf-rq-view-btn-label">View Details</span><span className="nf-rq-view-btn-short">View</span>
-                        </button>
+                        <div className="nf-rq-actions-col">
+                          <button
+                            type="button"
+                            className="nf-rq-btn nf-rq-btn--outline nf-rq-btn--sm nf-rq-view-btn"
+                            onClick={() => setViewing(item)}
+                            style={{ justifyContent: 'center' }}
+                          >
+                            <Eye size={14} /> <span className="nf-rq-view-btn-label">View Details</span><span className="nf-rq-view-btn-short">View</span>
+                          </button>
+                          {cancelLabel(item) && (
+                            <button type="button" className="nf-rq-btn nf-rq-btn--ghost nf-rq-btn--sm" data-testid="cancel-request"
+                              onClick={() => setCancelling(item)} style={{ justifyContent: 'center', border: '1px solid var(--line2)' }}>
+                              {cancelLabel(item)}
+                            </button>
+                          )}
+                          {item.cancelAction === 'HR_ONLY' && (
+                            <span className="nf-rq-sub" data-testid="hr-only-note" style={{ textAlign: 'center', fontSize: 11.5 }}>Only HR can cancel</span>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -737,6 +904,16 @@ export default function MyRequestsPage() {
         </div>
       </div>
 
+      {notice && (
+        <div role="status" data-testid="cancel-notice" style={{ position: 'fixed', bottom: 20, left: '50%', transform: 'translateX(-50%)', zIndex: 1000,
+          background: 'var(--raised, #1f2937)', color: 'var(--txt, #fff)', border: '1px solid var(--line2, #334155)', borderRadius: 10, padding: '10px 16px', fontSize: 13, maxWidth: 'calc(100vw - 32px)' }}>
+          {notice}
+        </div>
+      )}
+      {cancelling && (
+        <CancelRequestModal item={cancelling} token={token} onClose={() => setCancelling(null)}
+          onDone={(m) => { setCancelling(null); setNotice(m); refreshItems(); window.setTimeout(() => setNotice(null), 4000); }} />
+      )}
       {viewing && (
         <RequestDetailModal item={viewing} onClose={() => setViewing(null)} />
       )}
