@@ -128,3 +128,24 @@ export const capacityApi = {
       .then(handle<EmployeeCapacityResponse[]>);
   },
 };
+
+export type UtilizationGranularity = 'WEEK' | 'MONTH';
+
+/** One point in the org utilization time series (mirrors backend dto/allocation/UtilizationReportPoint). */
+export interface UtilizationReportPoint {
+  periodStart: string;
+  periodEnd: string;
+  periodLabel: string;
+  totalAllocationPercent: number;
+  employeeCount: number;
+  averageUtilizationPercent: number;
+}
+
+export const utilizationApi = {
+  /** HR org-wide only — requires project_allocations:VIEW:ALL. */
+  report: (token: string, params: { startDate: string; endDate: string; granularity: UtilizationGranularity }): Promise<UtilizationReportPoint[]> => {
+    const qs = new URLSearchParams(params).toString();
+    return fetch(`${API_ORIGIN}/api/allocations/utilization?${qs}`, { headers: authHeaders(token) })
+      .then(handle<UtilizationReportPoint[]>);
+  },
+};

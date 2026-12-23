@@ -5,14 +5,17 @@ import com.nforce.onehr.dto.allocation.BulkProjectAllocationRequest;
 import com.nforce.onehr.dto.allocation.EmployeeCapacityResponse;
 import com.nforce.onehr.dto.allocation.ProjectAllocationRequest;
 import com.nforce.onehr.dto.allocation.ProjectAllocationResponse;
+import com.nforce.onehr.dto.allocation.UtilizationReportPoint;
 import com.nforce.onehr.service.ProjectAllocationService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.security.Principal;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
@@ -51,5 +54,22 @@ public class ProjectAllocationController {
                                                      @RequestParam(required = false) UUID projectId,
                                                      Principal principal) {
         return service.capacityView(principal.getName(), departmentId, projectId);
+    }
+
+    /**
+     * HR org-wide utilization report: total committed capacity across the org, excluding anyone
+     * on bench, as a time series over {@code [startDate, endDate]}. Org-wide only, so the gate is
+     * {@code project_allocations:VIEW:ALL} rather than the TEAM-scoped {@link #capacity} endpoint's
+     * authority — the service enforces the same check again, so a caller who somehow reaches the
+     * method without it still gets an {@link org.springframework.security.access.AccessDeniedException}.
+     */
+    @GetMapping("/utilization")
+    @PreAuthorize("hasAuthority('project_allocations:VIEW:ALL')")
+    public List<UtilizationReportPoint> utilization(
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate,
+            @RequestParam(defaultValue = "MONTH") ProjectAllocationService.UtilizationGranularity granularity,
+            Principal principal) {
+        return service.utilizationReport(principal.getName(), startDate, endDate, granularity);
     }
 }
