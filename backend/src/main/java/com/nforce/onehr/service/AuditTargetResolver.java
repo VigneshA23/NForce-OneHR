@@ -124,6 +124,38 @@ public class AuditTargetResolver {
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
+    /**
+     * The role a role-level entry is about (created, renamed, activated, deleted, permissions changed, restored,
+     * high-risk change), read from its snapshots: those entries have no target user, so without this the
+     * "Affected" column showed "—" and never named the role. The after-state wins (a rename shows the new name);
+     * {@code name} is null on older entries that recorded only the code, which the caller then looks up.
+     * Null for any entry that isn't about a role.
+     */
+    public record RoleRef(String name, String code, Integer roleId) {}
+
+    public static RoleRef roleOf(String action, UUID targetId, String beforeState, String afterState) {
+        if (targetId != null || action == null || !action.startsWith("ROLE_")) return null;
+        String name = null, code = null;
+        Integer roleId = null;
+        for (String state : new String[]{afterState, beforeState}) {
+            if (state == null || state.isBlank()) continue;
+            try {
+                JsonNode root = JSON.readTree(state);
+                if (name == null && root.hasNonNull("name") && root.get("name").isTextual()) name = root.get("name").asText();
+                if (code == null && root.hasNonNull("role") && root.get("role").isTextual()) code = root.get("role").asText();
+                if (roleId == null && root.hasNonNull("roleId") && root.get("roleId").canConvertToInt()) roleId = root.get("roleId").asInt();
+            } catch (Exception ignored) {
+                // Unreadable snapshot: fall through to whatever the other one says.
+            }
+        }
+        return name == null && code == null && roleId == null ? null : new RoleRef(name, code, roleId);
+    }
+
+    /** "Role: Sales Lead". */
+    public static String roleLabel(String name) {
+        return "Role: " + name;
+    }
+
     /** "1 employee", "12 employees". */
     public static String countLabel(int count) {
         return count == 1 ? "1 employee" : count + " employees";
