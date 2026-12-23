@@ -3074,6 +3074,81 @@ class LeaveServiceTest {
         verify(leaveRequestRepository, never()).save(any());
     }
 
+    private void stubJoiningDate(LocalDate joining) {
+        when(employeeRepository.findById(employeeId))
+                .thenReturn(Optional.of(Employee.builder().userId(employeeId).joiningDate(joining).build()));
+    }
+
+    @Test
+    void backdatedLeaveBeforeTheJoiningDate_isRefused_evenInsideTheWindow() {
+        // The reported case: joined today, a 20-day window, leave 15 days back.
+        when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
+        when(leaveTypeRepository.findByCode("ANNUAL")).thenReturn(Optional.of(annual));
+        lenient().when(planRuleService.ruleFor(eq(employeeId), eq(annual.getId()), any())).thenReturn(Optional.of(backdateRule(20)));
+        LocalDate today = LocalDate.now();
+        stubJoiningDate(today);
+        LocalDate past = today.minusDays(15);
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> leaveService.submitRequest(request(past, past.plusDays(1), false, "Was sick"), employeeEmail));
+        assertTrue(ex.getMessage().contains("before your joining date"), ex.getMessage());
+        verify(leaveRequestRepository, never()).save(any());
+    }
+
+    @Test
+    void leaveBeforeAFutureJoiningDate_isRefused() {
+        when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
+        when(leaveTypeRepository.findByCode("ANNUAL")).thenReturn(Optional.of(annual));
+        LocalDate joining = LocalDate.now().plusDays(10);
+        stubJoiningDate(joining);
+        LocalDate day = joining.minusDays(3);
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> leaveService.submitRequest(request(day, day, false, "Trip"), employeeEmail));
+        assertTrue(ex.getMessage().contains("before your joining date"), ex.getMessage());
+        verify(leaveRequestRepository, never()).save(any());
+    }
+
+    @Test
+    void backdatedLeaveOnOrAfterTheJoiningDate_isStillAccepted() {
+        when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
+        when(leaveTypeRepository.findByCode("ANNUAL")).thenReturn(Optional.of(annual));
+        when(leaveBalanceRepository.findByEmployeeUserIdAndLeaveTypeIdAndYear(eq(employeeId), eq(annual.getId()), any()))
+                .thenReturn(Optional.of(balanceOf(new BigDecimal("20"), BigDecimal.ZERO)));
+        when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> {
+            LeaveRequest r = inv.getArgument(0);
+            r.setCreatedAt(java.time.LocalDateTime.now());
+            return r;
+        });
+        stubBackdateWindow(7);
+        LocalDate past = LocalDate.now().minusDays(3);
+        stubWorkingDays(past);
+        stubJoiningDate(past);
+
+        LeaveRequestResponse resp = leaveService.submitRequest(request(past, past, false, "Was sick"), employeeEmail);
+
+        assertEquals("PENDING", resp.getStatus());
+    }
+
+    @Test
+    void pendingLeaveBeforeTheJoiningDate_cannotBeApproved() {
+        // Raised before submission checked the joining date (or the joining date was moved later since).
+        LocalDate day = LocalDate.now().minusDays(5);
+        LeaveRequest pending = LeaveRequest.builder().id(UUID.randomUUID()).employeeUserId(employeeId)
+                .leaveType(annual).startDate(day).endDate(day.plusDays(1))
+                .totalDays(new BigDecimal("2")).status("PENDING").employeeReason("Was sick")
+                .createdAt(java.time.LocalDateTime.now()).build();
+        when(leaveRequestRepository.findById(pending.getId())).thenReturn(Optional.of(pending));
+        stubJoiningDate(LocalDate.now());
+        User hrAdmin = userWithRole(strangerId, strangerEmail, "HR_ADMIN");
+        when(userRepository.findByEmail(strangerEmail)).thenReturn(Optional.of(hrAdmin));
+
+        IllegalStateException ex = assertThrows(IllegalStateException.class, () -> leaveService.approve(pending.getId(), strangerEmail));
+        assertTrue(ex.getMessage().contains("before the employee's joining date"), ex.getMessage());
+        assertEquals("PENDING", pending.getStatus());
+        verify(leaveRequestRepository, never()).save(any());
+    }
+
     private LeaveRequest backdatedPending() {
         LocalDate day = LocalDate.now().minusDays(5);
         LeaveRequest pending = LeaveRequest.builder().id(UUID.randomUUID()).employeeUserId(employeeId)

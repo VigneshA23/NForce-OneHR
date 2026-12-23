@@ -371,8 +371,12 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
   // LV-06: held back today by tenure / probation — leave can start from this date (null = not held back).
   const heldBack = types.find(t => t.code === form.leaveTypeCode);
   const availableFrom = heldBack?.availableFrom && heldBack.availableFrom > today ? heldBack.availableFrom : null;
-  // LV-09: the type's back-dated window — the earliest start date the form allows (the server re-checks it).
-  const earliestStart = availableFrom ?? backdateEarliest(today, rules?.backdateWindowDays ?? 0);
+  // LV-09: the type's back-dated window — the earliest start date the form allows (the server re-checks it) —
+  // but never before the employee's joining date.
+  const joiningDate = heldBack?.joiningDate ?? null;
+  const windowStart = backdateEarliest(today, rules?.backdateWindowDays ?? 0);
+  const beforeJoining = !!joiningDate && joiningDate > windowStart;
+  const earliestStart = availableFrom ?? (beforeJoining ? joiningDate! : windowStart);
   const hourly = form.hours != null;
   const quarterDay = !!form.quarterDay;
   const singleDay = form.halfDay || hourly || quarterDay;
@@ -536,7 +540,8 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
     // Early-UX only, same as the balance check below — the backend independently re-validates
     // this against its own (timezone-correct) notion of "today" regardless of what's checked here.
     if (!isEdit && form.startDate < earliestStart) {
-      setError(earliestStart === today ? 'Leave cannot be requested for a date before today.'
+      setError(!availableFrom && beforeJoining ? `Leave can't start before your joining date (${earliestStart}).`
+        : earliestStart === today ? 'Leave cannot be requested for a date before today.'
         : `This leave can be applied for up to ${rules?.backdateWindowDays} day(s) back (from ${earliestStart}).`);
       return;
     }
