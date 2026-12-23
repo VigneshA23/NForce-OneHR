@@ -373,7 +373,7 @@ public class ProjectAllocationService {
                     .periodLabel(periodLabel(period[0], periodEnd, granularity))
                     .totalAllocationPercent(total)
                     .employeeCount((int) headcount)
-                    .averageUtilizationPercent(headcount == 0 ? 0.0 : Math.round(total * 10000.0 / headcount) / 100.0)
+                    .averageUtilizationPercent(headcount == 0 ? 0.0 : Math.round(total * 100.0 / headcount) / 100.0)
                     .build());
         }
         return points;
