@@ -1,6 +1,7 @@
 package com.nforce.onehr.controller;
 
 import com.nforce.onehr.dto.payroll.EmployeeFinancialDetailsResponse;
+import com.nforce.onehr.dto.payroll.MissingBankDetailsEntry;
 import com.nforce.onehr.dto.payroll.UpdateEmployeeFinancialDetailsRequest;
 import com.nforce.onehr.service.EmployeeFinancialDetailsService;
 import jakarta.validation.Valid;
@@ -26,21 +27,21 @@ public class EmployeeFinancialDetailsController {
     // Keka restyle — "Financial Information" report (§3.6): every employee in one table.
     @GetMapping("/financial-details")
     @PreAuthorize("hasAuthority('payroll:VIEW:ALL')")
-    public List<EmployeeFinancialDetailsResponse> listAll() {
-        return employeeFinancialDetailsService.listAll();
+    public List<EmployeeFinancialDetailsResponse> listAll(Principal principal) {
+        return employeeFinancialDetailsService.listAll(principal.getName());
     }
 
     // US-F03 — "Missing bank details" list for the Super Admin.
     @GetMapping("/missing-bank-details")
     @PreAuthorize("hasAuthority('payroll:VIEW:ALL')")
-    public List<EmployeeFinancialDetailsResponse> missingBank() {
+    public List<MissingBankDetailsEntry> missingBank() {
         return employeeFinancialDetailsService.listMissingBank();
     }
 
     @GetMapping("/{employeeId}/financial-details")
     @PreAuthorize("hasAuthority('payroll:VIEW:ALL')")
-    public EmployeeFinancialDetailsResponse get(@PathVariable UUID employeeId) {
-        return employeeFinancialDetailsService.get(employeeId);
+    public EmployeeFinancialDetailsResponse get(@PathVariable UUID employeeId, Principal principal) {
+        return employeeFinancialDetailsService.get(employeeId, principal.getName());
     }
 
     @PutMapping("/{employeeId}/financial-details")

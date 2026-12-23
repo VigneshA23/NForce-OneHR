@@ -21,6 +21,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -55,7 +56,63 @@ class EmployeeFinancialDetailsServiceTest {
     void get_unknownEmployee_throwsNoSuchElement() {
         when(employeeRepository.findById(employeeId)).thenReturn(Optional.empty());
 
-        assertThrows(NoSuchElementException.class, () -> service.get(employeeId));
+        assertThrows(NoSuchElementException.class, () -> service.get(employeeId, actorEmail));
+        verifyNoInteractions(auditService);
+    }
+
+    // AC2 — an unmasked view on Employee Finances → Bank & Statutory is a sensitive-data view: who, whose, which fields.
+    @Test
+    void get_recordsSensitiveView_withFieldNamesOnly() {
+        Employee e = employee();
+        e.setBankAccountNumber("000111222333");
+        e.setBankIfsc("HDFC0001234");
+        e.setPanNumber("ABCDE1234F");
+        e.setUanNumber("100200300400");
+        when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(e));
+        when(userRepository.findByEmail(actorEmail)).thenReturn(Optional.of(User.builder().id(actorId).email(actorEmail).build()));
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<java.util.Map<String, Object>> json = org.mockito.ArgumentCaptor.forClass(java.util.Map.class);
+
+        EmployeeFinancialDetailsResponse resp = service.get(employeeId, actorEmail);
+
+        assertEquals("000111222333", resp.getBankAccountNumber()); // the admin screen still gets the real value
+        verify(auditService).log(eq(actorId), eq("USER_SENSITIVE_DATA_VIEWED"), eq(employeeId), isNull(), eq("{}"));
+        verify(auditSnapshot).toJson(json.capture());
+        assertEquals(List.of("bankAccountNumber", "bankIfsc", "panNumber", "uanNumber"), json.getValue().get("fields"));
+        assertEquals("Employee Finances", json.getValue().get("source"));
+        assertFalse(json.getValue().toString().contains("000111222333"));
+        assertFalse(json.getValue().toString().contains("ABCDE1234F"));
+    }
+
+    @Test
+    void get_nothingSensitiveOnRecord_writesNoEntry() {
+        when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(employee()));
+
+        service.get(employeeId, actorEmail);
+
+        verifyNoInteractions(auditService);
+    }
+
+    // The bulk report: one entry per employee whose data is in it, written in one batch.
+    @Test
+    void listAll_recordsOneViewPerEmployeeWithSensitiveData() {
+        Employee withPan = employee();
+        withPan.setPanNumber("ABCDE1234F");
+        Employee empty = new Employee();
+        empty.setUserId(UUID.randomUUID());
+        Employee withBank = new Employee();
+        withBank.setUserId(UUID.randomUUID());
+        withBank.setBankAccountNumber("999888777");
+        when(employeeRepository.findAll()).thenReturn(List.of(withPan, empty, withBank));
+        when(userRepository.findByEmail(actorEmail)).thenReturn(Optional.of(User.builder().id(actorId).email(actorEmail).build()));
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<List<AuditService.Target>> targets = org.mockito.ArgumentCaptor.forClass(List.class);
+
+        assertEquals(3, service.listAll(actorEmail).size());
+
+        verify(auditService).logAll(eq(actorId), eq("USER_SENSITIVE_DATA_VIEWED"), targets.capture());
+        assertEquals(List.of(withPan.getUserId(), withBank.getUserId()), targets.getValue().stream().map(AuditService.Target::targetId).toList());
+        verify(auditService, never()).log(any(), any(), any(), any(), any());
     }
 
     @Test
@@ -92,7 +149,7 @@ class EmployeeFinancialDetailsServiceTest {
         other.setFullName("Ravi Kumar");
         when(employeeRepository.findAll()).thenReturn(List.of(employee(), other));
 
-        List<EmployeeFinancialDetailsResponse> result = service.listAll();
+        List<EmployeeFinancialDetailsResponse> result = service.listAll(actorEmail);
 
         assertEquals(2, result.size());
         assertEquals("NF-001", result.get(0).getEmployeeCode());
@@ -128,10 +185,30 @@ class EmployeeFinancialDetailsServiceTest {
         complete.setBankIfsc("HDFC0001234");
         when(employeeRepository.findAll()).thenReturn(List.of(employee(), complete));
 
-        List<EmployeeFinancialDetailsResponse> result = service.listMissingBank();
+        List<com.nforce.onehr.dto.payroll.MissingBankDetailsEntry> result = service.listMissingBank();
 
         assertEquals(1, result.size());
-        assertEquals("NF-001", result.get(0).getEmployeeCode());
+        assertEquals("NF-001", result.get(0).employeeCode());
+        assertEquals(List.of("bankAccountNumber", "bankName", "bankIfsc"), result.get(0).missingFields());
+    }
+
+    // The list used to return the full record: account, PAN and UAN of anyone missing just one bank field.
+    @Test
+    void listMissingBank_carriesNoSensitiveValues_andIsNotAudited() {
+        Employee partial = employee();
+        partial.setBankAccountNumber("000111222333");
+        partial.setPanNumber("ABCDE1234F");
+        partial.setUanNumber("100200300400");
+        when(employeeRepository.findAll()).thenReturn(List.of(partial));
+
+        List<com.nforce.onehr.dto.payroll.MissingBankDetailsEntry> result = service.listMissingBank();
+
+        assertEquals(List.of("bankName", "bankIfsc"), result.get(0).missingFields());
+        String shown = result.toString();
+        assertFalse(shown.contains("000111222333"));
+        assertFalse(shown.contains("ABCDE1234F"));
+        assertFalse(shown.contains("100200300400"));
+        verifyNoInteractions(auditService);
     }
 
     @Test

@@ -1102,7 +1102,8 @@ export const payrollApi = {
   // Keka restyle — "Financial Information" report (§3.6): every employee in one table.
   /** US-F03 — "Missing bank details" list (Super Admin). */
   listMissingBankDetails: (token: string) =>
-    fetch(`${BASE}/employees/missing-bank-details`, { headers: bearerOnly(token) }).then(handle<EmployeeFinancialDetailsResponse[]>),
+    fetch(`${BASE}/employees/missing-bank-details`, { headers: bearerOnly(token) })
+      .then(handle<{ employeeId: string; employeeCode: string; employeeName: string; missingFields: string[] }[]>),
 
   // TX-03 - the tax settings payroll screens read
   taxSettings: (token: string) =>
