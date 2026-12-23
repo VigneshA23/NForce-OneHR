@@ -32,6 +32,8 @@ public class LeaveTypeResponse {
     private java.time.LocalDate availableFrom;
     /** LV-06: why it is held back, e.g. "Paid Leave isn't available during probation: you can take it from 1 Mar 2027." */
     private String availabilityNote;
+    /** {@code /types/mine} only: the caller's joining date; leave can't start before it (null = not on file). */
+    private java.time.LocalDate joiningDate;
     /** LV-14: for the Optional Holiday type, the employee's optional holidays and allowance. */
     private com.nforce.onehr.dto.OptionalHolidayDtos.Options optionalHolidays;
 }

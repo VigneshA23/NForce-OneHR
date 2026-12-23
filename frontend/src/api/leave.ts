@@ -134,6 +134,8 @@ export interface LeaveType {
   availableFrom?: string | null;
   /** LV-06: why it is held back. */
   availabilityNote?: string | null;
+  /** listMyTypes only: the caller's joining date (yyyy-mm-dd); leave can't start before it (null = not on file). */
+  joiningDate?: string | null;
   /** LV-14: for the built-in Optional Holiday type, the employee's optional holidays and allowance. */
   optionalHolidays?: OptionalHolidayOptions | null;
 }

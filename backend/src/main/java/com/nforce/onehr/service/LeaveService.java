@@ -157,6 +157,8 @@ public class LeaveService {
         Map<UUID, String> typeNames = new HashMap<>();
         leaveTypeRepository.findAll().forEach(t -> typeNames.put(t.getId(), t.getName()));
         BigDecimal myHoursPerDay = shiftHours.hoursPerDay(actor.getId(), today);
+        // No leave before the joining date: the apply form starts its calendar there.
+        LocalDate joining = joiningDateOf(actor.getId());
         // LV-06: a type held back today by tenure or probation is still listed, with when it becomes available
         // (leave starting on/after that date can already be applied for).
         List<LeaveTypeResponse> out = leaveEligibilityService.typesForEmployee(actor.getId(), leaveTypeRepository.findByActiveTrueOrderByNameAsc())
@@ -173,6 +175,7 @@ public class LeaveService {
                                     .map(r -> ruleSummary(r.limits(), typeNames, myHoursPerDay, CompOffService.isCompOffType(t))).orElse(null))
                             .availableFrom(a.available() ? null : a.availableFrom())
                             .availabilityNote(a.available() ? null : a.reason())
+                            .joiningDate(joining)
                             .build();
                 })
                 .collect(Collectors.toCollection(ArrayList::new));
@@ -181,7 +184,7 @@ public class LeaveService {
                 .filter(o -> o.holidays().stream().anyMatch(c -> OptionalHolidayDtos.AVAILABLE.equals(c.status())))
                 .ifPresent(o -> out.add(LeaveTypeResponse.builder().id(t.getId()).code(t.getCode()).name(t.getName())
                         .classification(t.getClassification()).entitlementBasis(t.getEntitlementBasis())
-                        .systemKey(t.getSystemKey()).active(true).optionalHolidays(o).build())));
+                        .systemKey(t.getSystemKey()).active(true).optionalHolidays(o).joiningDate(joining).build())));
         return out;
     }
 
@@ -578,6 +581,11 @@ public class LeaveService {
      * (e.g. Sick 7 days); with no window, not before today at all (the behaviour before LV-09).
      */
     private void requireWithinBackdateWindow(UUID employeeUserId, LeaveType type, LocalDate start, LocalDate appliedOn) {
+        // Whatever the window, there is no leave before the employee joined (also for a future joining date).
+        LocalDate joining = joiningDateOf(employeeUserId);
+        if (joining != null && start.isBefore(joining)) {
+            throw new IllegalArgumentException("Leave can't start before your joining date, " + joining.format(NOTIFICATION_DATE_FMT) + ".");
+        }
         if (!start.isBefore(appliedOn)) return;
         // How far back is a rule about applying, so the plan in force on the day the request is made decides it, not
         // the (older) version covering the leave date: raising the window then reaches back straight away. Only when
@@ -593,6 +601,11 @@ public class LeaveService {
             throw new IllegalArgumentException(type.getName() + " can be applied for up to " + window + " day"
                     + (window == 1 ? "" : "s") + " back: the earliest start is " + earliest.format(NOTIFICATION_DATE_FMT) + ".");
         }
+    }
+
+    /** The employee's joining date (null when unknown: no employee record or no date on file). */
+    private LocalDate joiningDateOf(UUID employeeUserId) {
+        return employeeRepository.findById(employeeUserId).map(Employee::getJoiningDate).orElse(null);
     }
 
     /** LV-09: the request was made after it started (back-dated). */
@@ -1374,6 +1387,13 @@ public class LeaveService {
         LeaveApprovalChainService.Decider decider = requireDecider(actor, request);
         if (!"PENDING".equals(request.getStatus())) {
             throw new IllegalStateException("Leave request has already been decided");
+        }
+        // No leave before joining: a request raised before submission checked this, or whose joining date has since
+        // moved later, can't be approved at any level; the approver rejects it instead.
+        LocalDate joining = joiningDateOf(request.getEmployeeUserId());
+        if (joining != null && request.getStartDate().isBefore(joining)) {
+            throw new IllegalStateException("This leave starts before the employee's joining date, "
+                    + joining.format(NOTIFICATION_DATE_FMT) + ", so it can't be approved. Reject it instead.");
         }
         Map<String, Object> revertBefore = revertState(request);
         // LV-12: in a multi-level chain this approves the current level; the leave itself is approved below only
