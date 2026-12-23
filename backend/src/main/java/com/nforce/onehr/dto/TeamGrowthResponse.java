@@ -2,6 +2,7 @@ package com.nforce.onehr.dto;
 
 import com.nforce.onehr.dto.certificates.EmployeeCertificateResponse;
 import com.nforce.onehr.dto.learning.EmployeeLearningEntryResponse;
+import com.nforce.onehr.dto.skill.SkillDtos.RatingResponse;
 import com.nforce.onehr.dto.skills.EmployeeSkillResponse;
 import lombok.Builder;
 import lombok.Data;
@@ -16,6 +17,8 @@ public class TeamGrowthResponse {
     private UUID employeeUserId;
     private String employeeName;
     private List<EmployeeSkillResponse> skills;
+    /** ONEHR-733: skills the employee self-rated 1-5 on My Skills (US-A07), with any manager rating. */
+    private List<RatingResponse> skillRatings;
     private List<EmployeeCertificateResponse> certificates;
     private List<EmployeeLearningEntryResponse> learningEntries;
 }
