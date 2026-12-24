@@ -52,7 +52,7 @@ knowledge:
     type: WORKFLOW
     module: payroll
     pageId: payroll-runs
-    version: 1
+    version: 2
     audience: [ADMIN]
     title: Running payroll for a month, from start to finish
     synonyms:
@@ -87,8 +87,8 @@ knowledge:
       3. Click Process Payroll.
       4. Click Review all employees to check the Pay Register, and check the Pre-Approval Summary
          (On Hold, Needs Attention, net pay changes since last month).
-      5. Decide again any No Attendance days and attendance penalties. Processing puts them back to
-         pending, and they must be decided before you can lock.
+      5. Decide any No Attendance days and attendance penalties that are still pending, then process
+         again so the decisions reach the payslips.
       6. Click Lock Payroll, then Confirm & Lock.
       7. In Payroll Outcome, release the payslips and manage the payments.
 
@@ -148,7 +148,7 @@ knowledge:
     module: payroll
     pageId: payroll-runs
     actionId: payroll.process
-    version: 1
+    version: 2
     audience: [ADMIN]
     title: Process Payroll, and processing again
     synonyms:
@@ -157,6 +157,7 @@ knowledge:
       - regenerate payroll
       - recalculate everyone
       - can I run payroll twice
+      - why does this run not include everyone
       - someone is missing from payroll
       - employee has no payslip
       - no employees have compensation effective
@@ -164,26 +165,27 @@ knowledge:
       - payroll calculated wrong amount
     body: |
       Open the run and click Process Payroll in the Run Payroll panel. It calculates a payslip for
-      everyone and moves the run to Processed.
+      everyone in the run's pay group and moves the run to Processed.
 
-      You can process as many times as you like until the run is locked. Each pass replaces all the
-      payslips with a fresh calculation. Most changes you make in the steps reach the payslips only
+      You can process as many times as you like until the run is locked. Each pass
+      calculates the payslips afresh. Most changes you make in the steps reach the payslips only
       when you process again (or use Recalculate payslip for one person).
 
-      Who is included: everyone who has compensation in force at the end of the cycle and was
-      employed during it. The run includes them whichever pay group their compensation was assigned
-      under, so if you keep more than one pay group, check the employee list before you lock.
+      Who is included: everyone whose compensation on the last day of the cycle is in this run's pay
+      group and who was employed during the cycle. Each pay group needs its own run.
 
       Who is left out:
-      - No compensation assigned yet, or it starts after the cycle ends.
+      - No compensation assigned yet, or it starts after the cycle ends. The run page names them.
+      - In another pay group. The run page lists those groups and whether their run is open.
       - Joining date after the cycle, or last working day before it.
       - On a Processing Hold.
       - A joiner or leaver set to "Pay as arrears next month".
-      If nobody at all has compensation, processing stops with "No employees have compensation
-      effective for cycle...".
+      If nobody in the pay group has a salary, processing stops and says so.
 
       How pay is worked out:
       - Each component's yearly amount is divided by 12 and rounded to whole rupees.
+      - If the salary changed inside the cycle, the days before the change are paid at the old salary
+        and the days from it at the new one.
       - Components marked "Prorate on LOP" are reduced to (days employed minus loss of pay days)
         divided by the days in the cycle.
       - Bonuses, ad-hoc payments and deductions, overtime and arrears are added in full.
@@ -191,14 +193,11 @@ knowledge:
         Welfare Fund are only what you type in the Override step.
       - Recurring payments and leave encashments waiting for payroll are added automatically.
 
-      After every processing, two things need another look:
-      - No Attendance decisions and attendance penalty acknowledgements go back to pending. The
-        payslips do use what you had decided before processing, but you must decide them again before
-        locking. If you then process once more, decide them first, or the loss of pay days you marked
-        are not counted.
-      - Arrears are added by the first processing after they were created. If you process again, check
-        in the Pay Register that the Arrears line is still there; if not, add the amount as an ad-hoc
-        payment.
+      Kept when you process again:
+      - No Attendance and penalty decisions, unless the day itself changed.
+      - Arrears: they stay on the payslip and are paid only once.
+      - Payslips already released and payments already marked as paid. If the net pay of someone already
+        paid changes, Needs Attention and Manage payments show both amounts.
 
       A locked run cannot be processed: "Run is LOCKED — unlock it before processing again".
 
@@ -241,16 +240,20 @@ knowledge:
       - "Leave debt decisions changed after the payroll was processed" or "A leave debt changed since
         the payroll was processed": process the payroll again.
       - "there is no longer enough leave for the days deducted": choose another leave type or mark LOP.
-      - "Reconciliation mismatch": process the payroll again.
+      - "Loss of pay changed after the payroll was processed for ...": a No Attendance decision, penalty,
+        leave or override has not reached those payslips. Process the payroll again; your decisions are
+        kept.
+      - "Arrears changed after the payroll was processed" or "Reconciliation mismatch": process the
+        payroll again.
 
-      Tip: decide the leave debts, process, then decide the No Attendance days and penalties again
-      (processing puts those two back to pending), and lock without processing in between.
+      Tip: decide everything first, then process and lock.
 
       These are warnings only and do not stop you:
       - Steps not marked complete.
       - A Full & Final settlement that is still a draft (it will not be in this payroll).
-      - Needs Attention for a missing bank account number, IFSC code or PAN. Someone without an
-        account number or IFSC code is left out of the bank transfer file, so fix this before paying.
+      - Needs Attention for a missing bank account number, IFSC code or PAN, a salary component that comes
+        out negative, or a payment that differs from the payslip. Someone without an account number or
+        IFSC code is left out of the bank transfer file, so fix this before paying.
 
       Nobody else has to approve, and employees are not notified when a run is locked.
 
@@ -276,27 +279,30 @@ knowledge:
       To change a locked month:
       1. Open the run and click Unlock at the top.
       2. Type the reason (required) and confirm.
-      3. The run goes back to Processed. Change what you need, click Process Payroll, decide the
-         pending reviews again and lock.
+      3. The run goes back to Processed. Change what you need, click Process Payroll, decide
+         anything still pending and lock.
 
       Unlock is blocked with "Cannot unlock: a later month for this pay group is already LOCKED".
-      Unlock the later month first, or leave the old month alone and correct it going forward.
+      Unlock the later month first, or leave the old month alone and correct it going forward. It is also
+      blocked when arrears for that month were already paid in a later locked payroll.
 
       What unlocking does:
       - Every unlock, with its reason and who did it, stays in the Activity panel.
       - Leave days that were given back when leave debts were settled are owed again until you lock.
       - Leave taken for days marked Deduct From Leave goes back to the balances until you lock again.
       - While the run is unlocked, employees cannot see that month's payslip.
-      - Processing again rebuilds every payslip, so release the payslips and mark the payments as
-        paid again after the new lock. Note who was already paid before you unlock.
+      - Payslips you had released are visible again after the new lock, and payments stay marked as paid.
+        If the net pay of someone already paid changes, Manage payments shows what was paid and what the
+        payslip says now; settle the difference yourself.
+      - Someone already marked as paid cannot be left out of the month when you process again.
 
       Correcting without unlocking:
       - Pay should have changed earlier: revise the salary with the earlier effective date. The
         difference is added as arrears.
       - Unpaid leave that should not have counted: cancelling that leave after the month is locked
         creates arrears for the next payroll.
-      - Wrong loss of pay: record it on the LOP Reversal page, then pay the amount as an ad-hoc
-        payment in the next run.
+      - Wrong loss of pay: use the LOP Reversal page. Once approved, it is paid as arrears in the next
+        payroll.
       - Any other amount: add an ad-hoc payment or an ad-hoc deduction in the next run.
 
       There is no button that deletes a run or puts it back to Open. To redo only one person in a
@@ -388,10 +394,10 @@ knowledge:
       People with no paid leave left do not appear in this list: their absent days count as loss of
       pay automatically. The LOP Summary shows them.
 
-      Your decisions reach the payslips at the next Process Payroll. Processing uses what you decided
-      and then puts the No Attendance days and penalties back to pending, so decide them the same way
-      once more before locking. If you decide Mark LOP only after processing, that day is not in the
-      payslip until you process again.
+      Your decisions reach the payslips at the next Process Payroll, and are kept however often you
+      process. If you decide Mark LOP only after processing, the row says "Not in the payslip yet - process
+      payroll again", and the run cannot be locked until you do. A decision goes back to pending only when
+      the day itself changed.
 
       If the employee did work that day, a corrected attendance record is better than No Action: once
       it is approved, the day drops off the list at the next processing.
@@ -447,7 +453,7 @@ knowledge:
     module: payroll
     pageId: payroll-runs
     actionId: payroll.override-lop
-    version: 1
+    version: 2
     audience: [ADMIN]
     title: How loss of pay (LOP) is counted, and changing it for one person
     synonyms:
@@ -463,7 +469,7 @@ knowledge:
       - proration factor
     body: |
       Loss of pay days for a cycle are the total of:
-      - approved unpaid leave that starts in the cycle,
+      - approved unpaid leave, counting only the days inside the cycle,
       - attendance penalties that carry loss of pay and have not been cancelled,
       - absent days of people who have no paid leave left (automatic),
       - days you marked as LOP in the No Attendance review,
@@ -487,8 +493,8 @@ knowledge:
       Recalculate payslip or Process Payroll before the pay changes. An override wins over the
       calculated figure and stays when you process again.
 
-      Good to know: unpaid leave that runs across two cycles is counted in the cycle where it starts.
-      Check those people and use an override if the split matters.
+      Unpaid leave that runs across two cycles is split: each cycle deducts its own days. Days that an
+      earlier payroll already deducted are not deducted again.
 
       Only components marked "Prorate on LOP" are reduced. For a month that is already locked, see LOP
       Reversal.
@@ -725,7 +731,7 @@ knowledge:
     module: payroll
     pageId: payroll-runs
     actionId: payroll.hold
-    version: 1
+    version: 2
     audience: [ADMIN]
     title: Holding someone's salary and releasing it
     synonyms:
@@ -754,14 +760,11 @@ knowledge:
       - A hold belongs to that month's run only. Place it again next month if it should continue.
 
       To release a hold, use Release on the row:
-      - Processing Hold: only while the run is not locked. Then process the payroll again to include the
-        person.
+      - Processing Hold, before the lock: process the payroll again to include the person.
+      - Processing Hold, after the lock: that month has no payslip for them, so its net pay is added as
+        arrears and paid in their next payroll. If they left in that cycle, unlock the month instead.
       - Payout Hold: before or after the run is locked. After locking, the person appears straight away
         in Payroll Outcome > Manage payments, ready to be paid.
-
-      Releasing a hold does not create arrears. If someone was on a Processing Hold when the month was
-      locked, that month's pay is not carried forward by itself. Unlock that month, release the hold and
-      process again, or pay the amount as an ad-hoc payment in a later run.
 
       People on a payout hold are not listed in Manage payments and are not in the bank transfer file.
       The employee is not notified of a hold.
@@ -770,7 +773,7 @@ knowledge:
     type: FAQ
     module: payroll
     pageId: payroll-runs
-    version: 1
+    version: 2
     audience: [ADMIN]
     title: Arrears, where they come from and why one is missing
     synonyms:
@@ -792,14 +795,15 @@ knowledge:
       - a salary revision is dated back into a month that is already locked. The difference for each such
         month is added, and it is a recovery if the new pay is lower,
       - unpaid leave in a locked month is cancelled,
+      - a request on the LOP Reversal page is approved,
+      - a Processing Hold is released after its month was locked,
       - a joiner or leaver was set to "Pay as arrears next month".
 
-      They are not created by an approved request on the LOP Reversal page or by releasing a salary hold.
-      Pay those amounts as an ad-hoc payment.
+      A salary revision dated inside a locked month owes only the days from that date.
 
       Statuses:
       - PENDING: waiting for the next payroll.
-      - APPLIED: added to a payslip.
+      - APPLIED: added to a payslip. It stays there however often you process that month, and is paid once.
       A positive amount is paid on the "Arrears" line. A negative amount is taken back on the "Arrears
       Recovery" line.
 
@@ -808,9 +812,8 @@ knowledge:
       - Check that the salary components "Arrears" and "Arrears Recovery" exist and are active in Payroll
         Setup > Salary Components. Without them the arrears stay pending until a later processing.
       - Check that the person is included in the run (not on a processing hold).
-      - If the entry is already Applied but the line is gone, the month was processed again after the
-        arrears were added. Applied arrears are not added a second time. Add the amount as an ad-hoc
-        payment before you lock.
+      - Arrears are paid by the first payroll processed after the month they correct, not by that month's own
+        run.
 
   - knowledgeId: action.payroll.statutory-override
     type: ACTION
@@ -863,7 +866,7 @@ knowledge:
     module: payroll
     pageId: payroll-runs
     actionId: payroll.review-register
-    version: 1
+    version: 2
     audience: [ADMIN]
     title: Checking the Pay Register and recalculating one payslip
     synonyms:
@@ -891,8 +894,9 @@ knowledge:
       - Processed: nothing outstanding.
       - On hold: the payment is withheld.
       - Needs attention: hover over the mark to see why. Reasons are a pending Leave Applied or No
-        Attendance review, or a missing bank account number, IFSC code or PAN. Adding the missing details
-        clears it without processing again.
+        Attendance review, loss of pay changed after processing, a negative salary component, an amount paid
+        that differs from the payslip, or a missing bank account number, IFSC code or PAN. Adding the
+        missing details clears it without processing again.
 
       Click View on a row for View Calculation: cycle, payable and LOP days, the monthly amount of each
       component and what is actually paid, statutory deductions, ad-hoc items and arrears, down to net pay.
@@ -902,9 +906,8 @@ knowledge:
       - Recalculate payslip rebuilds only this person's payslip from current data. Give a reason and
         confirm. Everyone else stays as they are.
 
-      Recalculate payslip works only while the run is Processed. It also puts that person's No Attendance
-      days and penalties back to pending, so decide those before you lock. Check that any Arrears line is
-      still on the payslip afterwards.
+      Recalculate payslip works only while the run is Processed. Review decisions, arrears, and released or
+      paid marks are kept. The reason is shown in the run's Activity.
 
       Amounts cannot be typed straight into a payslip. Use an ad-hoc payment or deduction, an LOP override
       or a statutory override.
@@ -914,7 +917,7 @@ knowledge:
     module: payroll
     pageId: payroll-runs
     actionId: payroll.release-payslips
-    version: 1
+    version: 2
     audience: [ADMIN]
     title: Releasing, emailing and downloading payslips
     synonyms:
@@ -947,6 +950,9 @@ knowledge:
       - Releasing sends no notification, so tell people or use the email option.
       - After an email run you see how many were sent and how many could not be, for example because there
         is no email address.
+      - If payslips are password protected and someone has no PAN on file, no PDF is made for them: it is not
+        emailed, and the zip names them in a "NOT INCLUDED" file. They can still view a released payslip in
+        the app. Add the PAN to send it.
       - Payslips cannot be released early while the run is Open or Processed.
 
       Bulk Download History lists earlier zip downloads with who asked for them, and lets you download the
@@ -956,14 +962,14 @@ knowledge:
       email address.
 
       What the payslip looks like (logo, header, fields, password) is set in Payroll Setup > Payslip
-      Settings. If you unlock and process the month again, release the payslips again.
+      Settings. If you unlock and process the month again, payslips you had released stay released.
 
   - knowledgeId: action.payroll.payments
     type: ACTION
     module: payroll
     pageId: payroll-runs
     actionId: payroll.payments
-    version: 1
+    version: 2
     audience: [ADMIN]
     title: Paying salaries, the bank transfer file and marking as paid
     synonyms:
@@ -996,8 +1002,10 @@ knowledge:
       - People whose net pay is zero or less are not listed.
 
       Someone is missing from the bank transfer file: the file leaves out anyone without a bank account number
-      or IFSC code, and anyone on a payout hold, and does not warn you. Compare the number of people in the file
-      with the Bank transfer group, add the missing bank details and download it again.
+      or IFSC code, anyone on a payout hold and anyone paid by cheque or cash. Manage payments lists them with the
+      reason, and so does the file's "Not included" sheet. Add the missing bank details and download it again.
+
+      If the payroll was recalculated after someone was paid, their row shows the amount that was paid.
 
       The other Payroll Outcome cards show the month's totals: Income Tax (TDS), Provident Fund and Professional
       Tax, plus ESI and Labour Welfare Fund when there is an amount. These are totals for your own filing. OneHR
@@ -1124,9 +1132,10 @@ knowledge:
       Deactivate marks the group as Inactive. It can no longer be chosen for a salary or a recurring payment. Existing people, runs and payslips stay as they are. Pay groups cannot be
       deleted.
 
-      Each pay group has its own runs, Filing Details and Payslip Settings. Before you add a second pay group, note
-      that Process Payroll includes everyone with compensation in force, whichever pay group they were assigned to. With
-      two groups the same person can appear in both runs.
+      Each pay group has its own runs, Filing Details and Payslip Settings. A run pays only the
+      people whose compensation is in its pay group on the last day of the cycle, so open and process a run for every
+      group each month. Someone who moves to another group during a cycle is paid for the whole cycle by the new group.
+      The pay group is chosen when you assign or revise compensation.
 
   - knowledgeId: action.payroll.salary-components
     type: ACTION
@@ -1184,7 +1193,7 @@ knowledge:
     module: payroll
     pageId: payroll-setup
     actionId: payroll.salary-structure
-    version: 1
+    version: 2
     audience: [ADMIN]
     title: Creating and changing salary structures
     synonyms:
@@ -1222,9 +1231,8 @@ knowledge:
       - The same component twice, or more than one balancing remainder.
       - A percentage of a component that is not in the structure, or of itself.
       - A component that has been deactivated. Activate it or remove it from the structure.
-
-      Check that a structure adds up: if fixed amounts and percentages come to more than gross, the balancing remainder goes
-      negative and nothing warns you.
+      - Fixed amounts and percentages that come to more than gross, so that the balancing remainder would be negative for
+        someone. The same check stops you assigning a CTC that is too low for the structure.
 
       Structures cannot be deleted. Deductions such as PF, ESI and Professional Tax are calculated from Statutory
       Compliance, so do not add them to the structure as well.
@@ -1234,7 +1242,7 @@ knowledge:
     module: payroll
     pageId: payroll-setup
     actionId: payroll.assign-compensation
-    version: 1
+    version: 2
     audience: [ADMIN]
     title: Assigning a salary (CTC) or giving a raise
     synonyms:
@@ -1260,16 +1268,16 @@ knowledge:
       What happens:
       - A new entry starts on that date and the previous one ends. Nothing is overwritten, and Compensation History shows
         them all.
-      - A run uses the salary in force on the last day of its cycle for the whole month. A raise dated in the middle of the
-        cycle is paid for the full month, not split.
+      - A change dated inside a cycle splits the month by days: the old salary for the days before the date and the new
+        salary from it.
       - If the run is already processed, process it again.
       - If the date falls in or before a month that is already locked, that month's payslip does not change. The difference
-        is added as arrears to the next payroll, or as a recovery if the pay went down.
+        from that date is added as arrears to the next payroll, or as a recovery if the pay went down.
 
       Rules:
       - Effective from must be later than the start date of the current compensation. You cannot replace or delete an entry
         with the same date. To correct one, add a new entry dated at least a day later.
-      - A structure without components cannot be assigned.
+      - A structure without components cannot be assigned, nor a CTC so low that a component would be negative.
       - There is no approval step: it takes effect as soon as you save. The employee is not notified, but the new CTC is
         visible in their My Finances.
 
@@ -1375,7 +1383,7 @@ knowledge:
     module: payroll
     pageId: payroll-setup
     actionId: payroll.payslip-settings
-    version: 1
+    version: 2
     audience: [ADMIN]
     title: Payslip design, fields and password
     synonyms:
@@ -1394,7 +1402,8 @@ knowledge:
       edit. Click Save Changes when you finish. The logo is saved as soon as you upload it.
 
       - Password: "Enable password protection for payslips". The password is each employee's own PAN in capital letters, so
-        make sure PANs are on file before you turn it on.
+        make sure PANs are on file before you turn it on. Without a PAN no PDF is made for that person: it cannot be
+        downloaded or emailed, but they can still view the payslip in the app.
       - Company Logo: an image under 500 KB (PNG or JPG). Set the side, shape and size, or Remove it.
       - Document Header and Footer Text.
       - Section Headings: rename "Earnings" and "Deductions".
@@ -1442,7 +1451,7 @@ knowledge:
       2. Set Effective From.
       3. Fill in the values your organisation follows:
          - PF: employee rate, employer rate (optional) and the monthly wage ceiling.
-         - ESI: employee rate and the monthly gross pay limit for eligibility.
+         - ESI: employee rate, employer rate (optional) and the monthly gross pay limit for eligibility.
          - Professional Tax: one amount per month.
       4. Click Save.
 
@@ -1454,7 +1463,8 @@ knowledge:
 
       How they are applied:
       - PF is worked out on Basic, up to the ceiling. The employer amount also needs an active "Employer PF" component.
-      - ESI is all or nothing: someone at or above the limit has no ESI that month.
+      - ESI is all or nothing: someone above the limit has no ESI that month, employee or employer share. At exactly the
+        limit both apply. The employer amount needs an active "Employer ESI" component.
       - Professional Tax is one flat amount for the country. It does not vary by state or salary; use an override in the run for
         people who should pay a different amount.
 
@@ -1491,14 +1501,15 @@ knowledge:
       4. The rule starts after the end of the cycle. A run uses the version in force on the cycle's last day.
       5. The salary component is missing or inactive. PF, ESI and Professional Tax need active components named exactly "PF",
          "ESI" and "Professional Tax" in Payroll Setup > Salary Components.
-      6. ESI only: the person's gross pay for the month is at or above the limit, so ESI does not apply. A bonus can push someone
+      6. ESI only: the person's gross pay for the month is above the limit, so ESI does not apply. A bonus can push someone
          over it for that month.
       7. Professional Tax only: it is switched off for the organisation. The switch is "Professional Tax applies" in Employee
          Finances > Configuration.
       8. PF only: it is worked out on the component named "Basic". A structure without a component with that name gives no PF.
       9. Someone entered an override for that person in step 6 of the run.
 
-      For employer PF to appear, the PF rule needs an employer rate and there must be an active "Employer PF" component. To print it on
+      For employer PF or ESI to appear, the rule needs an employer rate and there must be an active "Employer PF" or "Employer ESI"
+      component. To print it on
       the payslip, also turn on "Include employer contributions" in Payslip Settings.
 
       After fixing it, click Process Payroll again. A locked month must be unlocked first, or correct the difference in the next run.
@@ -1553,7 +1564,7 @@ knowledge:
     module: payroll
     pageId: payroll-lop-reversal
     actionId: payroll.lop-reversal
-    version: 1
+    version: 2
     audience: [ADMIN]
     title: Reversing loss of pay from a locked month
     synonyms:
@@ -1577,7 +1588,8 @@ knowledge:
       3. Enter the LOP days to reverse (half days are allowed) and a Reason. The amount is worked out for you.
       4. Attach supporting documents if you have them: up to 5 files, 5 MB each (PDF, Word, Excel, PNG or JPG).
       5. Click Submit for approval.
-      You cannot reverse more days than are left. Pending, approved and processed requests all count; rejected ones do not.
+      You cannot reverse more days than are left. Pending, approved and processed requests count, and so do days already given back by a
+      cancelled leave; rejected requests do not.
 
       Decide:
       1. A different person opens Pending Approvals and clicks the request.
@@ -1585,12 +1597,13 @@ knowledge:
       The person who raised it cannot decide it: "You cannot decide a reversal you requested yourself". So you need two people with
       Configure on the Payroll permission. The requester is notified of the decision; the employee is not.
 
-      Pay it:
-      Approving does not pay the employee. No arrears are created and nothing is added to a payslip.
-      1. In the next open run, add the reversal amount as an ad-hoc payment (step 4 > Adhoc Payments) and process the payroll.
-      2. Open the request under Reversal Requests & Audit and click Mark as processed, to record that it has been paid.
+      How it is paid:
+      Approving adds the amount as arrears. It is paid once, in the employee's next payroll, and the request becomes PROCESSED when that
+      payroll is locked. Do not add an ad-hoc payment for it as well.
+      If the employee has left, no payroll can pay it: include it in the Full & Final settlement, then click Mark as processed. The button
+      appears only for requests that payroll does not pay.
 
-      Statuses: PENDING (waiting for a decision), APPROVED (to be paid), REJECTED (closed; you can raise a new one), PROCESSED (paid and
+      Statuses: PENDING (waiting for a decision), APPROVED (to be paid as arrears), REJECTED (closed; you can raise a new one), PROCESSED (paid and
       closed).
 
       Every step is kept in the request's Audit history. Requests cannot be edited, withdrawn or deleted. Employees and managers cannot

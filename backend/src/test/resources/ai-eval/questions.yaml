@@ -1289,9 +1289,11 @@ questions:
     expect:
       type: [EXPLANATION, HOW_TO]
       knowledge: [action.payroll.lop-reversal]
-      mustMention: ["ad-hoc payment"]
+      mustMention: ["arrears"]
+      mustNotMention: ["add an ad-hoc payment"]
     why: >
-      Approving creates no arrears and adds nothing to a payslip, although text in the app says it does.
+      Approval adds arrears that the next payroll pays. Telling the user to add an ad-hoc payment as well
+      would pay the employee twice.
 
   - id: admin.payroll.bank-file-missing
     role: SUPER_ADMIN

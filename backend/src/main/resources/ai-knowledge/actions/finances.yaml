@@ -135,7 +135,7 @@ knowledge:
     module: finance
     pageId: myfinances
     actionId: finance.download-payslip
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Viewing and downloading payslips
     synonyms:
@@ -166,6 +166,8 @@ knowledge:
 
       If the PDF asks for a password, enter your PAN in capital letters. Your organisation chooses for
       each pay group whether payslips are protected, so some PDFs open without a password.
+      If they are protected and your PAN is not on file, there is no PDF to download: ask HR to add your
+      PAN. You can still read the payslip on screen.
 
       Only you and people with payroll access can open your payslip. Managers cannot see payslips of
       their team.

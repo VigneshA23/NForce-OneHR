@@ -191,7 +191,7 @@ pages:
       - roles: [HR_ADMIN, SUPER_ADMIN]
         label: "LOP Reversal"
         route: /payroll-lop-reversal
-        description: "Raise a request to give back loss of pay wrongly deducted in a locked month, with documents and an audit history. A second person must approve or reject it. Approval does not pay the employee: the amount is added to the next payroll run as an ad-hoc payment. Super Admin only by default."
+        description: "Raise a request to give back loss of pay wrongly deducted in a locked month, with documents and an audit history. A second person must approve or reject it. Once approved, the amount is paid as arrears in the employee's next payroll. Super Admin only by default."
 
   - pageId: my-documents
     module: documents
