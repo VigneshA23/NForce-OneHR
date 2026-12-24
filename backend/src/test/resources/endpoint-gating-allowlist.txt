@@ -16,6 +16,7 @@ AssetController#availableByCategory | SERVICE - permission / eligibility enforce
 AssetController#bulkImport | SERVICE - permission / eligibility enforced in the service
 AssetController#bulkTemplate | SERVICE - permission / eligibility enforced in the service
 AssetController#bulkValidate | SERVICE - permission / eligibility enforced in the service
+AssetController#completeRepair | SERVICE - permission / eligibility enforced in the service
 AssetController#countAssets | SERVICE - permission / eligibility enforced in the service
 AssetController#createAsset | SERVICE - permission / eligibility enforced in the service
 AssetController#deleteAsset | SERVICE - permission / eligibility enforced in the service
@@ -31,6 +32,7 @@ AssetController#reassignAsset | SERVICE - permission / eligibility enforced in t
 AssetController#rejectRequest | SERVICE - permission / eligibility enforced in the service
 AssetController#retireAsset | SERVICE - permission / eligibility enforced in the service
 AssetController#submitRequest | SELF - own data only (ownership checked in the service)
+AssetController#updateAsset | SERVICE - permission / eligibility enforced in the service
 AssetController#withdrawRequest | SELF - own data only (ownership checked in the service)
 AttendanceController#approvers | OPEN - readable by any signed-in user (or public auth flow)
 AttendanceController#checkIn | SELF - own data only (ownership checked in the service)

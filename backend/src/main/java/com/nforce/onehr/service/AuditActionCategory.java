@@ -71,7 +71,7 @@ public enum AuditActionCategory {
             // AssetService — ASSET_REQUEST_SUBMITTED (self-submitted) intentionally omitted
             "ASSET_REQUEST_APPROVED", "ASSET_REQUEST_REJECTED",
             "ASSET_CREATED", "ASSETS_BULK_CREATED", "ASSET_ASSIGNED", "ASSET_REASSIGNED", "ASSET_RETURNED",
-            "ASSET_RETIRED", "ASSET_DELETED", "ASSET_REQUEST_FULFILLED",
+            "ASSET_RETIRED", "ASSET_DELETED", "ASSET_UPDATED", "ASSET_REPAIRED", "ASSET_REQUEST_FULFILLED",
             // EmployeeService — HR Admin's employee create/update path
             "EMPLOYEE_CREATED", "EMPLOYEE_UPDATED",
             // ProfileService — HR correcting an employee's name, date of birth, gender or marital status from their
@@ -191,7 +191,7 @@ public enum AuditActionCategory {
             // HelpdeskService — ticket-created and reply actions are self-submitted/mixed-sender
             // (like the other *_SUBMITTED actions above) and are intentionally omitted; only the
             // two actions that are always an HR/Super Admin operational decision are included.
-            "HELPDESK_TICKET_STATUS_CHANGED", "HELPDESK_TICKET_ASSIGNED",
+            "HELPDESK_TICKET_STATUS_CHANGED", "HELPDESK_TICKET_ASSIGNED", "HELPDESK_TICKET_PRIORITY_CHANGED",
             // BenchStatusService — HR Admin marking/ending an employee's bench status
             "BENCH_STATUS_CHANGE", "INTERNAL_OPPORTUNITY_CLOSED", "PROJECT_ALLOCATION_REMOVED",
             // Talent & Skills (SkillMasterService/ProficiencyLevelService/CertificateCategoryService

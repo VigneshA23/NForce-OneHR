@@ -161,6 +161,14 @@ describe('route guard', () => {
     expect(canAccessPath('/attendance', none, catalogue)).toBe(true);
   });
 
+  it('opens the Approval Center, and nothing else, for a custom role used as an expense stage', () => {
+    expect(canAccessPath('/approvals', perms({}), catalogue)).toBe(false);
+    const stage = { ...perms({}), expenseStageApprover: true };
+    expect(canAccessPath('/approvals', stage, catalogue)).toBe(true);
+    expect(canAccessPath('/documents', stage, catalogue)).toBe(false);
+    expect(canAccessPath('/roles', stage, catalogue)).toBe(false);
+  });
+
   it('fails closed for a listed page until permissions load, and reports not-ready', () => {
     expect(canAccessPath('/roles', null, catalogue)).toBe(false);
     expect(accessReady(null, catalogue)).toBe(false);

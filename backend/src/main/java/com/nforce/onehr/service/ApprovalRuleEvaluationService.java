@@ -85,6 +85,26 @@ public class ApprovalRuleEvaluationService {
                 .orElseGet(this::legacyDefault);
     }
 
+    /**
+     * The same decision, combined with the claim category's own "Second Approval Above" amount (null = none): the
+     * stricter of the two wins. A claim above it always gets the second approval, even when the active rule would let
+     * the manager alone clear it; it never takes a stage away from what the rule requires.
+     */
+    @Transactional(readOnly = true)
+    public Decision evaluateExpense(BigDecimal amount, BigDecimal secondApprovalAbove) {
+        Decision decision = evaluateExpense(amount);
+        if (decision.secondApprovalRequired() || secondApprovalAbove == null || amount.compareTo(secondApprovalAbove) <= 0) return decision;
+        return new Decision(true, List.of(ROLE_MANAGER, ROLE_HR_ADMIN), decision.evaluatedRuleId());
+    }
+
+    /** The stages new expense claims can currently go through, for telling whether a custom role is one of them. */
+    @Transactional(readOnly = true)
+    public List<String> activeExpenseStages() {
+        return ruleRepository.findByRequestTypeAndActiveTrue(REQUEST_TYPE_EXPENSE)
+                .map(rule -> parseStages(rule.getApprovalStages()))
+                .orElse(List.of());
+    }
+
     /** No active rule for this request type: preserve the app's original, unconditional behavior. */
     private Decision legacyDefault() {
         return new Decision(true, List.of(ROLE_MANAGER, "HR_ADMIN"), null);

@@ -82,6 +82,16 @@ public interface ExpenseClaimRepository extends JpaRepository<ExpenseClaim, UUID
          + "WHERE c.status IN :statuses AND u.deletedAt IS NULL")
     List<ExpenseClaim> findByStatusIn(@Param("statuses") Collection<String> statuses);
 
+    // What one person has claimed in a category for one expense date (the category's Daily Limit), leaving out
+    // the given (rejected) statuses.
+    @Query("SELECT COALESCE(SUM(c.amount), 0) FROM ExpenseClaim c WHERE c.employeeUserId = :userId "
+         + "AND c.categoryId = :categoryId AND c.expenseDate = :date AND c.status NOT IN :excluded")
+    BigDecimal sumClaimedOnDate(@Param("userId") UUID userId, @Param("categoryId") Integer categoryId,
+                                @Param("date") LocalDate date, @Param("excluded") Collection<String> excluded);
+
+    // Claims waiting at a stage named after one of these roles (a custom role as an approval stage).
+    boolean existsByStatusAndPendingFinalStageIn(String status, Collection<String> stages);
+
     long countByEmployeeUserIdInAndStatus(List<UUID> employeeUserIds, String status);
 
     @Query("SELECT COALESCE(SUM(c.amount), 0) FROM ExpenseClaim c " +

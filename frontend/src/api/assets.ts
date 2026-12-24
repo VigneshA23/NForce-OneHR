@@ -66,6 +66,8 @@ export interface AssetRequestResponse {
   fulfilledAt: string | null;
   rejectionReason: string | null;
   createdAt: string;
+  /** The signed-in person's own request: someone else decides it. */
+  own?: boolean;
 }
 
 export interface AssetTileEmployee {
@@ -172,6 +174,17 @@ export const assetsApi = {
   validateBulk: (file: File, token: string) => postFile<AssetBulkValidation>('/bulk/validate', file, token),
 
   importBulk: (file: File, token: string) => postFile<{ imported: number; message: string }>('/bulk/import', file, token),
+
+  updateAsset: (assetId: number, payload: {
+    assetTag: string; categoryId: number; brand?: string; model?: string;
+    serialNumber?: string; purchaseDate?: string; purchaseCost?: number;
+    warrantyExpiry?: string; condition?: string; locationId?: string;
+  }, token: string) =>
+    fetch(`${BASE}/${assetId}`, { method: 'PUT', headers: authHeaders(token), body: JSON.stringify(payload) }).then(handle<AssetResponse>),
+
+  /** Back from repair: the asset becomes available again in the given condition (GOOD or FAIR). */
+  completeRepair: (assetId: number, condition: string, token: string) =>
+    fetch(`${BASE}/${assetId}/complete-repair`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify({ condition }) }).then(handle<AssetResponse>),
 
   assignAsset: (assetId: number, employeeUserId: string, token: string) =>
     fetch(`${BASE}/${assetId}/assign`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify({ employeeUserId }) }).then(handle<AssetResponse>),

@@ -44,6 +44,9 @@ export function canAccessPath(
   if (isOwnerOnlyPath(pathname)) return !!permissions?.accountOwner;
   const route = matchRoute(pathname, catalogue);
   if (!route) return true;
+  // A custom role named as an expense approval stage has claims to decide without holding an approve permission.
+  // The server lists only the claims waiting at that stage.
+  if (route.path === '/approvals' && permissions?.expenseStageApprover) return true;
   return hasAnyPermission(permissions, route.requires.map(parseAuthority));
 }
 

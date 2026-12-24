@@ -16,6 +16,8 @@ export interface MyPermissionsResponse {
   fencedPermissions?: string[];
   /** "module:ACTION" -> widest scope this user may assign or remove, from their active delegation grants. */
   delegablePermissions?: Record<string, string>;
+  /** True when a custom role of theirs is a stage of the active expense approval rule: opens the Approval Center for those claims. */
+  expenseStageApprover?: boolean;
 }
 
 /** One page that needs a permission: open when the user holds AT LEAST ONE of `requires` ("module:ACTION:SCOPE").

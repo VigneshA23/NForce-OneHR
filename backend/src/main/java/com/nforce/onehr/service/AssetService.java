@@ -103,22 +103,41 @@ public class AssetService {
                 .build();
         entity = requestRepo.save(entity);
         auditService.log(actor.getId(), "ASSET_REQUEST_SUBMITTED", actor.getId());
-        // Notify manager
+        // Notify the manager, or whoever approves for someone without one
         String requesterName = employeeName(actor.getId());
-        historyRepo.findByEmployeeUserIdAndEffectiveToIsNull(actor.getId())
-                .ifPresent(h -> notificationService.send(h.getManagerUserId(), "ASSET_REQUEST_SUBMITTED",
-                        "Asset Request",
-                        requesterName + " requested " + category.getName() + ". Reason: " + req.getReason().trim(),
-                        "/approvals?type=ASSET_REQUEST"));
+        for (UUID approverId : requestApprovers(actor.getId())) {
+            notificationService.send(approverId, "ASSET_REQUEST_SUBMITTED",
+                    "Asset Request",
+                    requesterName + " requested " + category.getName() + ". Reason: " + req.getReason().trim(),
+                    "/approvals?type=ASSET_REQUEST");
+        }
         return toRequestResponse(entity, category.getName());
     }
 
+    /**
+     * The requester's reporting manager when that person can approve asset requests, otherwise everyone who approves
+     * them for the whole company. Never the requester: nobody decides their own.
+     */
+    private Set<UUID> requestApprovers(UUID requesterId) {
+        Optional<UUID> manager = historyRepo.findByEmployeeUserIdAndEffectiveToIsNull(requesterId)
+                .map(EmployeeManagerHistory::getManagerUserId)
+                .filter(id -> !id.equals(requesterId))
+                .flatMap(userRepo::findById)
+                .filter(m -> m.isActive() && m.getDeletedAt() == null && effectivePermissionService.hasAuthority(m, APPROVE_TEAM))
+                .map(User::getId);
+        if (manager.isPresent()) return Set.of(manager.get());
+        Set<UUID> ids = new LinkedHashSet<>(effectivePermissionService.activeUserIdsWithAuthority("assets", "APPROVE", "ALL"));
+        ids.remove(requesterId);
+        return ids;
+    }
+
+    /** The requester can take back their own request until an asset has been handed over, approved or not. */
     @Transactional
     public AssetRequestResponse withdrawRequest(Long requestId, String actorEmail) {
         User actor = requireActor(actorEmail);
-        AssetRequest req = requireOwnedPendingRequest(requestId, actor.getId());
+        AssetRequest req = requireOwnedOpenRequest(requestId, actor.getId());
 
-        String before = auditSnapshot.toJson(Map.of("status", "PENDING"));
+        String before = auditSnapshot.toJson(Map.of("status", req.getStatus()));
         req.setStatus("WITHDRAWN");
         requestRepo.save(req);
         String after = auditSnapshot.toJson(Map.of("status", "WITHDRAWN"));
@@ -138,8 +157,13 @@ public class AssetService {
     public List<AssetRequestResponse> listPendingForApprover(String actorEmail) {
         User actor = requireActor(actorEmail);
         if (effectivePermissionService.hasAuthority(actor, APPROVE_ALL)) {
-            // HR/Super Admin (assets:APPROVE:ALL) see PENDING (to approve) + APPROVED (ready to fulfill)
-            return toRequestResponses(requestRepo.findByStatusIn(List.of("PENDING", "APPROVED")));
+            // HR/Super Admin (assets:APPROVE:ALL) see PENDING (to approve) + APPROVED (ready to fulfill).
+            // Their own pending request is left out: someone else decides it.
+            List<AssetRequestResponse> open = toRequestResponses(requestRepo.findByStatusIn(List.of("PENDING", "APPROVED")).stream()
+                    .filter(r -> !("PENDING".equals(r.getStatus()) && actor.getId().equals(r.getEmployeeUserId())))
+                    .collect(Collectors.toList()));
+            open.forEach(r -> r.setOwn(actor.getId().equals(r.getEmployeeUserId())));
+            return open;
         }
         // A reporting line alone never exposes a team's requests: the approver permission is required too.
         if (!effectivePermissionService.hasAuthority(actor, APPROVE_TEAM)) {
@@ -171,31 +195,44 @@ public class AssetService {
         notificationService.send(req.getEmployeeUserId(), "ASSET_REQUEST_APPROVED",
                 "Asset Request Approved",
                 "Your " + categoryName(req.getCategoryId()) + " request was approved. HR will fulfill it shortly.",
-                "/assets");
+                "/assets?tab=requests");
         return toRequestResponse(req, categoryName(req.getCategoryId()));
     }
 
+    /**
+     * Rejects a pending request, or one already approved that is no longer needed or can't be met (until an asset
+     * has been handed over). Rejecting an approved request needs a reason, since the employee was told it was approved.
+     */
     @Transactional
     public AssetRequestResponse rejectRequest(Long requestId, String reason, String actorEmail) {
         User actor = requireActor(actorEmail);
-        AssetRequest req = requirePendingRequest(requestId);
+        AssetRequest req = requestRepo.findById(requestId)
+                .orElseThrow(() -> new IllegalArgumentException("Asset request not found"));
+        String was = req.getStatus();
+        if (!"PENDING".equals(was) && !"APPROVED".equals(was)) {
+            throw new IllegalStateException("Only a pending or approved request can be rejected");
+        }
         assertCanDecideRequest(actor, req.getEmployeeUserId());
+        boolean afterApproval = "APPROVED".equals(was);
+        if (afterApproval && (reason == null || reason.isBlank())) {
+            throw new IllegalArgumentException("Give a reason: this request was already approved");
+        }
 
         Map<String, Object> revertBefore = com.nforce.onehr.service.revert.AssetRequestRecallHandler.state(req);
-        String before = auditSnapshot.toJson(Map.of("status", "PENDING"));
+        String before = auditSnapshot.toJson(Map.of("status", was));
         req.setStatus("REJECTED");
         req.setManagerDecidedBy(actor.getId());
         req.setManagerDecidedAt(Instant.now());
         req.setRejectionReason(reason != null ? reason.trim() : null);
         requestRepo.save(req);
-        journalDecision(req, actor, revertBefore, "rejected");
+        journalDecision(req, actor, revertBefore, afterApproval ? "rejected after approval" : "rejected");
         String after = auditSnapshot.toJson(Map.of(
                 "status", "REJECTED", "rejectionReason", req.getRejectionReason() != null ? req.getRejectionReason() : ""));
         auditService.log(actor.getId(), "ASSET_REQUEST_REJECTED", req.getEmployeeUserId(), before, after);
         notificationService.send(req.getEmployeeUserId(), "ASSET_REQUEST_REJECTED",
                 "Asset Request Rejected",
-                "Your " + categoryName(req.getCategoryId()) + " request was rejected." + (reason != null && !reason.isBlank() ? " Reason: " + reason.trim() : ""),
-                "/assets");
+                "Your " + (afterApproval ? "approved " : "") + categoryName(req.getCategoryId()) + " request was rejected." + (reason != null && !reason.isBlank() ? " Reason: " + reason.trim() : ""),
+                "/assets?tab=requests");
         return toRequestResponse(req, categoryName(req.getCategoryId()));
     }
 
@@ -236,6 +273,97 @@ public class AssetService {
         Asset asset = assetRepo.save(newAvailableAsset(req));
         UUID actorId = requireActor(actorEmail).getId();
         auditService.log(actorId, "ASSET_CREATED", actorId);
+        return toAssetResponse(asset);
+    }
+
+    /**
+     * Corrects an asset's details (tag, category, brand, model, serial number, purchase, warranty, condition,
+     * location). Its status and holder only change through assign, return, repair and retire. A retired asset is a
+     * closed record and can't be edited.
+     */
+    @Transactional
+    public AssetResponse updateAsset(Long assetId, CreateAssetRequest req, String actorEmail) {
+        requireAuthority(actorEmail, EDIT_ALL);
+        User actor = requireActor(actorEmail);
+        Asset asset = requireAsset(assetId);
+        if ("RETIRED".equals(asset.getStatus())) {
+            throw new IllegalStateException("A retired asset can't be edited");
+        }
+        String tag = req.getAssetTag().trim();
+        if (!tag.equals(asset.getAssetTag()) && assetRepo.existsByAssetTag(tag)) {
+            throw new IllegalArgumentException("Asset tag already exists: " + tag);
+        }
+        Map<String, Object> was = details(asset);
+        if (!req.getCategoryId().equals(asset.getCategory().getId())) {
+            asset.setCategory(categoryRepo.findById(req.getCategoryId())
+                    .orElseThrow(() -> new IllegalArgumentException("Unknown asset category")));
+        }
+        asset.setAssetTag(tag);
+        asset.setBrand(req.getBrand());
+        asset.setModel(req.getModel());
+        asset.setSerialNumber(req.getSerialNumber());
+        asset.setPurchaseDate(req.getPurchaseDate());
+        asset.setPurchaseCost(req.getPurchaseCost());
+        asset.setWarrantyExpiry(req.getWarrantyExpiry());
+        if (req.getCondition() != null && !req.getCondition().isBlank()) asset.setCondition(req.getCondition());
+        asset.setLocation(req.getLocationId() == null ? null : locationRepo.findById(req.getLocationId())
+                .orElseThrow(() -> new IllegalArgumentException("Unknown location")));
+        asset = assetRepo.save(asset);
+
+        Map<String, Object> now = details(asset);
+        Map<String, Object> changedBefore = new LinkedHashMap<>();
+        Map<String, Object> changedAfter = new LinkedHashMap<>();
+        for (String field : now.keySet()) {
+            if (Objects.equals(was.get(field), now.get(field))) continue;
+            changedBefore.put(field, was.get(field));
+            changedAfter.put(field, now.get(field));
+        }
+        if (!changedAfter.isEmpty()) {
+            // The tag is always recorded, so the entry says which asset it was.
+            changedBefore.put("assetTag", was.get("assetTag"));
+            changedAfter.put("assetTag", tag);
+            auditService.log(actor.getId(), "ASSET_UPDATED", actor.getId(), auditSnapshot.toJson(changedBefore), auditSnapshot.toJson(changedAfter));
+        }
+        return toAssetResponse(asset);
+    }
+
+    private static Map<String, Object> details(Asset a) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("assetTag", a.getAssetTag());
+        m.put("category", a.getCategory().getName());
+        m.put("brand", text(a.getBrand()));
+        m.put("model", text(a.getModel()));
+        m.put("serialNumber", text(a.getSerialNumber()));
+        m.put("purchaseDate", text(a.getPurchaseDate()));
+        m.put("purchaseCost", a.getPurchaseCost() == null ? "" : a.getPurchaseCost().stripTrailingZeros().toPlainString());
+        m.put("warrantyExpiry", text(a.getWarrantyExpiry()));
+        m.put("condition", text(a.getCondition()));
+        m.put("location", a.getLocation() == null ? "" : text(a.getLocation().getName()));
+        return m;
+    }
+
+    private static String text(Object v) {
+        return v == null ? "" : v.toString();
+    }
+
+    /** An asset returned damaged comes back from repair: it is available to hand out again, in the condition given. */
+    @Transactional
+    public AssetResponse completeRepair(Long assetId, String condition, String actorEmail) {
+        requireAuthority(actorEmail, EDIT_ALL);
+        User actor = requireActor(actorEmail);
+        Asset asset = requireAsset(assetId);
+        if (!"IN_REPAIR".equals(asset.getStatus())) {
+            throw new IllegalStateException("Asset is not in repair");
+        }
+        if (!"GOOD".equals(condition) && !"FAIR".equals(condition)) {
+            throw new IllegalArgumentException("Choose the condition after repair: Good or Fair. An asset that can't be repaired should be retired.");
+        }
+        String before = auditSnapshot.toJson(Map.of("assetTag", asset.getAssetTag(), "status", "IN_REPAIR", "condition", text(asset.getCondition())));
+        asset.setStatus("AVAILABLE");
+        asset.setCondition(condition);
+        assetRepo.save(asset);
+        String after = auditSnapshot.toJson(Map.of("assetTag", asset.getAssetTag(), "status", "AVAILABLE", "condition", condition));
+        auditService.log(actor.getId(), "ASSET_REPAIRED", actor.getId(), before, after);
         return toAssetResponse(asset);
     }
 
@@ -306,10 +434,7 @@ public class AssetService {
         assetRepo.save(asset);
         String after = auditSnapshot.toJson(Map.of("status", "ASSIGNED", "assignedTo", req.getEmployeeUserId().toString()));
         auditService.log(actor.getId(), "ASSET_ASSIGNED", req.getEmployeeUserId(), before, after);
-        notificationService.send(req.getEmployeeUserId(), "ASSET_ASSIGNED",
-                "Asset Assigned",
-                asset.getAssetTag() + " (" + asset.getCategory().getName() + ") has been assigned to you.",
-                "/assets");
+        notifyAssigned(asset, req.getEmployeeUserId());
         return toAssetResponse(asset);
     }
 
@@ -340,7 +465,16 @@ public class AssetService {
 
         String after = auditSnapshot.toJson(Map.of("assignedTo", req.getEmployeeUserId().toString()));
         auditService.log(actor.getId(), "ASSET_REASSIGNED", req.getEmployeeUserId(), before, after);
+        notifyAssigned(asset, req.getEmployeeUserId());
         return toAssetResponse(asset);
+    }
+
+    /** Opens the holder's own assets, where they acknowledge it. */
+    private void notifyAssigned(Asset asset, UUID employeeUserId) {
+        notificationService.send(employeeUserId, "ASSET_ASSIGNED",
+                "Asset Assigned",
+                asset.getAssetTag() + " (" + asset.getCategory().getName() + ") has been assigned to you.",
+                "/assets?tab=assets");
     }
 
     @Transactional
@@ -453,7 +587,7 @@ public class AssetService {
         notificationService.send(assetReq.getEmployeeUserId(), "ASSET_REQUEST_FULFILLED",
                 "Asset Request Fulfilled",
                 "Your " + categoryName(assetReq.getCategoryId()) + " request has been fulfilled. " + asset.getAssetTag() + " is now assigned to you.",
-                "/assets");
+                "/assets?tab=assets");
         return toRequestResponse(assetReq, categoryName(assetReq.getCategoryId()));
     }
 
@@ -589,15 +723,15 @@ public class AssetService {
     // Ownership + status check for self-service withdrawal — {id} in the URL is client-supplied,
     // so unlike requirePendingRequest (used only by approver actions, which separately verify
     // approval authority via assertCanDecideRequest), this must verify the caller IS the
-    // requester, not just that the request exists and is PENDING.
-    private AssetRequest requireOwnedPendingRequest(Long requestId, UUID actorId) {
+    // requester, not just that the request exists and is still open.
+    private AssetRequest requireOwnedOpenRequest(Long requestId, UUID actorId) {
         AssetRequest req = requestRepo.findById(requestId)
                 .orElseThrow(() -> new IllegalArgumentException("Asset request not found"));
         if (!req.getEmployeeUserId().equals(actorId)) {
             throw new AccessDeniedException("You can only withdraw your own requests");
         }
-        if (!"PENDING".equals(req.getStatus())) {
-            throw new IllegalStateException("Only pending requests can be withdrawn");
+        if (!"PENDING".equals(req.getStatus()) && !"APPROVED".equals(req.getStatus())) {
+            throw new IllegalStateException("Only a pending or approved request can be withdrawn");
         }
         return req;
     }

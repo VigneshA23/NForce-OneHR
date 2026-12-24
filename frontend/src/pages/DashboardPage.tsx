@@ -821,7 +821,7 @@ export function QuickActions({ actions }: { actions: QuickActionItem[] }) {
 export const EMPLOYEE_QUICK_ACTIONS: QuickActionItem[] = [
   { icon: Calendar,   label: 'Apply Leave',     sub: 'Request time off',        path: '/leave',     color: '#4E9EE8' },
   { icon: HelpCircle, label: 'Raise a Ticket',  sub: 'Report an issue or query', path: '/help',     color: '#8B5CF6' },
-  { icon: Zap,        label: 'Submit Expense',   sub: 'Log reimbursement claim', path: '/assets',   color: '#E0A93B' },
+  { icon: Zap,        label: 'Submit Expense',   sub: 'Log reimbursement claim', path: '/assets?tab=claims',   color: '#E0A93B' },
   { icon: FileText,   label: 'My Requests',      sub: 'Track your submissions',  path: '/requests', color: '#2FB67C' },
 ];
 
