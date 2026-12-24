@@ -18,10 +18,17 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class ProbationController {
 
+    /**
+     * Who may read probation data. The probation list lives on the Onboarding page, so whoever runs
+     * onboarding org-wide sees it as well as whoever sees the whole employee master. An HR Admin
+     * role tightened to employees:VIEW:TEAM would otherwise lose the module altogether.
+     */
+    static final String CAN_VIEW = "hasAuthority('employees:VIEW:ALL') or hasAuthority('onboarding:VIEW:ALL')";
+
     private final ProbationService probationService;
 
     @GetMapping("/settings")
-    @PreAuthorize("hasAuthority('employees:VIEW:ALL') or hasAuthority('user_management:CREATE:ALL')")
+    @PreAuthorize(CAN_VIEW + " or hasAuthority('user_management:CREATE:ALL')")
     public SettingsDto settings() {
         return probationService.settings();
     }
@@ -34,7 +41,7 @@ public class ProbationController {
 
     /** The policy's end date for a new joiner — used by the Add Employee wizard. */
     @GetMapping("/default-end-date")
-    @PreAuthorize("hasAuthority('employees:CREATE:ALL') or hasAuthority('user_management:CREATE:ALL') or hasAuthority('employees:VIEW:ALL')")
+    @PreAuthorize(CAN_VIEW + " or hasAuthority('employees:CREATE:ALL') or hasAuthority('user_management:CREATE:ALL')")
     public DefaultEndDate defaultEndDate(@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate joiningDate,
                                          @RequestParam(required = false) String employmentType) {
         return probationService.defaultFor(joiningDate, employmentType);
@@ -42,13 +49,13 @@ public class ProbationController {
 
     /** filter: ACTIVE (default), ENDING_SOON, OVERDUE, CONFIRMED, NOT_SET, ALL. */
     @GetMapping("/employees")
-    @PreAuthorize("hasAuthority('employees:VIEW:ALL')")
+    @PreAuthorize(CAN_VIEW)
     public ListResponse list(@RequestParam(required = false) String filter) {
         return probationService.list(filter);
     }
 
     @GetMapping("/employees/{userId}")
-    @PreAuthorize("hasAuthority('employees:VIEW:ALL')")
+    @PreAuthorize(CAN_VIEW)
     public Detail detail(@PathVariable UUID userId) {
         return probationService.detail(userId);
     }

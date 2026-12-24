@@ -540,10 +540,10 @@ export default function OnboardingPage() {
   const can = useCan();
   const { showToast } = useToast();
   const [tab, setTab] = useState<OnboardingTab>('pending');
-  // Onboarding → Probation: the org-wide probation list (needs employees:VIEW:ALL). ?tab=probation is
+  // Onboarding → Probation: the org-wide probation list (employees:VIEW:ALL or onboarding:VIEW:ALL, as the API allows). ?tab=probation is
   // where probation notifications link to.
   const [searchParams, setSearchParams] = useSearchParams();
-  const canSeeProbation = can('employees', 'VIEW');
+  const canSeeProbation = can('employees', 'VIEW') || can('onboarding', 'VIEW');
   const view: 'onboarding' | 'probation' = canSeeProbation && searchParams.get('tab') === 'probation' ? 'probation' : 'onboarding';
   const setView = (v: 'onboarding' | 'probation') => setSearchParams(v === 'probation' ? { tab: 'probation' } : {}, { replace: true });
   const [search, setSearch] = useState('');

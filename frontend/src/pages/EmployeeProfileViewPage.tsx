@@ -517,7 +517,7 @@ export default function EmployeeProfileViewPage() {
           } : d)} />
       )}
       {activeTab === 'job' && <JobContent profile={p} l2Manager={l2Manager} directReports={directReports} token={token}
-        canViewProbation={can('employees', 'VIEW')} canManageProbation={can('employees', 'EDIT')} />}
+        canViewProbation={can('employees', 'VIEW') || can('onboarding', 'VIEW')} canManageProbation={can('employees', 'EDIT')} />}
       {activeTab === 'skills' && <SkillsContent data={data} />}
     </div>
   );
