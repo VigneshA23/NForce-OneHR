@@ -3,6 +3,7 @@ package com.nforce.onehr.repository;
 import com.nforce.onehr.entity.BenchStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.util.Collection;
@@ -17,8 +18,10 @@ public interface BenchStatusRepository extends JpaRepository<BenchStatus, UUID> 
 
     Optional<BenchStatus> findByEmployeeUserIdAndActiveTrue(UUID employeeUserId);
 
-    /** US-A02: the active bench rows for an already-scoped set of employees. */
-    List<BenchStatus> findByActiveTrueAndEmployeeUserIdIn(Collection<UUID> employeeUserIds);
+    /** US-A02: {@link #findActiveForActiveEmployees()} for an already-scoped set of employees. */
+    @Query("SELECT b FROM BenchStatus b WHERE b.active = true AND b.employeeUserId IN :employeeUserIds AND EXISTS "
+            + "(SELECT 1 FROM Employee e WHERE e.userId = b.employeeUserId AND e.user.deletedAt IS NULL AND e.user.active = true)")
+    List<BenchStatus> findActiveForActiveEmployeesIn(@Param("employeeUserIds") Collection<UUID> employeeUserIds);
 
     /** Every active episode: the nightly job, the HR list, the dashboard and the cost view all start here. */
     List<BenchStatus> findByActiveTrue();
@@ -27,7 +30,7 @@ public interface BenchStatusRepository extends JpaRepository<BenchStatus, UUID> 
 
     /**
      * Active episodes whose employee is still active and not deleted: what the headcount, bench %
-     * and aggregate cost count. An episode left open when its employee was made inactive stays in
+     * and aggregate cost count, and who the bench list counts as on bench. An episode left open when its employee was made inactive stays in
      * {@link #findByActiveTrue()} (so HR can still see and end it) but is no longer on the books.
      */
     @Query("SELECT b FROM BenchStatus b WHERE b.active = true AND EXISTS (SELECT 1 FROM Employee e "

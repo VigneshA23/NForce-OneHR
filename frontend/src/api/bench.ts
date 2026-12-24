@@ -86,6 +86,8 @@ export interface BenchListRow {
   agingBucket: string | null;
   matchScore: number;
   skills: string[];
+  /** False = deactivated or deleted while on bench: not counted as on bench, listed only so the record can be ended. */
+  employeeActive: boolean;
 }
 
 export interface BenchDashboard {
@@ -122,7 +124,7 @@ export interface EndBenchPayload {
 export interface CompensationBand { id: string; bandLabel: string; avgCtc: number }
 export interface BandAssignment { employeeId: string; employeeName: string; bandId: string; bandLabel: string }
 
-export interface EligibleEmployee { userId: string; fullName: string; employeeCode: string; }
+export interface EligibleEmployee { userId: string; fullName: string; employeeCode: string; joiningDate: string | null; }
 
 export const benchApi = {
   eligibleEmployees: (token: string) =>

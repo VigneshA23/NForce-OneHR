@@ -109,6 +109,19 @@ class BenchReportServiceTest {
     }
 
     @Test
+    void list_countsAsOnBenchExactlyWhoTheDashboardCounts_andKeepsTheOthersSoTheyCanBeEnded() {
+        // Bob's account was deactivated while his bench episode was open.
+        when(benchRepository.findActiveForActiveEmployees()).thenReturn(List.of(
+                bench(ann, 40, "31-60 days"), bench(cat, 50, "31-60 days")));
+
+        List<BenchListRow> rows = service.list(null, null, "OR");
+
+        assertEquals(List.of("Cat", "Ann"), rows.stream().filter(BenchListRow::employeeActive).map(BenchListRow::employeeName).toList());
+        assertEquals(List.of("Bob"), rows.stream().filter(r -> !r.employeeActive()).map(BenchListRow::employeeName).toList());
+        assertEquals(service.dashboard().benchedCount(), rows.stream().filter(BenchListRow::employeeActive).count());
+    }
+
+    @Test
     void list_skillsOr_keepsAnyMatch_andRanksByMatchThenIdleness() {
         List<BenchListRow> rows = service.list(null, Set.of(javaId, sql), "OR");
 

@@ -74,6 +74,32 @@ function EndBenchPanel({ token, row, onDone, onCancel }: { token: string; row: B
   );
 }
 
+function BenchTable({ rows, selectedSkillCount, onEnd }: { rows: BenchListRow[]; selectedSkillCount: number; onEnd?: (row: BenchListRow) => void }) {
+  return (
+    <table className="nf-bn-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
+      <thead>
+        <tr>
+          <th style={th}>Employee</th><th style={th}>Reason</th><th style={th}>Days</th><th style={th}>Bucket</th>
+          {selectedSkillCount > 0 && <th style={th}>Match</th>}<th style={th}>Skills</th><th style={th} />
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map(r => (
+          <tr key={r.id}>
+            <td style={td}><PersonCell userId={r.employeeId} name={r.employeeName} /></td>
+            <td style={td}>{BENCH_REASON_LABELS[r.reasonCode]}</td>
+            <td style={td}><Pill tone="warn">{r.daysOnBench} days</Pill></td>
+            <td style={td}>{r.agingBucket ? <Pill tone="info">{r.agingBucket}</Pill> : '-'}</td>
+            {selectedSkillCount > 0 && <td style={td}><Pill tone="ok">{r.matchScore}/{selectedSkillCount}</Pill></td>}
+            <td style={td}>{r.skills.length ? <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>{r.skills.map(sk => <span key={sk} className="nf-bn-chip is-static">{sk}</span>)}</div> : <span style={{ color: 'var(--txt-dim)' }}>-</span>}</td>
+            <td style={{ ...td, textAlign: 'right' }}>{onEnd && <button type="button" style={ghostBtn} onClick={() => onEnd(r)}>End bench</button>}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 /** US-A04 aging filter + US-A08 skill search + US-A09 export of exactly what is on screen + US-A06 end. */
 export default function BenchListSection({ token }: { token: string }) {
   const can = useCan();
@@ -85,7 +111,10 @@ export default function BenchListSection({ token }: { token: string }) {
   const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
   const [skillQuery, setSkillQuery] = useState('');
   const [mode, setMode] = useState<'AND' | 'OR'>('OR');
-  const [rows, setRows] = useState<BenchListRow[] | null>(null);
+  const [allRows, setRows] = useState<BenchListRow[] | null>(null);
+  // Counted exactly like the Overview: active employees only. The rest are listed apart so HR can end them.
+  const rows = useMemo(() => allRows?.filter(r => r.employeeActive) ?? null, [allRows]);
+  const inactiveRows = useMemo(() => allRows?.filter(r => !r.employeeActive) ?? [], [allRows]);
   const benchPaged = usePaged(rows ?? []);
   const [error, setError] = useState('');
   const [ending, setEnding] = useState<BenchListRow | null>(null);
@@ -187,31 +216,21 @@ export default function BenchListSection({ token }: { token: string }) {
         <ErrorBox message={error} />
         {!rows ? <Empty>Loading…</Empty> : rows.length === 0 ? <Empty>No benched employees match these filters</Empty> : (
           <>
-          <table className="nf-bn-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
-            <thead>
-              <tr>
-                <th style={th}>Employee</th><th style={th}>Reason</th><th style={th}>Days</th><th style={th}>Bucket</th>
-                {selectedSkills.length > 0 && <th style={th}>Match</th>}<th style={th}>Skills</th><th style={th} />
-              </tr>
-            </thead>
-            <tbody>
-              {benchPaged.pageRows.map(r => (
-                <tr key={r.id}>
-                  <td style={td}><PersonCell userId={r.employeeId} name={r.employeeName} /></td>
-                  <td style={td}>{BENCH_REASON_LABELS[r.reasonCode]}</td>
-                  <td style={td}><Pill tone="warn">{r.daysOnBench} days</Pill></td>
-                  <td style={td}>{r.agingBucket ? <Pill tone="info">{r.agingBucket}</Pill> : '-'}</td>
-                  {selectedSkills.length > 0 && <td style={td}><Pill tone="ok">{r.matchScore}/{selectedSkills.length}</Pill></td>}
-                  <td style={td}>{r.skills.length ? <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>{r.skills.map(sk => <span key={sk} className="nf-bn-chip is-static">{sk}</span>)}</div> : <span style={{ color: 'var(--txt-dim)' }}>-</span>}</td>
-                  <td style={{ ...td, textAlign: 'right' }}>{can('bench', 'EDIT') && <button type="button" style={ghostBtn} onClick={() => setEnding(r)}>End bench</button>}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <BenchTable rows={benchPaged.pageRows} selectedSkillCount={selectedSkills.length} onEnd={can('bench', 'EDIT') ? setEnding : undefined} />
           <TablePagination {...benchPaged.pagerProps} noun="employees" />
           </>
         )}
       </div>
+
+      {inactiveRows.length > 0 && (
+        <div style={{ ...card, marginTop: 12 }}>
+          <CardTitle icon={<UserCheck size={16} />}>Bench records to close ({inactiveRows.length})</CardTitle>
+          <div style={{ fontSize: 12, color: 'var(--txt-mut)', marginBottom: 10 }}>
+            These people are no longer active, but their bench record is still open. They are not counted as on bench.
+          </div>
+          <BenchTable rows={inactiveRows} selectedSkillCount={selectedSkills.length} onEnd={can('bench', 'EDIT') ? setEnding : undefined} />
+        </div>
+      )}
     </div>
   );
 }
