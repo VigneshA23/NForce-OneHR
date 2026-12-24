@@ -57,15 +57,15 @@ pages:
       - roles: [EMPLOYEE]
         label: "Leave & Holidays"
         route: /leave
-        description: "Apply for, edit, withdraw or cancel leave, take optional holidays, see your balances, leave history and ledger, and view the holiday calendar for your location."
+        description: "Apply for, edit, withdraw or cancel leave, take optional holidays, see your balances, Comp-Off, leave history and ledger, and view the holiday calendar for your location."
       - roles: [MANAGER]
-        label: "Team Leave & Holidays"
+        label: "Leave & Holidays"
         route: /leave
-        description: "Your own leave: apply, edit, withdraw or cancel, balances, history and ledger, plus the holiday calendar. Your team's leave is on My Team, Home and Reports, and requests to decide are in the Approval Center."
+        description: "Your own leave: apply, edit, withdraw or cancel, balances, Comp-Off, history and ledger, plus the holiday calendar. Your team's leave is on My Team, Home and Reports, and requests to decide are in the Approval Center."
       - roles: [HR_ADMIN, SUPER_ADMIN]
-        label: "Leave Administration"
+        label: "Leave & Holidays"
         route: /leave
-        description: "Your own leave, balances, history and ledger, plus the Holidays tab, where you add, edit and delete holidays and set each location's optional holiday allowance. Leave types, plans and other people's balances are on Organization Structure, Leave tab."
+        description: "Your own leave, balances, Comp-Off, history and ledger, plus the Holidays tab, where you add, edit and delete holidays and set each location's optional holiday allowance. Leave types, plans and other people's balances are on Organization Structure, Leave tab."
 
   - pageId: requests
     module: requests
@@ -147,7 +147,7 @@ pages:
       - roles: [MANAGER, HR_ADMIN, SUPER_ADMIN]
         label: "Comp-Off Management"
         route: /comp-off-management
-        description: "Comp-Off earned, available, used, pending and expired by employee and department, with filters and Excel export, plus the credits and the rules in force. Managers see their direct reports, HR Admins and Super Admins everyone. View only for Managers and HR Admins: only a Super Admin approves credits, adjusts balances, runs detection or changes the policy and rules."
+        description: "Comp-Off earned, available, used, pending and expired by employee and department, with filters and Excel export, plus the credits and the rules in force. Managers see their direct reports, HR Admins and Super Admins everyone. People who approve leave also decide credits here; only a Super Admin adjusts balances, runs detection or changes the policy and rules."
 
   - pageId: exit
     module: exit
@@ -309,7 +309,7 @@ pages:
       - roles: [MANAGER, HR_ADMIN, SUPER_ADMIN]
         label: "Approval Center"
         route: /approvals
-        description: "One queue for everything awaiting your decision: Leave and leave cancellations, Comp-Off leave, Regularization, Expense, Asset Request, Work From Home, Partial Day, Overtime, Help Content and employee bank or ID changes. Also where you hand your leave approvals to someone while you are away."
+        description: "One queue for everything awaiting your decision: Leave and leave cancellations, Comp-Off leave and credits, Regularization, Expense, Asset Request, Work From Home, Partial Day, Overtime, Help Content and employee bank or ID changes. Also where you hand your leave approvals to someone while you are away."
 
   - pageId: exceptions
     module: attendance

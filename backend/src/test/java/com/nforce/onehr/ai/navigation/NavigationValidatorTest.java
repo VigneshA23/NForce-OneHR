@@ -84,7 +84,7 @@ class NavigationValidatorTest {
                 assertThat(validator.validate(page, superAdmin)).as(page).isPresent();
             }
             assertThat(validator.validate("organization", superAdmin).orElseThrow().getLabel()).isEqualTo("Organization Structure");
-            assertThat(validator.validate("leave", superAdmin).orElseThrow().getLabel()).isEqualTo("Leave Administration");
+            assertThat(validator.validate("leave", superAdmin).orElseThrow().getLabel()).isEqualTo("Leave & Holidays");
         }
 
         @Test

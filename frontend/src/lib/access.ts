@@ -69,7 +69,8 @@ export function navLabel(key: string, fallback: string, permissions: MyPermissio
     case 'attendance':
       return has('attendance', 'VIEW', 'ALL') ? 'Attendance Administration' : has('attendance', 'VIEW', 'TEAM') ? 'Team Attendance' : 'My Attendance';
     case 'leave':
-      return has('leave', 'VIEW', 'ALL') ? 'Leave Administration' : has('leave', 'VIEW', 'TEAM') ? 'Team Leave & Holidays' : 'Leave & Holidays';
+      // One's own leave and the holidays for everyone; other people's leave is on My Team, Home and Reports.
+      return 'Leave & Holidays';
     case 'requests':
       return has('helpdesk', 'VIEW', 'ALL') ? 'HR Service Requests' : 'My Requests';
     case 'assets':

@@ -829,7 +829,7 @@ export const MANAGER_QUICK_ACTIONS: QuickActionItem[] = [
   { icon: CheckSquare, label: 'Approval Center',      sub: 'Process pending requests',  path: '/approvals',  color: '#2FB67C' },
   { icon: Users,       label: 'My Team',              sub: 'View your direct reports',  path: '/my-team',    color: '#4E9EE8' },
   { icon: Clock,       label: 'Team Attendance',      sub: 'Monitor team check-ins',    path: '/attendance', color: '#E0A93B' },
-  { icon: Calendar,    label: 'Team Leave',           sub: 'Leave & holidays overview', path: '/leave',      color: '#8B5CF6' },
+  { icon: Calendar,    label: 'Leave & Holidays',     sub: 'Your leave and holidays',   path: '/leave',      color: '#8B5CF6' },
 ];
 
 export const HR_ADMIN_QUICK_ACTIONS: QuickActionItem[] = [
@@ -1544,12 +1544,12 @@ const ROLE_LABELS: Record<string, string> = {
 const APPROVAL_TYPE_COLORS: Record<string, string> = {
   LEAVE: '#4E9EE8', REGULARIZATION: '#2FB67C',
   EXPENSE: '#8B5CF6', ASSET_REQUEST: '#F97316', WFH: '#EC4899',
-  PARTIAL_DAY: '#14B8A6', OVERTIME: '#6366F1', HELP_CONTENT: '#6B7280',
+  PARTIAL_DAY: '#14B8A6', OVERTIME: '#6366F1', HELP_CONTENT: '#6B7280', COMP_OFF_CREDIT: '#0EA5A4',
 };
 const APPROVAL_TYPE_LABELS: Record<string, string> = {
   LEAVE: 'Leave', REGULARIZATION: 'Regularization',
   EXPENSE: 'Expense', ASSET_REQUEST: 'Asset Request', WFH: 'WFH',
-  PARTIAL_DAY: 'Partial Day', OVERTIME: 'Overtime', HELP_CONTENT: 'Document Review',
+  PARTIAL_DAY: 'Partial Day', OVERTIME: 'Overtime', HELP_CONTENT: 'Document Review', COMP_OFF_CREDIT: 'Comp-Off Credit',
 };
 const AUDIT_GROUP_COLOR: Record<string, string> = {
   EMPLOYEE: '#4E9EE8', ATTENDANCE: '#2FB67C', LEAVE: '#E0A93B',
