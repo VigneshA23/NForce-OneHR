@@ -10,7 +10,9 @@ import com.nforce.onehr.exception.GovernanceBoundaryException;
 import com.nforce.onehr.exception.HighRiskConfirmationRequiredException;
 import com.nforce.onehr.security.EffectivePermissionService;
 import com.nforce.onehr.security.ForceLogoutBroadcaster;
+import com.nforce.onehr.util.DateOfBirthRule;
 import com.nforce.onehr.util.RoleUtils;
+import com.nforce.onehr.util.TemporaryPassword;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -19,7 +21,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -32,7 +33,6 @@ import java.util.stream.Collectors;
 public class UserManagementService {
 
     private static final Set<String> PHASE1_ROLES = Set.of("EMPLOYEE", "MANAGER", "HR_ADMIN", "SUPER_ADMIN");
-    private static final SecureRandom RANDOM = new SecureRandom();
     // Assigning or removing ANY role - including the one picked when creating a user - needs this
     // on top of the endpoint's own user_management permission (see validateRoleChange).
     private static final String ASSIGN_ROLES_AUTHORITY = "user_roles:EDIT:ALL";
@@ -107,9 +107,6 @@ public class UserManagementService {
         return !userRepository.existsByEmailAndDeletedAtIsNull(email.toLowerCase().trim());
     }
 
-    /** Youngest age an employee can be added at. */
-    static final int MINIMUM_WORKING_AGE = 18;
-
     /** Step 1 of the Create Employee form, enforced on the server too so a direct API call cannot skip it. */
     void validateBasicDetails(CreateUserRequest req) {
         String company = req.getEmail() == null ? "" : req.getEmail().trim();
@@ -124,15 +121,7 @@ public class UserManagementService {
             throw new IllegalArgumentException("Emergency contact phone must be different from the phone number.");
         }
         LocalDate dob = req.getDateOfBirth();
-        if (dob != null) {
-            LocalDate today = LocalDate.now(ZoneId.of(attendanceProperties.getZone()));
-            if (dob.isAfter(today)) {
-                throw new IllegalArgumentException("Date of birth cannot be in the future.");
-            }
-            if (dob.isAfter(today.minusYears(MINIMUM_WORKING_AGE))) {
-                throw new IllegalArgumentException("The employee must be at least " + MINIMUM_WORKING_AGE + " years old.");
-            }
-        }
+        if (dob != null) DateOfBirthRule.check(dob, LocalDate.now(ZoneId.of(attendanceProperties.getZone())));
     }
 
     private static String digitsOf(String value) {
@@ -171,7 +160,7 @@ public class UserManagementService {
         // Up front, before the employee code sequence is consumed or anything is saved.
         if (req.getManagerId() != null) requireEligibleReportingManager(req.getManagerId());
 
-        String tempPassword = generateTempPassword();
+        String tempPassword = TemporaryPassword.generate();
         User newUser = User.builder()
                 .email(req.getEmail().toLowerCase().trim())
                 .passwordHash(passwordEncoder.encode(tempPassword))
@@ -404,15 +393,34 @@ public class UserManagementService {
         boolean managerChanged = false;
         boolean emailChanged = false;
         String oldEmail = null;
+        // Clearing is always asked for by name: a null id above only ever means "not sent".
+        boolean clearBusinessUnit = req.clears(UpdateUserRequest.BUSINESS_UNIT);
+        boolean clearManager = req.clears(UpdateUserRequest.REPORTING_MANAGER) && currentManagerId != null;
+        if (clearManager) {
+            String roleAfter = req.getRole() != null && !req.getRole().isBlank() ? req.getRole().toUpperCase() : currentRole;
+            if (req.getManagerId() != null || !"SUPER_ADMIN".equals(roleAfter)) {
+                throw new IllegalArgumentException("Reporting Manager is required for this role.");
+            }
+        }
 
         // Role/manager/department/designation/employment type imply active employment — for a
         // deactivated user these are blocked behind an explicit confirmation (name, location,
         // shift and other offboarding-correction fields stay editable unconditionally). The
         // server is the real boundary here, not just the edit form's disabled inputs.
         if (!target.isActive() && !req.isConfirmInactiveEdit()
-                && changesGatedUserFields(emp, currentRole, currentManagerId, req)) {
+                && (clearManager || changesGatedUserFields(emp, currentRole, currentManagerId, req))) {
             throw new IllegalArgumentException(
                     "This user is inactive. Confirm the change to update Role, Manager, Department, Designation, or Employment Type for an inactive user.");
+        }
+
+        // The joining date is saved with the rest of the form (one transaction), so a refused change never leaves half
+        // of it behind. First, because the default probation date is worked out from the employment type held until now.
+        LocalDate oldJoiningDate = emp.getJoiningDate();
+        boolean joiningDateChanged = req.getJoiningDate() != null && !req.getJoiningDate().equals(oldJoiningDate);
+        if (joiningDateChanged) {
+            emp.setJoiningDate(req.getJoiningDate());
+            // A probation end date still on the policy default moves with the joining date.
+            probationService.onJoiningDateChanged(emp, oldJoiningDate, actor.getId());
         }
 
         if (req.getFullName() != null && !req.getFullName().isBlank()) {
@@ -446,7 +454,12 @@ public class UserManagementService {
             emp.setWorkMode(req.getWorkMode());
             forceLogoutRequired = true;
         }
-        if (req.getBusinessUnitId() != null) {
+        if (clearBusinessUnit) {
+            if (emp.getBusinessUnit() != null) {
+                emp.setBusinessUnit(null);
+                forceLogoutRequired = true;
+            }
+        } else if (req.getBusinessUnitId() != null) {
             BusinessUnit newBusinessUnit = businessUnitRepository.findById(req.getBusinessUnitId()).orElse(null);
             UUID currentBusinessUnitId = emp.getBusinessUnit() != null ? emp.getBusinessUnit().getId() : null;
             UUID newBusinessUnitId = newBusinessUnit != null ? newBusinessUnit.getId() : null;
@@ -594,7 +607,11 @@ public class UserManagementService {
         }
 
         // Manager change — effective-dating: close current, insert new
-        if (req.getManagerId() != null) {
+        if (clearManager) {
+            historyRepository.closeCurrentEntry(userId, LocalDateTime.now());
+            forceLogoutRequired = true;
+            managerChanged = true;
+        } else if (req.getManagerId() != null) {
             if (!Objects.equals(currentManagerId, req.getManagerId())) {
                 validateNoCycle(userId, req.getManagerId());
                 requireEligibleReportingManager(req.getManagerId());
@@ -649,6 +666,7 @@ public class UserManagementService {
 
         String after = auditSnapshot.toJson(userSnapshot(emp, target));
         auditService.log(actor.getId(), "USER_UPDATED", userId, before, after);
+        if (joiningDateChanged) auditJoiningDate(actor, emp, oldJoiningDate, req.getJoiningDateNote());
         journalFieldChanges(emp, target, revertBefore, managerChanged ? req.getManagerId() : currentManagerId, actor);
 
         if (forceLogoutRequired) {
@@ -659,10 +677,9 @@ public class UserManagementService {
     }
 
     /**
-     * Super Admin only (enforced at the controller). Joining date drives probation,
-     * leave accrual and seniority elsewhere in the system, so it's deliberately not
-     * part of the general updateUser fields — every change goes through here with a
-     * mandatory audit trail of the old date, new date, and the reason.
+     * Super Admin only (enforced at the controller). Changes the joining date on its own. The Edit User form sends it
+     * with the rest of its fields instead (updateUser), so everything is saved or refused together; both keep the same
+     * audit trail of the old date, new date, and the reason.
      */
     @Transactional
     public EmployeeResponse updateJoiningDate(UUID userId, UpdateJoiningDateRequest req, String actorEmail) {
@@ -672,7 +689,6 @@ public class UserManagementService {
         User target = emp.getUser();
         assertCanManage(actor, target, "edit");
 
-        String before = auditSnapshot.toJson(Map.of("joiningDate", emp.getJoiningDate().toString()));
         LocalDate oldJoiningDate = emp.getJoiningDate();
         emp.setJoiningDate(req.getNewJoiningDate());
         // A probation end date still on the policy default moves with the joining date.
@@ -680,13 +696,17 @@ public class UserManagementService {
         emp = employeeRepository.save(emp);
         applicationEventPublisher.publishEvent(new com.nforce.onehr.service.assignment.EmployeeAttributesChangedEvent(emp.getUserId())); // PN-04
 
-        Map<String, Object> afterSnapshot = new LinkedHashMap<>();
-        afterSnapshot.put("joiningDate", emp.getJoiningDate().toString());
-        if (req.getNote() != null && !req.getNote().isBlank()) afterSnapshot.put("note", req.getNote().trim());
-        String after = auditSnapshot.toJson(afterSnapshot);
-
-        auditService.log(actor.getId(), "JOINING_DATE_UPDATED", userId, before, after);
+        auditJoiningDate(actor, emp, oldJoiningDate, req.getNote());
         return toResponse(emp, findCurrentManager(userId), target, null);
+    }
+
+    private void auditJoiningDate(User actor, Employee emp, LocalDate oldJoiningDate, String note) {
+        Map<String, Object> before = new LinkedHashMap<>();
+        before.put("joiningDate", oldJoiningDate != null ? oldJoiningDate.toString() : null);
+        Map<String, Object> after = new LinkedHashMap<>();
+        after.put("joiningDate", emp.getJoiningDate().toString());
+        if (note != null && !note.isBlank()) after.put("note", note.trim());
+        auditService.log(actor.getId(), "JOINING_DATE_UPDATED", emp.getUserId(), auditSnapshot.toJson(before), auditSnapshot.toJson(after));
     }
 
     /** True if the request would actually change one of the fields gated behind confirmInactiveEdit. */
@@ -783,9 +803,11 @@ public class UserManagementService {
         // Snapshot deliberately excludes the password hash — never log credential material,
         // only the safe, hash-free "must change password" flag flip.
         String before = auditSnapshot.toJson(Map.of("mustChangePassword", target.isMustChangePassword()));
-        String tempPassword = generateTempPassword();
+        String tempPassword = TemporaryPassword.generate();
         target.updatePasswordHash(passwordEncoder.encode(tempPassword));
         target.setMustChangePassword(true);
+        // The new password has to work straight away, so a reset also ends a sign-in lockout.
+        target.clearLoginLock();
         // Invalidates any JWT issued under the old password (see JwtAuthenticationFilter).
         target.setTokenVersion(target.getTokenVersion() + 1);
         target.setTokenVersionReason("PASSWORD_CHANGED");
@@ -799,10 +821,46 @@ public class UserManagementService {
                 "Password Reset by Administrator",
                 "An administrator has reset your password. Please log in with your temporary password and change it immediately.",
                 null);
+        // The person can't read the in-app message before signing in, so the temporary password also goes by email.
+        String sentTo = passwordEmailAddress(target);
+        if (sentTo != null) {
+            String fullName = employeeRepository.findById(userId).map(Employee::getFullName).orElse(target.getEmail());
+            emailService.sendAdminPasswordResetEmail(sentTo, fullName, tempPassword);
+        }
         return ResetPasswordResponse.builder()
                 .tempPassword(tempPassword)
+                .emailedTo(sentTo)
                 .message("Password reset. User must change password on next login.")
                 .build();
+    }
+
+    /**
+     * Where a reset password is mailed: the address the person signs in with. That is the work email, except for someone
+     * who has left, whose work mailbox is gone and who signs in with their personal email (US-E13). Null = nobody could
+     * use the password (deactivated or deleted account), so nothing is sent.
+     */
+    private String passwordEmailAddress(User target) {
+        if (!target.isActive() || target.getDeletedAt() != null) return null;
+        if (employeeRepository.findExitedAt(target.getId()) == null) return target.getEmail();
+        return employeeRepository.findById(target.getId()).map(Employee::getPersonalEmail)
+                .map(UserManagementService::trimOrNull).orElse(null);
+    }
+
+    /** Ends a sign-in lockout before its 4 hours are up, leaving the password as it is. Same rights as resetting the password. */
+    @Transactional
+    public EmployeeResponse unlockAccount(UUID userId, String actorEmail) {
+        User actor = requireActor(actorEmail);
+        Employee emp = employeeRepository.findById(userId)
+                .orElseThrow(() -> new IllegalArgumentException("User not found"));
+        User target = emp.getUser();
+        assertCanManage(actor, target, "unlock");
+        if (!target.isLoginLocked(Instant.now())) throw new IllegalStateException("This account is not locked.");
+
+        String before = auditSnapshot.toJson(Map.of("lockedUntil", target.getLockedUntil().toString()));
+        target.clearLoginLock();
+        userRepository.save(target);
+        auditService.log(actor.getId(), "USER_UNLOCKED", userId, before, auditSnapshot.toJson(Map.of("locked", false)));
+        return toResponse(emp, findCurrentManager(userId), target, null);
     }
 
     /**
@@ -1352,6 +1410,7 @@ public class UserManagementService {
                 .workMode(emp.getWorkMode())
                 .joiningDate(emp.getJoiningDate())
                 .active(user.isActive())
+                .lockedUntil(user.isLoginLocked(Instant.now()) ? user.getLockedUntil() : null)
                 .currentManager(manager)
                 .tempPassword(tempPassword)
                 .build();
@@ -1378,11 +1437,6 @@ public class UserManagementService {
     private User requireActor(String email) {
         return userRepository.findByEmail(email)
                 .orElseThrow(() -> new IllegalStateException("Actor not found"));
-    }
-
-    private String generateTempPassword() {
-        int digits = 100000 + RANDOM.nextInt(900000);
-        return "OneHR@" + digits;
     }
 
     /** Null/blank-safe trim for the optional Step 1 fields — mirrors ProfileService's own trimming of these same columns. */

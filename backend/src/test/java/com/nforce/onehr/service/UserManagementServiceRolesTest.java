@@ -49,6 +49,7 @@ class UserManagementServiceRolesTest {
     @Mock private AuditService auditService;
     @Mock private AuditSnapshotSerializer auditSnapshot;
     @Mock private NotificationService notificationService;
+    @Mock private EmailService emailService;
     @Mock private ForceLogoutBroadcaster forceLogoutBroadcaster;
     @Mock private EmployeeShiftAssignmentResolver employeeShiftAssignmentResolver;
     @Mock private AttendanceProperties attendanceProperties;

@@ -44,6 +44,8 @@ export interface EmployeeRecord {
   workMode: string;
   joiningDate: string;
   active: boolean;
+  /** Set by /api/users only, while wrong passwords keep the account from signing in. */
+  lockedUntil?: string | null;
   currentManager: ManagerRef | null;
   tempPassword?: string;
 }
@@ -101,6 +103,8 @@ export interface CreateEmployeePayload {
 export interface UpdateEmployeePayload {
   fullName?: string;
   businessUnitId?: string;
+  /** True empties the business unit; leaving businessUnitId out only means "unchanged". */
+  clearBusinessUnit?: boolean;
   departmentId?: string;
   designationId?: string;
   locationId?: string;
@@ -136,18 +140,23 @@ export interface UpdateUserPayload {
   employmentType?: string;
   workMode?: string;
   managerId?: string;
+  /** Fields to empty; leaving an id out only means "unchanged". */
+  clear?: ('BUSINESS_UNIT' | 'REPORTING_MANAGER')[];
+  /** Sent only when changed; the note is the audited reason. */
+  joiningDate?: string;
+  joiningDateNote?: string;
   /** Required (true) to change role/manager/department/designation/employmentType on a deactivated user. */
   confirmInactiveEdit?: boolean;
   /** Admin-only (this endpoint is Super-Admin-only). null/omit = leave unchanged; "" = clear it; else = set it. */
   timezone?: string;
 }
 
-export interface UpdateJoiningDatePayload {
-  newJoiningDate: string;
-  note?: string;
+export interface ResetPasswordResult {
+  tempPassword: string;
+  message: string;
+  /** Where the temporary password was emailed; null when it wasn't (deactivated, or no address on file). */
+  emailedTo?: string | null;
 }
-
-export interface ResetPasswordResult { tempPassword: string; message: string; }
 
 export interface EmployeeCodePreview { employeeCode: string; }
 
@@ -185,11 +194,12 @@ export const usersApi = {
     withHighRiskConfirm(c => fetch(`${BASE}/users/${userId}`, { method: 'PATCH', headers: authHeaders(token),
       body: JSON.stringify({ ...payload, ...c }) }).then(handle<EmployeeRecord>)),
 
-  updateJoiningDate: (userId: string, payload: UpdateJoiningDatePayload, token: string) =>
-    fetch(`${BASE}/users/${userId}/joining-date`, { method: 'PATCH', headers: authHeaders(token), body: JSON.stringify(payload) }).then(handle<EmployeeRecord>),
-
   resetPassword: (userId: string, token: string) =>
     fetch(`${BASE}/users/${userId}/reset-password`, { method: 'POST', headers: authHeaders(token) }).then(handle<ResetPasswordResult>),
+
+  /** Ends a wrong-password lockout early; the password stays as it is. */
+  unlock: (userId: string, token: string) =>
+    fetch(`${BASE}/users/${userId}/unlock`, { method: 'POST', headers: authHeaders(token) }).then(handle<EmployeeRecord>),
 
   setStatus: (userId: string, active: boolean, token: string) =>
     fetch(`${BASE}/users/${userId}/status`, { method: 'PATCH', headers: authHeaders(token), body: JSON.stringify({ active }) }).then(handle<EmployeeRecord>),

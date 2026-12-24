@@ -508,6 +508,150 @@ class UserManagementServiceTest {
         verify(userRepository).save(targetUser);
     }
 
+    // ── Password reset email, lockout, unlock ──
+
+    private void lockTarget() {
+        targetUser.setFailedLoginAttempts(7);
+        targetUser.setLockedUntil(java.time.Instant.now().plusSeconds(3600));
+    }
+
+    @Test
+    void resetPassword_emailsTheTemporaryPasswordAndEndsTheLockout() {
+        lockTarget();
+        when(userRepository.findById(targetUserId)).thenReturn(Optional.of(targetUser));
+        when(passwordEncoder.encode(anyString())).thenReturn("temp-hash");
+
+        var response = userManagementService.resetPassword(targetUserId, actorEmail);
+
+        verify(emailService).sendAdminPasswordResetEmail("target@test.com", "Target User", response.getTempPassword());
+        assertEquals("target@test.com", response.getEmailedTo());
+        assertNull(targetUser.getLockedUntil());
+        assertEquals(0, targetUser.getFailedLoginAttempts());
+    }
+
+    @Test
+    void resetPassword_ofADeactivatedAccount_sendsNoEmail() {
+        targetUser.setActive(false);
+        when(userRepository.findById(targetUserId)).thenReturn(Optional.of(targetUser));
+        when(passwordEncoder.encode(anyString())).thenReturn("temp-hash");
+
+        assertNull(userManagementService.resetPassword(targetUserId, actorEmail).getEmailedTo());
+
+        verify(emailService, never()).sendAdminPasswordResetEmail(any(), any(), any());
+    }
+
+    @Test
+    void resetPassword_ofSomeoneWhoHasLeft_goesToTheirPersonalEmail() {
+        targetEmployee.setPersonalEmail("me@home.com");
+        when(employeeRepository.findExitedAt(targetUserId)).thenReturn(java.time.LocalDateTime.now());
+        when(userRepository.findById(targetUserId)).thenReturn(Optional.of(targetUser));
+        when(passwordEncoder.encode(anyString())).thenReturn("temp-hash");
+
+        userManagementService.resetPassword(targetUserId, actorEmail);
+
+        verify(emailService).sendAdminPasswordResetEmail(eq("me@home.com"), any(), any());
+    }
+
+    @Test
+    void unlockAccount_endsTheLockoutKeepsThePasswordAndIsAudited() {
+        lockTarget();
+        targetUser.updatePasswordHash("their-own-hash");
+
+        EmployeeResponse response = userManagementService.unlockAccount(targetUserId, actorEmail);
+
+        assertNull(targetUser.getLockedUntil());
+        assertEquals(0, targetUser.getFailedLoginAttempts());
+        assertEquals("their-own-hash", targetUser.getPasswordHash());
+        assertNull(response.getLockedUntil());
+        verify(auditService).log(eq(actorId), eq("USER_UNLOCKED"), eq(targetUserId), any(), any());
+    }
+
+    @Test
+    void unlockAccount_isRefusedWhenTheAccountIsNotLocked() {
+        targetUser.setLockedUntil(java.time.Instant.now().minusSeconds(60)); // the lock has already run out
+
+        assertThrows(IllegalStateException.class, () -> userManagementService.unlockAccount(targetUserId, actorEmail));
+
+        verify(auditService, never()).log(any(), eq("USER_UNLOCKED"), any(), any(), any());
+    }
+
+    // ── Clearing fields, and the joining date saved with the rest ──
+
+    private void withManager() {
+        when(historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(targetUserId)).thenReturn(Optional.of(
+                EmployeeManagerHistory.builder().employeeUserId(targetUserId).managerUserId(currentManagerId).build()));
+    }
+
+    @Test
+    void updateUser_businessUnitIsEmptiedOnlyWhenAskedByName() {
+        BusinessUnit unit = BusinessUnit.builder().id(UUID.randomUUID()).name("Cloud").build();
+        targetEmployee.setBusinessUnit(unit);
+
+        userManagementService.updateUser(targetUserId, new UpdateUserRequest(), actorEmail);
+        assertEquals(unit, targetEmployee.getBusinessUnit(), "a field that was not sent stays as it is");
+
+        UpdateUserRequest req = new UpdateUserRequest();
+        req.setClear(Set.of(UpdateUserRequest.BUSINESS_UNIT));
+        userManagementService.updateUser(targetUserId, req, actorEmail);
+        assertNull(targetEmployee.getBusinessUnit());
+    }
+
+    @Test
+    void updateUser_managerCanBeClearedForASuperAdmin() {
+        withManager();
+        targetUser.setRoles(new LinkedHashSet<>(Set.of(Role.builder().id(4).code("SUPER_ADMIN").build())));
+        UpdateUserRequest req = new UpdateUserRequest();
+        req.setClear(Set.of(UpdateUserRequest.REPORTING_MANAGER));
+
+        userManagementService.updateUser(targetUserId, req, actorEmail);
+
+        verify(historyRepository).closeCurrentEntry(eq(targetUserId), any());
+        verify(historyRepository, never()).save(any(EmployeeManagerHistory.class));
+    }
+
+    @Test
+    void updateUser_managerCannotBeClearedForAnyoneElse() {
+        withManager();
+        UpdateUserRequest req = new UpdateUserRequest();
+        req.setClear(Set.of(UpdateUserRequest.REPORTING_MANAGER));
+
+        assertThrows(IllegalArgumentException.class, () -> userManagementService.updateUser(targetUserId, req, actorEmail));
+
+        verify(historyRepository, never()).closeCurrentEntry(any(), any());
+    }
+
+    @Test
+    void updateUser_savesTheJoiningDateWithTheRestAndAuditsTheReason() {
+        LocalDate before = targetEmployee.getJoiningDate();
+        LocalDate after = before.minusDays(10);
+        UpdateUserRequest req = new UpdateUserRequest();
+        req.setFullName("New Name");
+        req.setJoiningDate(after);
+        req.setJoiningDateNote(" typed wrong ");
+
+        userManagementService.updateUser(targetUserId, req, actorEmail);
+
+        assertEquals("New Name", targetEmployee.getFullName());
+        assertEquals(after, targetEmployee.getJoiningDate());
+        verify(probationService).onJoiningDateChanged(targetEmployee, before, actorId);
+        verify(auditService).log(eq(actorId), eq("JOINING_DATE_UPDATED"), eq(targetUserId), any(), any());
+        verify(auditSnapshot).toJson(Map.of("joiningDate", after.toString(), "note", "typed wrong"));
+    }
+
+    @Test
+    void updateUser_refusedSave_writesNeitherTheJoiningDateNorAnyAuditEntry() {
+        when(effectivePermissionService.isEligibleReportingManager(any())).thenReturn(false);
+        when(userRepository.findById(newManagerId)).thenReturn(Optional.of(User.builder().id(newManagerId).email("m@test.com").build()));
+        UpdateUserRequest req = new UpdateUserRequest();
+        req.setJoiningDate(LocalDate.now().minusDays(10));
+        req.setManagerId(newManagerId);
+
+        assertThrows(IllegalArgumentException.class, () -> userManagementService.updateUser(targetUserId, req, actorEmail));
+
+        verify(employeeRepository, never()).save(any());
+        verifyNoInteractions(auditService);
+    }
+
     // ONEHR-351: the admin-triggered Password Reset notification must not carry a linkPath,
     // so the Notifications tab renders no "Open related page" action for it. The reset email
     // itself (EmailService) is untouched by this change.

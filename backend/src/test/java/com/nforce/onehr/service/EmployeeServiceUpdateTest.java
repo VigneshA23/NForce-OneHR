@@ -111,6 +111,20 @@ class EmployeeServiceUpdateTest {
     }
 
     @Test
+    void updateEmployee_businessUnitIsEmptiedOnlyWhenAsked() {
+        com.nforce.onehr.entity.BusinessUnit unit = com.nforce.onehr.entity.BusinessUnit.builder().id(UUID.randomUUID()).name("Cloud").build();
+        targetEmployee.setBusinessUnit(unit);
+
+        employeeService.updateEmployee(targetUserId, new UpdateEmployeeRequest(), actorEmail);
+        assertEquals(unit, targetEmployee.getBusinessUnit());
+
+        UpdateEmployeeRequest req = new UpdateEmployeeRequest();
+        req.setClearBusinessUnit(true);
+        employeeService.updateEmployee(targetUserId, req, actorEmail);
+        org.junit.jupiter.api.Assertions.assertNull(targetEmployee.getBusinessUnit());
+    }
+
+    @Test
     void updateEmployee_unrelatedFieldChange_stillWorks_whenLocationIsNotTouched() {
         UpdateEmployeeRequest req = new UpdateEmployeeRequest();
         req.setFullName("Renamed Employee");
