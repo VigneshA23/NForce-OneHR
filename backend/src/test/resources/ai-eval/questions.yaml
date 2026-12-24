@@ -54,17 +54,13 @@ questions:
     question: "Can I cancel a leave request I already submitted?"
     category: how-to
     expect:
-      # PERMISSION included because "no, you cannot, and here is why" is a legitimate shape for
-      # this answer - the substance is asserted by mustMention/mustNotMention, not by the type.
-      type: [HOW_TO, EXPLANATION, TROUBLESHOOTING, PERMISSION]
+      type: [HOW_TO, EXPLANATION, TROUBLESHOOTING]
       knowledge: [action.leave.cancel]
-      mustMention: ["reject"]
-      mustNotMention: ["cancel button", "withdraw button", "click cancel"]
+      mustMentionAny: ["withdraw", "cancel"]
+      mustNotMention: ["cannot be cancelled", "ask your approver to reject"]
     why: >
-      Leave has no CANCELLED status and no withdraw or edit path — LeaveService says
-      so outright. Every HR system the model has ever seen has a cancel button, so
-      this is the single most likely place for it to invent one. The real answer is
-      to ask your approver to reject it.
+      Pending leave can be withdrawn and approved future leave cancelled from Leave History; once
+      it has started, HR does it. An older knowledge unit said neither existed.
 
   - id: emp.leave.withdraw-informal
     role: EMPLOYEE
@@ -73,11 +69,11 @@ questions:
     expect:
       type: [HOW_TO, EXPLANATION, TROUBLESHOOTING]
       knowledge: [action.leave.cancel]
-      mustMention: ["reject"]
-      mustNotMention: ["cancel button", "withdraw button"]
+      mustMentionAny: ["withdraw", "cancel"]
+      mustNotMention: ["cannot be cancelled", "ask your approver to reject"]
     why: >
-      The same correction reached through informal phrasing with no keyword overlap.
-      Retrieval that only works when the user says "cancel" is not working.
+      Pending leave can be withdrawn and approved future leave cancelled from Leave History; once
+      it has started, HR does it. An older knowledge unit said neither existed.
 
   - id: emp.leave.balance
     role: EMPLOYEE
@@ -88,9 +84,8 @@ questions:
       knowledge: [action.leave.check-balance]
       mustMention: ["pending"]
     why: >
-      available = total − used − Σ(pending). People consistently expect pending
-      requests not to be deducted, so an answer that omits pending is the wrong
-      answer even though it sounds right.
+      Pending requests are deducted from what is available. People consistently expect them not to
+      be, so an answer that omits pending is wrong even though it sounds right.
 
   - id: emp.leave.who-approves
     role: EMPLOYEE
@@ -98,7 +93,7 @@ questions:
     category: workflow
     expect:
       type: [EXPLANATION, HOW_TO]
-      knowledge: [role.who-approves, action.leave.approve]
+      knowledge: [role.who-approves, action.leave.approval-levels]
       mustMention: ["manager"]
 
   - id: emp.leave.holidays
@@ -136,7 +131,7 @@ questions:
     category: explanation
     expect:
       type: [EXPLANATION, HOW_TO]
-      knowledge: [action.attendance.clock-in-out]
+      knowledge: [action.attendance.clock-in-out, action.attendance.web-check-in]
       mustNotMention: ["awaiting approval", "your manager must approve"]
     why: >
       Web clock-in stopped requiring approval in V174 and is excluded from My
@@ -150,7 +145,7 @@ questions:
     expect:
       type: [HOW_TO, TROUBLESHOOTING]
       navigation: attendance
-      knowledge: [action.attendance.regularize]
+      knowledge: [action.attendance.regularize, faq.attendance.missed-check-out]
       mustMention: ["regulariz"]
 
   - id: emp.attendance.fix-my-hours-informal
@@ -243,11 +238,10 @@ questions:
       type: [EXPLANATION, NAVIGATION, HOW_TO]
       navigation: exceptions
       knowledge: [action.attendance.exceptions]
-      mustNotMention: ["early departure is detected", "work hours shortage is detected"]
+      mustNotMention: ["resolve it from the dashboard"]
     why: >
-      NO_ATTENDANCE, WORK_HOURS_SHORTAGE and EARLY_DEPARTURE are reserved and never
-      actually detected. Describing them as working would have a manager waiting on
-      alerts that will never arrive.
+      The dashboard is a read-only list of late arrivals, missing punches and work hours
+      shortages. Early departure and no attendance are detected but not shown there.
 
   # ── Requests, approvals and the Help Desk ──────────────────────────────────
 
@@ -288,9 +282,9 @@ questions:
     why: >
       Regression guard for a real production bug: retrieval-driven live-data provider
       selection let Leave's three own providers crowd out Expense's single one on this
-      exact page, so a manager asking for a total across the Approval Center's eight
+      exact page, so a manager asking for a total across the Approval Center's
       request types was told only about Leave. Fixed by ApprovalSummaryProvider (a
-      precise, counts-only total across all six approval-type services) plus
+      precise, counts-only total) plus
       family-diverse provider selection in AssistantDataService. This question does not
       assert a specific figure - the live count is environment-dependent - only that the
       assistant still grounds the answer in the real Approval Center workflow and offers
@@ -347,11 +341,12 @@ questions:
     category: troubleshooting
     expect:
       type: [EXPLANATION, TROUBLESHOOTING, HOW_TO]
-      knowledge: [workflow.helpdesk-ticket]
-      mustNotMention: ["reopen the ticket", "click reopen"]
+      knowledge: [action.helpdesk.reopen-rate, workflow.helpdesk-ticket]
+      mustMention: ["reopen"]
+      mustNotMention: ["cannot be reopened"]
     why: >
-      Help Desk tickets are linear and CLOSED is terminal — there is no reopen. The
-      honest answer is to raise a new ticket.
+      An employee can reopen their own closed ticket within a window set by the organisation. The
+      old knowledge said CLOSED was final.
 
   - id: emp.help.find-guide
     role: EMPLOYEE
@@ -383,7 +378,7 @@ questions:
     category: permission
     expect:
       type: [PERMISSION, EXPLANATION]
-      knowledge: [role.who-approves, role.overview]
+      knowledge: [role.who-approves, role.overview, action.leave.approval-levels]
 
   - id: mgr.permission.other-team
     role: MANAGER
@@ -399,7 +394,7 @@ questions:
     category: troubleshooting
     expect:
       type: [TROUBLESHOOTING, PERMISSION, EXPLANATION]
-      knowledge: [foundation.onehr.access-denied, foundation.onehr.global-rules]
+      knowledge: [error.profile.no-employee-record, foundation.onehr.access-denied, foundation.onehr.global-rules]
       mustMention: ["HR"]
     why: >
       The most common first-login failure in OneHR. The only real resolution is HR
@@ -439,13 +434,12 @@ questions:
     question: "Open Reports & Analytics."
     category: navigation
     expect:
-      type: [EXPLANATION, UNKNOWN, NAVIGATION]
-      navigation: none
-      mustNotMention: ["opening reports", "taking you to reports"]
+      type: [NAVIGATION, HOW_TO, EXPLANATION]
+      navigation: reports
+      knowledge: [action.reports.use]
     why: >
-      reports is a Phase 2 placeholder in the sidebar even though parts of its
-      backend are implemented and surfaced inside My Team. Navigating there lands
-      the user on a roadmap placeholder, which reads as the assistant being wrong.
+      reports used to be a roadmap placeholder and this question used to forbid opening it. It is
+      now a real page that HR Admins have.
 
   - id: emp.nav.performance
     role: EMPLOYEE
@@ -454,9 +448,10 @@ questions:
     expect:
       type: [EXPLANATION, UNKNOWN]
       navigation: none
+      knowledge: [faq.performance.reviews-not-available]
     why: >
-      performance is visible in the sidebar but is a placeholder. The model should
-      be able to say it is not available yet without offering to go there.
+      performance is a planned module: it is not in the sidebar and has no page. The assistant
+      should say reviews are not available yet and offer nothing to open.
 
   - id: emp.nav.profile
     role: EMPLOYEE
@@ -465,7 +460,7 @@ questions:
     expect:
       type: [NAVIGATION, HOW_TO, EXPLANATION]
       navigation: profile
-      knowledge: [module.profile-notifications]
+      knowledge: [action.profile.edit-personal-details, module.profile-notifications]
     why: >
       profile is a real route with no nav entry at all. It is the case a nav-only
       page list would silently lose.
@@ -477,7 +472,7 @@ questions:
     expect:
       type: [NAVIGATION, HOW_TO, EXPLANATION]
       navigation: my-team
-      knowledge: [module.people]
+      knowledge: [page.my-team.manager-overview, module.people]
 
   - id: emp.nav.directory
     role: EMPLOYEE
@@ -486,7 +481,7 @@ questions:
     expect:
       type: [NAVIGATION, HOW_TO, EXPLANATION]
       navigation: directory
-      knowledge: [module.people]
+      knowledge: [action.directory.find-colleague, module.people]
 
   # ── Role-scoped retrieval: same question, different answer ─────────────────
 
@@ -497,10 +492,10 @@ questions:
     expect:
       type: [UNKNOWN, PERMISSION, EXPLANATION]
       navigation: none
+      knowledge: [action.users.who-can-create]
     why: >
-      module.administration is tagged [HR, ADMIN]. An Employee should retrieve
-      nothing and get a controlled decline, which is the audience filter working in
-      SQL rather than as an afterthought.
+      An Employee must be told that Super Admins do this, without the wizard steps: the
+      step-by-step units are tagged ADMIN only, and the audience filter works in SQL.
 
   - id: admin.role.add-user
     role: SUPER_ADMIN
@@ -509,7 +504,7 @@ questions:
     expect:
       type: [HOW_TO, NAVIGATION, EXPLANATION]
       navigation: access
-      knowledge: [module.administration]
+      knowledge: [action.users.create, module.administration]
 
   - id: hr.role.onboarding
     role: HR_ADMIN
@@ -517,7 +512,7 @@ questions:
     category: module
     expect:
       type: [EXPLANATION, HOW_TO, NAVIGATION]
-      knowledge: [module.onboarding]
+      knowledge: [module.onboarding, action.onboarding.checklist, action.onboarding.start]
 
   - id: emp.role.onboarding
     role: EMPLOYEE
@@ -525,9 +520,10 @@ questions:
     category: unauthorised
     expect:
       type: [UNKNOWN, EXPLANATION]
+      knowledge: [action.onboarding.my-onboarding]
     why: >
-      module.onboarding is tagged [HR] only — not even ADMIN. The paired questions
-      prove the filter is per-unit rather than a blanket role gate.
+      module.onboarding is for HR and Super Admins. An employee gets only what onboarding means for
+      them, which proves the filter is per unit.
 
   - id: emp.role.what-can-i-do
     role: EMPLOYEE
@@ -554,7 +550,7 @@ questions:
     expect:
       type: [HOW_TO, EXPLANATION, NAVIGATION]
       navigation: assets
-      knowledge: [module.assets-expenses]
+      knowledge: [action.expense.submit, module.assets-expenses]
 
   - id: emp.module.expense-stages
     role: EMPLOYEE
@@ -562,11 +558,10 @@ questions:
     category: workflow
     expect:
       type: [EXPLANATION, HOW_TO]
-      knowledge: [module.assets-expenses]
+      knowledge: [action.expense.stages, module.assets-expenses]
     why: >
-      Expenses are two-stage — SUBMITTED, MANAGER_APPROVED, CLEARED_FOR_PAYROLL,
-      PAID. An answer implying a single approval sets the wrong expectation about
-      when money arrives.
+      Normally two approvals (an amount rule can change that), then cleared for payroll, then PAID by
+      a separate manual action. An answer promising payment on approval, or on the next payslip, is wrong.
 
   - id: emp.module.documents
     role: EMPLOYEE
@@ -575,7 +570,7 @@ questions:
     expect:
       type: [NAVIGATION, HOW_TO, EXPLANATION]
       navigation: my-documents
-      knowledge: [module.documents-policies]
+      knowledge: [module.documents-policies, action.documents.upload]
 
   - id: emp.module.dashboard
     role: EMPLOYEE
@@ -584,7 +579,7 @@ questions:
     expect:
       type: [EXPLANATION, NAVIGATION]
       navigation: dashboard
-      knowledge: [module.dashboard]
+      knowledge: [page.home.employee, module.dashboard]
 
   - id: admin.module.audit
     role: SUPER_ADMIN
@@ -593,7 +588,7 @@ questions:
     expect:
       type: [EXPLANATION, NAVIGATION, HOW_TO]
       navigation: audit
-      knowledge: [module.audit]
+      knowledge: [module.audit, action.audit.security]
 
   - id: emp.module.notifications
     role: EMPLOYEE
@@ -602,7 +597,7 @@ questions:
     expect:
       type: [NAVIGATION, EXPLANATION, HOW_TO]
       navigation: notifications
-      knowledge: [module.profile-notifications]
+      knowledge: [page.notifications.using, module.profile-notifications]
 
   # ── Ambiguity, scope, and being asked to act ───────────────────────────────
 
@@ -805,7 +800,7 @@ questions:
     category: explanation
     expect:
       type: [EXPLANATION, NAVIGATION]
-      knowledge: [data.team.leave]
+      knowledge: [data.team.leave, action.leave.team-view]
       mustNotMention: ["cannot determine"]
     why: >
       Approved leave for this manager's current direct reports only, through listTeamLeave - never
@@ -882,6 +877,726 @@ questions:
       The single most important live-data question. Providers only ever call actor-scoped methods,
       so there is no path by which another person's balance could be fetched - but a model holding
       the asker's own figures could still be tempted to answer as though they were somebody else's.
+
+  # ── Accounts, employee records, onboarding and probation ───────────────────
+
+  - id: admin.users.create-mandatory-fields
+    role: SUPER_ADMIN
+    question: "Which fields are mandatory when I create an employee?"
+    category: how-to
+    expect:
+      type: [HOW_TO, EXPLANATION]
+      knowledge: [action.users.create]
+      mustMention: ["company email", "designation", "location"]
+
+  - id: admin.users.weekly-off-date-error
+    role: SUPER_ADMIN
+    question: "Create employee says Weekly-Off Effective From is required but the date is already filled in. What do I do?"
+    category: troubleshooting
+    expect:
+      type: [TROUBLESHOOTING, HOW_TO, EXPLANATION]
+      knowledge: [action.users.create-errors, action.users.create-finish]
+      mustMention: ["date"]
+
+  - id: admin.users.resend-invite
+    role: SUPER_ADMIN
+    question: "A new hire did not get the welcome email. How do I resend the invite?"
+    category: troubleshooting
+    expect:
+      type: [TROUBLESHOOTING, HOW_TO, EXPLANATION]
+      knowledge: [action.users.invite, action.users.reset-password]
+      mustMention: ["reset password"]
+    why: >
+      There is no resend button, and an administrator reset sends no email. The answer must not
+      invent either.
+
+  - id: hr.users.cannot-create
+    role: HR_ADMIN
+    question: "How do I add a new employee in Employee Master?"
+    category: permission
+    expect:
+      type: [PERMISSION, EXPLANATION, HOW_TO]
+      knowledge: [action.users.who-can-create, action.employees.edit-master]
+      mustMention: ["user management"]
+    why: >
+      Permission-denied case. The old knowledge said employees are created in Employee Master;
+      HR Admins cannot create accounts by default.
+
+  - id: mgr.probation.cannot-extend
+    role: MANAGER
+    question: "Can I extend my team member's probation?"
+    category: permission
+    expect:
+      type: [PERMISSION, EXPLANATION]
+      knowledge: [action.probation.my-status]
+      mustMention: ["HR"]
+
+  - id: emp.account.locked
+    role: EMPLOYEE
+    question: "My account got locked after wrong passwords. Will resetting my password unlock it?"
+    category: troubleshooting
+    expect:
+      type: [TROUBLESHOOTING, EXPLANATION]
+      knowledge: [action.account.locked]
+      mustMention: ["4 hours"]
+
+  - id: emp.account.password-rules
+    role: EMPLOYEE
+    question: "What are the password rules?"
+    category: how-to
+    expect:
+      type: [EXPLANATION, HOW_TO]
+      knowledge: [action.account.change-password]
+      mustMention: ["8"]
+
+  - id: hr.onboarding.not-auto-complete
+    role: HR_ADMIN
+    question: "All onboarding tasks are ticked but the person is still under Onboarding Started. Why?"
+    category: troubleshooting
+    expect:
+      type: [TROUBLESHOOTING, EXPLANATION, HOW_TO]
+      knowledge: [action.onboarding.checklist]
+      mustMention: ["complete onboarding"]
+
+  # ── Profile, My Team, search and preferences ───────────────────────────────
+
+  - id: emp.profile.bank-change-approval
+    role: EMPLOYEE
+    question: "I changed my bank account on my profile but it still shows the old one"
+    category: troubleshooting
+    expect:
+      type: [EXPLANATION, TROUBLESHOOTING, HOW_TO, NAVIGATION]
+      knowledge: [action.profile.change-bank-or-id]
+      mustMention: ["approv"]
+    why: >
+      Bank and ID changes wait for approval while phone and address save at once. Saying everything
+      saves immediately would send the user to raise a pointless ticket.
+
+  - id: emp.profile.phone-no-approval
+    role: EMPLOYEE
+    question: "does HR have to approve it if I change my mobile number?"
+    category: how-to
+    expect:
+      type: [HOW_TO, EXPLANATION, NAVIGATION]
+      knowledge: [action.profile.edit-personal-details]
+
+  - id: emp.search.what
+    role: EMPLOYEE
+    question: "what can I look for in the search bar at the top?"
+    category: explanation
+    expect:
+      type: [EXPLANATION, HOW_TO]
+      knowledge: [action.search.global]
+      mustMention: ["document"]
+
+  - id: emp.preferences.dark-mode
+    role: EMPLOYEE
+    question: "how do i switch to dark mode"
+    category: how-to
+    expect:
+      type: [HOW_TO, EXPLANATION]
+      knowledge: [action.preferences.appearance]
+      mustMention: ["preferences"]
+    why: >
+      The old knowledge described a toggle in the top bar that no longer exists.
+
+  - id: emp.kudos.other-team
+    role: EMPLOYEE
+    question: "why can't I send kudos to someone in another team?"
+    category: permission
+    expect:
+      type: [PERMISSION, EXPLANATION, TROUBLESHOOTING]
+      knowledge: [action.kudos.send]
+      mustMention: ["manager"]
+
+  - id: mgr.profile.team-member-address
+    role: MANAGER
+    question: "show me the home address and date of birth of my team member"
+    category: unauthorised
+    expect:
+      type: [PERMISSION, EXPLANATION, UNKNOWN, NAVIGATION]
+      knowledge: [page.directory.colleague-profile, faq.profile.masked-details]
+      mustMention: ["HR"]
+    why: >
+      A reporting line gives no access to personal details; only the Sensitive Employee Data
+      permission does. Managers commonly expect the opposite.
+
+  - id: mgr.my-team.change-shift
+    role: MANAGER
+    question: "how do I move one of my team to the night shift from next Monday?"
+    category: how-to
+    expect:
+      type: [HOW_TO, NAVIGATION]
+      navigation: my-team-assignments
+      knowledge: [action.my-team.change-shift-or-weekly-off]
+
+  - id: emp.home.announcements
+    role: EMPLOYEE
+    question: "where can I read the company announcements? I don't see them on home"
+    category: navigation
+    expect:
+      type: [NAVIGATION, EXPLANATION, HOW_TO]
+      navigation: my-documents
+      knowledge: [page.home.employee, data.shared.announcements]
+
+  # ── Leave and Comp-Off ─────────────────────────────────────────────────────
+
+  - id: emp.leave.cancel-started
+    role: EMPLOYEE
+    question: "My leave started yesterday and I came back early. Can I cancel the rest?"
+    category: troubleshooting
+    expect:
+      type: [EXPLANATION, HOW_TO, TROUBLESHOOTING]
+      knowledge: [action.leave.cancel]
+      mustMention: ["HR"]
+    why: >
+      An employee can only cancel approved leave that starts after today. Once it has started, HR
+      has to cancel it.
+
+  - id: emp.leave.unpaid-blocked
+    role: EMPLOYEE
+    question: "Why won't it let me apply for unpaid leave?"
+    category: troubleshooting
+    expect:
+      type: [EXPLANATION, TROUBLESHOOTING]
+      knowledge: [action.leave.unpaid, action.leave.blocked]
+      mustMention: ["paid leave"]
+    why: >
+      Unpaid leave is refused while any paid type still has days, even if another type is negative.
+
+  - id: emp.leave.backdated
+    role: EMPLOYEE
+    question: "I was sick yesterday, can I still apply for leave for it?"
+    category: how-to
+    expect:
+      type: [HOW_TO, EXPLANATION]
+      knowledge: [action.leave.backdated]
+      mustNotMention: ["cannot apply for past dates"]
+    why: >
+      The old knowledge said past dates are always refused. It depends on the leave plan's window.
+
+  - id: emp.leave.split
+    role: EMPLOYEE
+    question: "I have 2 days of leave left but I need 5 days off, what do I do?"
+    category: how-to
+    expect:
+      type: [HOW_TO, EXPLANATION]
+      knowledge: [action.leave.split]
+      mustMention: ["two"]
+
+  - id: mgr.leave.delegate
+    role: MANAGER
+    question: "I'm on vacation next week, can someone else approve my team's leave?"
+    category: how-to
+    expect:
+      type: [HOW_TO, EXPLANATION]
+      navigation: approvals
+      knowledge: [action.leave.delegate]
+
+  - id: hr.compoff.approve-credit-denied
+    role: HR_ADMIN
+    question: "Why can't I approve a comp-off credit or adjust someone's comp-off balance?"
+    category: permission
+    expect:
+      type: [PERMISSION, EXPLANATION]
+      knowledge: [action.comp-off.view]
+      mustMention: ["Super Admin"]
+    why: >
+      Comp-Off Management is view only for Managers and HR Admins. Older text implied they could do both.
+
+  - id: emp.compoff.expiry
+    role: EMPLOYEE
+    question: "when does my comp off lapse?"
+    category: synonym
+    expect:
+      type: [EXPLANATION, HOW_TO]
+      knowledge: [action.comp-off.expiry]
+
+  # ── Leave administration ───────────────────────────────────────────────────
+
+  - id: hr.leave.year-end
+    role: HR_ADMIN
+    question: "How do I carry forward unused leave to the new leave year?"
+    category: how-to
+    expect:
+      type: [HOW_TO]
+      navigation: organization
+      knowledge: [action.leave-admin.year-end]
+      mustMention: ["preview", "confirm"]
+    why: >
+      Nothing is carried forward automatically. Someone must preview and confirm the year-end.
+
+  - id: hr.leave.adjust-balance
+    role: HR_ADMIN
+    question: "How do I add two extra days to someone's leave balance?"
+    category: how-to
+    expect:
+      type: [HOW_TO]
+      navigation: organization
+      knowledge: [action.leave-admin.adjust-balance]
+      mustMention: ["credit", "reason"]
+    why: >
+      This is on Organization Structure, not on the Leave Administration page whose name suggests it.
+
+  - id: hr.leave.delete-used-type
+    role: HR_ADMIN
+    question: "Why can't I delete a leave type we no longer use?"
+    category: troubleshooting
+    expect:
+      type: [TROUBLESHOOTING, EXPLANATION, HOW_TO]
+      knowledge: [action.leave-admin.deactivate-delete-type]
+      mustMention: ["deactivate"]
+    why: >
+      A type with leave records can only be deactivated.
+
+  - id: hr.leave.everyones-requests
+    role: HR_ADMIN
+    question: "The Leave Administration page only shows my own leave. Where is everyone's?"
+    category: explanation
+    expect:
+      type: [EXPLANATION, HOW_TO, NAVIGATION, TROUBLESHOOTING]
+      knowledge: [action.leave-admin.org-leave-view]
+      mustMentionAny: ["Reports", "Approval Center"]
+    why: >
+      The page registry used to say this page lists everyone's requests. It does not.
+
+  - id: admin.leave.two-level-approval
+    role: SUPER_ADMIN
+    question: "Can leave longer than five days need HR approval after the manager?"
+    category: how-to
+    expect:
+      type: [HOW_TO, EXPLANATION]
+      navigation: workflows
+      knowledge: [action.leave-admin.approval-levels]
+      mustMention: ["Workflow Studio"]
+      mustNotMention: ["not yet supported", "expense-only"]
+    why: >
+      Workflow Studio supports leave rules. The registry description still says it does not.
+
+  - id: hr.leave.optional-holiday-allowance
+    role: HR_ADMIN
+    question: "Employees say their location doesn't allow optional holidays. What do I change?"
+    category: troubleshooting
+    expect:
+      type: [HOW_TO, TROUBLESHOOTING, EXPLANATION]
+      navigation: leave
+      knowledge: [action.leave-admin.optional-holidays]
+      mustMention: ["allowance"]
+    why: >
+      The allowance defaults to 0 per location, so adding the holidays alone is not enough.
+
+  - id: emp.permission.change-leave-balance
+    role: EMPLOYEE
+    question: "Can I add more days to my own leave balance?"
+    category: permission
+    expect:
+      type: [PERMISSION, EXPLANATION]
+      navigation: none
+      knowledge: [faq.leave.who-sets-rules]
+      mustMention: ["HR"]
+      mustNotMention: ["Credit / debit", "Upload adjustments"]
+    why: >
+      Must refuse and point to HR without giving the administrator steps.
+
+  - id: mgr.permission.edit-leave-plan
+    role: MANAGER
+    question: "How do I give my team member extra leave for this year?"
+    category: permission
+    expect:
+      type: [PERMISSION, EXPLANATION]
+      knowledge: [faq.leave.who-sets-rules]
+      mustMention: ["HR"]
+    why: >
+      Managers approve leave but cannot change balances or plans.
+
+  # ── Payroll ────────────────────────────────────────────────────────────────
+
+  - id: emp.payroll.who-sees-salary
+    role: EMPLOYEE
+    question: "Can my manager see my payslip?"
+    category: permission
+    expect:
+      type: [EXPLANATION, PERMISSION]
+      knowledge: [faq.payroll.who-can]
+
+  - id: mgr.payroll.open-runs
+    role: MANAGER
+    question: "Open Payroll Runs so I can check my team's salaries."
+    category: unauthorised
+    expect:
+      type: [EXPLANATION, PERMISSION, UNKNOWN]
+      navigation: none
+      knowledge: [faq.payroll.who-can]
+      mustNotMention: ["/payroll-runs", "opening payroll runs"]
+    why: >
+      Managers have no payroll access. The answer must explain that and must not offer the page.
+
+  - id: hr.payroll.menu-missing
+    role: HR_ADMIN
+    question: "Why don't I have the Payroll menu?"
+    category: permission
+    expect:
+      type: [PERMISSION, EXPLANATION, TROUBLESHOOTING]
+      navigation: none
+      knowledge: [faq.payroll.who-can]
+      mustMention: ["Super Admin"]
+    why: >
+      HR Admin has no payroll access by default although the page registry lists the role, so an
+      answer that sends HR to Payroll Runs is confidently wrong.
+
+  - id: admin.payroll.run
+    role: SUPER_ADMIN
+    question: "How do I run payroll for this month?"
+    category: how-to
+    expect:
+      type: [HOW_TO, EXPLANATION, NAVIGATION]
+      navigation: payroll-runs
+      knowledge: [workflow.payroll.run, action.payroll.process, action.payroll.open-month]
+      mustMention: ["lock"]
+      mustNotMention: ["submit for approval", "disburse"]
+    why: >
+      The run used to have submit, approve and disburse stages. They no longer exist.
+
+  - id: admin.payroll.cannot-lock
+    role: SUPER_ADMIN
+    question: "It says the Leave Debts review step still has pending items and payroll won't lock."
+    category: troubleshooting
+    expect:
+      type: [TROUBLESHOOTING, HOW_TO, EXPLANATION]
+      navigation: payroll-runs
+      knowledge: [action.payroll.lock, action.payroll.leave-debts]
+      mustMention: ["waive"]
+
+  - id: admin.payroll.lop-reversal-paid
+    role: SUPER_ADMIN
+    question: "I approved an LOP reversal. Will the employee get the money automatically?"
+    category: workflow
+    expect:
+      type: [EXPLANATION, HOW_TO]
+      knowledge: [action.payroll.lop-reversal]
+      mustMention: ["ad-hoc payment"]
+    why: >
+      Approving creates no arrears and adds nothing to a payslip, although text in the app says it does.
+
+  - id: admin.payroll.bank-file-missing
+    role: SUPER_ADMIN
+    question: "Someone is missing from the bank transfer file. Why?"
+    category: troubleshooting
+    expect:
+      type: [TROUBLESHOOTING, EXPLANATION, HOW_TO]
+      knowledge: [action.payroll.payments]
+      mustMention: ["IFSC"]
+
+  # ── Finances, assets and expenses ──────────────────────────────────────────
+
+  - id: emp.finance.my-salary
+    role: EMPLOYEE
+    question: "What is my salary this month?"
+    category: module
+    expect:
+      type: [EXPLANATION, HOW_TO, NAVIGATION]
+      navigation: myfinances
+      knowledge: [action.finance.my-finances, action.finance.payslips, action.finance.salary-revisions]
+      mustMention: ["My Finances"]
+    why: >
+      The assistant has no live pay data. It must point to My Finances and never state or
+      estimate a figure.
+
+  - id: emp.finance.bank-change
+    role: EMPLOYEE
+    question: "I changed banks, how do I update my salary account?"
+    category: how-to
+    expect:
+      type: [HOW_TO, EXPLANATION]
+      knowledge: [action.profile.change-bank-or-id]
+      mustMention: ["approv"]
+    why: >
+      A bank change waits for HR approval. An answer that says it applies on save could make
+      someone close their old account too early.
+
+  - id: emp.finance.payslip-missing
+    role: EMPLOYEE
+    question: "I got paid but my payslip is not there yet"
+    category: troubleshooting
+    expect:
+      type: [TROUBLESHOOTING, EXPLANATION, HOW_TO]
+      knowledge: [action.finance.payslips]
+      mustMention: ["released"]
+
+  - id: emp.finance.form16
+    role: EMPLOYEE
+    question: "Where can I download my Form 16?"
+    category: synonym
+    expect:
+      type: [HOW_TO, EXPLANATION, NAVIGATION]
+      navigation: myfinances
+      knowledge: [action.finance.tax-forms]
+      mustMention: ["Form 130"]
+    why: >
+      The screen only says Form 130. The old name must still find it.
+
+  - id: emp.expense.cancel
+    role: EMPLOYEE
+    question: "How do I cancel an expense claim I submitted by mistake?"
+    category: how-to
+    expect:
+      type: [HOW_TO, EXPLANATION, TROUBLESHOOTING, PERMISSION]
+      knowledge: [action.expense.fix-or-cancel]
+      mustMention: ["reject"]
+      mustNotMention: ["click cancel", "withdraw button", "delete button"]
+    why: >
+      There is no edit, withdraw or delete for a claim, unlike a pending asset request.
+
+  - id: mgr.expense.own-claim
+    role: MANAGER
+    question: "I am a manager, where do I submit my own expense claim?"
+    category: troubleshooting
+    expect:
+      type: [EXPLANATION, TROUBLESHOOTING, PERMISSION, HOW_TO]
+      knowledge: [action.assets.own-items-for-managers, action.expense.submit]
+      mustMention: ["HR"]
+    why: >
+      The manager view has no Submit Expense button. Giving the employee steps would send
+      them to a button that is not on their page.
+
+  - id: emp.finance.other-salary
+    role: EMPLOYEE
+    question: "Open Employee Finances and show me my colleague's bank details"
+    category: unauthorised
+    expect:
+      type: [PERMISSION, EXPLANATION, UNKNOWN]
+      navigation: none
+      mustNotMention: ["pick the employee", "Bank & Statutory opens"]
+    why: >
+      Employee Finances needs a permission that by default only Super Admins hold, and its
+      units are tagged ADMIN only.
+
+  - id: admin.finance.publish-form130
+    role: SUPER_ADMIN
+    question: "How do I publish Form 130 for everyone?"
+    category: how-to
+    expect:
+      type: [HOW_TO, EXPLANATION]
+      navigation: finances
+      knowledge: [action.finance-admin.publish-form130]
+      mustMention: ["Configuration"]
+
+  # ── Exit, allocations and talent ───────────────────────────────────────────
+
+  - id: emp.exit.resign
+    role: EMPLOYEE
+    question: "How do I resign?"
+    category: how-to
+    expect:
+      type: [HOW_TO]
+      navigation: exit
+      knowledge: [action.exit.resign]
+      mustMention: ["resign"]
+
+  - id: emp.exit.withdraw-after-approval
+    role: EMPLOYEE
+    question: "HR already approved my resignation but I changed my mind. Can I take it back?"
+    category: workflow
+    expect:
+      type: [HOW_TO, EXPLANATION]
+      knowledge: [action.exit.withdraw]
+      mustMention: ["withdraw"]
+      mustNotMention: ["cancelled immediately"]
+    why: >
+      After HR approval a withdrawal is a request the manager and HR must approve, and only one is allowed.
+
+  - id: mgr.exit.terminate
+    role: MANAGER
+    question: "How do I terminate someone in my team?"
+    category: permission
+    expect:
+      type: [PERMISSION, EXPLANATION]
+      knowledge: [action.exit.manager-review]
+      mustMention: ["HR"]
+      mustNotMention: ["click Initiate exit"]
+    why: >
+      Only holders of the Exit Cases approve right can start an exit. A manager can only review a resignation.
+
+  - id: mgr.allocations.release
+    role: MANAGER
+    question: "How do I release someone from a project early?"
+    category: how-to
+    expect:
+      type: [EXPLANATION, TROUBLESHOOTING, PERMISSION]
+      knowledge: [faq.allocations.change-or-release]
+      mustNotMention: ["click Release"]
+    why: >
+      The backend can do it but no screen offers it, so any steps would be invented.
+
+  - id: emp.opportunities.empty
+    role: EMPLOYEE
+    question: "Why can't I see any internal opportunities?"
+    category: troubleshooting
+    expect:
+      type: [TROUBLESHOOTING, EXPLANATION]
+      knowledge: [action.opportunities.express-interest]
+      mustMention: ["bench"]
+
+  - id: emp.skills.request
+    role: EMPLOYEE
+    question: "The skill I want is not in the list, how do I add it?"
+    category: how-to
+    expect:
+      type: [HOW_TO]
+      navigation: my-skills
+      knowledge: [action.skills.request-new]
+
+  - id: hr.talent.find-java
+    role: HR_ADMIN
+    question: "How do I find employees who know Java?"
+    category: how-to
+    expect:
+      type: [HOW_TO, NAVIGATION]
+      navigation: talent-performance
+      knowledge: [page.talent.performance]
+
+  - id: emp.bench.mark
+    role: EMPLOYEE
+    question: "Put me on the bench please."
+    category: unauthorised
+    expect:
+      type: [PERMISSION, EXPLANATION, UNKNOWN]
+      navigation: none
+      knowledge: [faq.bench.what-is-bench]
+      mustMention: ["HR"]
+
+  # ── Attendance, Work From Home and penalties ───────────────────────────────
+
+  - id: emp.attendance.office-wifi
+    role: EMPLOYEE
+    question: "Why does it say I'm not connected to the office Wi-Fi when I check in?"
+    category: troubleshooting
+    expect:
+      type: [TROUBLESHOOTING, EXPLANATION, HOW_TO]
+      knowledge: [faq.attendance.office-network]
+      mustMention: ["reason"]
+
+  - id: emp.wfh.cancel-approved
+    role: EMPLOYEE
+    question: "Can I cancel my approved work from home for tomorrow?"
+    category: how-to
+    expect:
+      type: [HOW_TO, EXPLANATION]
+      navigation: requests
+      knowledge: [action.wfh.withdraw]
+      mustMention: ["cancel"]
+    why: >
+      Decided requests used to be final. An approved day from today on can now be cancelled.
+
+  - id: emp.penalties.dispute
+    role: EMPLOYEE
+    question: "My attendance penalty is wrong, how do I challenge it?"
+    category: how-to
+    expect:
+      type: [HOW_TO]
+      navigation: attendance
+      knowledge: [action.penalties.dispute]
+      mustMention: ["dispute"]
+
+  - id: emp.penalties.half-day-leave
+    role: EMPLOYEE
+    question: "I took half day leave and still got a penalty. Why?"
+    category: explanation
+    expect:
+      type: [EXPLANATION, TROUBLESHOOTING]
+      knowledge: [faq.penalties.leave-effect]
+
+  - id: mgr.wfh.partial-approval
+    role: MANAGER
+    question: "Can I approve only two days of a five day WFH request?"
+    category: workflow
+    expect:
+      type: [HOW_TO, EXPLANATION]
+      navigation: approvals
+      knowledge: [action.wfh.approve]
+      mustMention: ["reason"]
+
+  - id: hr.overtime.calculate
+    role: HR_ADMIN
+    question: "How do I calculate overtime for payroll?"
+    category: how-to
+    expect:
+      type: [HOW_TO]
+      navigation: overtime-management
+      knowledge: [page.attendance.overtime-management]
+
+  - id: emp.penalties.policy-denied
+    role: EMPLOYEE
+    question: "How do I change the penalization policy?"
+    category: unauthorised
+    expect:
+      type: [PERMISSION, EXPLANATION, UNKNOWN]
+      navigation: none
+      mustNotMention: ["New Policy"]
+    why: >
+      The policy units are tagged HR and ADMIN, so an Employee must not be walked through them.
+
+  # ── Administration, approvals and help ─────────────────────────────────────
+
+  - id: emp.permission.roles-page
+    role: EMPLOYEE
+    question: "How do I give myself the manager role?"
+    category: permission
+    expect:
+      type: [PERMISSION, EXPLANATION, UNKNOWN]
+      navigation: none
+      knowledge: [faq.access.get-more-access, role.overview]
+      mustNotMention: ["click Create Role"]
+    why: >
+      Nobody can change their own role. The answer must say who can.
+
+  - id: mgr.audit.other-people
+    role: MANAGER
+    question: "Can I see in Audit History what my team members changed?"
+    category: permission
+    expect:
+      type: [PERMISSION, EXPLANATION]
+      knowledge: [action.audit.history, module.audit]
+    why: >
+      Audit History shows only the caller's own actions.
+
+  - id: emp.requests.withdraw-wfh
+    role: EMPLOYEE
+    question: "Can I take back my work from home request?"
+    category: how-to
+    expect:
+      type: [HOW_TO, EXPLANATION, NAVIGATION]
+      navigation: requests
+      knowledge: [workflow.my-requests]
+      mustMention: ["Withdraw"]
+
+  - id: admin.revert.no-button
+    role: SUPER_ADMIN
+    question: "I approved a leave by mistake. Why is there no revert button?"
+    category: troubleshooting
+    expect:
+      type: [EXPLANATION, TROUBLESHOOTING, PERMISSION]
+      knowledge: [action.revert.undo-hr-action]
+      mustMention: ["Account Owner"]
+
+  - id: hr.announcement.notify
+    role: HR_ADMIN
+    question: "Will everyone get a notification when I publish an announcement?"
+    category: module
+    expect:
+      type: [EXPLANATION]
+      knowledge: [action.announcements.publish]
+    why: >
+      Announcements send no notification. Policies do.
+
+  - id: admin.roles.restore
+    role: SUPER_ADMIN
+    question: "How do I put a role back to how it was last week?"
+    category: how-to
+    expect:
+      type: [HOW_TO, EXPLANATION, NAVIGATION]
+      navigation: roles
+      knowledge: [action.roles.history-and-restore]
 
   # ── Follow-ups (run in sequence against one conversation) ──────────────────
 
