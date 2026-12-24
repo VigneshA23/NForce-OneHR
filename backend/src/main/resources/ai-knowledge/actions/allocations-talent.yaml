@@ -4,10 +4,9 @@
 # (Capacity and Performance tabs) and Performance pages, and from ProjectService, ProjectAllocationService,
 # MyAllocationService, the bench and opportunity services, SkillService, the employee skill / certificate / learning
 # services and the talent services.
-# Three traps this file states plainly:
-#   1. An allocation cannot be edited, released or deleted on any screen.
-#   2. There are two separate skill lists: "Skills & Expertise" (levels) and "Skill ratings" (1 to 5).
-#   3. "Performance" is about skills and certificates. Performance reviews and goals do not exist yet.
+# Two traps this file states plainly:
+#   1. There are two separate skill lists: "Skills & Expertise" (levels) and "Skill ratings" (1 to 5).
+#   2. "Performance" is about skills and certificates. Performance reviews and goals do not exist yet.
 
 knowledge:
 
@@ -18,7 +17,7 @@ knowledge:
     module: allocations
     pageId: profile
     actionId: allocations.view-mine
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Seeing which projects you are allocated to
     synonyms:
@@ -46,14 +45,14 @@ knowledge:
       The card is read-only. You cannot add yourself to a project, change your percentage or leave a project there. Your manager, if
       they own the project, or HR does the allocating. If something is wrong, tell them.
 
-      You are not sent a notification when you are allocated to a project, so check the card.
+      You are notified when you are allocated to a project. Later changes to the percentage or dates are not notified, so check the card.
 
   - knowledgeId: action.allocations.allocate
     type: ACTION
     module: allocations
     pageId: allocations
     actionId: allocations.allocate
-    version: 1
+    version: 2
     audience: [MANAGER, HR, ADMIN]
     title: Allocating one or more employees to a project
     synonyms:
@@ -91,15 +90,15 @@ knowledge:
       - The person would go above 100%: see the over-capacity warning and choose Allocate anyway if that is right.
 
       Good to know:
-      - The employee is not notified. Tell them yourself; they can see it on their profile, Job tab.
+      - Each employee who is allocated is notified and can see it on their profile, Job tab.
       - Allocating someone here does not end their bench status. HR ends that on the Bench page.
-      - Check the details before you click. An allocation cannot be changed or removed on screen afterwards.
+      - To change, release or remove an allocation afterwards, use the Allocations tab on the same page.
 
   - knowledgeId: error.allocations.over-capacity
     type: ERROR
     module: allocations
     pageId: allocations
-    version: 1
+    version: 2
     audience: [MANAGER, HR, ADMIN]
     title: The "over 100%" warning when allocating
     synonyms:
@@ -122,13 +121,15 @@ knowledge:
       your range are both counted even if they do not overlap each other, so a long date range can show a higher total than the
       person has on any single day. In that case split your allocation into shorter ranges or use Allocate anyway.
 
+      The same warning appears when you raise a percentage or extend an allocation on the Allocations tab; choose Save anyway to keep it.
+
       To see what the person is already on, a manager or HR can open My Team, then the Capacity tab.
 
   - knowledgeId: faq.allocations.change-or-release
     type: FAQ
     module: allocations
     pageId: allocations
-    version: 1
+    version: 2
     audience: [MANAGER, HR, ADMIN]
     title: Changing, ending or deleting an allocation
     synonyms:
@@ -142,19 +143,27 @@ knowledge:
       - undo an allocation
       - roll off a project
     body: |
-      This is not possible on any OneHR screen today. There is no button to edit, extend, shorten, release or delete an allocation
-      once it is saved, for managers or for HR.
+      Open Project Allocations and choose the Allocations tab. It lists current and upcoming allocations; ended ones are not listed. Find
+      the person by name or project, then use the buttons on their row:
 
-      What you can do:
-      - Let it run out. An allocation ends by itself on its end date.
-      - To extend it, add another allocation for the same person and project that starts the day after the first one ends.
-      - Closing or pausing a project stops new allocations to it but keeps the existing ones.
-      - If a wrong allocation must be corrected, ask your OneHR administrator, because it cannot be done from the page.
+      - Edit (pencil): change the capacity percentage or the planned end date, then Save. A later end date extends the allocation.
+      - Release early: set the last day on the project. The planned end date stays on record, and the time is free from the next day.
+      - Remove (bin): deletes the allocation after you confirm. Use it only for a mistake. If the work has started, release it instead so the
+        history is kept.
 
-      To avoid the problem, check the project, percentage and dates before you click Allocate.
+      Who sees the buttons: HR and Super Admin on every allocation, and a manager on their direct reports' allocations to a project they own.
+      For any other row ask the project owner or HR.
 
-      If an employee has come off a project and has no work, HR can mark them on bench on the Bench Management page. That is a separate
-      step and does not change the allocation.
+      Messages:
+      - "... (over 100%)": the change would take the person above 100%. Nothing is saved until you choose Save anyway.
+      - The release date must be between the start date and the planned end date.
+      - An allocation that was used to end a bench period cannot be removed, because it is part of the bench history. Release it instead.
+
+      The project and the start date cannot be changed. Remove the allocation and add a new one. The employee is not notified of changes, so
+      tell them.
+
+      Closing or pausing a project stops new allocations to it but keeps the existing ones. If someone has come off a project and has no
+      work, HR can mark them on bench on the Bench Management page. That is a separate step.
 
   - knowledgeId: action.projects.manage
     type: ACTION
@@ -209,7 +218,7 @@ knowledge:
     type: PAGE
     module: allocations
     pageId: my-team
-    version: 1
+    version: 2
     audience: [MANAGER, HR, ADMIN]
     title: Team capacity - who is allocated and how much
     synonyms:
@@ -222,16 +231,16 @@ knowledge:
       - capacity view
       - utilization report
     body: |
-      Open My Team and choose the Capacity tab. It lists people with their project allocations, percentages, dates and a total.
+      Open My Team and choose the Capacity tab. It lists people with their project allocations, percentages, dates and today's total.
 
       - Managers see their direct reports.
       - HR and Super Admin see everyone.
       - Narrow the list by Department or Project.
 
-      Read the total with care: it adds up every allocation listed for the person, including ones that have already ended or have not
-      started. Look at the dates on each allocation to judge how busy someone is today.
+      "Capacity today" adds up only the allocations running today. Ended and upcoming allocations are still listed, marked as such, but are
+      not counted.
 
-      The view is read-only. To allocate someone, use the Project Allocations page. People with nothing to do are tracked separately on
+      The view is read-only. To allocate someone or change an allocation, use the Project Allocations page. People with nothing to do are tracked separately on
       the Bench page.
 
   # ---------------------------------------------------------------- bench
@@ -239,7 +248,7 @@ knowledge:
   - knowledgeId: faq.bench.what-is-bench
     type: FAQ
     module: bench
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: What "on bench" means and how you come off it
     synonyms:
@@ -259,7 +268,7 @@ knowledge:
       bench does not change your leave, attendance or pay in OneHR.
 
       If you are on bench:
-      - You are not sent a notification about it, and there is no bench page for employees. Ask your manager or HR if you are unsure.
+      - You are notified when HR marks you on bench. There is no bench page for employees; ask your manager or HR if you are unsure.
       - The Internal Opportunities page shows you open short-term roles while you are on bench. Open it and click "I'm interested".
         Someone who is not on bench sees an empty list there.
       - Keep your skills up to date under My Skills so HR can match you.
@@ -301,7 +310,7 @@ knowledge:
     module: bench
     pageId: bench
     actionId: bench.mark
-    version: 1
+    version: 2
     audience: [HR, ADMIN]
     title: Marking an employee on bench
     synonyms:
@@ -324,7 +333,7 @@ knowledge:
 
       "Employee is already on bench" means the current period must be ended before a new one can start.
 
-      The employee is not notified. Their manager is notified only once they have been on bench for the number of days in Settings (30
+      The employee is notified in the app. Their manager is notified only once they have been on bench for the number of days in Settings (30
       by default), or straight away if you back-date the start past that number.
 
       The reasons are a fixed list and cannot be edited.
@@ -371,7 +380,7 @@ knowledge:
     type: PAGE
     module: bench
     pageId: bench
-    version: 1
+    version: 2
     audience: [HR, ADMIN]
     title: Bench list, aging, history, overview and cost
     synonyms:
@@ -385,7 +394,8 @@ knowledge:
       - bench history
       - bench trend
     body: |
-      Bench Management has these tabs for HR and Super Admin: Overview, Bench list, Mark on bench, History, My team and Settings.
+      Bench Management has these tabs for HR and Super Admin: Overview, Bench list, Mark on bench, History, My team and Settings. A tab
+      appears only if your permissions let you use it.
 
       Overview:
       - How many people are on bench, total headcount and Bench % (benched divided by headcount).
@@ -410,7 +420,7 @@ knowledge:
     module: bench
     pageId: bench
     actionId: bench.settings
-    version: 1
+    version: 2
     audience: [HR, ADMIN]
     title: Bench settings - aging buckets, skill taxonomy and compensation bands
     synonyms:
@@ -424,7 +434,8 @@ knowledge:
       - skill taxonomy
       - add a skill for ratings
     body: |
-      Open Bench Management and choose Settings. There are three cards.
+      Open Bench Management and choose Settings. There are three cards; you see those your permissions
+      allow.
 
       Aging buckets & notification:
       - Edit each bucket's label and From day / To day, add or remove buckets, and click Save. The first must start at day 0, there can be
@@ -435,7 +446,7 @@ knowledge:
       - Add a skill with a category. This list is used for 1 to 5 skill ratings on My Skills and for the required skills of an internal
         opportunity.
       - It is not the same list as the Skills master list on the Performance page, which feeds "Skills & Expertise". If you need a skill in
-        both places, add it in both.
+        both places, add it in both. Skills with the same name or a known alternate spelling are linked automatically.
       - Skills cannot be renamed or removed here.
 
       Compensation bands (for the bench cost view):
@@ -454,7 +465,7 @@ knowledge:
     module: bench
     pageId: bench-opportunities
     actionId: opportunities.express-interest
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Finding an internal opportunity and expressing interest
     synonyms:
@@ -484,7 +495,7 @@ knowledge:
       - "You have already expressed interest in this opportunity".
 
       Expressing interest is not an application with documents, and it is not a promise of the role. HR chooses who is assigned. When that
-      happens you are allocated to a project and your time on bench ends. You are not notified automatically, so check My Project
+      happens you are allocated to a project and your time on bench ends. You are notified, and it appears under My Project
       Allocations on the Job tab of your profile.
 
       You cannot withdraw your interest on screen. Tell the person who posted the role.
@@ -532,7 +543,7 @@ knowledge:
     module: bench
     pageId: bench-opportunities
     actionId: opportunities.assign
-    version: 1
+    version: 2
     audience: [HR, ADMIN]
     title: Assigning someone to an internal opportunity (HR)
     synonyms:
@@ -560,11 +571,10 @@ knowledge:
       - "Employee is not on bench": their bench period ended in the meantime.
       - "This opportunity is already closed".
       - The project is not active, or the end date is before the start date.
-      - "A close-out reason is required when ending bench without an allocation": you will see this if the person would go above 100% in those
-        dates. This screen has no "Allocate anyway". Lower the capacity or change the dates. Otherwise allocate them on Project Allocations and
-        end their bench separately.
+      - "Employee would be allocated ...% for this date range (over 100%)": nothing is saved yet. Lower the capacity, change the dates, or click
+        Assign anyway.
 
-      Neither the employee nor the person who posted the role is notified. Tell them yourself.
+      The employee is notified. The person who posted the role is not, so tell them yourself.
 
       An assignment cannot be undone and a closed opportunity cannot be reopened. Post a new one if needed.
 
@@ -575,7 +585,7 @@ knowledge:
     module: skills
     pageId: my-skills
     actionId: skills.add
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Adding and updating your skills
     synonyms:
@@ -609,7 +619,7 @@ knowledge:
         appear in the other.
 
       The page reminds you if your skills have not been updated for 90 days or more. It also tells you when an open internal opportunity needs a
-      skill you have.
+      skill you have, matched by the linked skill or, where there is no link, by name.
 
       Who can see your skills: you, your manager and HR. Nobody else can edit them, including HR.
 
@@ -618,7 +628,7 @@ knowledge:
     module: skills
     pageId: my-skills
     actionId: skills.request-new
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Requesting a skill that is not in the list
     synonyms:
@@ -646,7 +656,7 @@ knowledge:
 
       When a request is approved or mapped, the skill is added at the lowest proficiency level. Edit it to set your real level.
 
-      You are not notified about the decision, so check the list. You cannot edit or cancel a request.
+      You are notified of the decision. You cannot edit or cancel a request.
 
       This covers the "Skills & Expertise" list. To get a skill added to the 1 to 5 "Skill ratings" list, ask HR.
 
@@ -827,7 +837,7 @@ knowledge:
     type: PAGE
     module: skills
     pageId: talent-performance
-    version: 1
+    version: 2
     audience: [HR, ADMIN]
     title: The Performance page - skills dashboard, talent search and directory (HR)
     synonyms:
@@ -853,8 +863,8 @@ knowledge:
       2. Optionally set a minimum proficiency, certified yes or no, department, location, manager name or learning status.
       3. Click Search. The best matches come first.
       4. To reuse it, type a name and click Save. Saved searches are yours only.
-      Limits: a search shows the best 20 matches at most, so narrow it if you expect more. Choosing the learning status "Not Started" currently finds nobody; use
-      the Dashboard's learning tiles for that.
+      The heading shows the total number of matches; use the pages below the list to see them all. Learning status "Not Started" finds people with learning they
+      have planned but not begun.
 
       Employee Directory: search by name or code, filter by department, click a person for their skills, certificates and learning. Export CSV downloads the
       directory and needs the Export right.
@@ -868,7 +878,7 @@ knowledge:
     module: skills
     pageId: talent-performance
     actionId: talent.settings
-    version: 1
+    version: 2
     audience: [HR, ADMIN]
     title: Approving skill requests and maintaining the skill lists (HR)
     synonyms:
@@ -890,7 +900,7 @@ knowledge:
          - Approve new: adds the skill to the master list and to the requester's skills.
          - Map: first choose an existing skill, then Map. Use it when the skill is already there under another name.
          - Reject: closes the request. There is no field for a reason.
-      The requester is not notified; they see the result on My Skills. You cannot decide your own request. If approving fails because the name exists already, use Map.
+      The requester is notified of the decision. You cannot decide your own request. If the skill or an alternate spelling is already in the list, approving tells you which one it is; use Map instead.
       HR Admins are notified of each new request.
 
       Skills: add a skill with an optional category, or Deactivate and Reactivate it. A deactivated skill can no longer be picked but stays on people who already have

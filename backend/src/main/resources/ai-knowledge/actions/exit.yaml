@@ -62,9 +62,9 @@ knowledge:
     type: FAQ
     module: exit
     pageId: exit
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
-    title: Notice period, last working day and leaving early (buyout)
+    title: Notice period, last working day and leaving early
     synonyms:
       - how long is my notice period
       - notice period
@@ -92,8 +92,8 @@ knowledge:
       Leaving early: request an earlier last working day when you resign. If the agreed date leaves part of the notice
       unserved, that gap is the notice shortfall. HR decides how it is handled:
       - Waive: nothing is recovered. HR must give a reason.
-      - Recover or Buyout: the unserved days are turned into an amount that is deducted in the full and final settlement.
-        Both choices calculate the same amount.
+      - Recover from settlement: the unserved days are turned into an amount that is deducted in the full and final settlement.
+        This is what is often called a notice buyout.
       Your organisation can also allow unused paid leave to cover part of the shortfall first; this is off by default.
 
       There is no button for an employee to buy out notice or to pay a shortfall in OneHR. Ask for the earlier date, explain
@@ -107,7 +107,7 @@ knowledge:
     type: WORKFLOW
     module: exit
     pageId: exit
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Exit stages and what each status means
     synonyms:
@@ -128,13 +128,13 @@ knowledge:
 
       Statuses:
       - Pending Manager Approval: waiting for the reporting manager.
-      - Under Discussion: the manager has put it on hold for a retention discussion. The manager's note is shown to the
-        employee. The manager can still approve or reject it afterwards.
+      - Under Discussion: the manager has put it on hold for a retention discussion. The manager's note is sent to the
+        employee as a notification. The manager can still approve or reject it afterwards.
       - Pending HR Approval: the manager has approved, or there is no reporting manager. HR takes the final decision.
       - Approved – Serving Notice: HR has confirmed the last working day and clearance has started. It reads Approved –
         Immediate when the last working day is the day of approval.
       - Clearance Completed: every clearance task is done. The settlement and letters follow.
-      - Completed: the exit is finished after the last working day.
+      - Completed: the last working day has passed and clearance is done. It is set automatically.
       - Rejected: the manager or HR turned it down, with a comment. A new resignation can be submitted.
       - Withdrawn: the employee took it back.
 
@@ -147,15 +147,15 @@ knowledge:
       Exits started by HR (termination, absconding, retirement, contract end, death) skip the manager step and start as
       Approved.
 
-      If an exit stays on Clearance Completed after the last working day has passed, nothing is wrong with the employee's
-      record. Ask HR about any settlement or letter that is still missing.
+      If clearance finishes only after the last working day, the exit becomes Completed when the last task is cleared. Letters and
+      the settlement can still follow.
 
   - knowledgeId: action.exit.withdraw
     type: ACTION
     module: exit
     pageId: exit
     actionId: exit.withdraw
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Withdrawing a resignation
     synonyms:
@@ -192,8 +192,7 @@ knowledge:
       - "The last working day has passed; the resignation can no longer be withdrawn".
       - "You have no active exit request to withdraw".
 
-      Once every clearance task is done, the page may still say the withdrawal will be immediate. It is not: an approved exit
-      always needs manager and HR approval to be withdrawn.
+      This stays the same once every clearance task is done: an approved exit always needs manager and HR approval to be withdrawn.
 
       For managers and HR: a pending withdrawal shows Approve withdrawal and Reject withdrawal on the exit case. The reporting
       manager acts first, then an HR approver. Rejecting needs a comment. Nobody can decide on their own request.
@@ -332,7 +331,7 @@ knowledge:
     type: FAQ
     module: exit
     pageId: exit
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: What you can still open after your last working day
     synonyms:
@@ -360,8 +359,8 @@ knowledge:
       If you manage people: when you leave, your direct reports and the leave requests waiting for you move to your own manager. If
       you have no manager, HR is told that these employees need a new one.
 
-      This happens at the end of the last working day even for a termination with immediate effect. OneHR has no separate button
-      to cut access earlier in the day from the Exit page.
+      The exception is a termination that HR starts with immediate effect: normal access ends as soon as HR submits it, not at the end
+      of the day. The access of a former employee described above still applies.
 
   # ---------------------------------------------------------------- the manager
 
@@ -370,7 +369,7 @@ knowledge:
     module: exit
     pageId: exit
     actionId: exit.manager-review
-    version: 1
+    version: 2
     audience: [MANAGER, HR, ADMIN]
     title: Reviewing a team member's resignation as their manager
     synonyms:
@@ -393,17 +392,19 @@ knowledge:
       2. Click Review on the case.
       3. Read the reason, the requested last working day and the letter if one was attached.
       4. Fill in Approved last working day. It cannot be before the resignation date.
-      5. Optionally set Eligible for rehire (Not specified, Yes or No) and a Notice shortfall recommendation (Waive, Recover or
-         Buyout). HR makes the final choice.
+      5. Optionally set Eligible for rehire (Not specified, Yes or No) and a Notice shortfall recommendation (Waive or Recover
+         from settlement). HR makes the final choice.
       6. Choose one:
          - Approve: it moves to Pending HR Approval. The employee and HR are told.
-         - Hold for retention discussion: it becomes Under Discussion. The note is mandatory and the employee sees it. You can
+         - Hold for retention discussion: it becomes Under Discussion. The note is mandatory and is sent to the employee. You can
            approve or reject later.
-         - Reject: a comment is mandatory. The resignation is closed and the employee is told.
+         - Reject: a comment is mandatory. The resignation is closed and the comment is sent to the employee.
 
-      Be careful what you write: the employee can see your comment and the rehire choice on their exit page.
+      What the employee sees: only the note you write for Hold or Reject, in the notification they get. A comment on an approval, the
+      rehire choice and your shortfall recommendation are for HR and are not shown to the employee.
 
-      Who can decide: only the employee's direct reporting manager. Managers higher up can open the case and view it, but not act. If
+      Who can decide: only the employee's direct reporting manager. Managers higher up can open the case and follow its
+      progress, but not act. They do not see the personal email, phone number, resignation reason or settlement amounts. If
       the resignation is not decided in time (3 days by default) it is escalated: your own manager can then act on it and HR may
       decide directly.
 
@@ -419,7 +420,7 @@ knowledge:
     module: exit
     pageId: exit
     actionId: exit.hr-approve
-    version: 1
+    version: 2
     audience: [HR, ADMIN]
     title: Approving a resignation and confirming the last working day (HR)
     synonyms:
@@ -442,8 +443,9 @@ knowledge:
       2. Open a case that is Pending HR Approval. You can also decide an escalated case that is still waiting for the manager.
       3. Set Final last working day. It starts from the manager-approved date.
       4. Check Exit type: Resignation, Termination, Absconding, Retirement, Contract end or Death.
-      5. Enter a Reason code if you use them. It is a free-text field.
-      6. If part of the notice is not served, choose the Notice shortfall treatment and read the settlement preview. Waiving needs a
+      5. Choose a Reason code if your organisation uses them. The list is the one kept in Settings; without a list it is a text
+         field.
+      6. If part of the notice is not served, choose Waive or Recover from settlement and read the settlement preview. Waiving needs a
          Waiver reason.
       7. Click Approve & confirm LWD, or Reject.
 
@@ -463,7 +465,7 @@ knowledge:
     module: exit
     pageId: exit
     actionId: exit.notice-shortfall
-    version: 1
+    version: 2
     audience: [HR, ADMIN]
     title: Waiving or recovering a notice shortfall (HR)
     synonyms:
@@ -489,7 +491,8 @@ knowledge:
 
       Choices:
       - Waive: nothing is recovered. A reason is mandatory.
-      - Recover and Buyout: both calculate the same amount and deduct it in the F&F.
+      - Recover from settlement: the amount is deducted in the F&F. This also covers a notice buyout; older cases saved as Buyout
+        keep their amount and show as recovered.
 
       To change it after approval:
       1. Open the case under "Org → Exits".
@@ -500,9 +503,6 @@ knowledge:
       If the amount cannot be calculated, the employee has no salary structure for that period. Add the salary first, then
       recalculate.
 
-      The shortfall shown at the top of the case can be one day more than the one in the notice card, because the two count the first
-      day differently. The notice card is the one used for the money.
-
       For exits started by HR, notice recovery applies only to termination and absconding.
 
   - knowledgeId: action.exit.initiate
@@ -510,7 +510,7 @@ knowledge:
     module: exit
     pageId: exit
     actionId: exit.initiate
-    version: 1
+    version: 2
     audience: [HR, ADMIN]
     title: Starting an exit for an employee - termination, absconding, retirement, contract end (HR)
     synonyms:
@@ -533,7 +533,7 @@ knowledge:
       2. Pick the Employee.
       3. Choose the Exit type: Termination, Absconding, Retirement, Contract end or Death. Resignation is not offered, because
          employees resign themselves.
-      4. Enter the Reason and, if used, a Reason code.
+      4. Enter the Reason and, if used, choose a Reason code from the list kept in Settings.
       5. Set the Notice date and the Last working day. The notice date cannot be after the last working day.
       6. For termination or absconding, choose how to treat the Notice shortfall, or leave it on "Follow policy".
       7. Attach a document if you have one, then click Initiate exit.
@@ -541,7 +541,8 @@ knowledge:
       The exit is approved at once, without a manager step, and the clearance tasks are created.
 
       Type by type:
-      - Termination: tick immediate effect to make today the last working day. Access still ends at the end of that day.
+      - Termination: tick immediate effect to make today the last working day and end the person's access at once. They are signed out
+        as soon as you submit, so do it only when you are ready. It cannot be undone from the Exit page.
       - Absconding: Absent since is required and cannot be in the future. You can list the dates notices were sent. The employee is
         not notified, and the F&F is put on hold until you click Release F&F with a comment.
       - Retirement: the last working day comes from the date of birth and the retirement age in Settings (60 by default). Without a
@@ -559,7 +560,7 @@ knowledge:
     module: exit
     pageId: exit
     actionId: exit.clearance
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Completing clearance tasks and recording returned assets
     synonyms:
@@ -598,14 +599,14 @@ knowledge:
       everything. A department with no owner falls to HR. Assets are recorded by HR or by the IT and Admin owners.
 
       Due dates count back from the last working day. Owners of overdue tasks are reminded every morning. When the last task is
-      cleared the exit becomes Clearance Completed and HR is told; re-opening one moves it back to Approved.
+      cleared the exit becomes Clearance Completed and HR is told, or Completed if the last working day has already passed; re-opening one moves it back to Approved.
 
   - knowledgeId: action.exit.fnf
     type: ACTION
     module: exit
     pageId: exit
     actionId: exit.fnf
-    version: 1
+    version: 2
     audience: [HR, ADMIN]
     title: Calculating and finalising the full and final settlement (HR)
     synonyms:
@@ -621,7 +622,7 @@ knowledge:
       - cannot finalize F&F
     body: |
       The F&F card is on the exit case under "Org → Exits", once the exit is approved. The actions need the Approve right of the Exit
-      Cases permission. With view access only, the buttons are visible but the action is refused.
+      Cases permission. With view access only, you can read the settlement but the buttons are not shown.
 
       Steps:
       1. Open the case and click Calculate F&F. Use Recalculate after anything changes, such as dues or a notice decision.
@@ -685,7 +686,7 @@ knowledge:
     type: PAGE
     module: exit
     pageId: exit
-    version: 1
+    version: 2
     audience: [HR, ADMIN]
     title: The exit dashboard, attrition and export (HR)
     synonyms:
@@ -709,6 +710,9 @@ knowledge:
       - Attrition by year, month by month, with charts of exits by department, by reason and by type.
       - Exit interview insights: combined ratings, shown only when there are at least three responses, and without names.
 
+      Above the "All exits" list you also see what is waiting: for the manager, under discussion, for HR, escalated, and withdrawal
+      requests.
+
       To read one person's interview answers, open their case instead.
 
       Managers do not have this dashboard. They see the exits of their own reporting line under "Team → Exits".
@@ -718,7 +722,7 @@ knowledge:
     module: exit
     pageId: exit
     actionId: exit.settings
-    version: 1
+    version: 2
     audience: [HR, ADMIN]
     title: Exit settings, clearance checklist and interview questions (HR)
     synonyms:
@@ -745,7 +749,8 @@ knowledge:
       - Leave encashment basis, divisor and maximum days; gratuity on or off with its rules.
       - Days after the last working day for the F&F payment, up to 120 (2 by default).
       - Days a former employee can still sign in, up to 3650 (365 by default).
-      - Reason codes, separated by commas. They are kept as a list; the Reason code field on an exit stays free text.
+      - Reason codes, separated by commas. HR picks from this list when approving or starting an exit. If it is empty, any code can be
+        typed.
 
       Clearance setup (Save clearance configuration):
       - Add, edit or remove checklist tasks: department, title, days before the last working day, and whether the task tracks assets.

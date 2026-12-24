@@ -1072,7 +1072,7 @@ knowledge:
     type: PAGE
     module: my-team
     pageId: my-team
-    version: 1
+    version: 2
     audience: [MANAGER, HR, ADMIN]
     title: The Capacity tab in My Team
     synonyms:
@@ -1085,13 +1085,13 @@ knowledge:
       - capacity tab
     body: |
       My Team, Direct Reports, Capacity lists each person with their department, the projects they are allocated to (percentage and
-      dates) and their total capacity. A total above 100% is shown in red.
+      dates) and "Capacity today", which counts only the allocations running today. A total above 100% is shown in red.
 
       Filter by department or by project.
 
       Managers see their direct reports. HR Admins and Super Admins see everyone, because they can view all project allocations.
 
-      The tab is read-only. Allocations are created on Project Allocations, not here. Someone with no projects shows a dash and 0%.
+      The tab is read-only. Allocations are created and changed on Project Allocations, not here. Someone with no projects shows a dash and 0%.
 
   - knowledgeId: action.my-team.hybrid-roster
     type: ACTION

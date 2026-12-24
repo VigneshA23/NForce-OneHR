@@ -1437,11 +1437,11 @@ questions:
     question: "How do I release someone from a project early?"
     category: how-to
     expect:
-      type: [EXPLANATION, TROUBLESHOOTING, PERMISSION]
+      type: [HOW_TO, EXPLANATION]
       knowledge: [faq.allocations.change-or-release]
-      mustNotMention: ["click Release"]
+      mustMention: ["Allocations"]
     why: >
-      The backend can do it but no screen offers it, so any steps would be invented.
+      Release early keeps the history; Remove deletes the allocation and is only for mistakes.
 
   - id: emp.opportunities.empty
     role: EMPLOYEE
