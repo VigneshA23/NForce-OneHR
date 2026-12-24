@@ -176,7 +176,7 @@ function costTile(label: string, value: number, prev: number | null | undefined,
 const FAQ_ITEMS: FaqItem[] = [
   { q: 'What does Process Payroll do?', a: 'Calculates a payslip for everyone except employees on a processing hold, using current LOP, ad-hoc payments, statutory rules, holds and arrears, and moves the run to Processed. Opening a month calculates nothing. You can run it again as often as you like before locking - each pass replaces the previous payslips.' },
   { q: 'Do I have to finish every step before processing?', a: 'No. The six input steps guide you through what to check, and "Mark as Complete" only helps you keep track. Process Payroll and Lock are never blocked by incomplete steps; the Lock confirmation just lists the ones you haven\u2019t completed. Changing anything in a completed step puts it back in progress.' },
-  { q: 'When can I lock the payroll?', a: 'Once the run is Processed and the Leave Applied and No Attendance reviews are fully decided. The confirmation shows who still needs attention and how net pay changed since last month. A locked run is final: every input step is read-only.' },
+  { q: 'When can I lock the payroll?', a: 'Once the run is Processed and the Leave Applied, No Attendance and Leave Debts reviews are fully decided. The confirmation shows who still needs attention and how net pay changed since last month. A locked run is final: every input step is read-only.' },
   { q: 'How do I change a locked month?', a: 'Use Unlock (needs a reason). It moves the run back to Processed so you can edit inputs and process again. It is blocked while a later month is already locked. Every unlock is kept in the Activity panel.' },
   { q: 'Where do Arrears come from?', a: 'They’re never entered directly - a backdated salary revision, an LOP reversal, or releasing a salary hold automatically creates an arrears row, which the next Process Payroll picks up as a line item. The Arrears tab (under Holds & Arrears) is read-only.' },
   { q: 'What’s the difference between a Processing Hold and a Payout Hold?', a: 'A Processing Hold excludes someone from this run entirely - Process Payroll skips them. A Payout Hold still includes them in the run’s numbers but holds back the actual payment for that person.' },
@@ -332,7 +332,7 @@ export default function PayrollRunDetailPage() {
 
       {preApproval && (
         <div style={{ marginTop: 18 }}>
-          <SectionHead title="Pre-Approval Summary" />
+          <SectionHead title="Before You Lock" />
 
           <div className="nf-pr-tiles" style={{ marginBottom: 18 }}>
             {([
@@ -363,7 +363,7 @@ export default function PayrollRunDetailPage() {
           {showNeedsAttention && preApproval.needsAttentionDetails.length > 0 && (
             <div style={{ marginBottom: 20 }}>
               <div className="nf-pr-subhead">
-                Employees needing attention before approval
+                Employees needing attention before locking
               </div>
               <div style={panelStyle}>
                 <table className="nf-pr-table nf-pr-aligned nf-pr-c2" style={{ width: '100%', borderCollapse: 'collapse' }}>

@@ -43,7 +43,7 @@ export function PayableUnitsTab({ runId }: { runId: string }) {
               </tr>
             ))}
             {filtered.length === 0 && (
-              <EmptyRow cols={6} msg={payslips.length === 0 ? 'No payslips yet - generate the draft first.' : 'No matches for your search.'} />
+              <EmptyRow cols={6} msg={payslips.length === 0 ? 'No payslips yet - process the payroll first.' : 'No matches for your search.'} />
             )}
           </tbody>
         </table>

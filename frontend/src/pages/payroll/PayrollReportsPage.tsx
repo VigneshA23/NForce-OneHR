@@ -268,8 +268,8 @@ const REPORT_ICON: Record<ReportId, React.ReactNode> = {
 const FAQ_ITEMS: FaqItem[] = [
   { q: 'What reports are actually available today?', a: 'Five: Current CTC, Current Salary Structure (full component-by-component breakup), Salary Revision, Employee CTC for a chosen date range, and Financial Information (bank/PAN/UAN/ESI). All reuse existing compensation/employee data - nothing is a separate aggregation job.' },
   { q: 'How do Favourites and Recently Used work?', a: 'Click the star on a report to favourite it, or just open a report to have it show up under Recently Used. Both lists are remembered on this browser only - they’re not shared with other HR users or saved on the server.' },
-  { q: 'Can I export a report?', a: 'Not yet - these open as an on-screen table, not a downloadable file. The Payslips tab’s "Export to Excel" is the only downloadable export in the payroll module today.' },
-  { q: 'Why don’t I see Bonus, YTD, Loan, Full & Final Settlement, Perks or PF ECR reports?', a: 'This app doesn’t have the underlying data or concept for any of those yet - no bonus status/revision tracking, no org-wide YTD aggregation, no loans, no settlement workflow, no perquisites, no statutory e-filing. Rather than list them as empty placeholders, they’re simply not here until that data exists.' },
+  { q: 'Can I export a report?', a: 'Not yet - these open as an on-screen table, not a downloadable file. In a payroll run you can download the Payslips list and the Pay Register in Excel, the bank transfer file and each payslip.' },
+  { q: 'Why don’t I see Bonus, YTD, Loan, Full & Final Settlement, Perks or PF ECR reports?', a: 'This page only has the five reports above. One-time payments are inside each payroll run, and final settlements are in the employee’s exit. There are no loan, perk or PF ECR reports yet.' },
 ];
 
 export default function PayrollReportsPage() {

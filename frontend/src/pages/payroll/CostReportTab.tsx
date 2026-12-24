@@ -48,7 +48,7 @@ export function CostReportTab({ runId, runStatus }: { runId: string; runStatus: 
   if (!available) {
     return (
       <div style={{ ...panelStyle, padding: '36px 24px', textAlign: 'center', color: 'var(--txt-dim)', fontSize: 13 }}>
-        The cost report is available once this run is Approved or Disbursed.
+        The cost report is available once this month is locked.
       </div>
     );
   }

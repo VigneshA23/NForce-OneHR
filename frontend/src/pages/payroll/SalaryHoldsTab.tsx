@@ -42,7 +42,7 @@ function CreateHoldModal({ runId, fixedType, onClose, onCreated }: {
   return (
     <Modal
       title={fixedType === 'PAYOUT' ? 'Add Payout Hold' : fixedType === 'PROCESSING' ? 'Add Processing Hold' : 'Add Salary Hold'}
-      subtitle="PROCESSING excludes this employee from this run's payslip generation entirely. PAYOUT generates their payslip as normal but withholds disbursement."
+      subtitle="A Processing Hold leaves this employee out of this run, with no payslip. A Payout Hold calculates their payslip as normal but holds back the payment."
       onClose={onClose}
     >
       <FormRow>
@@ -142,7 +142,7 @@ export function SalaryHoldsTab({ runId, holdType, canConfigure }: { runId: strin
       {releasing && (
         <ConfirmDialog
           title="Release Hold"
-          message={`Release the ${releasing.holdType.toLowerCase()} hold for ${nameFor(releasing.employeeId)}? They'll be included again starting with the next regenerate.`}
+          message={`Release the ${releasing.holdType.toLowerCase()} hold for ${nameFor(releasing.employeeId)}? They'll be included again the next time this payroll is processed.`}
           confirmLabel="Release"
           onClose={() => setReleasing(null)}
           onConfirm={() => release(releasing.id)}

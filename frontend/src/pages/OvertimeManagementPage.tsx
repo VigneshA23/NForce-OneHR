@@ -361,7 +361,7 @@ function PayrollTab({ token, fail }: TabProps) {
         <button style={btn} onClick={load}>Load OT summary</button>
       </div>
       <p style={{ fontSize: 12, color: 'var(--txt-mut)' }}>
-        Approved OT is added automatically as the "Over Time (OT)" earning when a run's draft is generated. Employees whose approved OT differs from their payslip OT are highlighted — regenerate the draft to pick up newly approved OT.
+        Approved OT is added automatically as the "Over Time (OT)" earning when the payroll is processed. Employees whose approved OT differs from their payslip OT are highlighted — process the payroll again to pick up newly approved OT.
       </p>
       {summary && (
         <>
