@@ -5,6 +5,7 @@ import com.nforce.onehr.entity.Employee;
 import com.nforce.onehr.entity.EmployeeManagerHistory;
 import com.nforce.onehr.entity.ExitCase;
 import com.nforce.onehr.entity.ExitClearanceTask;
+import com.nforce.onehr.entity.ExitEvent;
 import com.nforce.onehr.entity.ExitSettings;
 import com.nforce.onehr.entity.User;
 import com.nforce.onehr.repository.EmployeeManagerHistoryRepository;
@@ -25,6 +26,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.access.AccessDeniedException;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -57,6 +59,7 @@ class ExitServiceTest {
     @Mock private NotificationService notificationService;
     @Mock private ExitNoticeService noticeService;
     @Mock private ExitClearanceService clearanceService;
+    @Mock private ExitAccessService exitAccessService;
     @InjectMocks private ExitService service;
 
     private final LocalDate today = LocalDate.now();
@@ -435,5 +438,145 @@ class ExitServiceTest {
         assertEquals(hrId, c.getFnfReleasedBy());
         assertEquals("Cleared by legal", c.getFnfReleaseComment());
         assertThrows(IllegalStateException.class, () -> service.releaseFnf(c.getId(), new FnfReleaseRequest("again"), "hr@x.com"));
+    }
+
+    @Test
+    void initiate_immediateEffectEndsAccessRightAway_afterTellingTheEmployee() {
+        service.initiate(initiate("TERMINATION", null, true, null, null), null, "hr@x.com");
+        ExitCase saved = capturedCase();
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(notificationService, exitAccessService);
+        order.verify(notificationService).send(eq(empId), eq("EXIT_APPROVED"), any(), any(), any());
+        order.verify(exitAccessService).exit(saved.getId());
+    }
+
+    @Test
+    void initiate_withoutImmediateEffectLeavesAccessToTheNightlyJob() {
+        service.initiate(initiate("TERMINATION", today, false, null, null), null, "hr@x.com");
+        verify(exitAccessService, never()).exit(any());
+    }
+
+    @Test
+    void initiate_immediateEffectWithAFutureLastDayIsRefused() {
+        assertThrows(IllegalArgumentException.class,
+                () -> service.initiate(initiate("TERMINATION", today.plusDays(3), true, null, null), null, "hr@x.com"));
+        verify(caseRepository, never()).save(any());
+    }
+
+    // ---------------------------------------------------------------- who reads what on a case
+
+    private ExitCase sensitiveCase() {
+        ExitCase c = load(pendingCase(ExitCase.APPROVED));
+        c.setReasonDetail("Moving cities");
+        c.setReasonCode("RELOCATION");
+        c.setPersonalEmail("asha@home.com");
+        c.setPersonalPhone("+91 98765 43210");
+        c.setLetterName("l.pdf");
+        c.setLetterContent(new byte[]{1});
+        c.setManagerComment("Average performer");
+        c.setRehireEligible(false);
+        c.setShortfallRecommendation("RECOVER");
+        c.setFinalLwd(today.plusDays(30));
+        c.setNoticeCalculatedAt(LocalDateTime.now());
+        c.setNoticeServedDays(31);
+        c.setShortfallDays(29);
+        c.setLeaveAdjustedDays(BigDecimal.ZERO);
+        c.setNetShortfallDays(new BigDecimal("29"));
+        c.setPerDayPay(new BigDecimal("1000"));
+        c.setRecoveryAmount(new BigDecimal("29000"));
+        lenient().when(eventRepository.findByCaseIdOrderByCreatedAtAsc(c.getId())).thenReturn(List.of(
+                ExitEvent.builder().caseId(c.getId()).event("MANAGER_APPROVED").note("LWD x - Average performer").build(),
+                ExitEvent.builder().caseId(c.getId()).event("NOTICE_CALCULATED").note("recovery 29000").build(),
+                ExitEvent.builder().caseId(c.getId()).event("FNF_CALCULATED").note("Net 51000").build(),
+                ExitEvent.builder().caseId(c.getId()).event("WITHDRAWAL_REQUESTED").note("Family reasons").build(),
+                ExitEvent.builder().caseId(c.getId()).event("CLEARANCE_CLEARED").note("IT: Laptop").build()));
+        lenient().when(historyRepository.findCurrentManagerInfoByEmployeeIds(any()))
+                .thenReturn(java.util.Collections.singletonList(new Object[]{empId, mgrId, "mgr@x.com", "Manager"}));
+        return c;
+    }
+
+    private static String notes(ExitCaseDetail d) {
+        return d.timeline().stream().map(e -> e.event() + "=" + e.note()).toList().toString();
+    }
+
+    @Test
+    void theEmployee_neverReceivesTheManagersCommentRehireAnswerOrAmounts() {
+        ExitCase c = sensitiveCase();
+        when(caseRepository.findByEmployeeUserIdOrderByCreatedAtDesc(empId)).thenReturn(List.of(c));
+        ExitCaseDetail d = service.mine("emp@x.com").active();
+        ExitCaseDto x = d.exitCase();
+        assertNull(x.managerComment());
+        assertNull(x.rehireEligible());
+        assertNull(x.shortfallRecommendation());
+        assertNull(x.notice().recoveryAmount());
+        assertNull(x.notice().perDayPay());
+        assertEquals(29, x.notice().shortfallDays(), "the day counts are still shown");
+        assertEquals("asha@home.com", x.personalEmail(), "their own details stay");
+        assertEquals("[MANAGER_APPROVED=null, NOTICE_CALCULATED=null, WITHDRAWAL_REQUESTED=Family reasons, CLEARANCE_CLEARED=IT: Laptop]", notes(d));
+        verify(clearanceService).toDtos(any(), eq(true));
+    }
+
+    @Test
+    void managersFurtherUp_followTheExitWithoutContactDetailsReasonOrMoney() {
+        ExitCase c = sensitiveCase();
+        ExitCaseDetail d = service.teamCase(c.getId(), "skip@x.com");
+        ExitCaseDto x = d.exitCase();
+        assertNull(x.personalEmail());
+        assertNull(x.personalPhone());
+        assertNull(x.reasonCategory());
+        assertNull(x.reasonDetail());
+        assertNull(x.reasonCode());
+        assertNull(x.letterName());
+        assertNull(x.notice().recoveryAmount());
+        assertEquals(c.getFinalLwd(), x.finalLwd());
+        assertFalse(notes(d).contains("Family reasons") || notes(d).contains("29000") || notes(d).contains("51000"), notes(d));
+        assertThrows(AccessDeniedException.class, () -> service.letter(c.getId(), "skip@x.com"));
+
+        when(caseRepository.findByEmployeeUserIdInOrderByCreatedAtDesc(any())).thenReturn(List.of(c));
+        assertNull(service.team("skip@x.com").get(0).personalPhone(), "the list is filtered too");
+    }
+
+    @Test
+    void theDirectManagerHrAndTheEscalatedReviewer_keepTheFullView() {
+        ExitCase c = sensitiveCase();
+        for (ExitCaseDetail d : List.of(service.teamCase(c.getId(), "mgr@x.com"), service.orgCase(c.getId(), "hr@x.com"))) {
+            assertEquals("asha@home.com", d.exitCase().personalEmail());
+            assertEquals("Moving cities", d.exitCase().reasonDetail());
+            assertEquals("Average performer", d.exitCase().managerComment());
+            assertEquals(new BigDecimal("29000"), d.exitCase().notice().recoveryAmount());
+            assertTrue(notes(d).contains("Net 51000"));
+        }
+        c.setEscalatedAt(LocalDateTime.now());
+        assertEquals("Moving cities", service.teamCase(c.getId(), "skip@x.com").exitCase().reasonDetail());
+        assertNotNull(service.letter(c.getId(), "skip@x.com"));
+    }
+
+    // ---------------------------------------------------------------- shortfall and reason codes
+
+    @Test
+    void headerShortfall_matchesTheNoticeSettlement() {
+        ExitCase c = load(pendingCase(ExitCase.PENDING_HR));
+        c.setManagerLwd(today.plusDays(30)); // 31 of 60 days served, counting both ends
+        assertEquals(29, service.orgCase(c.getId(), "hr@x.com").exitCase().shortfallDays());
+        c.setManagerLwd(today.plusDays(59)); // the full 60 days
+        assertEquals(0, service.orgCase(c.getId(), "hr@x.com").exitCase().shortfallDays());
+    }
+
+    @Test
+    void buyout_isStoredAndShownAsRecover() {
+        ExitCase c = load(pendingCase(ExitCase.PENDING_MANAGER));
+        service.managerDecide(c.getId(), new ManagerDecisionRequest("APPROVE", null, null, null, "BUYOUT"), "mgr@x.com");
+        assertEquals("RECOVER", c.getShortfallRecommendation());
+        c.setShortfallDecision("BUYOUT"); // an older case
+        assertEquals("RECOVER", service.orgCase(c.getId(), "hr@x.com").exitCase().shortfallDecision());
+    }
+
+    @Test
+    void reasonCode_mustBeOnTheConfiguredList() {
+        ExitSettings s = ExitSettings.builder().reasonCodes("PAY,RELOCATION").build();
+        assertEquals("PAY", ExitService.reasonCode(" pay ", null, s));
+        assertNull(ExitService.reasonCode(" ", "PAY", s));
+        assertEquals("OLD", ExitService.reasonCode("OLD", "OLD", s), "a code already on the case is kept");
+        assertThrows(IllegalArgumentException.class, () -> ExitService.reasonCode("ANYTHING", null, s));
+        assertEquals("ANYTHING", ExitService.reasonCode("ANYTHING", null, ExitSettings.builder().build()));
     }
 }

@@ -118,6 +118,27 @@ class ExitAccessServiceTest {
         assertEquals(3, user.getTokenVersion());
     }
 
+    @Test
+    void processExits_closesACaseWhoseClearanceFinishedAfterTheEmployeeLeft() {
+        exit.setExitedAt(LocalDateTime.now().minusDays(3));
+        when(caseRepository.findByStatus(ExitCase.APPROVED)).thenReturn(List.of());
+        when(caseRepository.findByStatus(ExitCase.CLEARANCE_COMPLETED)).thenReturn(List.of(exit));
+        assertEquals(1, service.processExits(LocalDate.now()));
+        assertEquals(ExitCase.COMPLETED, exit.getStatus());
+        assertNotNull(exit.getClosedAt());
+        assertEquals(3, user.getTokenVersion(), "access was removed on the last day and is not touched again");
+    }
+
+    @Test
+    void processExits_leavesAnExitedCaseWithOpenClearanceAlone() {
+        exit.setExitedAt(LocalDateTime.now().minusDays(3));
+        exit.setStatus(ExitCase.APPROVED);
+        when(caseRepository.findByStatus(ExitCase.APPROVED)).thenReturn(List.of(exit));
+        when(caseRepository.findByStatus(ExitCase.CLEARANCE_COMPLETED)).thenReturn(List.of());
+        assertEquals(0, service.processExits(LocalDate.now()));
+        assertEquals(ExitCase.APPROVED, exit.getStatus());
+    }
+
     // ---------------------------------------------------------------- ex-employee access
 
     @Test

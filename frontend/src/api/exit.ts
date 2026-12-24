@@ -19,7 +19,7 @@ const send = <T>(method: string, path: string, token: string, body?: unknown) =>
 export type ExitStatus = 'PENDING_MANAGER' | 'UNDER_DISCUSSION' | 'PENDING_HR' | 'APPROVED' | 'CLEARANCE_COMPLETED' | 'REJECTED' | 'WITHDRAWN' | 'COMPLETED';
 export type ExitType = 'RESIGNATION' | 'TERMINATION' | 'ABSCONDING' | 'RETIREMENT' | 'CONTRACT_END' | 'DEATH';
 export type ReasonCategory = 'BETTER_OPPORTUNITY' | 'HIGHER_STUDIES' | 'RELOCATION' | 'PERSONAL' | 'HEALTH' | 'OTHER';
-export type ShortfallDecision = 'WAIVE' | 'RECOVER' | 'BUYOUT';
+export type ShortfallDecision = 'WAIVE' | 'RECOVER';
 export type WithdrawalStatus = 'NONE' | 'PENDING_MANAGER' | 'PENDING_HR' | 'REJECTED';
 /** What the signed-in viewer may do with a case right now. */
 export type ExitAction = 'WITHDRAW' | 'MANAGER_DECIDE' | 'MANAGER_WITHDRAWAL' | 'HR_APPROVE' | 'HR_REJECT' | 'HR_WITHDRAWAL' | 'RELEASE_FNF';
@@ -33,7 +33,9 @@ export interface ResignPreview {
 
 export interface ExitCase {
   id: string; employeeUserId: string; employeeCode: string | null; employeeName: string; departmentName: string | null;
-  managerName: string | null; status: ExitStatus; exitType: ExitType; reasonCategory: ReasonCategory;
+  managerName: string | null; status: ExitStatus; exitType: ExitType;
+  /** Null for managers above the direct manager, who follow the exit without the reason or contact details. */
+  reasonCategory: ReasonCategory | null;
   reasonDetail: string | null; reasonCode: string | null; resignationDate: string; probation: boolean; noticeDays: number;
   calculatedLwd: string; requestedLwd: string | null; managerLwd: string | null; finalLwd: string | null; lwdLocked: boolean;
   shortfallDays: number; personalEmail: string | null; personalPhone: string | null; letterName: string | null;
@@ -46,12 +48,14 @@ export interface ExitCase {
   initiatedByHr: boolean; immediate: boolean; immediateEffect: boolean; absentSince: string | null;
   noticesSentDates: string[]; fnfHold: boolean; fnfHoldReason: string | null; fnfReleasedAt: string | null;
   fnfReleaseComment: string | null; accessRevokeOn: string | null; clearanceCompletedAt: string | null;
+  /** The viewer is the employee this exit is about; nobody can act on their own exit as HR. */
+  ownCase: boolean;
 }
 
-/** US-E06: notice served, shortfall and the buyout / recovery that goes to Final Settlement. */
+/** US-E06: notice served, shortfall and the recovery that goes to Final Settlement. Amounts are null for viewers who may not see them. */
 export interface NoticeSettlement {
   servedDays: number; policyNoticeDays: number; shortfallDays: number; leaveAdjustedDays: number; netShortfallDays: number;
-  basis: 'BASIC' | 'GROSS'; perDayPay: number | null; recoveryAmount: number; waived: boolean; waiverReason: string | null;
+  basis: 'BASIC' | 'GROSS' | null; perDayPay: number | null; recoveryAmount: number | null; waived: boolean; waiverReason: string | null;
   waivedBy: string | null; waivedAt: string | null; payMissing: boolean;
 }
 

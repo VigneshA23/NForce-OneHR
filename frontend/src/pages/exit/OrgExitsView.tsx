@@ -1,17 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  exitApi, type ExitCase, type ExitSettings, type ExitType, type ShortfallDecision,
+  exitApi, type ExitCase, type ExitDashboard, type ExitSettings, type ExitType, type ShortfallDecision,
 } from '../../api/exit';
 import { employeesApi, type EmployeeRecord } from '../../api/employees';
 import { leaveConfigApi, type LeaveType } from '../../api/leave';
 import { useAuthStore } from '../../store/authStore';
 import { useCan } from '../../lib/access';
 import { useToast } from '../../context/ToastContext';
+import { splitReasonCodes } from '../../lib/exitRules';
 import ExitDashboardView from './ExitDashboard';
 import { ClearanceConfig, InterviewQuestionsConfig } from './ExitConfigViews';
 import { InterviewAnalytics } from './InterviewViews';
-import { btn, btnGhost, card, EXIT_TYPE_LABEL, Field, fmt, input, labelStyle, SHORTFALL_LABEL, STATUS_LABEL, today } from './shared';
+import { btn, btnGhost, card, EXIT_TYPE_LABEL, Field, fmt, input, labelStyle, ReasonCodeField, SHORTFALL_LABEL, STATUS_LABEL, today } from './shared';
 import { CaseTable } from './TeamExitsView';
 
 type Tab = 'cases' | 'dashboard' | 'settings' | 'initiate' | 'clearance' | 'interview';
@@ -21,12 +22,13 @@ function Settings() {
   const can = useCan();
   const { showToast } = useToast();
   const [s, setS] = useState<Omit<ExitSettings, 'updatedAt'> | null>(null);
+  const [codesText, setCodesText] = useState('');
   const editable = can('exit_management', 'CONFIGURE');
   const [leaveTypes, setLeaveTypes] = useState<LeaveType[]>([]);
   useEffect(() => {
     leaveConfigApi.listTypes(token).then((t) => setLeaveTypes(t.filter((x) => x.active && x.classification === 'PAID'))).catch(() => setLeaveTypes([]));
   }, [token]);
-  useEffect(() => { exitApi.settings(token).then(({ updatedAt: _u, ...rest }) => setS(rest)).catch(() => undefined); }, [token]);
+  useEffect(() => { exitApi.settings(token).then(({ updatedAt: _u, ...rest }) => { setS(rest); setCodesText(rest.reasonCodes.join(', ')); }).catch(() => undefined); }, [token]);
   if (!s) return <div style={{ color: 'var(--txt-mut)' }}>Loading…</div>;
   const num = (k: 'noticeDaysConfirmed' | 'noticeDaysProbation' | 'managerSlaDays') => (
     <input type="number" min={0} style={input} disabled={!editable} value={s[k]} onChange={(e) => setS({ ...s, [k]: Number(e.target.value) })} />
@@ -43,7 +45,7 @@ function Settings() {
       <Field label="Notice period – confirmed employees (days)">{num('noticeDaysConfirmed')}</Field>
       <Field label="Notice period – employees on probation (days)">{num('noticeDaysProbation')}</Field>
       <Field label="Manager SLA before escalation (days)">{num('managerSlaDays')}</Field>
-      <Field label="Buyout / recovery is calculated on">
+      <Field label="Notice recovery is calculated on">
         <select style={input} disabled={!editable} value={s.buyoutBasis} onChange={(e) => setS({ ...s, buyoutBasis: e.target.value as 'BASIC' | 'GROSS' })}>
           <option value="BASIC">Basic pay</option>
           <option value="GROSS">Gross pay</option>
@@ -91,7 +93,7 @@ function Settings() {
       {n('F&F payment due (days after the last working day)', 'fnfPaymentDays')}
       {n('Ex-employee access (days after exit)', 'exAccessDays')}
       <Field label="Exit reason codes (comma separated)">
-        <input style={input} disabled={!editable} value={s.reasonCodes.join(', ')} onChange={(e) => setS({ ...s, reasonCodes: e.target.value.split(',').map((x) => x.trim()).filter(Boolean) })} />
+        <input style={input} disabled={!editable} value={codesText} onChange={(e) => { setCodesText(e.target.value); setS({ ...s, reasonCodes: splitReasonCodes(e.target.value) }); }} />
       </Field>
       {editable && <div><button style={btn} onClick={save}>Save settings</button></div>}
 
@@ -142,14 +144,17 @@ function Initiate({ onDone }: { onDone: (id: string) => void }) {
     if (Object.keys(e).length) return;
     const past = lwd < today();
     if (past && !window.confirm(`The last working day (${fmt(lwd)}) is in the past. Proceed anyway? This will be logged.`)) return;
+    if (immediateEffect && !window.confirm('The employee will be signed out and lose system access right away. Continue?')) return;
     setBusy(true);
     try {
       const d = await exitApi.initiate(token, {
-        employeeUserId, exitType, reasonDetail: reasonDetail.trim(), reasonCode: reasonCode.trim() || undefined, lwd, noticeDate: noticeDate || null,
+        employeeUserId, exitType, reasonDetail: reasonDetail.trim(), reasonCode: reasonCode.trim() || undefined,
+        // With immediate effect the server's own "today" is used, so a time-zone difference cannot get in the way.
+        lwd: immediateEffect ? null : lwd, noticeDate: immediateEffect && noticeDate >= today() ? null : noticeDate || null,
         immediateEffect, absentSince: absconding ? absentSince : null, noticesSentDates: absconding ? notices.filter(Boolean) : [],
         shortfallDecision: shortfall || null, confirmPastLwd: past,
       }, letter);
-      showToast('success', 'Exit initiated');
+      showToast('success', immediateEffect ? 'Exit initiated – system access has ended' : 'Exit initiated');
       onDone(d.exitCase.id);
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : 'Could not initiate the exit');
@@ -170,7 +175,7 @@ function Initiate({ onDone }: { onDone: (id: string) => void }) {
         </select>
       </Field>
       <Field label="Reason" error={errors.reason}><textarea style={{ ...input, minHeight: 70 }} value={reasonDetail} onChange={(e) => setReason(e.target.value)} /></Field>
-      <Field label="Reason code"><input style={input} maxLength={60} value={reasonCode} onChange={(e) => setCode(e.target.value)} /></Field>
+      <ReasonCodeField value={reasonCode} onChange={setCode} />
       {absconding && (
         <>
           <Field label="Absent since" error={errors.absent}><input type="date" style={input} max={today()} value={absentSince} onChange={(e) => setAbsentSince(e.target.value)} /></Field>
@@ -191,7 +196,7 @@ function Initiate({ onDone }: { onDone: (id: string) => void }) {
       {exitType === 'TERMINATION' && (
         <label style={{ fontSize: 13, display: 'flex', gap: 8, alignItems: 'center' }}>
           <input type="checkbox" checked={immediateEffect} onChange={(e) => setImmediate(e.target.checked)} />
-          Termination with immediate effect (system access is revoked on the last working day)
+          Termination with immediate effect (the employee loses system access as soon as you save)
         </label>
       )}
       <Field label="Notice date" error={errors.notice}><input type="date" style={input} value={noticeDate} onChange={(e) => setNoticeDate(e.target.value)} /></Field>
@@ -216,6 +221,25 @@ function Initiate({ onDone }: { onDone: (id: string) => void }) {
 }
 
 
+/** What is waiting on someone right now, across the organisation. The first three also filter the list below. */
+function WaitingStrip({ d, status, onPick }: { d: ExitDashboard; status: string; onPick: (status: string) => void }) {
+  const items: [string, number, string | null][] = [
+    ['Waiting for manager', d.pendingManager, 'PENDING_MANAGER'], ['Under discussion', d.underDiscussion, 'UNDER_DISCUSSION'],
+    ['Waiting for HR', d.pendingHr, 'PENDING_HR'], ['Escalated', d.escalated, null], ['Withdrawal requests', d.withdrawalRequests, null],
+  ];
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
+      {items.map(([label, count, filter]) => {
+        const box = { ...card, padding: '10px 12px', flex: '1 1 130px', minWidth: 130, textAlign: 'left' as const };
+        const body = <><div style={labelStyle}>{label}</div><div style={{ fontSize: 20, fontWeight: 700, color: 'var(--txt)' }}>{count}</div></>;
+        return filter
+          ? <button key={label} type="button" aria-pressed={status === filter} onClick={() => onPick(status === filter ? '' : filter)} style={{ ...box, cursor: 'pointer', borderColor: status === filter ? 'var(--accent, #3b82f6)' : 'var(--line2)' }}>{body}</button>
+          : <div key={label} style={box}>{body}</div>;
+      })}
+    </div>
+  );
+}
+
 /** Org → Exits: dashboard, every exit case, settings and HR-initiated exits. */
 export default function OrgExitsView() {
   const token = useAuthStore((s) => s.token)!;
@@ -226,6 +250,9 @@ export default function OrgExitsView() {
   const [rows, setRows] = useState<ExitCase[] | null>(null);
   const [status, setStatus] = useState('');
   const [q, setQ] = useState('');
+  const [waiting, setWaiting] = useState<ExitDashboard | null>(null);
+
+  useEffect(() => { if (tab === 'cases') exitApi.dashboard(token).then(setWaiting).catch(() => setWaiting(null)); }, [token, tab]);
 
   useEffect(() => {
     if (tab !== 'cases') return;
@@ -259,6 +286,7 @@ export default function OrgExitsView() {
       {tab === 'initiate' && <Initiate onDone={(id) => navigate(`/exit/org/${id}`)} />}
       {tab === 'cases' && (
         <div style={card}>
+          {waiting && <WaitingStrip d={waiting} status={status} onPick={setStatus} />}
           <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
             <input style={{ ...input, maxWidth: 260 }} placeholder="Search name or code" value={q} onChange={(e) => setQ(e.target.value)} />
             <select style={{ ...input, maxWidth: 240 }} value={status} onChange={(e) => setStatus(e.target.value)}>
