@@ -17,6 +17,21 @@ export function shownStatus(r: Pick<LeaveRequestRecord, 'status' | 'displayStatu
   return r.displayStatus ?? r.status;
 }
 
+/**
+ * Who ended a CANCELLED leave, when and why: the cancellation, not the approval the leave once had. Null when no
+ * cancellation is on record.
+ */
+export function cancelledBy(r: Pick<LeaveRequestRecord, 'status' | 'cancellations'>):
+    { label: string; name: string; at: string | null; comment: string | null } | null {
+  if (r.status !== 'CANCELLED') return null;
+  const approved = (r.cancellations ?? []).filter(c => c.status === 'APPROVED');
+  if (approved.length === 0) return null;
+  const c = approved.reduce((a, b) => ((b.decidedAt ?? b.requestedAt) > (a.decidedAt ?? a.requestedAt) ? b : a));
+  if (c.byHr) return { label: 'Cancelled by', name: c.decidedByName ?? c.requestedByName ?? 'HR', at: c.decidedAt, comment: c.reason };
+  if (c.autoApproved) return { label: 'Cancelled by', name: c.requestedByName, at: c.decidedAt, comment: 'Approved automatically' };
+  return { label: 'Cancellation approved by', name: c.decidedByName ?? 'The manager', at: c.decidedAt, comment: c.decisionReason };
+}
+
 /** What the employee may do with their own request today (ISO date). */
 export function ownActions(r: Req, todayIso: string): { withdraw: boolean; cancel: boolean; keep: boolean } {
   const pending = pendingCancellation(r);

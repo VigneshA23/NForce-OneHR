@@ -440,6 +440,8 @@ class LeaveCancellationServiceTest {
 
         assertEquals(LeaveCancellation.WITHDRAWN, pending.getStatus());
         assertEquals("APPROVED", r.getStatus());
+        // The approver who was asked to decide it learns there is nothing left to decide.
+        verify(notificationService, times(1)).send(eq(managerId), eq("LEAVE_CANCELLATION_WITHDRAWN"), any(), contains("The leave stands"), any());
     }
 
     // ── what remains ──

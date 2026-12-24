@@ -191,6 +191,12 @@ public class LeaveCancellationService {
         c.setDecidedAt(now());
         cancellationRepository.save(c);
         auditService.log(actor.getId(), "LEAVE_CANCELLATION_WITHDRAWN", r.getId(), null, auditSnapshot.toJson(snapshot(c)));
+        // The same people who were asked to decide it, so nobody looks for a request that is gone.
+        String message = leaveService.employeeName(actor.getId()) + " has taken back the request to cancel " + what(c, r)
+                + " of their approved " + LeaveService.describe(r) + ". The leave stands; there is nothing to decide.";
+        for (UUID approver : leaveService.approverRecipients(actor.getId())) {
+            notificationService.send(approver, "LEAVE_CANCELLATION_WITHDRAWN", "Leave Cancellation Taken Back", message, APPROVALS_LINK);
+        }
         return leaveService.toRequestResponse(r);
     }
 
