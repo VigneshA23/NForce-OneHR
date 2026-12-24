@@ -147,7 +147,7 @@ function AssignPanel({ token, opp, onDone, onCancel }: { token: string; opp: Opp
           </div>
         </div>
         {warning && (
-          <div role="alert" className="nf-asg-warn">{warning}. Nothing has been saved yet. Lower the capacity, or assign anyway.</div>
+          <div role="alert" className="nf-asg-warn">{warning} Lower the capacity, or assign anyway.</div>
         )}
         <ErrorBox message={error} />
       </div>

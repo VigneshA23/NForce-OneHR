@@ -129,7 +129,7 @@ export function SearchTab() {
     setDepartment(s.query.department ?? '');
     setLocation(s.query.location ?? '');
     setManagerName(s.query.managerName ?? '');
-    // Searches saved before the option was renamed hold "Not Started".
+    // "Not Started" is how a Planned entry is shown; searches saved earlier hold the label.
     setLearningStatus(s.query.learningStatus === 'Not Started' ? 'Planned' : s.query.learningStatus ?? '');
     runSearch(s.query);
   }
@@ -197,7 +197,7 @@ export function SearchTab() {
           <input value={managerName} onChange={e => setManagerName(e.target.value)} placeholder="Manager name" style={inputStyle} />
           <select value={learningStatus} onChange={e => setLearningStatus(e.target.value)} style={inputStyle}>
             <option value="">Learning status: any</option>
-            <option value="Planned">Planned (not started)</option>
+            <option value="Planned">Not Started</option>
             <option value="In Progress">In Progress</option>
             <option value="Completed">Completed</option>
           </select>
