@@ -4,6 +4,7 @@ import PageTitleBlock from '../components/PageTitleBlock';
 import { useAuthStore } from '../store/authStore';
 import { useToast } from '../context/ToastContext';
 import { useCan } from '../lib/access';
+import { orgApi, type DepartmentRow, type ShiftRow } from '../api/org';
 import {
   overtimeManagementApi as api,
   type OtAdjustment, type OtCalculation, type OtDayType, type OtHistory, type OtPayrollSummary,
@@ -265,18 +266,26 @@ function RatesTab({ token, fail, canEdit }: TabProps & { canEdit: boolean }) {
   const { showToast } = useToast();
   const [rules, setRules] = useState<OtRateRule[]>([]);
   const [settings, setSettings] = useState<OtSettings | null>(null);
-  const [form, setForm] = useState({ name: '', dayType: 'WEEKDAY' as OtDayType, multiplier: '1.5', effectiveFrom: iso(new Date()), effectiveTo: '' });
+  const [departments, setDepartments] = useState<DepartmentRow[]>([]);
+  const [shifts, setShifts] = useState<ShiftRow[]>([]);
+  const [form, setForm] = useState({ name: '', dayType: 'WEEKDAY' as OtDayType, departmentId: '', shiftId: '', multiplier: '1.5', effectiveFrom: iso(new Date()), effectiveTo: '' });
 
   const load = useCallback(() => {
     api.rules(token).then(setRules).catch(fail);
     api.settings(token).then(setSettings).catch(fail);
   }, [token, fail]);
   useEffect(load, [load]);
+  useEffect(() => {
+    if (!canEdit) return;
+    orgApi.listDepartments(token).then(d => setDepartments(d.filter(x => x.active))).catch(fail);
+    orgApi.listShifts(token).then(s => setShifts(s.filter(x => x.active))).catch(fail);
+  }, [token, canEdit, fail]);
 
   const addRule = () => {
     if (!form.name.trim()) { showToast('error', 'Name is required'); return; }
     api.createRule(token, {
-      name: form.name, dayType: form.dayType, multiplier: Number(form.multiplier),
+      name: form.name, dayType: form.dayType, departmentId: form.departmentId || null, shiftId: form.shiftId || null,
+      multiplier: Number(form.multiplier),
       effectiveFrom: form.effectiveFrom, effectiveTo: form.effectiveTo || null,
     }).then(() => { showToast('success', 'Rate rule added'); setForm({ ...form, name: '' }); load(); }).catch(fail);
   };
@@ -310,6 +319,16 @@ function RatesTab({ token, fail, canEdit }: TabProps & { canEdit: boolean }) {
             <div><label style={label}>Day type</label>
               <select style={input} value={form.dayType} onChange={e => setForm({ ...form, dayType: e.target.value as OtDayType })}>
                 {(Object.keys(DAY_LABEL) as OtDayType[]).map(k => <option key={k} value={k}>{DAY_LABEL[k]}</option>)}
+              </select></div>
+            <div><label style={label} htmlFor="ot-rule-department">Department</label>
+              <select id="ot-rule-department" style={input} value={form.departmentId} onChange={e => setForm({ ...form, departmentId: e.target.value })}>
+                <option value="">All departments</option>
+                {departments.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+              </select></div>
+            <div><label style={label} htmlFor="ot-rule-shift">Shift</label>
+              <select id="ot-rule-shift" style={input} value={form.shiftId} onChange={e => setForm({ ...form, shiftId: e.target.value })}>
+                <option value="">All shifts</option>
+                {shifts.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
               </select></div>
             <div><label style={label}>Multiplier</label><input style={{ ...input, width: 90 }} type="number" step="0.05" min="0.05" value={form.multiplier} onChange={e => setForm({ ...form, multiplier: e.target.value })} /></div>
             <div><label style={label}>Effective from</label><input style={input} type="date" value={form.effectiveFrom} onChange={e => setForm({ ...form, effectiveFrom: e.target.value })} /></div>

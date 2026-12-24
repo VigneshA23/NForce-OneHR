@@ -58,7 +58,8 @@ import java.util.stream.Collectors;
  * <p>Formula (configurable through {@link OtSettings}):
  * <pre>
  *   scheduledMinutes = shift (end - start) - break          (0-OT baseline on a working day)
- *   otMinutes        = worked - scheduled                     (working day)
+ *   otMinutes        = time clocked after the shift end, plus any time before it
+ *                      beyond scheduledMinutes                 (working day, see ClockedTimeService)
  *                    = worked                                 (weekly off / holiday: all of it is OT)
  *   otMinutes        = floor(otMinutes to rounding step), dropped when below the minimum threshold
  *   monthlyPay       = CTC / 12 effective on the work date
@@ -94,6 +95,7 @@ public class OtCalculationService {
     private final CompOffPolicyService compOffPolicy;
     private final CompOffService compOffService;
     private final CompOffClaimRepository compOffClaimRepository;
+    private final ClockedTimeService clockedTimeService;
 
     @Transactional
     public RunResult run(RunRequest req, String actorEmail) {
@@ -153,6 +155,8 @@ public class OtCalculationService {
                 .filter(r -> "APPROVED".equals(r.getStatus()))
                 .collect(Collectors.toMap(r -> key(r.getEmployeeUserId(), r.getWorkDate()), r -> r, (a, b) -> a));
 
+        Map<UUID, List<ClockedTimeService.Session>> sessions = clockedTimeService.closedSessions(records, from, to);
+
         int created = 0, updated = 0, unchanged = 0;
         List<SkippedRecord> skipped = new ArrayList<>();
 
@@ -194,8 +198,13 @@ public class OtCalculationService {
             int scheduled = scheduledMinutes(version.get());
 
             String dayType = dayType(emp, date, weeklyOff, holidaysByLocation);
-            int baseline = "WEEKDAY".equals(dayType) ? scheduled : 0;
-            int rawOt = worked - baseline;
+            int rawOt = worked; // weekly off / holiday: all of it
+            if ("WEEKDAY".equals(dayType)) {
+                // The stored worked time stops at shift end, so the time after it comes from the real sessions.
+                ClockedTimeService.ClockedTime clocked = ClockedTimeService.split(att, sessions.get(att.getId()), version.get());
+                worked = clocked.total();
+                rawOt = clocked.extraMinutes(scheduled);
+            }
             if (rawOt < settings.getMinOtMinutes() || rawOt <= 0) continue; // no eligible OT
 
             int otMinutes = rawOt - (rawOt % Math.max(1, settings.getRoundingMinutes()));

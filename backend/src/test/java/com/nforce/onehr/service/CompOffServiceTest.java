@@ -75,6 +75,7 @@ class CompOffServiceTest {
     @Mock private WorkingDayService workingDayService;
     @Mock private LeavePayrollLocks payrollLocks;
     @Mock private AuditSnapshotSerializer auditSnapshot;
+    @Mock private ClockedTimeService clockedTimeService;
     @InjectMocks private CompOffService service;
 
     private final UUID employeeId = UUID.randomUUID();

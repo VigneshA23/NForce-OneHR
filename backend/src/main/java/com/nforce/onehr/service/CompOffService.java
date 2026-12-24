@@ -67,7 +67,8 @@ import java.util.stream.Collectors;
  *
  * <pre>
  *   eligibleMinutes = worked                       (weekly off / holiday, when the policy covers that day type)
- *                   = worked - scheduled shift     (weekday, only when the policy includes weekday extra hours)
+ *                   = extra time clocked           (weekday, only when the policy includes weekday extra hours;
+ *                                                   the same extra time overtime counts, see ClockedTimeService)
  *   credit          = 1 day   when eligibleMinutes >= full-day minimum
  *                   = 0.5 day when eligibleMinutes >= half-day minimum
  *                   = none    otherwise
@@ -117,6 +118,7 @@ public class CompOffService {
     private final NotificationService notificationService;
     private final LeavePayrollLocks payrollLocks;
     private final AuditSnapshotSerializer auditSnapshot;
+    private final ClockedTimeService clockedTimeService;
 
     // ------------------------------------------------------------------ eligibility
 
@@ -174,6 +176,9 @@ public class CompOffService {
         Set<String> overtimeDays = settings.isOvertimeEnabled() ? Set.of() : overtimeDays(ids, from, to);
         Map<UUID, Set<UUID>> approvers = new HashMap<>();
 
+        Map<UUID, List<ClockedTimeService.Session>> sessions = settings.isIncludeWeekdayExtra()
+                ? clockedTimeService.closedSessions(records, from, to) : Map.of();
+
         int created = 0, auto = 0, unchanged = 0;
         List<SkippedRecord> skipped = new ArrayList<>();
         for (Attendance att : records) {
@@ -206,7 +211,9 @@ public class CompOffService {
                     skipped.add(new SkippedRecord(emp.getUserId(), emp.getFullName(), date, "Shift has no timings for this date"));
                     continue;
                 }
-                eligible = worked - OtCalculationService.scheduledMinutes(version.get());
+                ClockedTimeService.ClockedTime clocked = ClockedTimeService.split(att, sessions.get(att.getId()), version.get());
+                worked = clocked.total();
+                eligible = clocked.extraMinutes(OtCalculationService.scheduledMinutes(version.get()));
             }
             if (requestedMinutes != null) {
                 if (requestedMinutes > eligible) {
