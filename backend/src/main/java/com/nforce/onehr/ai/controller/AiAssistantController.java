@@ -157,8 +157,7 @@ public class AiAssistantController {
      * Rebuild the knowledge index.
      *
      * <p>Super Admin only, and the tightest guard in this controller: it is the one operation that
-     * writes, it costs real embedding calls, and a full rebuild briefly leaves the index
-     * inconsistent.
+     * writes, and it costs real embedding calls. A failed rebuild keeps the previous index.
      */
     @PostMapping("/admin/reindex")
     @PreAuthorize("hasAuthority('ai_assistant:CONFIGURE:ALL')")
