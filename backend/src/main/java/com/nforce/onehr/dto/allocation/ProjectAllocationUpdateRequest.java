@@ -19,4 +19,7 @@ public class ProjectAllocationUpdateRequest {
 
     /** Releasing the resource early: the date the allocation really ends. */
     private LocalDate actualEndDate;
+
+    /** True = save even if the change pushes the employee over 100% (soft block, as on create). */
+    private boolean confirm;
 }

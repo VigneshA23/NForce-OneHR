@@ -107,17 +107,51 @@ public class ProjectAllocationService {
                 .orElseThrow(() -> new NoSuchElementException("Allocation not found"));
         Project project = findProject(allocation.getProjectId());
         requireCanAllocate(resolveUser(actorEmail), project);
-        if (req.getCapacityPercent() != null) allocation.setCapacityPercent(req.getCapacityPercent());
-        if (req.getEndDate() != null) allocation.setEndDate(req.getEndDate());
-        if (req.getActualEndDate() != null) allocation.setActualEndDate(req.getActualEndDate());
-        LocalDate end = allocation.getEndDate();
-        if (end.isBefore(allocation.getStartDate())
-                || (allocation.getActualEndDate() != null && allocation.getActualEndDate().isBefore(allocation.getStartDate()))) {
+        Employee employee = findEmployee(allocation.getEmployeeUserId());
+        // Work on local values: the entity is managed, so mutating it before the soft-block check
+        // would be flushed at commit even when nothing is meant to be saved.
+        int oldPercent = allocation.getCapacityPercent();
+        LocalDate oldEffectiveEnd = effectiveEnd(allocation);
+        int percent = req.getCapacityPercent() != null ? req.getCapacityPercent() : oldPercent;
+        LocalDate planned = allocation.getEndDate();
+        LocalDate actual = allocation.getActualEndDate();
+        if (req.getEndDate() != null) {
+            if (actual != null && !req.getEndDate().equals(planned)) {
+                throw new IllegalArgumentException("This allocation has already ended; its planned end date can no longer be changed");
+            }
+            planned = req.getEndDate();
+        }
+        if (req.getActualEndDate() != null) actual = req.getActualEndDate();
+        LocalDate start = allocation.getStartDate();
+        if (planned.isBefore(start) || (actual != null && actual.isBefore(start))) {
             throw new IllegalArgumentException("End date cannot be before start date");
         }
-        Employee employee = findEmployee(allocation.getEmployeeUserId());
-        return toResponse(allocationRepository.save(allocation), employee, project,
-                allocatedCapacity(employee.getUserId(), allocation.getStartDate(), end), null);
+        // US-B07: actualEndDate is the date the allocation genuinely stopped — never later than the plan,
+        // and kept distinct from endDate (US-B09/US-B11 key off both).
+        if (actual != null && actual.isAfter(planned)) {
+            throw new IllegalArgumentException("Actual end date cannot be after the planned end date (" + planned + ")");
+        }
+        LocalDate end = actual != null ? actual : planned;
+        // allocatedCapacity still counts this row's persisted copy (it always overlaps the new range from start).
+        int projected = allocatedCapacity(employee.getUserId(), start, end) - oldPercent + percent;
+        String warning = overAllocationWarning(projected);
+        boolean widens = percent > oldPercent || end.isAfter(oldEffectiveEnd);
+        if (warning != null && widens && !req.isConfirm()) {
+            ProjectAllocationResponse held = toResponse(allocation, employee, project, projected, warning);
+            held.setSaved(false);
+            return held;
+        }
+        allocation.setCapacityPercent(percent);
+        allocation.setEndDate(planned);
+        allocation.setActualEndDate(actual);
+        ProjectAllocationResponse res = toResponse(allocationRepository.save(allocation), employee, project, projected, warning);
+        res.setSaved(true);
+        return res;
+    }
+
+    /** The date an allocation really stops counting: actualEndDate when released early, else the planned endDate. */
+    static LocalDate effectiveEnd(ProjectAllocation a) {
+        return a.getActualEndDate() != null ? a.getActualEndDate() : a.getEndDate();
     }
 
     /** US-B10: project/capacity/dates are shared across the request; each employee is still validated on its own. */
@@ -270,6 +304,8 @@ public class ProjectAllocationService {
                         .capacityPercent(a.getCapacityPercent())
                         .startDate(a.getStartDate())
                         .endDate(a.getEndDate())
+                        .allocationId(a.getId())
+                        .actualEndDate(a.getActualEndDate())
                         .build())
                 .toList();
         return EmployeeCapacityResponse.builder()

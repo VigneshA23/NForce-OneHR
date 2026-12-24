@@ -75,6 +75,7 @@ export default function Login() {
   const [signedIn, setSignedIn] = useState(false);
   const [lock,       setLock]       = useState<StoredLock | null>(() => readStoredLock());
   const emailRef = useRef<HTMLInputElement>(null);
+  const passRef  = useRef<HTMLInputElement>(null);
 
   const locked = isLockActive(lock);
   // Forces a re-render each tick so the displayed "N hours remaining" count stays current —
@@ -101,6 +102,15 @@ export default function Login() {
       window.clearInterval(displayTicker);
     };
   }, [lock]);
+
+  // Browser autofill after a refresh fills the DOM without a change event; pick it up so state matches.
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      const dom = passRef.current?.value;
+      if (dom) setPassword((p) => p || dom);
+    }, 300);
+    return () => window.clearTimeout(t);
+  }, []);
 
   useEffect(() => {
     try {
@@ -241,12 +251,10 @@ export default function Login() {
             </div>
 
             <div className="nf-lg-field">
-              <div className="nf-lg-label-row">
-                <label htmlFor={passId} className="nf-lg-label">Password</label>
-                {!locked && <Link to="/forgot-password" className="nf-lg-forgot">Forgot password?</Link>}
-              </div>
+              <label htmlFor={passId} className="nf-lg-label">Password</label>
               <div className="nf-lg-pw">
                 <input
+                  ref={passRef}
                   id={passId}
                   type={showPass ? 'text' : 'password'}
                   autoComplete="current-password"
@@ -261,13 +269,25 @@ export default function Login() {
                 <button
                   type="button"
                   aria-label={showPass ? 'Hide password' : 'Show password'}
-                  onClick={() => setShowPass((v) => !v)}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    // After a refresh the browser can autofill the field without firing onChange, so React's
+                    // state is still empty and the re-render on toggle would blank the field. Adopt the DOM value first.
+                    const dom = passRef.current?.value ?? '';
+                    if (dom !== password) setPassword(dom);
+                    setShowPass((v) => !v);
+                  }}
                   disabled={locked}
                   className="nf-lg-eye"
                 >
                   {showPass ? <EyeOff size={17} aria-hidden="true" /> : <Eye size={17} aria-hidden="true" />}
                 </button>
               </div>
+              {!locked && (
+                <div className="nf-lg-forgot-row">
+                  <Link to="/forgot-password" className="nf-lg-forgot">Forgot password?</Link>
+                </div>
+              )}
             </div>
 
             <label htmlFor={rememberMeId} className={`nf-lg-remember${locked ? ' is-disabled' : ''}`}>

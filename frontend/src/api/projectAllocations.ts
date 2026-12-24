@@ -107,7 +107,17 @@ export interface EmployeeCapacity {
   departmentId: string | null;
   departmentName: string | null;
   totalCapacityPercent: number;
-  allocations: { projectId: string; projectName: string | null; capacityPercent: number; startDate: string; endDate: string }[];
+  allocations: {
+    allocationId: string;
+    projectId: string;
+    projectName: string | null;
+    capacityPercent: number;
+    startDate: string;
+    /** Planned end. */
+    endDate: string;
+    /** Set when the allocation was ended early: the date it genuinely stopped. */
+    actualEndDate: string | null;
+  }[];
 }
 
 /** US-B08: one of the caller's own allocations — mirrors dto/allocation/MyAllocationResponse (read-only). */
@@ -128,7 +138,29 @@ export interface MyAllocation {
   status: MyAllocationStatus;
 }
 
+/** US-B07: PATCH body — every field optional, null/absent leaves it unchanged. */
+export interface AllocationUpdatePayload {
+  capacityPercent?: number;
+  endDate?: string;
+  actualEndDate?: string;
+  /** Save even if the change pushes the employee over 100%. */
+  confirm?: boolean;
+}
+
+export interface AllocationUpdateResult {
+  id: string;
+  /** false = held back by the over-100% warning; nothing changed. */
+  saved: boolean;
+  warning: string | null;
+  projectedCapacityPercent: number;
+}
+
 export const projectAllocationsApi = {
+  /** US-B07: change % / planned end date, or end early (actualEndDate). The row is never deleted. */
+  update: (token: string, id: string, payload: AllocationUpdatePayload): Promise<AllocationUpdateResult> =>
+    fetch(`${API_ORIGIN}/api/allocations/${id}`, { method: 'PATCH', headers: authHeaders(token), body: JSON.stringify(payload) })
+      .then(handle<AllocationUpdateResult>),
+
   /** US-B08: the signed-in employee's own current and upcoming allocations. The server resolves who "me" is. */
   mine: (token: string): Promise<MyAllocation[]> =>
     fetch(`${API_ORIGIN}/api/allocations/me`, { headers: authHeaders(token) }).then(handle<MyAllocation[]>),

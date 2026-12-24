@@ -23,5 +23,7 @@ public class EmployeeCapacityResponse {
         private Integer capacityPercent;
         private LocalDate startDate;
         private LocalDate endDate;
+        private UUID allocationId;
+        private LocalDate actualEndDate;
     }
 }

@@ -20,4 +20,6 @@ public class ProjectAllocationResponse {
     private Integer projectedCapacityPercent;
     /** US-B06: set when projected > 100%. With id == null nothing was saved — resubmit with confirm=true. */
     private String warning;
+    /** US-B07: false when an edit was held back by the over-100% warning (nothing changed); resubmit with confirm=true. */
+    private Boolean saved;
 }

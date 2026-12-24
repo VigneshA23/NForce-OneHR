@@ -503,4 +503,127 @@ class ProjectAllocationServiceTest {
         assertTrue(service.capacityView(email, null, null).isEmpty());
         verify(employeeRepository, never()).findAll();
     }
+
+    // ── US-B07: end or modify an allocation ──────────────────────────────────────────────────
+
+    private ProjectAllocation existing(int percent) {
+        return ProjectAllocation.builder().id(UUID.randomUUID()).employeeUserId(employeeId).projectId(projectId)
+                .capacityPercent(percent).startDate(start).endDate(end).build();
+    }
+
+    private ProjectAllocation givenExisting(int percent) {
+        ProjectAllocation a = existing(percent);
+        when(allocationRepository.findById(a.getId())).thenReturn(Optional.of(a));
+        when(projectRepository.findById(projectId)).thenReturn(Optional.of(activeProject()));
+        lenient().when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(employee(employeeId)));
+        return a;
+    }
+
+    private static com.nforce.onehr.dto.allocation.ProjectAllocationUpdateRequest patch() {
+        return new com.nforce.onehr.dto.allocation.ProjectAllocationUpdateRequest();
+    }
+
+    @Test
+    void update_endingEarly_setsActualEndDateAndKeepsPlannedEndDate() {
+        ProjectAllocation a = givenExisting(50);
+        when(allocationRepository.sumOverlappingCapacity(any(), any(), any())).thenReturn(50L);
+        var req = patch();
+        req.setActualEndDate(LocalDate.of(2026, 1, 15));
+
+        var res = service.update(HR_EMAIL, a.getId(), req);
+
+        assertTrue(res.getSaved());
+        assertEquals(LocalDate.of(2026, 1, 15), a.getActualEndDate());
+        assertEquals(end, a.getEndDate());
+        verify(allocationRepository, never()).delete(any());
+        verify(allocationRepository, never()).deleteById(any());
+    }
+
+    @Test
+    void update_actualEndDateAfterPlannedEnd_isRejected() {
+        ProjectAllocation a = givenExisting(50);
+        var req = patch();
+        req.setActualEndDate(end.plusDays(1));
+
+        Exception ex = assertThrows(IllegalArgumentException.class, () -> service.update(HR_EMAIL, a.getId(), req));
+        assertTrue(ex.getMessage().contains("after the planned end date"));
+        assertNull(a.getActualEndDate());
+    }
+
+    @Test
+    void update_actualEndDateBeforeStart_isRejected() {
+        ProjectAllocation a = givenExisting(50);
+        var req = patch();
+        req.setActualEndDate(start.minusDays(1));
+
+        assertThrows(IllegalArgumentException.class, () -> service.update(HR_EMAIL, a.getId(), req));
+    }
+
+    @Test
+    void update_plannedEndDateCannotChangeOnceEnded() {
+        ProjectAllocation a = givenExisting(50);
+        a.setActualEndDate(LocalDate.of(2026, 1, 10));
+        var req = patch();
+        req.setEndDate(end.plusDays(5));
+
+        Exception ex = assertThrows(IllegalArgumentException.class, () -> service.update(HR_EMAIL, a.getId(), req));
+        assertTrue(ex.getMessage().contains("already ended"));
+    }
+
+    @Test
+    void update_shorteningPlannedEndBelowActualEnd_isRejected() {
+        ProjectAllocation a = givenExisting(50);
+        var req = patch();
+        req.setEndDate(start.plusDays(3));
+        req.setActualEndDate(start.plusDays(10));
+
+        assertThrows(IllegalArgumentException.class, () -> service.update(HR_EMAIL, a.getId(), req));
+    }
+
+    @Test
+    void update_raisingCapacityOver100_isHeldBackUntilConfirmed() {
+        ProjectAllocation a = givenExisting(50);
+        // 50 (this row) + 40 (another project) already persisted over the range.
+        when(allocationRepository.sumOverlappingCapacity(any(), any(), any())).thenReturn(90L);
+        var req = patch();
+        req.setCapacityPercent(80);
+
+        var res = service.update(HR_EMAIL, a.getId(), req);
+
+        assertFalse(res.getSaved());
+        assertTrue(res.getWarning().contains("120%"));
+        assertEquals(50, a.getCapacityPercent());
+        verify(allocationRepository, never()).save(any());
+
+        req.setConfirm(true);
+        var confirmed = service.update(HR_EMAIL, a.getId(), req);
+        assertTrue(confirmed.getSaved());
+        assertEquals(80, a.getCapacityPercent());
+    }
+
+    @Test
+    void update_loweringCapacityOnAnAlreadyOverAllocatedEmployee_isNotBlocked() {
+        ProjectAllocation a = givenExisting(80);
+        when(allocationRepository.sumOverlappingCapacity(any(), any(), any())).thenReturn(130L);
+        var req = patch();
+        req.setCapacityPercent(60);
+
+        var res = service.update(HR_EMAIL, a.getId(), req);
+
+        assertTrue(res.getSaved());
+        assertEquals(60, a.getCapacityPercent());
+    }
+
+    @Test
+    void update_byManagerWhoDoesNotOwnTheProject_isDenied() {
+        ProjectAllocation a = givenExisting(50);
+        when(projectRepository.findById(projectId)).thenReturn(Optional.of(
+                Project.builder().id(projectId).name("Phoenix").status(ProjectStatus.ACTIVE)
+                        .ownerEmployeeId(UUID.randomUUID()).build()));
+        var req = patch();
+        req.setActualEndDate(start.plusDays(5));
+
+        assertThrows(org.springframework.security.access.AccessDeniedException.class, () -> service.update(OWNER_EMAIL, a.getId(), req));
+        assertNull(a.getActualEndDate());
+    }
 }
