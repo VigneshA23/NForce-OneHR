@@ -61,6 +61,7 @@ class MyPenaltyServiceTest {
     @Mock private PenalizationPolicyResolutionService policyResolutionService;
     @Mock private AttendanceProperties attendanceProperties;
     @Mock private PenaltyDisputeService penaltyDisputeService;
+    @Mock private ExpectedWorkHoursService expectedWorkHoursService;
     @Spy private ObjectMapper objectMapper = new ObjectMapper();
     @InjectMocks private MyPenaltyService service;
 
@@ -133,6 +134,33 @@ class MyPenaltyServiceTest {
         assertEquals(3, s.getLateMarksExempt());
         assertEquals("MONTH", s.getPeriod());
         assertEquals(LocalDate.of(2026, 11, 1), s.getPeriodFrom());
+    }
+
+    private List<MyPenaltyResponse> rowsForNoAttendanceYesterday(LocalDate dueOn, String dayShareNotOnLeave) {
+        policy.setNoAttendanceEnabled(true);
+        LocalDate yesterday = TODAY.minusDays(1);
+        when(attendanceExceptionRepository.findByEmployeeUserIdInAndExceptionDateBetweenOrderByExceptionDateDescCreatedAtDesc(any(), any(), any()))
+                .thenReturn(List.of(AttendanceException.builder().id(UUID.randomUUID()).employeeUserId(userId).exceptionDate(yesterday)
+                        .exceptionType(ExceptionType.NO_ATTENDANCE).penaltyDueOn(dueOn).build()));
+        lenient().when(expectedWorkHoursService.unaccountedDayShare(employee, yesterday)).thenReturn(new BigDecimal(dayShareNotOnLeave));
+        return service.getMine("emp@x.com", FROM, TO, TODAY).getRows();
+    }
+
+    @Test
+    void noAttendanceDayStillInItsBufferIsListedSoItCanBeCorrected() {
+        List<MyPenaltyResponse> rows = rowsForNoAttendanceYesterday(TODAY.plusDays(2), "1");
+
+        assertEquals(1, rows.size());
+        assertEquals("No Attendance", rows.get(0).getRule());
+        assertEquals(MyPenaltyService.IN_BUFFER, rows.get(0).getStatus());
+        assertTrue(rows.get(0).isCorrectable());
+        assertEquals(TODAY.plusDays(1), rows.get(0).getCorrectableUntil());
+    }
+
+    @Test
+    void noAttendanceDayIsNotListedWhenNothingIsPendingOrLeaveCoversIt() {
+        assertTrue(rowsForNoAttendanceYesterday(null, "1").isEmpty(), "the engine is not holding a penalty for this day");
+        assertTrue(rowsForNoAttendanceYesterday(TODAY.plusDays(2), "0").isEmpty(), "full-day leave covers it");
     }
 
     @Test
