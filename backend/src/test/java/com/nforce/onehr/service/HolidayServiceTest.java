@@ -8,6 +8,8 @@ import com.nforce.onehr.entity.Location;
 import com.nforce.onehr.repository.EmployeeRepository;
 import com.nforce.onehr.repository.HolidayRepository;
 import com.nforce.onehr.repository.LocationRepository;
+import com.nforce.onehr.repository.NotificationRepository;
+import com.nforce.onehr.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -22,6 +24,8 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.*;
 
 /**
@@ -42,6 +46,14 @@ class HolidayServiceTest {
     @Mock private EmployeeRepository employeeRepository;
     @Mock private com.nforce.onehr.repository.LeaveRequestRepository leaveRequestRepository;
 
+    @Mock private UserRepository userRepository;
+    @Mock private NotificationRepository notificationRepository;
+    @Mock private NotificationService notificationService;
+    @Mock private AuditService auditService;
+
+    private static final String HR = "hr@test.com";
+    private final UUID hrId = UUID.randomUUID();
+
     private HolidayService holidayService;
 
     private final UUID holidayId = UUID.randomUUID();
@@ -56,7 +68,10 @@ class HolidayServiceTest {
 
     @BeforeEach
     void setUp() {
-        holidayService = new HolidayService(holidayRepository, locationRepository, employeeRepository, leaveRequestRepository);
+        holidayService = new HolidayService(holidayRepository, locationRepository, employeeRepository, leaveRequestRepository,
+                userRepository, notificationRepository, notificationService, auditService,
+                new AuditSnapshotSerializer(new com.fasterxml.jackson.databind.ObjectMapper()));
+        lenient().when(userRepository.findByEmail(HR)).thenReturn(Optional.of(com.nforce.onehr.entity.User.builder().id(hrId).build()));
         hyderabad = Location.builder().id(hyderabadId).name("Hyderabad").build();
         bangalore = Location.builder().id(bangaloreId).name("Bangalore Office").build();
     }
@@ -76,7 +91,7 @@ class HolidayServiceTest {
             return h;
         });
 
-        HolidayResponse resp = holidayService.createHoliday(req);
+        HolidayResponse resp = holidayService.createHoliday(req, HR);
 
         assertEquals("Diwali", resp.getHolidayName()); // trimmed
         assertEquals(hyderabadId.toString(), resp.getLocationId());
@@ -93,7 +108,7 @@ class HolidayServiceTest {
         when(locationRepository.findById(hyderabadId)).thenReturn(Optional.of(hyderabad));
         when(holidayRepository.existsByHolidayNameAndHolidayDateAndLocation_IdAndActiveTrue(any(), any(), any())).thenReturn(true);
 
-        assertThrows(IllegalArgumentException.class, () -> holidayService.createHoliday(req));
+        assertThrows(IllegalArgumentException.class, () -> holidayService.createHoliday(req, HR));
         verify(holidayRepository, never()).save(any());
     }
 
@@ -104,7 +119,7 @@ class HolidayServiceTest {
         req.setHolidayDate(LocalDate.now().minusDays(1));
         req.setLocationId(hyderabadId);
 
-        assertThrows(IllegalArgumentException.class, () -> holidayService.createHoliday(req));
+        assertThrows(IllegalArgumentException.class, () -> holidayService.createHoliday(req, HR));
         verify(locationRepository, never()).findById(any());
         verify(holidayRepository, never()).save(any());
     }
@@ -120,7 +135,7 @@ class HolidayServiceTest {
         when(holidayRepository.existsByHolidayNameAndHolidayDateAndLocation_IdAndActiveTrue(any(), any(), any())).thenReturn(false);
         when(holidayRepository.save(any(Holiday.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        assertDoesNotThrow(() -> holidayService.createHoliday(req));
+        assertDoesNotThrow(() -> holidayService.createHoliday(req, HR));
     }
 
     @Test
@@ -139,7 +154,7 @@ class HolidayServiceTest {
         when(holidayRepository.existsByHolidayNameAndHolidayDateAndLocation_IdAndActiveTrueAndIdNot(any(), any(), any(), any())).thenReturn(false);
         when(holidayRepository.save(any(Holiday.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        HolidayResponse resp = assertDoesNotThrow(() -> holidayService.updateHoliday(holidayId, req));
+        HolidayResponse resp = assertDoesNotThrow(() -> holidayService.updateHoliday(holidayId, req, HR));
         assertEquals("New Year's Day (corrected)", resp.getHolidayName());
     }
 
@@ -157,7 +172,7 @@ class HolidayServiceTest {
         when(holidayRepository.existsByHolidayNameAndHolidayDateAndLocation_IdAndActiveTrueAndIdNot(any(), any(), any(), any())).thenReturn(false);
         when(holidayRepository.save(any(Holiday.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        HolidayResponse resp = holidayService.updateHoliday(holidayId, req);
+        HolidayResponse resp = holidayService.updateHoliday(holidayId, req, HR);
 
         assertEquals(bangaloreId.toString(), resp.getLocationId());
         assertEquals("Bangalore Office", resp.getLocationName());
@@ -179,7 +194,7 @@ class HolidayServiceTest {
         when(locationRepository.findById(hyderabadId)).thenReturn(Optional.of(hyderabad));
         when(holidayRepository.existsByHolidayNameAndHolidayDateAndLocation_IdAndActiveTrueAndIdNot(any(), any(), any(), any())).thenReturn(true);
 
-        assertThrows(IllegalArgumentException.class, () -> holidayService.updateHoliday(holidayId, req));
+        assertThrows(IllegalArgumentException.class, () -> holidayService.updateHoliday(holidayId, req, HR));
         verify(holidayRepository, never()).save(any());
     }
 
@@ -192,7 +207,7 @@ class HolidayServiceTest {
         req.setHolidayDate(UPCOMING);
         req.setLocationId(hyderabadId);
 
-        assertThrows(IllegalArgumentException.class, () -> holidayService.updateHoliday(holidayId, req));
+        assertThrows(IllegalArgumentException.class, () -> holidayService.updateHoliday(holidayId, req, HR));
     }
 
     @Test
@@ -200,7 +215,7 @@ class HolidayServiceTest {
         Holiday existing = Holiday.builder().id(holidayId).holidayName("Diwali").holidayDate(UPCOMING).location(hyderabad).active(true).build();
         when(holidayRepository.findById(holidayId)).thenReturn(Optional.of(existing));
 
-        holidayService.deleteHoliday(holidayId);
+        holidayService.deleteHoliday(holidayId, HR);
 
         ArgumentCaptor<Holiday> saved = ArgumentCaptor.forClass(Holiday.class);
         verify(holidayRepository).save(saved.capture());
@@ -211,7 +226,7 @@ class HolidayServiceTest {
     @Test
     void deleteHoliday_notFound_throws() {
         when(holidayRepository.findById(holidayId)).thenReturn(Optional.empty());
-        assertThrows(IllegalArgumentException.class, () -> holidayService.deleteHoliday(holidayId));
+        assertThrows(IllegalArgumentException.class, () -> holidayService.deleteHoliday(holidayId, HR));
     }
 
     @Test
@@ -305,7 +320,7 @@ class HolidayServiceTest {
         when(locationRepository.findById(hyderabadId)).thenReturn(Optional.of(hyderabad));
         when(holidayRepository.save(any(Holiday.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        assertTrue(holidayService.createHoliday(req).isOptional());
+        assertTrue(holidayService.createHoliday(req, HR).isOptional());
     }
 
     @Test
@@ -319,15 +334,84 @@ class HolidayServiceTest {
         moved.setHolidayDate(UPCOMING.plusDays(1));
         moved.setLocationId(hyderabadId);
 
-        IllegalStateException e = assertThrows(IllegalStateException.class, () -> holidayService.updateHoliday(holidayId, moved));
+        IllegalStateException e = assertThrows(IllegalStateException.class, () -> holidayService.updateHoliday(holidayId, moved, HR));
         assertTrue(e.getMessage().contains("2 employees have asked for or taken"), e.getMessage());
-        assertThrows(IllegalStateException.class, () -> holidayService.deleteHoliday(holidayId));
+        assertThrows(IllegalStateException.class, () -> holidayService.deleteHoliday(holidayId, HR));
 
         CreateHolidayRequest renamed = new CreateHolidayRequest(); // a new name is fine
         renamed.setHolidayName("Thiruvonam");
         renamed.setHolidayDate(UPCOMING);
         renamed.setLocationId(hyderabadId);
         when(holidayRepository.save(any(Holiday.class))).thenAnswer(inv -> inv.getArgument(0));
-        assertEquals("Thiruvonam", holidayService.updateHoliday(holidayId, renamed).getHolidayName());
+        assertEquals("Thiruvonam", holidayService.updateHoliday(holidayId, renamed, HR).getHolidayName());
+    }
+
+    // ── audit and notifications ──
+
+    private final UUID asha = UUID.randomUUID();
+    private final UUID ravi = UUID.randomUUID();
+
+    private CreateHolidayRequest request(String name, LocalDate date, UUID locationId) {
+        CreateHolidayRequest req = new CreateHolidayRequest();
+        req.setHolidayName(name);
+        req.setHolidayDate(date);
+        req.setLocationId(locationId);
+        return req;
+    }
+
+    private Holiday existing(LocalDate date) {
+        Holiday h = Holiday.builder().id(holidayId).holidayName("Diwali").holidayDate(date).location(hyderabad).active(true).build();
+        lenient().when(holidayRepository.findById(holidayId)).thenReturn(Optional.of(h));
+        lenient().when(holidayRepository.save(any(Holiday.class))).thenAnswer(inv -> inv.getArgument(0));
+        lenient().when(locationRepository.findById(hyderabadId)).thenReturn(Optional.of(hyderabad));
+        lenient().when(locationRepository.findById(bangaloreId)).thenReturn(Optional.of(bangalore));
+        return h;
+    }
+
+    @Test
+    void movingAComingHoliday_isAudited_andTellsBothLocationsInOneBulkSend() {
+        existing(UPCOMING);
+        when(employeeRepository.findActiveUserIdsByLocationIds(java.util.Set.of(hyderabadId, bangaloreId))).thenReturn(List.of(asha, ravi, hrId));
+
+        holidayService.updateHoliday(holidayId, request("Diwali", UPCOMING.plusDays(1), bangaloreId), HR);
+
+        verify(auditService).log(eq(hrId), eq("HOLIDAY_UPDATED"), eq(holidayId), contains("Hyderabad"), contains("Bangalore Office"));
+        verify(notificationService, times(1)).sendToAll(eq(List.of(asha, ravi)), eq("HOLIDAY_CHANGED"), any(), contains("is now Diwali"), any());
+    }
+
+    @Test
+    void savingWithoutAChange_orCorrectingAPastHoliday_tellsNobody() {
+        existing(UPCOMING);
+        holidayService.updateHoliday(holidayId, request("Diwali", UPCOMING, hyderabadId), HR);
+        verifyNoInteractions(auditService, notificationService);
+
+        existing(LAST_YEAR);
+        holidayService.updateHoliday(holidayId, request("Deepavali", LAST_YEAR, hyderabadId), HR);
+        verify(auditService).log(eq(hrId), eq("HOLIDAY_UPDATED"), eq(holidayId), any(), any());
+        verifyNoInteractions(notificationService);
+    }
+
+    @Test
+    void deletingAComingHoliday_isAudited_andTold() {
+        existing(UPCOMING);
+        when(employeeRepository.findActiveUserIdsByLocationIds(java.util.Set.of(hyderabadId))).thenReturn(List.of(asha));
+
+        holidayService.deleteHoliday(holidayId, HR);
+
+        verify(auditService).log(eq(hrId), eq("HOLIDAY_DELETED"), eq(holidayId), contains("Diwali"), isNull());
+        verify(notificationService).sendToAll(eq(List.of(asha)), eq("HOLIDAY_CHANGED"), any(), contains("no longer a holiday"), any());
+    }
+
+    @Test
+    void addingAYearsHolidaysOneByOne_auditsEach_butTellsTheLocationOnceADay() {
+        existing(UPCOMING);
+        when(employeeRepository.findActiveUserIdsByLocationIds(java.util.Set.of(hyderabadId))).thenReturn(List.of(asha, ravi));
+        when(notificationRepository.existsByUserIdAndTypeAndCreatedAtAfter(eq(asha), eq("HOLIDAY_ADDED"), any())).thenReturn(false, true);
+
+        holidayService.createHoliday(request("Holi", UPCOMING, hyderabadId), HR);
+        holidayService.createHoliday(request("Ugadi", UPCOMING.plusDays(9), hyderabadId), HR);
+
+        verify(auditService, times(2)).log(eq(hrId), eq("HOLIDAY_CREATED"), any(), isNull(), any());
+        verify(notificationService, times(1)).sendToAll(eq(List.of(asha, ravi)), eq("HOLIDAY_ADDED"), any(), contains("Holi"), any());
     }
 }

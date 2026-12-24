@@ -141,6 +141,10 @@ public enum AuditActionCategory {
             "APPROVAL_DELEGATION_CREATED", "APPROVAL_DELEGATION_REVOKED",
             // OptionalHolidayService - LV-14 a location's optional-holiday allowance and approval setting.
             "OPTIONAL_HOLIDAY_SETTINGS_UPDATED",
+            // HolidayService - a location's holidays added, changed or removed.
+            "HOLIDAY_CREATED", "HOLIDAY_UPDATED", "HOLIDAY_DELETED",
+            // CompOffService - a Comp-Off balance changed by hand, with the reason.
+            "COMP_OFF_ADJUSTED",
             // SalaryStructureService — Payroll Epic (ONEHR-579) US-C01: defining a Salary
             // Structure template is HR configuration, not a self-submitted request, same
             // treatment as LeaveTypeService above.

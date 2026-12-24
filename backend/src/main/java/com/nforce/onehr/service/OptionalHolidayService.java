@@ -43,7 +43,7 @@ import java.util.function.Predicate;
 
 /**
  * LV-14 (optional / restricted holidays). HR marks holidays optional; each location allows up to N of them per employee
- * per calendar year, with or without manager approval. An employee takes one through the leave flow with the built-in
+ * per leave year, with or without manager approval. An employee takes one through the leave flow with the built-in
  * Optional Holiday leave type: the request is for one optional holiday of their current location, on its date, and
  * counts against that year's allowance while pending or approved. Once approved it is approved leave, so attendance and
  * penalization treat the day as a day off; everywhere else an optional holiday is an ordinary working day.

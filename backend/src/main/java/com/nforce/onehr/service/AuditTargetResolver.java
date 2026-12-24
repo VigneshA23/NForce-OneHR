@@ -96,6 +96,8 @@ public class AuditTargetResolver {
         if (action.startsWith("LEAVE_PLAN_ALLOCATION_")) return action.startsWith("LEAVE_PLAN_ALLOCATION_BULK_");
         return action.startsWith("LEAVE_TYPE_") || action.startsWith("LEAVE_PLAN_")
                 || action.startsWith("LEAVE_YEAR_END_RUN_") || action.equals("OPTIONAL_HOLIDAY_SETTINGS_UPDATED")
+                // The holiday itself, not a person.
+                || action.startsWith("HOLIDAY_")
                 // Hybrid roster office days and blackout dates: target_id is the rule or blackout, not a person.
                 || action.startsWith("WFH_ANCHOR_RULE_") || action.startsWith("WFH_BLACKOUT_");
     }

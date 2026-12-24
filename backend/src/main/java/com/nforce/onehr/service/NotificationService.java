@@ -7,10 +7,13 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -92,6 +95,10 @@ public class NotificationService {
         m.put("BIRTHDAY",                         "LOW");  // to the birthday person themselves: celebratory, not actionable
         m.put("BIRTHDAY_TODAY_HR",                "LOW");  // to HR/Super Admin: awareness, not actionable
         m.put("SECURITY",                         "LOW");
+        m.put("LEAVE_REQUEST_UPDATED",            "MEDIUM");  // to the approver: a pending request was changed by the employee
+        m.put("LEAVE_CANCELLATION_WITHDRAWN",     "LOW");  // to the approver: a pending cancellation was taken back
+        m.put("HOLIDAY_ADDED",                    "LOW");  // to everyone at the location, at most once a day
+        m.put("HOLIDAY_CHANGED",                  "MEDIUM");  // to everyone at the location: a coming holiday moved, renamed or removed
         m.put("LEAVE_WITHDRAWN",                  "LOW");  // LV-08: to the approver: a pending request was withdrawn
         m.put("LEAVE_LEVEL_APPROVED",             "LOW");  // LV-12: to the employee: one level approved, the next one is deciding
         m.put("LEAVE_APPROVAL_DELEGATED",         "MEDIUM");  // LV-12: to the delegate: approvals handed over (or taken back)
@@ -111,6 +118,38 @@ public class NotificationService {
     /** US-E15: set by Spring when the exit module is present; keeps NotificationService's constructor unchanged. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ExitNotificationHook exitHook;
+
+    /** Only {@link #sendToAll} needs it; a field for the same reason. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private JdbcTemplate jdbcTemplate;
+
+    private static final int BATCH = 500;
+
+    /**
+     * The same notification to many people (a whole location), as JDBC batches: one insert per person would run past
+     * the transaction timeout on the remote database. Commits on its own and never throws, so call it after the
+     * change it is about has been committed. Not for the exit types, which {@link #send} screens per person.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW, noRollbackFor = Exception.class)
+    public void sendToAll(List<UUID> userIds, String type, String title, String message, String linkPath) {
+        if (userIds.isEmpty()) return;
+        try {
+            String priority = PRIORITY_BY_TYPE.getOrDefault(type, "MEDIUM");
+            jdbcTemplate.batchUpdate(
+                    "INSERT INTO notifications (user_id, type, title, message, link_path, is_read, priority, created_at) "
+                            + "VALUES (?, ?, ?, ?, ?, FALSE, ?, CURRENT_TIMESTAMP)",
+                    userIds, BATCH, (ps, userId) -> {
+                        ps.setObject(1, userId);
+                        ps.setString(2, type);
+                        ps.setString(3, title);
+                        ps.setString(4, message);
+                        ps.setString(5, linkPath);
+                        ps.setString(6, priority);
+                    });
+        } catch (Exception e) {
+            log.warn("Failed to persist {} notification for {} users: {}", type, userIds.size(), e.getMessage());
+        }
+    }
 
     public void send(UUID userId, String type, String title, String message, String linkPath) {
         boolean exit = exitHook != null && ExitNotificationHook.applies(type);

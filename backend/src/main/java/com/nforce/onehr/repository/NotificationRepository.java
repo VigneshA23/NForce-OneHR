@@ -25,4 +25,6 @@ public interface NotificationRepository extends JpaRepository<Notification, Long
     void markAllReadByUserId(UUID userId);
 
     boolean existsByUserIdAndLinkPath(UUID userId, String linkPath);
+
+    boolean existsByUserIdAndTypeAndCreatedAtAfter(UUID userId, String type, java.time.Instant after);
 }

@@ -250,6 +250,10 @@ public interface EmployeeRepository extends JpaRepository<Employee, UUID>, JpaSp
     @Query("SELECT e.userId FROM Employee e JOIN e.user u WHERE u.deletedAt IS NULL AND u.active = true")
     List<java.util.UUID> findActiveEmployeeUserIds();
 
+    /** User ids of the active, non-deleted employees at the given locations — who a holiday change concerns. */
+    @Query("SELECT e.userId FROM Employee e JOIN e.user u WHERE e.location.id IN :locationIds AND u.deletedAt IS NULL AND u.active = true ORDER BY e.userId")
+    List<java.util.UUID> findActiveUserIdsByLocationIds(@Param("locationIds") Collection<UUID> locationIds);
+
     /** [userId, employeeCode, fullName] of every active, non-deleted employee — leave opening-balance upload (YE-02). */
     @Query("SELECT e.userId, e.employeeCode, e.fullName FROM Employee e JOIN e.user u WHERE u.deletedAt IS NULL AND u.active = true ORDER BY e.employeeCode")
     List<Object[]> findActiveCodeRows();
