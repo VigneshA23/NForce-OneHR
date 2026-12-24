@@ -322,7 +322,7 @@ export async function updateBillingSettings(
 // The assistant answers from a vector index in Postgres, embedded from the YAML/Help Content
 // sources at the last reindex — editing a knowledge source has no effect on live answers until
 // this runs. There is no automatic trigger (see KnowledgeIndexingService's own Javadoc: a full
-// rebuild costs real embedding calls and briefly leaves the index inconsistent), so a content
+// rebuild costs real embedding calls; a failed one keeps the previous index), so a content
 // change is only "live" once a Super Admin explicitly re-indexes from here.
 
 export interface KnowledgeIndexingReport {

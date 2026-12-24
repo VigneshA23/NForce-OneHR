@@ -43,7 +43,8 @@ public class KnowledgeIndexingService {
      * <p>Validation runs across every source together before anything is written, so a broken file
      * cannot leave the index half-rebuilt. The embedding width is checked first, because
      * discovering a model mismatch after writing several hundred rows would mean an index full of
-     * vectors that are individually valid and collectively meaningless.
+     * vectors that are individually valid and collectively meaningless. The write itself is all or
+     * nothing, so a re-index that fails at any point leaves the previous index answering questions.
      */
     public IndexingReport reindex() {
         Instant started = Instant.now();
@@ -69,11 +70,8 @@ public class KnowledgeIndexingService {
 
         embed(chunks);
 
-        int removed = 0;
-        for (KnowledgeSource source : sources) {
-            removed += index.deleteBySourceRefPrefix(source.sourceRefPrefix());
-        }
-        index.upsertAll(chunks);
+        int removed = index.replaceSources(
+                sources.stream().map(KnowledgeSource::sourceRefPrefix).toList(), chunks);
 
         IndexingReport report = IndexingReport.builder()
                 .documents(documents.size())
