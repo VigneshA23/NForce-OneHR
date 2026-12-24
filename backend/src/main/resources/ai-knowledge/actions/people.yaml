@@ -547,7 +547,7 @@ knowledge:
   - knowledgeId: action.preferences.appearance
     type: ACTION
     module: profile
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Changing dark mode, theme color, text size and other display settings
     synonyms:
@@ -559,7 +559,7 @@ knowledge:
       - stop the animations
       - where are user preferences
       - my theme is gone on another computer
-      - density does nothing
+      - change the density
       - accessibility settings
       - change the language
     body: |
@@ -570,7 +570,7 @@ knowledge:
       - Display mode: Light, Dark or Auto. Auto follows your computer or phone. There is no light and dark switch in the top
         bar.
       - Theme color: Red (the default), Purple, Blue, Green or Pink.
-      - Density: Compact, Comfortable or Spacious. Your choice is remembered, but no page changes its spacing yet.
+      - Density: Compact, Comfortable or Spacious. It changes the spacing in lists, tables and cards across OneHR.
 
       Accessibility:
       - Font size: Small, Default or Large.
@@ -587,7 +587,7 @@ knowledge:
     type: FAQ
     module: notifications
     pageId: notifications
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Turning notifications off
     synonyms:
@@ -595,22 +595,33 @@ knowledge:
       - mute notifications
       - turn off emails from onehr
       - too many notifications
-      - I turned off leave updates but still get them
-      - disable push notifications
+      - why do I still get notifications I turned off
+      - turn on browser alerts
       - notification settings
       - unsubscribe
     body: |
-      Notifications cannot be turned off at the moment.
+      1. Click your picture at the top right and choose User preferences.
+      2. Open Notifications and use the switches. Each change is saved at once and applies to new notifications.
 
-      User preferences, from your picture at the top right, has a Notifications section with switches for Email
-      notifications, Push notifications, HR announcements, Leave updates, Approval updates and Document reminders. The
-      switches remember your choice, but they are not enforced yet, as the page itself says. You keep getting every
-      notification whatever you choose.
+      What each switch turns off:
+      - Email notifications: email copies of things the app already shows you, such as leave year-end notices, attendance early
+        warnings and tax reminders.
+      - HR announcements: company-wide announcements.
+      - Leave updates: your leave requests being approved or rejected.
+      - Approval updates: requests in your Approval Center being withdrawn, cancelled or approved automatically.
+      - Document reminders: reminders to upload documents, and documents being verified.
 
-      What you can do is open the bell, click Mark all read to clear the badge, or filter the list to one category or
-      priority. The small pop-up messages close by themselves after a few seconds.
+      What always arrives, whatever you choose:
+      - Messages about your account, password, access and security.
+      - Anything waiting for you to act, such as a new request to approve or a policy to read.
+      - Rejected or expiring documents, attendance penalties, payslips and exit messages.
 
-      OneHR does not send browser or phone push notifications.
+      Browser alerts is different: it shows an alert from your browser while OneHR is open in another tab. It is off until you
+      turn it on, your browser asks for permission, and you set it separately on each device. When OneHR is closed there is no
+      alert. There is no mobile push notification.
+
+      The other switches are kept with your account, so they are the same on every device. Notifications you already have stay in
+      the list. To clear the number on the bell, choose Mark all read.
 
   # ---------------------------------------------------------------- Notifications
 
@@ -618,7 +629,7 @@ knowledge:
     type: PAGE
     module: notifications
     pageId: notifications
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Reading, filtering and clearing your notifications
     synonyms:
@@ -639,11 +650,11 @@ knowledge:
       - Click a notification to read it. That also marks it read. On a wide screen the text opens beside the list with Open
         related page. On a small screen the tap takes you straight to the related page, if there is one.
       - Mark all read clears every unread one.
-      - Filter by category (Leave & Attendance, Expense & Assets, Documents & Policies, Helpdesk, Recognition, Account &
-        Security, General), by priority (High, Medium, Low) and by read or unread, or sort Newest or Oldest first.
+      - Filter by category (Leave & Attendance, Expense & Assets, Payroll & Tax, Documents & Policies, Helpdesk, Projects &
+        Skills, Onboarding & Exit, Recognition, Account & Security, General), by priority (High, Medium, Low) and by read or unread, or sort Newest or Oldest first.
 
-      Search and filters look only at the page you have open, not at your whole history. If you do not find something, go to
-      the next page and look again.
+      Search and filters look through all your notifications, not only the page you have open. Search matches the title and the
+      text.
 
       While you are using OneHR, a new notification also appears as a small pop-up, usually within half a minute. Click it to
       open what it is about. Kudos have their own celebration pop-up.
@@ -887,7 +898,7 @@ knowledge:
     type: PAGE
     module: my-team-overview
     pageId: my-team
-    version: 1
+    version: 2
     audience: [MANAGER, HR, ADMIN]
     title: My Team for managers - the Overview tab
     synonyms:
@@ -910,7 +921,7 @@ knowledge:
       - Attendance Summary and Team Calendar for the month you choose.
       - Team Members: search by name or code, filter by project or by In, Out, Not in yet or On leave. Each card shows the person's
         leave balances and open requests. View Profile here opens today's attendance and open requests, not the full profile.
-      - Needs your attention: waiting requests you can approve or reject on the spot.
+      - Needs your attention: waiting requests from your direct reports, which you can approve or reject on the spot.
       - Out this week, and six counts such as Late arrivals and Remote clock-ins. Click a count for the names.
       - Who is on leave today and who is not in yet.
 
@@ -919,7 +930,7 @@ knowledge:
       Deactivated direct reports stay visible, dimmed and marked Inactive, so they do not vanish without explanation.
 
       HR Admins and Super Admins also have My Team. Overview shows only the people who report to them, not the whole organisation.
-      Without direct reports, the page opens on Project Team.
+      Without direct reports there is no Overview; choose Organisation at the top right for the tabs that cover everyone.
 
       Your team follows the reporting manager recorded for each person. If someone is missing, ask HR to correct it.
 
@@ -928,7 +939,7 @@ knowledge:
     module: approvals
     pageId: my-team
     actionId: my-team.approve
-    version: 1
+    version: 2
     audience: [MANAGER, HR, ADMIN]
     title: Approving or rejecting requests from My Team
     synonyms:
@@ -945,12 +956,13 @@ knowledge:
          one kind.
       3. Click Approve. To refuse, click Reject, type a reason and click Confirm reject. The reason is required.
 
-      This panel holds four kinds only: leave, regularization, expense claims and asset requests. Work from home, partial day,
+      This panel holds leave, requests to cancel approved leave (marked as a cancellation), regularization, expense claims and
+      asset requests. Work from home, partial day,
       overtime and everything else is decided in the Approval Center.
 
       The decision is the same as in the Approval Center, with the same rules: you can only decide what is waiting for you, and never
-      your own request. For HR Admins and Super Admins the panel lists requests from across the organisation, not only from the
-      people who report to them.
+      your own request. The panel lists requests from your direct reports only. When others are waiting for you from outside your
+      team, a line under the list says how many, with a link to the Approval Center.
 
       Bulk approval and full request details are in the Approval Center.
 
@@ -998,7 +1010,7 @@ knowledge:
     module: my-team-assignments
     pageId: my-team-assignments
     actionId: my-team.assignments
-    version: 1
+    version: 2
     audience: [MANAGER, HR, ADMIN]
     title: Changing shift, weekly off or penalization policy for your team
     synonyms:
@@ -1025,6 +1037,7 @@ knowledge:
       - An inactive shift cannot be assigned.
       - A penalization policy change starts today; you cannot choose a date.
       - Managers can change their current direct reports only. HR Admins and Super Admins see and can change everyone here.
+      - With view access only, you see the list without the tick boxes, the Update buttons and the import.
 
       A change dated in the future shows as Scheduled under the current value. Setting a new one replaces the scheduled one.
 
@@ -1137,7 +1150,7 @@ knowledge:
     type: PAGE
     module: my-team-requests
     pageId: my-team-reports
-    version: 1
+    version: 2
     audience: [MANAGER, HR, ADMIN]
     title: Running and downloading reports in My Team
     synonyms:
@@ -1158,8 +1171,8 @@ knowledge:
       4. Click Export Excel to download what is shown.
 
       Reports you can run:
-      - Attendance Request Reports: Attendance Regularizations Summary, Overtime Requests, Partial Day Requests, Remote Clock-in
-        Requests Summary, Web Clock-ins, and Working Remotely (WFH/OD) Requests.
+      - Attendance Request Reports: Attendance Regularizations Summary, Overtime Requests, Partial Day Requests,
+        Web Clock-ins, and Working Remotely (WFH/OD) Requests.
       - Attendance Reports: Team Attendance Report, with check-in, check-out, worked hours and status per day.
       - Punctuality Reports: Team Punctuality Report.
       - Negligence Reports: Team Negligence Report, with one sheet each for late arrivals, least hours and frequent breaks.
@@ -1167,7 +1180,7 @@ knowledge:
       Marked Coming soon and not available: Mobile Location Punches, Remote Clock-ins with coordinates, Shift & Weekly Off Requests,
       and Web Clock-ins including Forgot ID requests. Scheduled reports are not available either.
 
-      Whose data: managers get their direct reports. For HR Admins and Super Admins, the Attendance Request Reports cover the whole
+      Whose data: each report says what it covers. Managers get their direct reports. For HR Admins and Super Admins, the Attendance Request Reports cover the whole
       organisation, while the attendance, punctuality and negligence reports still cover only the people who report to them.
 
       For organisation-wide headcount, attendance and leave, use Reports & Analytics.
@@ -1176,7 +1189,7 @@ knowledge:
     type: PAGE
     module: team-penalties
     pageId: my-team-penalties
-    version: 1
+    version: 2
     audience: [MANAGER, HR, ADMIN]
     title: The penalty tabs in My Team
     synonyms:
@@ -1193,9 +1206,10 @@ knowledge:
 
       Regularize & Cancel Penalties lists penalties for a period, the last 30 days by default. Filter by status, attendance
       discrepancy, department or location, or search for a person. Tick one or more and click Cancel Penalty; a reason is required.
+      The tiles at the top count Applied, Cancelled and Not penalized.
       The menu on a row opens View Regularization History.
 
-      Penalty Analytics shows totals, how many are still in force, days deducted, a monthly trend, a split by rule, and the employees
+      Penalty Analytics shows totals, how many are still applied, days deducted, a monthly trend, a split by rule, and the employees
       with the most penalties. You can filter it by dates, rule, department and status.
 
       Managers see their direct reports. HR Admins and Super Admins see the whole organisation on both tabs.
@@ -1209,7 +1223,7 @@ knowledge:
     type: FAQ
     module: people
     pageId: my-team
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Why a tab or a person is missing in My Team
     synonyms:
@@ -1226,11 +1240,12 @@ knowledge:
       view only, with no tabs. That is normal for an employee. If you should have a tab, ask your administrator to check your role in
       Roles & Permissions.
 
-      The Direct Reports and Project Team buttons are missing: they appear only when you can see team attendance and at least one
-      person reports to you.
+      The buttons at the top right are missing: Direct Reports appears when at least one person reports to you.
 
-      The tabs belong to Direct Reports. Managers, HR Admins and Super Admins hold every tab by default, but if nobody reports to
-      you, only the Project Team view opens and no tabs show, even for an HR Admin or Super Admin.
+      If nobody reports to you but your role covers the whole organisation, as for an HR Admin or Super Admin, the button is called
+      Organisation instead. It opens the tabs that cover everyone: the two penalty tabs, Employee Assignments, Capacity, Hybrid
+      Roster and Reports, as far as your permissions allow. Overview, Efforts, Negligence and Performance are only about direct
+      reports, so they are not shown.
 
       A person is missing: My Team lists people whose recorded reporting manager is you. If a new joiner or a transferred colleague is
       not there, tell HR. A Super Admin sets the reporting manager in User Management. Being on the same project does not put someone in your team.

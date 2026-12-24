@@ -556,4 +556,18 @@ class LiveDataProvidersTest {
         return AssetRequestResponse.builder().id(1L).employeeName(employeeName).categoryName(categoryName)
                 .status("PENDING").createdAt(createdAt.atZone(ZONE).toInstant()).build();
     }
+
+    @Test
+    @DisplayName("upcoming birthdays are listed soonest first, as on the birthdays screen")
+    void upcomingBirthdaysSoonestFirst() {
+        when(employeeService.listUpcomingBirthdays()).thenReturn(List.of(birthday("Far", 6), birthday("Near", 1), birthday("Middle", 3)));
+
+        String facts = new PeopleDataProviders.UpcomingBirthdays(employeeService).fetch(null).orElseThrow();
+
+        assertThat(facts).containsSubsequence("Near", "Middle", "Far");
+    }
+
+    private static com.nforce.onehr.dto.BirthdayEntryDto birthday(String name, int daysUntil) {
+        return com.nforce.onehr.dto.BirthdayEntryDto.builder().fullName(name).birthdayMonth(12).birthdayDay(10 + daysUntil).daysUntil(daysUntil).build();
+    }
 }

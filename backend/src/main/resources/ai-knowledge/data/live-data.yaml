@@ -480,7 +480,7 @@ knowledge:
     type: FAQ
     module: team-penalties
     pageId: my-team-penalties
-    version: 1
+    version: 2
     audience: [MANAGER, HR, ADMIN]
     title: Active attendance penalties across your team
     synonyms:
@@ -493,7 +493,7 @@ knowledge:
       active attendance penalty, on which date, for which discrepancy and how much was deducted -
       restricted to that caller's own reports, never the whole organisation, whatever their role.
       A Manager, HR Admin or Super Admin can cancel a penalty that is in force from the Regularize &
-      Cancel Penalties screen, where it is shown as Pending Review.
+      Cancel Penalties screen, where it is shown as Applied.
 
   - knowledgeId: data.team.expenses
     type: FAQ

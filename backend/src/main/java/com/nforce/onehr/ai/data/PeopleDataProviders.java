@@ -289,7 +289,7 @@ public final class PeopleDataProviders {
             List<BirthdayEntryDto> today = all.stream().filter(BirthdayEntryDto::isToday).toList();
             List<BirthdayEntryDto> soon = all.stream()
                     .filter(b -> !b.isToday() && b.getDaysUntil() <= WINDOW_DAYS)
-                    .sorted((a, b) -> Integer.compare(b.getDaysUntil(), a.getDaysUntil()))
+                    .sorted((a, b) -> Integer.compare(a.getDaysUntil(), b.getDaysUntil()))
                     .toList();
             if (today.isEmpty() && soon.isEmpty()) return Optional.of("No birthdays today or in the next 7 days.");
 

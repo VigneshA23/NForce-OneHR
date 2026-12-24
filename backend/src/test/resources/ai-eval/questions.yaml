@@ -1540,6 +1540,39 @@ questions:
       navigation: overtime-management
       knowledge: [page.attendance.overtime-management]
 
+  - id: emp.attendance.overtime-after-shift
+    role: EMPLOYEE
+    question: "I stayed two hours after my shift. Does that count as overtime?"
+    category: explanation
+    expect:
+      type: [EXPLANATION, HOW_TO]
+      knowledge: [action.attendance.overtime, faq.attendance.worked-hours]
+      mustMention: ["overtime"]
+    why: >
+      Time after the shift is left out of worked hours but is what working-day overtime is calculated from.
+
+  - id: emp.preferences.turn-off-notifications
+    role: EMPLOYEE
+    question: "Can I turn off notifications about my leave?"
+    category: how-to
+    expect:
+      type: [HOW_TO, EXPLANATION]
+      knowledge: [faq.preferences.notification-switches]
+      mustMention: ["preferences"]
+    why: >
+      The switches used to do nothing and the assistant said so. They work now.
+
+  - id: hr.requests.my-own
+    role: HR_ADMIN
+    question: "Where do I see my own work from home requests?"
+    category: navigation
+    expect:
+      type: [NAVIGATION, HOW_TO, EXPLANATION]
+      navigation: my-requests
+      knowledge: [page.my-requests.hr]
+    why: >
+      Requests opens the ticket queue for HR. Their own requests are a separate sidebar entry.
+
   - id: emp.penalties.policy-denied
     role: EMPLOYEE
     question: "How do I change the penalization policy?"

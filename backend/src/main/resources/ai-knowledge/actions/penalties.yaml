@@ -70,7 +70,7 @@ knowledge:
     type: PAGE
     module: penalties
     pageId: attendance
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: The My Penalties tab - what it shows
     synonyms:
@@ -110,8 +110,8 @@ knowledge:
       - Applied: Dispute.
       - If a correction is already waiting, it says "Regularization already requested".
 
-      A day with no attendance that is still in its buffer period may not be listed here yet. If you
-      missed a day, do not wait for it to show. Regularize it or apply for leave.
+      A working day with no attendance is listed as In buffer too, with its Fix by date, until you regularize
+      it, apply for leave or the penalty is applied.
 
       Only you see this tab for yourself. Managers and HR review penalties in My Team.
 
@@ -261,7 +261,7 @@ knowledge:
     module: team-penalties
     pageId: my-team-penalties
     actionId: penalties.cancel
-    version: 1
+    version: 2
     audience: [MANAGER, HR, ADMIN]
     title: Regularize & Cancel Penalties - removing an employee's penalty
     synonyms:
@@ -271,9 +271,9 @@ knowledge:
       - regularize and cancel penalties
       - team penalties
       - a pending or approved regularization exists for this date
-      - only a pending-review penalty can be cancelled
+      - only an applied penalty can be cancelled
       - give back leave deducted as penalty
-      - penalty pending review meaning
+      - applied penalty meaning
       - bulk cancel penalties
     body: |
       Steps:
@@ -288,14 +288,14 @@ knowledge:
       manager are notified.
 
       Statuses here:
-      - Pending Review: the penalty is in force. The deduction has already been made. It is not waiting for
+      - Applied: the penalty is in force. The deduction has already been made. It is not waiting for
         your approval, and it will stay unless someone removes it.
       - Cancelled: removed by a manager or HR.
       - Reversed: removed because the day changed, or because a dispute succeeded.
       - Not penalized: an attendance problem that did not lead to a penalty.
 
       What blocks it:
-      - "Only a pending-review penalty can be cancelled": it is already cancelled or reversed.
+      - "Only an applied penalty can be cancelled": it is already cancelled or reversed.
       - "A pending or approved regularization exists for this date": decide the regularization instead.
         Approving it reverses the penalty if it no longer holds.
 
@@ -313,7 +313,7 @@ knowledge:
     module: team-penalties
     pageId: my-team-penalties
     actionId: penalties.review-dispute
-    version: 1
+    version: 2
     audience: [MANAGER, HR, ADMIN]
     title: Reviewing an employee's penalty dispute
     synonyms:
@@ -354,7 +354,9 @@ knowledge:
       - Once payroll for that period is locked, the penalty can no longer be reversed here. It has to be
         adjusted through payroll.
 
-      HR does not get a notification when a dispute arrives, so check this panel regularly.
+      You are notified when a dispute reaches you: the manager when it is raised, and the HR Admins who can
+      decide it when it is forwarded, or straight away if the employee has no manager. The notification opens
+      this tab.
 
       If the cause was a wrong punch, ask the employee to raise a regularization. That corrects the
       attendance as well as the penalty.
@@ -363,7 +365,7 @@ knowledge:
     type: PAGE
     module: team-penalties
     pageId: my-team
-    version: 1
+    version: 2
     audience: [MANAGER, HR, ADMIN]
     title: Penalty Analytics - trends across a team or the organisation
     synonyms:
@@ -381,20 +383,20 @@ knowledge:
       Open My Team and choose Penalty Analytics.
 
       Filters: From, To, Rule (No Attendance, Late Arrival, Early Going, Shortage, Missing Logs, Excess
-      Break), Department and Status (In force, Cancelled, Reversed).
+      Break), Department and Status (Applied, Cancelled, Reversed).
 
       What it shows:
       - Penalties: how many match the filters.
-      - In force: how many are still deducting.
-      - Deduction days: counted for in-force penalties only.
+      - Applied: how many are in force and still deducting.
+      - Deduction days: counted for applied penalties only.
       - Cancelled / reversed: how many were removed.
       - Employees affected.
       - Monthly trend, By rule, and by department.
       - Top offenders: the people with the most penalties.
       The figures can be exported to Excel.
 
-      In force means the same as Pending Review on Regularize & Cancel Penalties, and Applied on the
-      employee's own My Penalties tab.
+      Applied means the same here, on Regularize & Cancel Penalties and on the employee's own My Penalties
+      tab.
 
       Who sees what: managers see their direct reports, HR Admins and Super Admins see the whole
       organisation. It follows the Team & Organization Attendance permission. Employees cannot open it.

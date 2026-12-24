@@ -43,7 +43,7 @@ knowledge:
       How much you get
       The minimums are set by your organisation. The defaults are 4 hours for half a day and 8 hours for a
       full day. Longer work earns more in the same steps: with the defaults, 12 hours give 1.5 days. On a
-      working day only the hours beyond your shift count.
+      working day only the hours beyond your shift count, including the time you clocked after it ended.
 
       Overtime or Comp-Off
       The organisation chooses one of three policies:

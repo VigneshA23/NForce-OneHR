@@ -203,7 +203,7 @@ knowledge:
     type: TERM
     module: attendance
     pageId: attendance
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: What each attendance status and badge means
     synonyms:
@@ -237,9 +237,8 @@ knowledge:
       - Regularization: a correction was raised or applied.
       - PENALIZED: a penalty is in force for that day. See the My Penalties tab.
 
-      A past working day with no check-in and no leave has no attendance record. It is not stored with
-      an Absent status, even though Absent appears in the calendar legend and the month tiles. It can
-      still lead to a No Attendance penalty if your organisation's policy has one.
+      - Absent: a past working day with no check-in and no leave. The calendar marks it and the Absent Days
+        tile counts it. It can also lead to a No Attendance penalty if your organisation's policy has one.
 
       "No shift assigned." in the Shift & Rules panel means no shift applies to you on that date, which
       is common for a new joiner. You can still check in, and you are not marked late. Ask your manager
@@ -252,7 +251,7 @@ knowledge:
     type: FAQ
     module: attendance-history
     pageId: attendance
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: How worked hours and breaks are calculated
     synonyms:
@@ -274,7 +273,8 @@ knowledge:
       break. If you do not check out for lunch, no break is recorded.
 
       After your shift ends: time after your shift's end is not added to the day's worked hours. If you
-      stayed late, ask for it to be recognised with an overtime request.
+      stayed late, clock out when you really finish and raise an overtime request. Overtime is calculated
+      from that time.
 
       Regularized days are different: they use your corrected check-out minus your corrected check-in,
       with no break taken off.
@@ -292,7 +292,7 @@ knowledge:
       If the total looks wrong, check for these first:
       1. A forgotten check-out, shown as Missing Check-Out.
       2. A session you started late, or a gap where you were checked out.
-      3. Work after the shift end, which is not counted.
+      3. Work after the shift end, which counts for overtime but not for worked hours.
 
       If a time itself is wrong, use Request Regularization. If the shift is wrong, ask your manager or
       HR, because shifts are assigned by them.
@@ -301,7 +301,7 @@ knowledge:
     type: PAGE
     module: attendance-history
     pageId: attendance
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Finding your way around the Attendance page - log, calendar and export
     synonyms:
@@ -340,9 +340,8 @@ knowledge:
 
       Use the arrows to change month, and the 24 hour format switch to change how times are shown.
 
-      The day's details let you choose Regularize, Apply Partial Day or Request Leave. These buttons only
-      appear on days that have an attendance record. For a day with no record at all, use Request
-      Regularization at the top of the page, or apply for leave on the Leave page.
+      The day's details let you choose Regularize, Apply Partial Day or Request Leave. They are also
+      there for a past working day with no record at all.
 
       The Shift & Rules panel shows your shift, its length, grace period, half-day threshold, weekly offs
       and next holiday.
@@ -509,7 +508,7 @@ knowledge:
     type: PAGE
     module: team-attendance
     pageId: attendance
-    version: 1
+    version: 2
     audience: [MANAGER, HR, ADMIN]
     title: Seeing your team's or the organisation's attendance for a day
     synonyms:
@@ -529,12 +528,14 @@ knowledge:
 
       Steps:
       1. Pick the date.
-      2. Search by name, or filter by Status. "Not marked" lists people with no check-in for that date.
+      2. Search by name, or filter by Status. "Absent" lists people who should have worked that day and did not check in.
+         "Not marked" lists the others with no check-in.
       3. Read the row: Name, Email, Check In, Check Out, Timezone, Hours, Status and Source. Source tells
          you how the record was made, for example by a regularization.
 
-      Not marked does not mean absent. It includes people on leave, a holiday or a weekly off, and people
-      whose shift has not started.
+      Absent is shown only for a day that is over: a working day for that person with no check-in and no
+      approved leave. Not marked does not mean absent. It includes people on a holiday or weekly off, people
+      who had not joined yet, and everyone who has not checked in so far today.
 
       Who sees whom:
       - A manager sees their own direct reports only.
@@ -556,7 +557,7 @@ knowledge:
     module: attendance
     pageId: attendance
     actionId: attendance.overtime
-    version: 2
+    version: 3
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: How overtime works, and raising an overtime request
     synonyms:
@@ -596,8 +597,9 @@ knowledge:
       to reject it, then raise a new one.
 
       How it becomes pay: an approved request does not pay you by itself. HR calculates overtime from
-      your actual attendance and approves it for payroll. On a working day it is time beyond your
-      scheduled hours. On a weekly off or holiday it is all the time you worked. Small amounts are
+      your actual attendance and approves it for payroll. On a working day it is the time you
+      actually worked after your shift ended, plus any time beyond your scheduled hours before that. It
+      counts only when you clocked out yourself or the day was regularized. On a weekly off or holiday it is all the time you worked. Small amounts are
       ignored and the rest is rounded down, as set by your organisation. The amount uses your hourly
       rate and a multiplier for the type of day. You are notified when HR approves or rejects it, and
       approved overtime is added to payroll as "Over Time (OT)".
@@ -609,7 +611,7 @@ knowledge:
     module: approvals
     pageId: approvals
     actionId: attendance.overtime.approve
-    version: 1
+    version: 2
     audience: [MANAGER, HR, ADMIN]
     title: Approving an overtime request
     synonyms:
@@ -641,15 +643,15 @@ knowledge:
       If your organisation requires an approved request, overtime without one is left out, and overtime
       above the approved hours is not paid.
 
-      Check the Approval Center regularly. OneHR does not send managers a notification for each new
-      overtime request, unless the employee picked them under Notify.
+      You are notified when an overtime request arrives: the employee's reporting manager and the HR Admins
+      who can approve overtime each get one notification, which opens the Approval Center.
 
   - knowledgeId: page.attendance.overtime-management
     type: PAGE
     module: attendance
     pageId: overtime-management
     actionId: overtime.calculate
-    version: 1
+    version: 2
     audience: [HR, ADMIN]
     title: Overtime Management - calculating and approving overtime for payroll
     synonyms:
@@ -677,7 +679,8 @@ knowledge:
          to see Awaiting review, Approved or Rejected.
 
       How it is worked out:
-      - Working day: time worked beyond the scheduled shift hours. The shift break is not counted.
+      - Working day: the time clocked after the shift ended, plus any time beyond the scheduled hours before
+        that. The shift break is not counted. A session that OneHR closed by itself never adds overtime.
       - Weekly off or holiday: all the time worked.
       - Anything below the minimum is ignored, and the rest is rounded down (30 and 15 minutes by
         default).
@@ -750,7 +753,7 @@ knowledge:
     module: attendance
     pageId: overtime-management
     actionId: overtime.settings
-    version: 1
+    version: 2
     audience: [HR, ADMIN]
     title: Setting overtime rates and overtime rules
     synonyms:
@@ -771,13 +774,14 @@ knowledge:
       To add a rate:
       1. Enter a Name.
       2. Choose the Day type: Any day, Working day, Weekly off or Holiday.
-      3. Enter the Multiplier. For example 2 pays twice the hourly rate.
-      4. Set Effective from, and Effective to if it should end.
-      5. Choose Add rule.
+      3. Choose a Department or a Shift if the rate is only for them. Otherwise leave All.
+      4. Enter the Multiplier. For example 2 pays twice the hourly rate.
+      5. Set Effective from, and Effective to if it should end.
+      6. Choose Add rule.
 
       To stop a rate, choose Deactivate. OneHR starts with 1.5 for working days and 2 for weekly offs and
-      holidays. When more than one rule fits, the more specific one is used. The form sets a rate by day
-      type only. It has no field for a department or a shift.
+      holidays. When more than one rule fits, the more specific one is used: a department counts most,
+      then a shift, then the day type.
 
       Settings on the same tab:
       - Minimum OT: overtime shorter than this is ignored.

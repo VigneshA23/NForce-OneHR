@@ -165,7 +165,7 @@ knowledge:
     module: requests
     pageId: requests
     actionId: attendance.wfh.withdraw
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Withdrawing or cancelling a Work From Home or Partial Day request
     synonyms:
@@ -201,8 +201,8 @@ knowledge:
       Regularization and overtime requests have no withdraw button. Leave and Comp-Off have their own
       rules.
 
-      For HR Admins and Super Admins, Requests in the sidebar opens the HR ticket queue instead of their
-      own requests, so the Withdraw and Cancel buttons are not in their menu.
+      HR Admins and Super Admins find their own requests under My Requests in the sidebar, next to HR
+      Service Requests.
 
   - knowledgeId: action.wfh.approve
     type: ACTION
@@ -392,7 +392,7 @@ knowledge:
     module: wfh
     pageId: organization
     actionId: wfh.policy
-    version: 1
+    version: 2
     audience: [HR, ADMIN]
     title: Setting up a Work From Home policy
     synonyms:
@@ -404,14 +404,14 @@ knowledge:
       - wfh notice period setting
       - partial day minutes per month
       - allow backdated wfh
-      - wfh policies not loading
+      - I cannot see wfh policies
       - restrict wfh on mondays
       - make a wfh policy the default
     body: |
       Work From Home policies are in Organization Structure, Attendance Rules tab, on the Policies view.
 
       Who can do it: people with Configure on the Shifts & Weekly Offs permission. By default that is only
-      Super Admins. An HR Admin sees the section, but the policies do not load without that permission.
+      Super Admins. Without that permission the section is not shown.
 
       To add one:
       1. Choose New policy, or Duplicate from the "..." menu of an existing one.
