@@ -29,7 +29,7 @@ knowledge:
     type: MODULE
     module: assets
     pageId: assets
-    version: 2
+    version: 3
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Assets and Expenses
     synonyms: [my laptop, company assets, expense claim, claim expenses, reimbursement, asset request]
@@ -45,11 +45,11 @@ knowledge:
       HR Admins and Super Admins see the administration view: Asset Inventory, Asset Requests, Expense Categories and
       Payroll-Ready Claims.
 
-      Managers, HR Admins and Super Admins do not see their own assets or claims on this page and cannot submit a claim or
-      request an asset for themselves from it.
+      Managers, HR Admins and Super Admins switch to My Own at the top of the page for their own assets, requests and claims.
+      Somebody else always decides those.
 
       An asset request moves from PENDING to APPROVED and then FULFILLED once HR hands over an asset. It can also be REJECTED, or
-      WITHDRAWN by the employee while it is pending.
+      WITHDRAWN by the employee until it is fulfilled.
 
       An expense claim normally needs two approvals: the reporting manager, then an HR Admin or Super Admin. An amount rule set by
       your organisation can change that. It is then cleared for payroll and, as a separate manual step, marked as paid. It can be
@@ -162,7 +162,7 @@ knowledge:
     type: MODULE
     module: profile
     pageId: profile
-    version: 2
+    version: 3
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: My Profile and Notifications
     synonyms: [change my photo, update my details, my profile, notifications, alerts, change password, my phone number]
@@ -174,8 +174,7 @@ knowledge:
       manager, shift, employee code and work email are maintained by HR, so ask HR to correct them.
 
       Notifications, opened from the bell, lists decisions on your requests, items waiting for your approval, ticket replies, policy
-      and document reminders, kudos and birthday wishes. The number on the bell counts unread ones. New company announcements do not
-      create a notification.
+      and document reminders, new company announcements, kudos and birthday wishes. The number on the bell counts unread ones.
 
       Change password is in the same avatar menu. Changing your password signs you out of other sessions. An administrator changing
       your account in User Management also signs you out, so you sign back in with the current information.

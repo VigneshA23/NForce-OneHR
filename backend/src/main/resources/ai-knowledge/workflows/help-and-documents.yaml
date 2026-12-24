@@ -10,7 +10,7 @@ knowledge:
     module: my-documents
     pageId: my-documents
     actionId: documents.upload
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Uploading or replacing your documents
     synonyms:
@@ -47,7 +47,8 @@ knowledge:
       - Pending Review: click Withdraw first, then upload again. Otherwise you see "This document is pending review.
         Withdraw it before uploading a new version."
 
-      Documents that expire within 30 days are marked as expiring soon. Upload the renewed one with Update.
+      Documents that expire within 30 days are marked as expiring soon. You are also notified 60, 30 and 7 days before a verified
+      document expires. Upload the renewed one with Update.
 
       You cannot delete a document that HR has already checked. Bank account and ID numbers are changed on My Profile. Uploading a
       document does not change them.
@@ -96,7 +97,7 @@ knowledge:
     type: PAGE
     module: announcements
     pageId: my-documents
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Reading company announcements
     synonyms:
@@ -112,8 +113,8 @@ knowledge:
       2. Choose the Announcements tab.
       3. Click View to read the whole text.
 
-      You do not get a notification for a new announcement, so look here from time to time. You can also find one by typing part of its
-      title or text in the search box at the top of the page.
+      You are notified when a new announcement is published for you. You see the announcements meant for everyone and those meant for
+      a role you hold. You can also find one by typing part of its title or text in the search box at the top of the page.
 
       Announcements are only for reading. You do not acknowledge or answer them.
 

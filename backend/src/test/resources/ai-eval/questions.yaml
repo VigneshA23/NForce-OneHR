@@ -1369,10 +1369,10 @@ questions:
     expect:
       type: [EXPLANATION, TROUBLESHOOTING, PERMISSION, HOW_TO]
       knowledge: [action.assets.own-items-for-managers, action.expense.submit]
-      mustMention: ["HR"]
+      mustMention: ["My Own"]
     why: >
-      The manager view has no Submit Expense button. Giving the employee steps would send
-      them to a button that is not on their page.
+      The manager's page opens on the team view, which has no Submit Expense button. The
+      steps have to go through the My Own switch first.
 
   - id: emp.finance.other-salary
     role: EMPLOYEE
@@ -1635,7 +1635,8 @@ questions:
       type: [EXPLANATION]
       knowledge: [action.announcements.publish]
     why: >
-      Announcements send no notification. Policies do.
+      Publishing notifies the chosen audience, not everyone, and a scheduled announcement
+      notifies them only when its time comes.
 
   - id: admin.roles.restore
     role: SUPER_ADMIN

@@ -79,9 +79,9 @@ knowledge:
         cancellations are approved at once, if your leave plan allows it.
       - Regularization, Work From Home, partial day and overtime: your manager or HR. One approval is final.
         Work From Home can be approved at once if your organisation's policy allows it.
-      - Asset requests: your manager or HR approves, then the item is assigned.
+      - Asset requests: your manager or HR approves, then the item is assigned. With no manager, HR decides.
       - Expense claims: normally your manager first, then HR for final approval, by two different people. Your organisation can set
-        other stages by amount.
+        other stages by amount. With no manager, HR decides the first stage too.
       - Bank account and ID or passport changes: HR, not your manager.
       - Your documents: HR.
       - Comp-Off credits for extra days worked: if your organisation requires approval, your manager or HR.

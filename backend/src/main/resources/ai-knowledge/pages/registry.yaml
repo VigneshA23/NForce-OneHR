@@ -78,7 +78,7 @@ pages:
       - roles: [HR_ADMIN, SUPER_ADMIN]
         label: "HR Service Requests"
         route: /requests
-        description: "The HR ticket queue: tickets raised by employees, with assignment, replies, internal notes and status changes."
+        description: "The HR ticket queue: tickets raised by employees, with assignment, priority, replies, internal notes, status changes and statistics."
 
   - pageId: my-requests
     module: requests
@@ -99,11 +99,11 @@ pages:
       - roles: [MANAGER]
         label: "Team Assets & Expenses"
         route: /assets
-        description: "Read-only view of your direct reports' assets, asset requests and expense claims at every stage. Decisions are made in the Approval Center. It does not show your own assets or claims."
+        description: "Read-only view of your direct reports' assets, asset requests and expense claims at every stage. Decisions are made in the Approval Center. Choose My Own at the top for your own assets, asset requests and expense claims."
       - roles: [HR_ADMIN, SUPER_ADMIN]
         label: "Assets & Expenses"
         route: /assets
-        description: "Asset and expense administration: the asset inventory (add, bulk add, assign, return, retire), fulfilling approved asset requests, expense categories and paying claims cleared for payroll. It does not show your own assets or claims."
+        description: "Asset and expense administration: the asset inventory (add, bulk add, edit, assign, return, repair, retire), fulfilling approved asset requests, expense categories and paying claims cleared for payroll. Choose My Own at the top for your own assets, asset requests and expense claims."
 
   - pageId: myfinances
     module: finance
@@ -369,7 +369,7 @@ pages:
       - roles: [HR_ADMIN, SUPER_ADMIN]
         label: "Documents & Compliance"
         route: /documents
-        description: "Verify or reject employee documents, see what is expiring, and send reminders for documents not submitted. Documents cannot be uploaded on an employee's behalf."
+        description: "Verify or reject employee documents, see rejected ones and what is expiring, and send reminders for documents not submitted. Documents cannot be uploaded on an employee's behalf."
 
   - pageId: policies
     module: policies

@@ -180,7 +180,7 @@ knowledge:
     module: help
     pageId: help
     workflowId: helpdesk.ticket
-    version: 2
+    version: 3
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Raising a ticket with HR
     synonyms:
@@ -217,8 +217,8 @@ knowledge:
       - RESOLVED: HR considers it solved. Reply if it is not, or click Close Ticket if you agree.
       - CLOSED: finished. You can rate it, or reopen it within 7 days.
 
-      You cannot edit, cancel or delete a ticket, or change its topic or priority. If you raised one by mistake, reply to say so and HR
-      can close it.
+      You cannot edit, cancel or delete a ticket, or change its topic or priority. HR sets the priority. If you raised one by mistake,
+      reply to say so and HR can close it.
 
       Use a ticket for questions and problems. Leave, attendance corrections, expenses and assets have their own request forms.
 
@@ -227,7 +227,7 @@ knowledge:
     module: help
     pageId: help
     actionId: helpdesk.reopen
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Reopening, closing or rating your HR ticket
     synonyms:
@@ -254,8 +254,8 @@ knowledge:
 
       Only the person who raised a ticket can reopen it.
 
-      Rate a closed ticket: choose 1 to 5 stars, add a comment if you like and click Submit Rating. You can rate it once. Reopening the
-      ticket clears the rating, so you can rate it again when it is next closed.
+      Rate a closed ticket: choose 1 to 5 stars, add a comment if you like and click Submit Rating. You can rate it once. Rating does not
+      extend the 7 days for reopening. Reopening the ticket clears the rating, so you can rate it again when it is next closed.
 
   - knowledgeId: workflow.help-guidance
     type: WORKFLOW

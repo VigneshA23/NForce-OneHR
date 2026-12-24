@@ -828,7 +828,7 @@ knowledge:
     module: documents-admin
     pageId: documents
     actionId: documents.verify
-    version: 1
+    version: 2
     audience: [HR, ADMIN]
     title: Verifying employee documents and chasing missing ones
     synonyms:
@@ -854,14 +854,15 @@ knowledge:
       Chase missing documents: open Not Submitted and click Send Reminder.
 
       The tiles show how many are pending verification, how many employees are waiting, how many expire in the
-      next 30 days and the total. The Verified tab lists approved documents. When an employee has replaced a
-      document, the earlier versions stay in its version history.
+      next 30 days and the total. The Verified tab lists approved documents. The Rejected tab lists documents the
+      employee still has to upload again; open one to see the reason. When an employee has replaced a document, the
+      earlier versions stay in its version history.
 
       What to expect
       - You are not notified when someone uploads. Check Pending Verification regularly.
       - Your own documents are not listed. Someone else has to verify them.
       - You cannot upload or replace a document for an employee.
-      - There is no list of rejected documents. Someone whose document was rejected has to upload it again.
+      - Employees are reminded automatically 60, 30 and 7 days before a verified document expires.
       - Bank and ID number changes are different. They are decided in the Approval Center.
 
       Viewing needs the Documents & Compliance permission, and deciding needs its Approve action. By default HR
@@ -984,7 +985,7 @@ knowledge:
     module: announcements
     pageId: policies
     actionId: announcements.publish
-    version: 1
+    version: 2
     audience: [HR, ADMIN]
     title: Publishing, editing or removing an announcement
     synonyms:
@@ -1000,20 +1001,24 @@ knowledge:
     body: |
       1. Open Policies & Announcements and click New Announcement.
       2. Enter the title and the text, and choose the audience.
-      3. Tick Publish immediately, or leave it off to save a draft.
-      4. Click Publish or Save Draft.
+      3. Tick Publish immediately. Or leave it off, and choose a date and time under Publish on, or leave that empty to
+         save a draft.
+      4. Click Publish, Schedule or Save Draft.
 
-      A published announcement appears on the Announcements tab of My Documents & Policies. To publish a draft later,
-      choose Publish Now on its row.
+      A published announcement appears on the Announcements tab of My Documents & Policies. To publish a draft or a
+      scheduled one sooner, choose Publish Now on its row.
 
       What to know
-      - Nobody is notified. For something urgent, tell people another way too.
-      - The audience is only a label. Everyone can read every published announcement, so do not use it for anything
-        confidential.
-      - You cannot set a date for it to appear or disappear.
+      - Publishing notifies the chosen audience, once. A scheduled one is published within a few minutes of its time, and
+        they are notified then.
+      - Only the chosen audience can read it: people who hold one of the selected roles. Employee means everyone. People
+        who manage announcements see all of them on this page.
+      - You cannot set a date for it to disappear. Use Deactivate.
+      - Widening the audience later does not notify the people who were added.
       - Announcements are not acknowledged. Use a policy if people must confirm that they read it.
 
-      Changing one: use Edit, Deactivate, Reactivate or Delete on its row. Delete is permanent. Deactivate only hides it.
+      Changing one: use Edit, Deactivate, Reactivate or Delete on its row. Edit also changes or clears the time of a
+      scheduled one. Delete is permanent. Deactivate only hides it.
 
       By default HR Admins can publish, but manage only the announcements they created. Super Admins can manage all of them,
       because that needs the Configure permission for Announcements.
@@ -1025,7 +1030,7 @@ knowledge:
     module: helpdesk-admin
     pageId: requests
     actionId: helpdesk.handle
-    version: 1
+    version: 2
     audience: [HR, ADMIN]
     title: Answering employee tickets in HR Service Requests
     synonyms:
@@ -1049,8 +1054,14 @@ knowledge:
       4. Tick "Internal note (HR only)" for a note the employee must not see.
       5. When it is solved, use Change Status to set Resolved.
 
-      Assign to HR passes an open or in-progress ticket to a colleague. Assigning does not change its status. The colleague
-      needs Edit on HR Service Requests.
+      Assign to HR passes an open or in-progress ticket to a colleague. Assigning does not change its status. The list
+      shows only people who can take tickets, which needs Edit on HR Service Requests.
+
+      Priority: every ticket starts as Medium. Open the conversation and choose Low, Medium, High or Urgent under Manage
+      Ticket. A closed ticket's priority cannot be changed.
+
+      Statistics, above the list, shows tickets by topic, the average time to resolve, the workload of each assignee,
+      employee ratings, and which help articles are read or never opened.
 
       Status moves one step at a time: Open, In Progress, Resolved, Closed. You cannot skip a step or move back.
       After Resolved, the employee or HR can close it. Tickets are not closed automatically.
@@ -1060,7 +1071,7 @@ knowledge:
 
       The employee is notified of replies and status changes, but not of internal notes.
 
-      Not available: changing the priority or topic, merging tickets, deleting a ticket, or ticket statistics.
+      Not available: changing the topic, merging tickets or deleting a ticket.
 
       Viewing the queue needs organisation-wide View on HR Service Requests. By default HR Admins and Super Admins have it.
 
@@ -1071,7 +1082,7 @@ knowledge:
     module: help
     pageId: help
     actionId: help.author
-    version: 1
+    version: 2
     audience: [HR, ADMIN]
     title: Writing and publishing an FAQ or guide
     synonyms:
@@ -1102,8 +1113,8 @@ knowledge:
 
       Changing an article
       - Approved or unpublished: editing returns it to Draft, so it needs approval again.
-      - Published: editing makes a separate draft. Employees keep seeing the current version until the new one is approved and
-        published.
+      - Published: editing makes a separate draft that belongs to you, also when somebody else wrote the article. Employees
+        keep seeing the current version until the new one is approved and published.
 
       Taking one away
       - Unpublish hides it.

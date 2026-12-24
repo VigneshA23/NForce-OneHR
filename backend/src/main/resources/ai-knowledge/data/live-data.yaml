@@ -185,7 +185,7 @@ knowledge:
     type: FAQ
     module: notifications
     pageId: notifications
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Your unread notifications
     synonyms:
@@ -198,8 +198,7 @@ knowledge:
       The assistant can read how many unread notifications you have and the most recent ones - the
       same items as the bell in the top bar: decisions on your requests, items awaiting your
       approval, ticket replies, policy and document
-      reminders, kudos and birthday wishes. New announcements do not send a
-      notification.
+      reminders, new announcements, kudos and birthday wishes.
 
   - knowledgeId: data.self.documents
     type: FAQ
@@ -244,7 +243,7 @@ knowledge:
     type: FAQ
     module: my-assets
     pageId: assets
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Company assets assigned to you
     synonyms:
@@ -259,8 +258,8 @@ knowledge:
       brand and model, since when, the recorded condition and whether you have acknowledged
       receipt.
 
-      Employees also see them on Assets & Expenses under My Assets. Managers, HR Admins and Super Admins
-      do not have that list on their page, so the assistant is the easiest way for them to check.
+      You also see them on Assets & Expenses under My Assets. Managers, HR Admins and Super Admins choose
+      My Own at the top of that page first.
 
   - knowledgeId: data.self.tickets
     type: FAQ
@@ -288,7 +287,7 @@ knowledge:
     type: FAQ
     module: announcements
     pageId: my-documents
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Latest company announcements
     synonyms:
@@ -300,7 +299,8 @@ knowledge:
       - recent circulars
     body: |
       The assistant can read the most recent published announcements - title, publish date and the
-      start of the text - the same list shown on My Documents & Policies.
+      start of the text - the same list shown to you on My Documents & Policies, so only those meant for
+      everyone or for a role you hold.
 
   - knowledgeId: data.shared.directory
     type: FAQ
