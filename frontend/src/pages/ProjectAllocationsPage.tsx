@@ -10,6 +10,7 @@ import { usePaged } from '../components/usePaged';
 import { TablePagination } from '../components/TablePagination';
 import { projectsApi, projectAllocationsApi, type ProjectRecord, type AllocationResult, type BulkAllocationPayload } from '../api/projectAllocations';
 import ProjectsPanel from './allocations/ProjectsPanel';
+import UtilizationReportTab from './allocations/UtilizationReportTab';
 import './allocations/allocations.css';
 
 const STATUS_PILL: Record<AllocationResult['status'], { cls: string; label: string; Icon: typeof CheckCircle2 }> = {
@@ -86,7 +87,8 @@ export default function ProjectAllocationsPage() {
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
-  const [tab, setTab] = useState<'allocate' | 'projects'>('allocate');
+  const [tab, setTab] = useState<'allocate' | 'projects' | 'utilization'>('allocate');
+  const canViewUtilization = can('project_allocations', 'VIEW', 'ALL');
 
   const [employeeSearch, setEmployeeSearch] = useState('');
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -214,11 +216,16 @@ export default function ProjectAllocationsPage() {
         tabs={[
           { key: 'allocate', label: 'Allocate' },
           { key: 'projects', label: 'Projects', count: projects.length },
+          ...(canViewUtilization ? [{ key: 'utilization' as const, label: 'Utilization' }] : []),
         ]}
       />
 
       {tab === 'projects' && (
         <ProjectsPanel token={token} projects={projects} onSaved={handleProjectSaved} />
+      )}
+
+      {tab === 'utilization' && canViewUtilization && (
+        <UtilizationReportTab token={token} />
       )}
 
       {tab === 'allocate' && (<>
