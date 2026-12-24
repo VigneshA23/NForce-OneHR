@@ -74,8 +74,9 @@ public final class PayrollOutcomeDtos {
 
     public record BulkDownloadRow(UUID id, String requestedBy, LocalDateTime requestedAt, int fileCount, String fileName) {}
 
+    /** {@code paidAmount}: what was paid, when known; differs from {@code netPay} if the payroll was recalculated afterwards. */
     public record PaymentRow(UUID employeeId, String employeeCode, String employeeName, BigDecimal netPay, String mode, boolean modeFromBankDetails,
-                             String bankName, String accountLast4, boolean paid, LocalDateTime paidAt) {}
+                             String bankName, String accountLast4, boolean paid, LocalDateTime paidAt, BigDecimal paidAmount) {}
 
     /** Employees to be paid (payout holds left out), plus how many are on hold. */
     public record Payments(List<PaymentRow> rows, int onHold) {}

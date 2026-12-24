@@ -25,6 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -93,6 +94,10 @@ public class EmployeeCompensationService {
             throw new IllegalArgumentException("This pay group is inactive. Choose an active pay group.");
         }
 
+        requireNoNegativeComponent(structure, req.getCtc());
+
+        // Read before the current row is closed: what every already paid month was calculated from.
+        List<EmployeeCompensation> salariesBefore = employeeCompensationRepository.findByEmployeeIdOrderByEffectiveFromDesc(req.getEmployeeId());
         String before = current.map(c -> auditSnapshot.toJson(compensationSnapshot(c))).orElse(null);
 
         if (current.isPresent()) {
@@ -111,26 +116,39 @@ public class EmployeeCompensationService {
         String after = auditSnapshot.toJson(compensationSnapshot(saved));
         auditService.log(actor.getId(), "EMPLOYEE_COMPENSATION_ASSIGNED", saved.getId(), before, after);
 
-        raiseArrearsForBackdatedRevision(saved, actorEmail);
+        raiseArrearsForBackdatedRevision(saved, salariesBefore, actorEmail);
 
         return toResponse(saved);
     }
 
+    /** "Whatever is left" components go negative when the other components add up to more than the salary: that would be paid as a minus amount. */
+    private void requireNoNegativeComponent(SalaryStructure structure, BigDecimal ctc) {
+        salaryStructureResolutionService.negativeComponent(salaryStructureComponentRepository.findByStructureId(structure.getId()), ctc)
+                .ifPresent(n -> {
+                    throw new IllegalArgumentException("With a CTC of " + ctc.stripTrailingZeros().toPlainString() + ", \"" + n.componentName()
+                            + "\" in the structure \"" + structure.getName() + "\" would be negative (" + n.monthlyAmount().toPlainString()
+                            + " a month). Use a higher CTC or a structure whose other components add up to less");
+                });
+    }
+
     // Arrears trigger 2 — see Arrears' own doc comment. A revision effectiveFrom on/before an
-    // already-closed (APPROVED/DISBURSED) cycle's own end date means that cycle was paid at the
-    // OLD rate; this computes what it would have paid under the NEW one and records the delta as a
-    // PENDING Arrears row per affected cycle, without touching that cycle's real Payslip.
-    private void raiseArrearsForBackdatedRevision(EmployeeCompensation revised, String actorEmail) {
+    // already locked cycle's end date means that cycle was paid at the OLD rate from that date on. The
+    // difference is that month's pay with the new salary less that month's pay without it, both split by
+    // days, recorded as a PENDING Arrears row per affected cycle without touching its real Payslip.
+    private void raiseArrearsForBackdatedRevision(EmployeeCompensation revised, List<EmployeeCompensation> salariesBefore, String actorEmail) {
         List<Payslip> closedCyclePayslips = payslipRepository.findVisibleForEmployee(
                 revised.getEmployeeId(), Set.of(PayrollRunStatus.LOCKED));
+
+        if (salariesBefore.isEmpty()) return; // no earlier salary, so nothing was ever paid
+        List<EmployeeCompensation> salariesAfter = new ArrayList<>(salariesBefore);
+        salariesAfter.add(revised);
 
         for (Payslip historical : closedCyclePayslips) {
             if (historical.getPayrollRun().getCycleEnd().isBefore(revised.getEffectiveFrom())) {
                 continue; // this cycle ended before the revision takes effect — unaffected
             }
-            BigDecimal revisedNetPay = payrollRunService.previewNetPay(revised,
-                    historical.getPayrollRun().getCycleStart(), historical.getPayrollRun().getCycleEnd(), historical.getProrationFactor());
-            BigDecimal delta = revisedNetPay.subtract(historical.getNetPay());
+            BigDecimal delta = payrollRunService.previewNetPay(salariesAfter, historical)
+                    .subtract(payrollRunService.previewNetPay(salariesBefore, historical));
             arrearsService.createPending(revised.getEmployeeId(), revised.getPayGroupId(), delta,
                     "Backdated compensation revision effective " + revised.getEffectiveFrom() + " affects the cycle "
                             + historical.getPayrollRun().getCycleStart() + "-" + historical.getPayrollRun().getCycleEnd(),

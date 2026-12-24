@@ -7,16 +7,12 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.*;
 import java.util.function.Function;
 import java.util.stream.Collectors;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipOutputStream;
 
 /**
  * PRK-07 — Payroll Outcome: after a run is LOCKED, one place to release payslips, send F&F statements, manage payments and see the
@@ -143,7 +139,7 @@ public class PayrollOutcomeService {
     public ActionResult sendPayslipEmails(UUID runId, List<UUID> employeeIds, String actorEmail) {
         PayrollRun run = requireLocked(runId);
         String period = YearMonth.from(run.getCycleEnd()).toString();
-        int done = 0, failed = 0;
+        int done = 0, failed = 0, noPan = 0;
         for (Payslip p : selected(runId, employeeIds)) {
             try {
                 if (payslipService.sendPayslipEmail(actorEmail, p.getEmployeeId(), period)) {
@@ -151,11 +147,15 @@ public class PayrollOutcomeService {
                     payslipRepository.save(p);
                     done++;
                 } else failed++;
+            } catch (PayslipPasswordMissingException e) {
+                noPan++;
             } catch (Exception e) {
                 failed++;
             }
         }
-        return new ActionResult(done, failed, done + " sent" + (failed > 0 ? ", " + failed + " could not be sent (no email address or send failed)" : ""));
+        return new ActionResult(done, failed + noPan, done + " sent"
+                + (noPan > 0 ? ", " + noPan + " not sent because the employee has no PAN to protect the payslip with" : "")
+                + (failed > 0 ? ", " + failed + " could not be sent (no email address or send failed)" : ""));
     }
 
     /** Zips the selected payslips and logs the download so it can be fetched again. */
@@ -165,9 +165,10 @@ public class PayrollOutcomeService {
         List<UUID> ids = selected(runId, employeeIds).stream().map(Payslip::getEmployeeId).toList();
         if (ids.isEmpty()) throw new IllegalArgumentException("Select at least one payslip");
         String period = YearMonth.from(run.getCycleEnd()).toString();
-        PayslipService.PayslipFile file = zip(ids, period, actorEmail);
+        PayslipService.Archive archive = payslipService.archive(ids, period, actorEmail);
+        PayslipService.PayslipFile file = zipFile(archive, period);
         bulkDownloadRepository.save(PayslipBulkDownload.builder().payrollRunId(runId).requestedBy(actorId(actorEmail)).requestedAt(LocalDateTime.now())
-                .fileCount(ids.size()).fileName(file.fileName()).employeeIds(ids.stream().map(UUID::toString).collect(Collectors.joining(","))).build());
+                .fileCount(archive.included()).fileName(file.fileName()).employeeIds(ids.stream().map(UUID::toString).collect(Collectors.joining(","))).build());
         return file;
     }
 
@@ -187,7 +188,8 @@ public class PayrollOutcomeService {
         PayslipBulkDownload d = bulkDownloadRepository.findById(downloadId).filter(x -> x.getPayrollRunId().equals(runId))
                 .orElseThrow(() -> new NoSuchElementException("Download not found"));
         List<UUID> ids = Arrays.stream(d.getEmployeeIds().split(",")).filter(s -> !s.isBlank()).map(UUID::fromString).toList();
-        return zip(ids, YearMonth.from(run.getCycleEnd()).toString(), actorEmail);
+        String period = YearMonth.from(run.getCycleEnd()).toString();
+        return zipFile(payslipService.archive(ids, period, actorEmail), period);
     }
 
     // ------------------------------------------------------------------ F&F statements
@@ -245,7 +247,8 @@ public class PayrollOutcomeService {
             String acct = e == null ? null : e.getBankAccountNumber();
             rows.add(new PaymentRow(p.getEmployeeId(), e == null ? null : e.getEmployeeCode(), e == null ? "Unknown" : e.getFullName(), p.getNetPay(),
                     modeOf(p, e), p.getPaymentMode() == null, e == null ? null : e.getBankName(),
-                    acct == null || acct.length() < 4 ? acct : acct.substring(acct.length() - 4), p.getPaidAt() != null, p.getPaidAt()));
+                    acct == null || acct.length() < 4 ? acct : acct.substring(acct.length() - 4), p.getPaidAt() != null, p.getPaidAt(),
+                    p.getPaidAt() == null ? null : p.getPaidAmount()));
         }
         rows.sort(Comparator.comparing((PaymentRow r) -> r.mode()).thenComparing(r -> r.employeeName().toLowerCase()));
         return new Payments(rows, held.size());
@@ -278,6 +281,7 @@ public class PayrollOutcomeService {
             if (held.contains(p.getEmployeeId()) || p.getPaidAt() != null) continue;
             p.setPaidAt(now);
             p.setPaidBy(actor);
+            p.setPaidAmount(p.getNetPay());
             payslipRepository.save(p);
             done++;
         }
@@ -349,19 +353,8 @@ public class PayrollOutcomeService {
                 .collect(Collectors.toMap(Employee::getUserId, Function.identity(), (a, b) -> a));
     }
 
-    private PayslipService.PayslipFile zip(List<UUID> employeeIds, String period, String actorEmail) {
-        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-        try (ZipOutputStream zip = new ZipOutputStream(buffer)) {
-            for (UUID id : employeeIds) {
-                PayslipService.PayslipFile f = payslipService.getPayslipPdf(actorEmail, id, period);
-                zip.putNextEntry(new ZipEntry(f.fileName()));
-                zip.write(f.data());
-                zip.closeEntry();
-            }
-        } catch (IOException e) {
-            throw new IllegalStateException("Failed to build the payslips archive", e);
-        }
-        return new PayslipService.PayslipFile(buffer.toByteArray(), "application/zip", "payslips-" + period + "-" + employeeIds.size() + ".zip");
+    private static PayslipService.PayslipFile zipFile(PayslipService.Archive archive, String period) {
+        return new PayslipService.PayslipFile(archive.data(), "application/zip", "payslips-" + period + "-" + archive.included() + ".zip");
     }
 
     private String nameOf(UUID userId) {

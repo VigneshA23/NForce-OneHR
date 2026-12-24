@@ -8,8 +8,6 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
@@ -18,8 +16,6 @@ import java.time.YearMonth;
 import java.util.*;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipOutputStream;
 
 /**
  * US-C08 (ONEHR-614), Phase 3 — the payroll run: generates a DRAFT batch of payslips for a pay
@@ -72,13 +68,14 @@ import java.util.zip.ZipOutputStream;
  * deliberate asymmetry between a rejected PENALTY item (durable) and a rejected LEAVE_UNPAID item
  * (review-item-only, reset on the next regenerate).
  *
- * <h2>Scope of this increment</h2>
- * <ul>
- *   <li><b>Which employees are included:</b> every {@link EmployeeCompensation} row effective on
- *       the cycle's last day, regardless of {@code payGroupId} — there is no employee-to-pay-group
- *       assignment mechanism yet, a gap already flagged when US-C07 was built. Fine while there's
- *       one pay group in practice.</li>
- * </ul>
+ * <h2>Which employees are included</h2>
+ * <p>The run's own pay group only: the pay group on the {@link EmployeeCompensation} in force on the cycle's
+ * last day. See {@link PayrollRunEligibilityService}, which also lists who is not covered so nobody is missed.
+ *
+ * <h2>Processing again</h2>
+ * <p>A run can be processed any number of times. Each pass updates the payslips in place, so released, paid and
+ * payment mode state survive; gives back the arrears the run had taken and takes them again, so each is paid
+ * exactly once ({@link ArrearsService}); and keeps the review decisions.
  *
  * <h2>Payslip computation — every formula assumption, explicit</h2>
  * <p>Confirmed against a real Keka "Update Annual salary structure" screenshot (2026-11-05, the
@@ -89,7 +86,7 @@ import java.util.zip.ZipOutputStream;
  *       salary structure") — confirmed directly: that screen shows Conveyance Allowance as a fixed
  *       {@code 19200}, which is exactly {@code 1,600/month × 12}, not 1,600 itself. So a FIXED
  *       value and every resolved PERCENT_OF_* value here is an annual figure; only the very last
- *       step (after every component is resolved) divides by {@value #MONTHS_PER_YEAR} to get the
+ *       step (after every component is resolved) divides by 12 to get the
  *       per-cycle base, before proration. Getting this backwards (treating a FIXED value as
  *       already monthly) would silently overpay a FIXED component 12×.</li>
  *   <li><b>Resolution order, confirmed against the real structure</b> (Basic {@code =[GROSS]*0.5},
@@ -118,7 +115,7 @@ import java.util.zip.ZipOutputStream;
  *       HR-confirmed" IS resolved — Rohit confirmed directly it was a one-off manual override
  *       ("we did the override thats why this had happened, going forward it will consider the
  *       actual basic"), not a standing rule, so PF reads the CURRENT cycle's Basic. ESI uses an
- *       industry-standard default (0.75% employee, ₹21,000 monthly eligibility ceiling — below it,
+ *       industry-standard default (0.75% employee, ₹21,000 monthly eligibility ceiling — up to it,
  *       {@code grossPay × rate}; above it, not deducted at all) flagged as a best-effort default,
  *       not yet HR-confirmed. Professional Tax is country-level only, not per-state, because
  *       {@code Location.state} is null on every real location today — a real data gap, not a design
@@ -145,6 +142,9 @@ import java.util.zip.ZipOutputStream;
  *       (one flag governs both kinds of proration — there's no separate joiner/exit-proration flag
  *       in the catalog); confirmed Conveyance is the one recurring component that opts out
  *       ("all components except conveyance are reduced proportionally").</li>
+ *   <li><b>A salary change inside the cycle is split by days</b>: the old salary for the days before the
+ *       effective date and the new one from it, each with the loss of pay that falls on its days. PF, ESI and the
+ *       other statutory rules then read the combined Basic and gross. See {@link SalaryMonthCalculator}.</li>
  *   <li><b>Rounding:</b> every stored amount is HALF_UP to 2 decimals (Decision #10, rounding
  *       rule, is still unconfirmed).</li>
  *   <li><b>US-C24 ad-hoc payments and US-C25 ad-hoc deduction installments are never prorated</b>,
@@ -159,11 +159,10 @@ import java.util.zip.ZipOutputStream;
 @RequiredArgsConstructor
 public class PayrollRunService {
 
-    private static final int MONTHS_PER_YEAR = 12;
-    private static final Set<String> EARNING_TYPES = Set.of(
-            SalaryComponentType.EARNING, SalaryComponentType.AD_HOC_EARNING, SalaryComponentType.REIMBURSEMENT);
-    private static final Set<String> DEDUCTION_TYPES = Set.of(
-            SalaryComponentType.DEDUCTION, SalaryComponentType.AD_HOC_DEDUCTION);
+    private static final Set<String> EARNING_TYPES = SalaryMonthCalculator.EARNING_TYPES;
+    private static final Set<String> DEDUCTION_TYPES = SalaryMonthCalculator.DEDUCTION_TYPES;
+    private static final String ARREARS_LINE = "Arrears";
+    private static final String ARREARS_RECOVERY_LINE = "Arrears Recovery";
 
     private final PayrollRunRepository payrollRunRepository;
     private final PayslipRepository payslipRepository;
@@ -199,6 +198,8 @@ public class PayrollRunService {
     private final LeaveEncashmentService leaveEncashmentService;
     /** PRK-04: pay actions of joiners / leavers and finalised Full & Final settlements. */
     private final PayrollRunSettlementService settlementService;
+    private final PayrollRunEligibilityService eligibilityService;
+    private final LopReversalService lopReversalService;
 
     /** Catalog component (V251) that automated overtime is posted under. */
     static final String OT_COMPONENT_NAME = "Over Time (OT)";
@@ -266,7 +267,7 @@ public class PayrollRunService {
             throw new IllegalStateException("Run is LOCKED — unlock it before processing again");
         }
         UUID payGroupId = run.getPayGroupId();
-                PayGroup payGroup = payGroupRepository.findById(payGroupId)
+        PayGroup payGroup = payGroupRepository.findById(payGroupId)
                 .orElseThrow(() -> new NoSuchElementException("Pay group not found: " + payGroupId));
         PayCycleWindow window = new PayCycleWindow(run.getCycleStart(), run.getCycleEnd());
 
@@ -275,19 +276,18 @@ public class PayrollRunService {
         }
         run = payrollRunRepository.save(run);
 
-        payslipLineItemRepository.deleteByPayrollRunId(run.getId());
-        payslipRepository.deleteByPayrollRunId(run.getId());
+        UUID actorId = requireActor(actorEmail).getId();
         // PRK-04: settlements are claimed again below, so only the ones finalised right now end up on this run.
         settlementService.resetSettlements(run.getId());
-        // US-C22/US-C23: review items are NOT wiped here — each included employee's review items are deleted
-        // and recreated inside buildPayslip itself, AFTER that employee's LOP recompute has already read the
-        // old ones (see PayrollRunReviewService#generateItemsForEmployee's own Javadoc for why the ordering
-        // matters). An employee excluded from THIS pass (see heldEmployeeIds below) never goes through
-        // buildPayslip, so their stale review items are wiped explicitly, right below.
+        // The same for arrears: whatever this run had taken is owed again, and is taken again by the payslips below.
+        arrearsService.releaseRun(run.getId());
 
-        List<EmployeeCompensation> compensations = employeeCompensationRepository.findAllEffectiveAt(window.end());
-        if (compensations.isEmpty()) {
-            throw new IllegalArgumentException("No employees have compensation effective for cycle " + window.start() + "-" + window.end());
+        // Only this run's pay group, and only those employed in the cycle (a salary row can start before the joining
+        // date or stay open after the exit). See PayrollRunEligibilityService, which the review steps use as well.
+        PayrollRunEligibilityService.Coverage coverage = eligibilityService.coverage(run);
+        if (coverage.covered().isEmpty() && coverage.notEmployed().isEmpty() && coverage.paidInAnotherRun().isEmpty()) {
+            throw new IllegalArgumentException("No employee in the pay group \"" + payGroup.getName() + "\" has a salary on " + window.end()
+                    + ". Assign salaries under Payroll Setup > Employee Compensation first");
         }
 
         // US-C26 "Hold processing": an employee with an ACTIVE PROCESSING-type SalaryHold on THIS
@@ -298,45 +298,35 @@ public class PayrollRunService {
         // only intercepted later, at disburse() time.
         Set<UUID> heldEmployeeIds = salaryHoldRepository.findActiveEmployeeIdsByPayrollRunIdAndType(run.getId(), SalaryHoldType.PROCESSING);
 
-        // A compensation row effective-dated at window.end() doesn't guarantee the employee was
-        // actually employed THROUGH this window — their joining date can sit after it (comp set up
-        // ahead of a future start) or their last working day before it (comp never closed out after
-        // exit). Either way buildPayslip's own PayrollProrationService#recompute call would throw
-        // IllegalArgumentException for them — and since generateDraft is one @Transactional method,
-        // that one employee rolled back payslip generation for EVERY employee in the run. Excluded
-        // up front instead, the same way heldEmployeeIds already is, rather than letting it blow up.
-        Map<UUID, Employee> employeesById = employeeRepository
-                .findAllById(compensations.stream().map(EmployeeCompensation::getEmployeeId).collect(Collectors.toList()))
-                .stream().collect(Collectors.toMap(Employee::getUserId, e -> e));
         // PRK-04: "Hold salary" places a payout hold; "Pay as arrears next month" leaves the employee out of this run.
         Set<UUID> deferredEmployeeIds = settlementService.applyPayActions(run, actorEmail);
         List<EmployeeCompensation> deferredCompensations = new ArrayList<>();
         List<EmployeeCompensation> included = new ArrayList<>();
-        Set<UUID> excludedByWindowIds = new HashSet<>();
-        for (EmployeeCompensation comp : compensations) {
+        for (EmployeeCompensation comp : coverage.covered()) {
             if (heldEmployeeIds.contains(comp.getEmployeeId())) continue;
-            Employee employee = employeesById.get(comp.getEmployeeId());
-            LocalDate joiningDate = employee == null ? null : employee.getJoiningDate();
-            LocalDate exitDate = employee == null ? null : employee.getLastWorkingDay();
-            boolean employedThroughWindow = employee != null
-                    && !joiningDate.isAfter(window.end()) && (exitDate == null || !exitDate.isBefore(window.start()));
-            if (employedThroughWindow && deferredEmployeeIds.contains(comp.getEmployeeId())) {
-                deferredCompensations.add(comp);
-            } else if (employedThroughWindow) {
-                included.add(comp);
-            } else {
-                excludedByWindowIds.add(comp.getEmployeeId());
-            }
+            if (deferredEmployeeIds.contains(comp.getEmployeeId())) deferredCompensations.add(comp);
+            else included.add(comp);
         }
+        Set<UUID> calculatedIds = Stream.concat(included.stream(), deferredCompensations.stream())
+                .map(EmployeeCompensation::getEmployeeId).collect(Collectors.toSet());
 
-        // US-C22/US-C23: a held or not-actually-employed-this-cycle employee never goes through
-        // buildPayslip this regenerate, so their review items (from a PRIOR regenerate, before the
-        // hold existed or before their exit date was recorded) would otherwise linger forever as
-        // stale PENDING rows — permanently blocking submit() for a step that no longer even applies
-        // to them. Wiped explicitly; harmless no-op when there's nothing to delete.
-        for (UUID excludedEmployeeId : Stream.concat(heldEmployeeIds.stream(), excludedByWindowIds.stream()).collect(Collectors.toSet())) {
-            payrollRunReviewService.deleteItemsForEmployee(run.getId(), excludedEmployeeId);
-        }
+        // US-C22/US-C23: people this pass does not calculate keep no undecided review items (they would block the lock).
+        payrollRunReviewService.deleteUndecidedExcept(run.getId(), calculatedIds);
+
+        // Payslips are updated in place so that their released / paid state survives; only the ones of people who are
+        // no longer in the run are removed.
+        Map<UUID, Payslip> existingPayslips = removePayslipsOfOthers(run.getId(),
+                included.stream().map(EmployeeCompensation::getEmployeeId).collect(Collectors.toSet()));
+
+        // The new payslips already use today's salary, leave and holds, so corrections raised while this cycle was
+        // locked must not be paid on top.
+        arrearsService.absorbCycle(run, Stream.concat(calculatedIds.stream(), heldEmployeeIds.stream()).collect(Collectors.toSet()), actorId);
+
+        // Every salary in force on any day of the cycle, for the split when one changes inside it.
+        Map<UUID, List<EmployeeCompensation>> salariesByEmployee = employeeCompensationRepository
+                .findAllEffectiveBetween(window.start(), window.end()).stream()
+                .filter(c -> calculatedIds.contains(c.getEmployeeId()))
+                .collect(Collectors.groupingBy(EmployeeCompensation::getEmployeeId));
 
         // Recurring ad-hoc payment rules (e.g. a standing monthly Food Allowance) — applied BEFORE
         // the buildPayslip loop below, which is what actually turns an AdHocPayment row into a
@@ -349,23 +339,23 @@ public class PayrollRunService {
         // LV-05: year-end leave encashments waiting for payroll join this run as "Leave Encashment" ad-hoc payments
         // (once added they belong to this run, so a regenerate never adds them twice).
         leaveEncashmentService.attachPending(run,
-                included.stream().map(EmployeeCompensation::getEmployeeId).collect(Collectors.toList()), requireActor(actorEmail).getId());
+                included.stream().map(EmployeeCompensation::getEmployeeId).collect(Collectors.toList()), actorId);
 
         BigDecimal totalGross = BigDecimal.ZERO;
         BigDecimal totalDeductions = BigDecimal.ZERO;
         for (EmployeeCompensation comp : included) {
-            PayslipBuild build = buildPayslip(comp, window, payGroup.getId(), run, actorEmail);
+            PayslipBuild build = buildPayslip(comp, salariesByEmployee.getOrDefault(comp.getEmployeeId(), List.of()),
+                    existingPayslips.get(comp.getEmployeeId()), window, payGroup.getId(), run, actorEmail);
             totalGross = totalGross.add(build.grossPay);
             totalDeductions = totalDeductions.add(build.totalDeductions);
         }
 
         Map<UUID, BigDecimal> deferredNet = new HashMap<>();
         for (EmployeeCompensation comp : deferredCompensations) {
-            deferredNet.put(comp.getEmployeeId(), deferredNetPay(comp, window, payGroup.getId(), run, actorEmail));
+            deferredNet.put(comp.getEmployeeId(), deferredNetPay(comp, salariesByEmployee.getOrDefault(comp.getEmployeeId(), List.of()), window, payGroup.getId(), run, actorEmail));
         }
         settlementService.settleDeferred(run, deferredNet, actorEmail);
 
-        User actor = requireActor(actorEmail);
         String before = auditSnapshot.toJson(runSnapshot(run));
         run.setEmployeeCount(included.size());
         run.setTotalGross(totalGross);
@@ -373,13 +363,45 @@ public class PayrollRunService {
         run.setTotalNet(totalGross.subtract(totalDeductions));
         run.setStatus(PayrollRunStatus.PROCESSED);
         run.setProcessedAt(LocalDateTime.now());
-        run.setProcessedBy(actor.getId());
+        run.setProcessedBy(actorId);
         run = payrollRunRepository.save(run);
 
-        eventService.record(run.getId(), PayrollRunEvent.PROCESSED, actor.getId(), included.size() + " employees");
-        auditService.log(actor.getId(), "PAYROLL_RUN_PROCESSED", run.getId(), before, auditSnapshot.toJson(runSnapshot(run)));
+        eventService.record(run.getId(), PayrollRunEvent.PROCESSED, actorId, included.size() + " employees");
+        auditService.log(actorId, "PAYROLL_RUN_PROCESSED", run.getId(), before, auditSnapshot.toJson(runSnapshot(run)));
 
         return toRunResponse(run);
+    }
+
+    /**
+     * Clears the run's payslip lines, removes the payslips of people outside {@code keep} and returns the others by
+     * employee. Refuses when a payslip to remove was already paid or has a LOP reversal request on it.
+     */
+    private Map<UUID, Payslip> removePayslipsOfOthers(UUID runId, Set<UUID> keep) {
+        List<Payslip> current = payslipRepository.findByPayrollRunId(runId);
+        List<Payslip> dropped = current.stream().filter(p -> !keep.contains(p.getEmployeeId())).toList();
+        if (!dropped.isEmpty()) {
+            List<UUID> paid = dropped.stream().filter(p -> p.getPaidAt() != null).map(Payslip::getEmployeeId).toList();
+            if (!paid.isEmpty()) {
+                throw new IllegalStateException("Already marked as paid for this month, so they cannot be left out of it: "
+                        + names(paid) + ". Remove their processing hold or \"pay as arrears\" choice, then process again");
+            }
+            Set<UUID> withRequests = lopReversalService.payslipsWithRequests(dropped.stream().map(Payslip::getId).toList());
+            if (!withRequests.isEmpty()) {
+                throw new IllegalStateException("There is a LOP reversal request on this month's payslip, so it cannot be removed: "
+                        + names(dropped.stream().filter(p -> withRequests.contains(p.getId())).map(Payslip::getEmployeeId).toList()));
+            }
+        }
+        payslipLineItemRepository.deleteByPayrollRunId(runId);
+        if (!dropped.isEmpty()) payslipRepository.deleteByIds(dropped.stream().map(Payslip::getId).toList());
+        return current.stream().filter(p -> keep.contains(p.getEmployeeId())).collect(Collectors.toMap(Payslip::getEmployeeId, p -> p));
+    }
+
+    /** "Asha Rao, Ravi Kumar and 3 more" */
+    private String names(Collection<UUID> employeeIds) {
+        List<String> names = employeeRepository.findAllById(employeeIds).stream().map(Employee::getFullName).filter(Objects::nonNull).sorted().toList();
+        if (names.isEmpty()) return employeeIds.size() + " employee(s)";
+        return names.size() <= 3 ? String.join(", ", names)
+                : String.join(", ", names.subList(0, 3)) + " and " + (names.size() - 3) + " more";
     }
 
     /** One {@code findEmployeeIdsByPayrollRunIdAndComponentName} and one {@code saveAll} per
@@ -440,6 +462,13 @@ public class PayrollRunService {
             throw new IllegalStateException("Cannot lock — the \"Leave Debts\" review step still has pending items");
         }
         leaveDebtService.requireSettlementsCurrent(run);
+        // Decisions and loss of pay figures changed after Process Payroll are not in the payslips yet.
+        Set<UUID> outdated = payrollRunReviewService.employeesToProcessAgain(run, payslipRepository.findByPayrollRunId(runId));
+        if (!outdated.isEmpty()) {
+            throw new IllegalStateException("Cannot lock — loss of pay changed after the payroll was processed for "
+                    + names(outdated) + "; process the payroll again before locking");
+        }
+        arrearsService.requireRunCurrent(runId, arrearsPaid(runId));
 
         Map<String, BigDecimal> sums = payslipLineItemRepository.sumAmountByComponentType(runId).stream()
                 .collect(Collectors.toMap(row -> (String) row[0], row -> (BigDecimal) row[1]));
@@ -469,10 +498,33 @@ public class PayrollRunService {
         leaveDebtService.applySettlements(run.getId(), actor.getId());
         // No Attendance days decided as "Deduct from leave" now leave the employees' balances.
         payrollRunReviewService.applyLeaveDeductions(run.getId(), actor.getId());
+        lopReversalService.markPaidByRun(reversalsPaidBy(runId), actor.getId());
 
         eventService.record(run.getId(), PayrollRunEvent.LOCKED, actor.getId(), null);
         auditService.log(actor.getId(), "PAYROLL_RUN_LOCKED", run.getId(), before, auditSnapshot.toJson(runSnapshot(run)));
         return toRunResponse(run);
+    }
+
+    /** What each payslip pays as arrears, less what it recovers. Lines HR added by hand under the same name are not counted. */
+    private Map<UUID, BigDecimal> arrearsPaid(UUID runId) {
+        Map<UUID, BigDecimal> out = new HashMap<>();
+        for (Object[] row : payslipLineItemRepository.findRowsByPayrollRunId(runId)) {
+            addArrears(out, (UUID) row[0], (String) row[2], (BigDecimal) row[4]);
+        }
+        adHocPaymentRepository.findByPayrollRunId(runId).forEach(a -> addArrears(out, a.getEmployeeId(), a.getComponentName(), a.getAmount().negate()));
+        adHocDeductionInstallmentRepository.findByPayrollRunId(runId).forEach(i -> addArrears(out, i.getAdHocDeduction().getEmployeeId(),
+                i.getAdHocDeduction().getComponentName(), i.getAmount().negate()));
+        return out;
+    }
+
+    private static void addArrears(Map<UUID, BigDecimal> totals, UUID employeeId, String line, BigDecimal amount) {
+        if (ARREARS_LINE.equalsIgnoreCase(line)) totals.merge(employeeId, amount, BigDecimal::add);
+        else if (ARREARS_RECOVERY_LINE.equalsIgnoreCase(line)) totals.merge(employeeId, amount.negate(), BigDecimal::add);
+    }
+
+    /** The LOP reversal requests whose arrears are on this run. */
+    private Set<UUID> reversalsPaidBy(UUID runId) {
+        return arrearsRepository.findByAppliedToRunId(runId).stream().map(Arrears::getSourceId).filter(Objects::nonNull).collect(Collectors.toSet());
     }
 
     /**
@@ -489,6 +541,7 @@ public class PayrollRunService {
         if (!payrollRunRepository.findLaterLockedRuns(run.getPayGroupId(), run.getCycleStart()).isEmpty()) {
             throw new IllegalStateException("Cannot unlock: a later month for this pay group is already LOCKED");
         }
+        arrearsService.requireCorrectionsUnpaid(run);
         User actor = requireActor(actorEmail);
         String before = auditSnapshot.toJson(runSnapshot(run));
         run.setStatus(PayrollRunStatus.PROCESSED);
@@ -497,6 +550,7 @@ public class PayrollRunService {
         // V365: the leave debts this run settled are owed again until it is locked once more.
         leaveDebtService.reverseSettlements(run.getId(), actor.getId());
         payrollRunReviewService.giveBackLeaveDeductions(run.getId(), actor.getId());
+        lopReversalService.reopenPaidByRun(reversalsPaidBy(runId));
         run.setLastRolledBackAt(LocalDateTime.now());
         run.setLastRollbackReason(req.getReason().trim());
         run.setLastRolledBackBy(actor.getId());
@@ -539,9 +593,7 @@ public class PayrollRunService {
 
         // "Needs attention" — every reason an employee isn't cleanly ready for approval, each
         // employee carrying the SPECIFIC reason(s) flagged, not just a bare count a reviewer can't
-        // act on. (Employees excluded from the run entirely for a compensation/window problem
-        // aren't tracked after generateDraft runs, so they can't be surfaced here without
-        // re-running that exclusion check live.)
+        // act on. (People this run does not pay at all are on the run summary: see getSummary.)
         Map<UUID, List<String>> needsAttentionReasons = new LinkedHashMap<>();
         // The same three reviews that lock() insists on.
         for (String stepType : List.of(PayrollRunReviewStepType.LEAVE_APPLIED, PayrollRunReviewStepType.NO_ATTENDANCE,
@@ -563,7 +615,9 @@ public class PayrollRunService {
         // has no effect on whether PF is actually deducted, which still happens automatically via
         // Location/Country matching a Statutory Rule, same as always; the check only added
         // confusion about needing to toggle a flag nobody actually has to touch.)
-        List<UUID> runEmployeeIds = payslipRepository.findByPayrollRunId(runId).stream().map(Payslip::getEmployeeId).toList();
+        List<Payslip> runPayslips = payslipRepository.findByPayrollRunId(runId);
+        addCalculationReasons(run, runPayslips, needsAttentionReasons);
+        List<UUID> runEmployeeIds = runPayslips.stream().map(Payslip::getEmployeeId).toList();
         Map<UUID, Employee> runEmployeesById = new LinkedHashMap<>();
         for (Employee e : employeeRepository.findAllById(runEmployeeIds)) {
             runEmployeesById.put(e.getUserId(), e);
@@ -597,25 +651,49 @@ public class PayrollRunService {
                 .build();
     }
 
+    /** Needs Attention reasons about the figures themselves, as opposed to missing employee details. */
+    private void addCalculationReasons(PayrollRun run, List<Payslip> payslips, Map<UUID, List<String>> reasons) {
+        if (payslips.isEmpty()) return;
+        if (PayrollRunStatus.PROCESSED.equals(run.getStatus())) {
+            payrollRunReviewService.employeesToProcessAgain(run, payslips).forEach(id ->
+                    addReason(reasons, id, "Loss of pay changed after processing: process the payroll again"));
+        }
+        for (Payslip p : payslips) {
+            if (p.getPaidAt() != null && p.getPaidAmount() != null && p.getPaidAmount().compareTo(p.getNetPay()) != 0) {
+                addReason(reasons, p.getEmployeeId(), "Already paid " + p.getPaidAmount().toPlainString() + ", but the payslip is now "
+                        + p.getNetPay().toPlainString());
+            }
+        }
+        for (Object[] row : payslipLineItemRepository.findRowsByPayrollRunId(run.getId())) {
+            if (((BigDecimal) row[4]).signum() < 0) {
+                addReason(reasons, (UUID) row[0], row[2] + " is negative: the salary is too low for its structure");
+            }
+        }
+        Set<UUID> here = payslips.stream().map(Payslip::getEmployeeId).collect(Collectors.toSet());
+        for (Payslip other : payslipRepository.findInOtherLockedRuns(run.getId(), run.getCycleStart(), run.getCycleEnd())) {
+            if (here.contains(other.getEmployeeId())) {
+                addReason(reasons, other.getEmployeeId(), "Also paid in the locked payroll of " + other.getPayrollRun().getCycleStart()
+                        + " to " + other.getPayrollRun().getCycleEnd() + ", which shares days with this cycle");
+            }
+        }
+    }
+
+    private static void addReason(Map<UUID, List<String>> reasons, UUID employeeId, String reason) {
+        reasons.computeIfAbsent(employeeId, k -> new ArrayList<>()).add(reason);
+    }
+
     /**
      * PRK-01 run header — headcount (with joinees and exits in this cycle), calendar days, processed X/N, and the cost
      * equation with last month's figures. Headcount is live (everyone with compensation who is employed in the cycle), so
-     * it is meaningful on an OPEN run that has no payslips yet.
+     * it is meaningful on an OPEN run that has no payslips yet. Also lists who works in the cycle but is not paid by this run.
      */
     @Transactional(readOnly = true)
     public PayrollRunSummaryResponse getSummary(UUID runId) {
         PayrollRun run = requireRun(runId);
-        List<EmployeeCompensation> compensations = employeeCompensationRepository.findAllEffectiveAt(run.getCycleEnd());
-        Map<UUID, Employee> employeesById = employeeRepository
-                .findAllById(compensations.stream().map(EmployeeCompensation::getEmployeeId).collect(Collectors.toList()))
-                .stream().collect(Collectors.toMap(Employee::getUserId, e -> e));
         int total = 0, joinees = 0, exits = 0;
-        for (EmployeeCompensation comp : compensations) {
-            Employee e = employeesById.get(comp.getEmployeeId());
-            if (e == null || e.getJoiningDate() == null) continue;
+        for (Employee e : employeeRepository.findAllById(eligibilityService.eligibleEmployeeIds(run))) {
+            if (e.getJoiningDate() == null) continue;
             LocalDate exitDate = e.getLastWorkingDay();
-            boolean employedThroughWindow = !e.getJoiningDate().isAfter(run.getCycleEnd()) && (exitDate == null || !exitDate.isBefore(run.getCycleStart()));
-            if (!employedThroughWindow) continue;
             total++;
             if (!e.getJoiningDate().isBefore(run.getCycleStart())) joinees++;
             if (exitDate != null && !exitDate.isBefore(run.getCycleStart()) && !exitDate.isAfter(run.getCycleEnd())) exits++;
@@ -632,6 +710,8 @@ public class PayrollRunService {
                 .processedCount(payslipRepository.findByPayrollRunId(runId).size())
                 .employeeDeposit(cur.getNetPay()).totalDeductions(cur.getTotalDeductions())
                 .totalContributions(cur.getEmployerContributions()).totalPayrollCost(curCost)
+                .notCovered(eligibilityService.notCovered(run))
+                .otherPayGroups(eligibilityService.otherPayGroups(run))
                 .previousEmployeeDeposit(prev == null ? null : prev.getNetPay())
                 .previousTotalDeductions(prev == null ? null : prev.getTotalDeductions())
                 .previousTotalContributions(prev == null ? null : prev.getEmployerContributions())
@@ -683,7 +763,7 @@ public class PayrollRunService {
 
             List<String> drivers = new ArrayList<>();
             if (cur.getLopDays().compareTo(prev.getLopDays()) != 0) drivers.add("LOP change");
-            if (cur.getCtc().compareTo(prev.getCtc()) != 0) drivers.add("Salary revision");
+            if (cur.getCtc().compareTo(prev.getCtc()) != 0 || salaryChangedInside(cur) || salaryChangedInside(prev)) drivers.add("Salary revision");
             if (arrearsEmployeeIds.contains(employeeId)) drivers.add("Arrears");
             if (adHocPaymentEmployeeIds.contains(employeeId)) drivers.add("Ad-hoc payment");
             if (adHocDeductionEmployeeIds.contains(employeeId)) drivers.add("Ad-hoc deduction");
@@ -704,6 +784,11 @@ public class PayrollRunService {
         }
         variances.sort(Comparator.comparing((EmployeeVarianceResponse v) -> v.getDelta().abs()).reversed());
         return variances;
+    }
+
+    private static boolean salaryChangedInside(Payslip p) {
+        PayslipCalculationDetails details = PayslipCalculationDetails.parse(p.getCalculationDetails());
+        return details != null && details.salaryParts().size() > 1;
     }
 
     private BigDecimal sumLineItemsNamed(UUID payslipId, String... componentNames) {
@@ -817,19 +902,8 @@ public class PayrollRunService {
         String period = YearMonth.from(run.getCycleEnd()).toString();
         List<UUID> employeeIds = payslipRepository.findByPayrollRunId(runId).stream().map(Payslip::getEmployeeId).toList();
 
-        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-        try (ZipOutputStream zip = new ZipOutputStream(buffer)) {
-            for (UUID employeeId : employeeIds) {
-                PayslipService.PayslipFile file = payslipService.getPayslipPdf(actorEmail, employeeId, period);
-                zip.putNextEntry(new ZipEntry(file.fileName()));
-                zip.write(file.data());
-                zip.closeEntry();
-            }
-        } catch (IOException e) {
-            throw new IllegalStateException("Failed to build payslips archive", e);
-        }
-
-        return new PayslipService.PayslipFile(buffer.toByteArray(), "application/zip", "payslips-" + period + ".zip");
+        return new PayslipService.PayslipFile(payslipService.archive(employeeIds, period, actorEmail).data(), "application/zip",
+                "payslips-" + period + ".zip");
     }
 
     /** "Export to Excel" on the Payslips tab — one Pay Register workbook, one row per employee in
@@ -885,14 +959,9 @@ public class PayrollRunService {
 
     /**
      * Bank-details ticket (Keka-walkthrough amendments) — the "Bank bulk-upload sheet": bank
-     * details + net pay only, for whoever is actually being paid this cycle. Two kinds of employee
-     * never make it into the file, each a deliberate omission rather than an error:
-     * <ul>
-     *   <li>On an active Payout Hold for this run — nothing to transfer for them this cycle.</li>
-     *   <li>Missing an account number or IFSC on file — same condition {@link
-     *       #getPreApprovalSummary} already surfaces as "needs attention" before approval; this is
-     *       the second place it matters, at the point money would actually move.</li>
-     * </ul>
+     * details + net pay only, for whoever is actually being paid by bank transfer this cycle. Everyone else is on
+     * the workbook's second sheet with the reason, and in {@link #bankTransferLeftOut}, so nobody is
+     * missed without HR seeing it.
      * "Account Holder Name" uses the employee's own full name — there's no separate
      * account-holder-name field on {@link Employee} today (bank fields were unified with
      * PAN/UAN/ESI storage, not split into their own entity); revisit if a real mismatch case
@@ -901,24 +970,52 @@ public class PayrollRunService {
     @Transactional(readOnly = true)
     public PayslipService.PayslipFile bankTransferExcel(UUID runId) {
         PayrollRun run = requireRun(runId);
+        byte[] xlsx = bankTransferExcelService.render(bankTransfer(runId));
+        String fileName = "bank-transfer-" + YearMonth.from(run.getCycleEnd()) + ".xlsx";
+        return new PayslipService.PayslipFile(xlsx, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName);
+    }
+
+    /** Employees of the run who are not in the bank file, with the reason. */
+    @Transactional(readOnly = true)
+    public List<BankTransferExcelService.LeftOutRow> bankTransferLeftOut(UUID runId) {
+        requireRun(runId);
+        return bankTransfer(runId).leftOut();
+    }
+
+    private BankTransferExcelService.Model bankTransfer(UUID runId) {
         List<Payslip> payslips = payslipRepository.findByPayrollRunId(runId);
         Set<UUID> payoutHoldEmployeeIds = salaryHoldRepository.findActiveEmployeeIdsByPayrollRunIdAndType(runId, SalaryHoldType.PAYOUT);
-
         List<UUID> employeeIds = payslips.stream().map(Payslip::getEmployeeId).toList();
         Map<UUID, Employee> employees = employeeRepository.findAllById(employeeIds).stream()
                 .collect(Collectors.toMap(Employee::getUserId, e -> e));
 
         List<BankTransferExcelService.BankTransferRow> rows = new ArrayList<>();
+        List<BankTransferExcelService.LeftOutRow> leftOut = new ArrayList<>();
         for (Payslip p : payslips) {
-            if (payoutHoldEmployeeIds.contains(p.getEmployeeId())) continue;
             Employee e = employees.get(p.getEmployeeId());
-            if (e == null || isBlank(e.getBankAccountNumber()) || isBlank(e.getBankIfsc())) continue;
-            rows.add(new BankTransferExcelService.BankTransferRow(e.getFullName(), e.getBankAccountNumber(), e.getBankIfsc(), p.getNetPay()));
+            String reason = notByBankTransfer(p, e, payoutHoldEmployeeIds.contains(p.getEmployeeId()));
+            if (reason == null) {
+                rows.add(new BankTransferExcelService.BankTransferRow(e.getFullName(), e.getBankAccountNumber(), e.getBankIfsc(), p.getNetPay()));
+            } else {
+                leftOut.add(new BankTransferExcelService.LeftOutRow(p.getEmployeeId(), e == null ? "Unknown" : e.getFullName(),
+                        e == null ? null : e.getEmployeeCode(), p.getNetPay(), reason));
+            }
         }
+        leftOut.sort(Comparator.comparing(BankTransferExcelService.LeftOutRow::employeeName, Comparator.nullsLast(String::compareToIgnoreCase)));
+        return new BankTransferExcelService.Model(rows, leftOut);
+    }
 
-        byte[] xlsx = bankTransferExcelService.render(new BankTransferExcelService.Model(rows));
-        String fileName = "bank-transfer-" + YearMonth.from(run.getCycleEnd()) + ".xlsx";
-        return new PayslipService.PayslipFile(xlsx, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName);
+    /** Null when the employee belongs in the bank file. */
+    private String notByBankTransfer(Payslip p, Employee e, boolean payoutHold) {
+        if (payoutHold || p.isPaymentWithheld()) return "Payout hold";
+        if (p.getNetPay().signum() <= 0) return "Nothing to pay";
+        if (PayrollOutcomeService.CHEQUE.equals(p.getPaymentMode())) return "Paid by cheque";
+        if (PayrollOutcomeService.CASH.equals(p.getPaymentMode())) return "Paid in cash";
+        boolean noAccount = e == null || isBlank(e.getBankAccountNumber());
+        boolean noIfsc = e == null || isBlank(e.getBankIfsc());
+        if (noAccount && noIfsc) return "No bank account number or IFSC code";
+        if (noAccount) return "No bank account number";
+        return noIfsc ? "No IFSC code" : null;
     }
 
     private boolean isBlank(String s) {
@@ -926,20 +1023,9 @@ public class PayrollRunService {
     }
 
     /**
-     * US-C27 — per-employee selective rollback: deletes and recomputes ONE employee's payslip from
-     * current inputs, without disturbing the run's own status or anyone else's payslip. Unlike
-     * {@link #rollbackWholeRun}, this never touches {@code status}/{@code pendingApprovalStage} —
-     * the run stays exactly as locked (SUBMITTED/APPROVED/DISBURSED) as it was before the call,
-     * only this one employee's figures (and the run's totals, recomputed fresh from every current
-     * line item) change. There's no prior-version history to restore to — "rollback" here means
-     * "delete and rebuild from whatever's true right now" (current compensation, current ad-hoc
-     * payments/deductions, current proration/LOP), the exact same engine {@link #buildPayslip}
-     * always uses, just scoped to one employee instead of the whole run.
-     *
-     * <p>Only valid for a run that ISN'T {@code DRAFT} — a DRAFT run already supports recomputing
-     * everyone via {@link #generateDraft}'s regenerate path; this exists for the case that path
-     * can't reach (the run is already locked, and reopening it for everyone via {@link
-     * #rollbackWholeRun} would be the wrong size of hammer for one employee's mistake).
+     * US-C27 "Recalculate payslip": recomputes ONE employee's payslip from current inputs (compensation, ad-hoc
+     * payments / deductions, loss of pay, arrears) with the same engine as Process Payroll, without touching anyone
+     * else's. Only while the run is PROCESSED. The reason HR gives is kept in the run's activity and the audit log.
      */
     @Transactional
     public PayslipResponse rollbackEmployeePayslip(UUID runId, UUID employeeId, RollbackEmployeePayslipRequest req, String actorEmail) {
@@ -949,16 +1035,22 @@ public class PayrollRunService {
         }
         Payslip existing = payslipRepository.findByPayrollRunIdAndEmployeeId(runId, employeeId)
                 .orElseThrow(() -> new NoSuchElementException("No payslip for employee " + employeeId + " in run " + runId));
+        User actor = requireActor(actorEmail);
         EmployeeCompensation comp = employeeCompensationRepository.findByEmployeeIdAndEffectiveAt(employeeId, run.getCycleEnd())
                 .orElseThrow(() -> new IllegalStateException("Employee " + employeeId + " has no compensation effective for this cycle — can't recompute"));
+        if (!eligibilityService.eligibleEmployeeIds(run).contains(employeeId)) {
+            throw new IllegalStateException("This employee is no longer paid by this payroll (another pay group, or not employed in the cycle); process the payroll again");
+        }
 
         String before = auditSnapshot.toJson(payslipSnapshot(existing));
 
         payslipLineItemRepository.deleteByPayrollRunIdAndEmployeeId(runId, employeeId);
-        payslipRepository.deleteByPayrollRunIdAndEmployeeId(runId, employeeId);
+        arrearsService.releaseRun(runId, employeeId);
+        arrearsService.absorbCycle(run, List.of(employeeId), actor.getId());
 
         PayCycleWindow window = new PayCycleWindow(run.getCycleStart(), run.getCycleEnd());
-        buildPayslip(comp, window, run.getPayGroupId(), run, actorEmail);
+        buildPayslip(comp, employeeCompensationRepository.findByEmployeeIdOrderByEffectiveFromDesc(employeeId), existing,
+                window, run.getPayGroupId(), run, actorEmail);
 
         // Recomputed fresh from every current line item in the run (everyone else's included,
         // unchanged) rather than adjusted by delta — the same reconciliation aggregation #submit
@@ -974,8 +1066,11 @@ public class PayrollRunService {
 
         Payslip recomputed = payslipRepository.findByPayrollRunIdAndEmployeeId(runId, employeeId)
                 .orElseThrow(() -> new IllegalStateException("Recompute did not produce a payslip for employee " + employeeId));
-        User actor = requireActor(actorEmail);
-        auditService.log(actor.getId(), "PAYROLL_PAYSLIP_RECOMPUTED", recomputed.getId(), before, auditSnapshot.toJson(payslipSnapshot(recomputed)));
+        String reason = req.getReason().trim();
+        Map<String, Object> after = payslipSnapshot(recomputed);
+        after.put("reason", reason);
+        auditService.log(actor.getId(), "PAYROLL_PAYSLIP_RECOMPUTED", recomputed.getId(), before, auditSnapshot.toJson(after));
+        eventService.record(runId, PayrollRunEvent.PAYSLIP_RECALCULATED, actor.getId(), names(List.of(employeeId)) + ": " + reason);
 
         return toPayslipResponse(recomputed, payslipLineItemRepository.findByPayslipId(recomputed.getId()));
     }
@@ -989,7 +1084,13 @@ public class PayrollRunService {
         BigDecimal totalDeductions;
     }
 
-    private PayslipBuild buildPayslip(EmployeeCompensation comp, PayCycleWindow window, UUID payGroupId, PayrollRun run, String actorEmail) {
+    /**
+     * @param comp     the salary in force on the cycle's last day
+     * @param salaries every salary of the employee that may touch the cycle (including {@code comp}); empty = only {@code comp}
+     * @param existing the employee's payslip in this run, updated in place, or null for a new one
+     */
+    private PayslipBuild buildPayslip(EmployeeCompensation comp, List<EmployeeCompensation> salaries, Payslip existing,
+            PayCycleWindow window, UUID payGroupId, PayrollRun run, String actorEmail) {
         RecomputeLopRequest lopReq = new RecomputeLopRequest();
         lopReq.setEmployeeId(comp.getEmployeeId());
         lopReq.setPayGroupId(payGroupId);
@@ -1014,67 +1115,39 @@ public class PayrollRunService {
         BigDecimal lopDays = lop.getEffectiveLopDays();
         int employedDays = pro.getEmployedDays();
         int cycleDays = pro.getCycleDays();
-        BigDecimal prorationFactor = BigDecimal.valueOf(employedDays).subtract(lopDays)
-                .divide(BigDecimal.valueOf(cycleDays), 4, RoundingMode.HALF_UP)
-                .max(BigDecimal.ZERO);
+        BigDecimal prorationFactor = prorationFactor(employedDays, lopDays, cycleDays);
+        Employee employee = employeeRepository.findById(comp.getEmployeeId())
+                .orElseThrow(() -> new NoSuchElementException("Employee not found: " + comp.getEmployeeId()));
+        SalaryMonth salary = salaryMonth(employee, salaries.isEmpty() ? List.of(comp) : salaries, window,
+                employedDays, cycleDays, lopDays, lopResult.lopByDate());
 
-        List<SalaryStructureComponent> components = salaryStructureComponentRepository.findByStructureId(comp.getStructure().getId());
-        // Resolved in annual terms first (matching Keka's own "Update Annual salary structure"
-        // convention), divided down to a monthly base only afterward — see the class javadoc.
-        Map<UUID, BigDecimal> annualByComponentId = salaryStructureResolutionService.resolveAnnualValues(components, comp.getCtc());
+        Payslip payslip = existing != null ? existing : Payslip.builder().payrollRun(run).employeeId(comp.getEmployeeId())
+                .grossPay(BigDecimal.ZERO).totalDeductions(BigDecimal.ZERO).netPay(BigDecimal.ZERO).build();
+        BigDecimal previousNet = payslip.getNetPay();
+        payslip.setCtc(comp.getCtc());
+        payslip.setCycleDays(cycleDays);
+        payslip.setLopDays(lopDays);
+        payslip.setEmployedDays(employedDays);
+        payslip.setProrationFactor(prorationFactor);
+        payslip.setCalculationDetails(calculationDetails(salary, lopResult).toJson());
+        payslip = payslipRepository.save(payslip);
 
-        Payslip payslip = payslipRepository.save(Payslip.builder()
-                .payrollRun(run)
-                .employeeId(comp.getEmployeeId())
-                .ctc(comp.getCtc())
-                .cycleDays(cycleDays)
-                .lopDays(lopDays)
-                .employedDays(employedDays)
-                .prorationFactor(prorationFactor)
-                .grossPay(BigDecimal.ZERO)
-                .totalDeductions(BigDecimal.ZERO)
-                .netPay(BigDecimal.ZERO)
-                .build());
-
-        BigDecimal grossPay = BigDecimal.ZERO;
-        BigDecimal totalDeductions = BigDecimal.ZERO;
         // US-C13 Phase 3: PF is 12% of this payslip's own, already-prorated Basic — read back from
         // whichever structure component is literally named "Basic" (same name-matching convention
         // this class already uses throughout), not re-derived from annual CTC, so proration is
         // reflected exactly once, by construction.
-        BigDecimal basicAmount = BigDecimal.ZERO;
-        Map<UUID, BigDecimal> monthlyByComponentId = monthlyWholeRupees(components, annualByComponentId, prorationFactor);
-        for (SalaryStructureComponent sc : components) {
-            SalaryComponent catalog = sc.getComponent();
-            boolean prorated = catalog.isProrateOnLop();
-            BigDecimal amount = monthlyByComponentId.get(sc.getId());
-
-            // CONTRIBUTION-type structure components (Employer PF, Gratuity) exist here only so
-            // SalaryStructureResolutionService can carve them out of Gross when resolving Basic —
-            // see that service's own class doc. They never become a payslip line item: Gratuity is
-            // explicitly never one (StatutoryDeductionService's own doc comment), and Employer PF
-            // already gets its own, properly-prorated line item below via
-            // statutoryDeductionService.computeEmployerContributions — adding this one too would
-            // double it up on the payslip.
-            if (!SalaryComponentType.CONTRIBUTION.equals(catalog.getType())) {
-                payslipLineItemRepository.save(PayslipLineItem.builder()
-                        .payslip(payslip)
-                        .componentId(catalog.getId())
-                        .componentName(catalog.getName())
-                        .componentType(catalog.getType())
-                        .amount(amount)
-                        .prorated(prorated)
-                        .build());
-            }
-
-            if (EARNING_TYPES.contains(catalog.getType())) {
-                grossPay = grossPay.add(amount);
-            } else if (DEDUCTION_TYPES.contains(catalog.getType())) {
-                totalDeductions = totalDeductions.add(amount);
-            }
-            if ("Basic".equalsIgnoreCase(catalog.getName())) {
-                basicAmount = amount;
-            }
+        BigDecimal basicAmount = salary.month().basic();
+        BigDecimal grossPay = salary.month().gross();
+        BigDecimal totalDeductions = salary.month().deductions();
+        for (SalaryMonthCalculator.Line line : salary.month().lines()) {
+            payslipLineItemRepository.save(PayslipLineItem.builder()
+                    .payslip(payslip)
+                    .componentId(line.component().getId())
+                    .componentName(line.component().getName())
+                    .componentType(line.component().getType())
+                    .amount(line.amount())
+                    .prorated(line.prorated())
+                    .build());
         }
 
         // US-C24: one-off ad-hoc payments added to this run for this employee — picked up on
@@ -1143,8 +1216,6 @@ public class PayrollRunService {
         // effective for this cycle. Silently computes nothing for a rule type that isn't configured
         // yet (no catalog component, no effective rule, or no Location on the employee) — see
         // StatutoryDeductionService's own Javadoc for why that's deliberate, not a bug.
-        Employee employee = employeeRepository.findById(comp.getEmployeeId())
-                .orElseThrow(() -> new NoSuchElementException("Employee not found: " + comp.getEmployeeId()));
         for (StatutoryDeductionService.ComputedDeduction deduction : statutoryDeductionService.computeDeductions(employee, basicAmount, grossPay, window.start(), window.end())) {
             SalaryComponent catalog = deduction.component();
             payslipLineItemRepository.save(PayslipLineItem.builder()
@@ -1187,19 +1258,20 @@ public class PayrollRunService {
             if (posting.earning()) grossPay = grossPay.add(posting.amount()); else totalDeductions = totalDeductions.add(posting.amount());
         }
 
-        // Arrears — pick up anything PENDING for this employee (see Arrears' own doc comment for
-        // the three triggers that create these) and turn each into its own line item, flipping it
+        // Arrears — pick up anything PENDING from earlier cycles for this employee (see Arrears' own doc comment for
+        // the triggers that create these) and turn each into its own line item, flipping it
         // APPLIED. Left PENDING (not silently dropped) if "Arrears"/"Arrears Recovery" isn't set up
         // in the catalog yet — unlike a statutory deduction's "nothing configured" steady state,
         // this represents real money already owed from a real triggering event, so it waits for
         // the next regenerate once HR adds the component rather than vanishing.
-        for (Arrears pending : arrearsService.findPendingFor(comp.getEmployeeId())) {
+        for (Arrears pending : arrearsService.findPendingFor(comp.getEmployeeId(), run.getCycleStart())) {
             boolean isRecovery = pending.getAmount().signum() < 0;
-            String componentName = isRecovery ? "Arrears Recovery" : "Arrears";
+            String componentName = isRecovery ? ARREARS_RECOVERY_LINE : ARREARS_LINE;
             Optional<SalaryComponent> catalogOpt = salaryComponentRepository.findByNameIgnoreCase(componentName).filter(SalaryComponent::isActive);
             if (catalogOpt.isEmpty()) {
                 continue;
             }
+            if (!arrearsService.markApplied(pending, run.getId())) continue;
             SalaryComponent catalog = catalogOpt.get();
             BigDecimal amount = pending.getAmount().abs();
             payslipLineItemRepository.save(PayslipLineItem.builder()
@@ -1215,12 +1287,15 @@ public class PayrollRunService {
             } else {
                 grossPay = grossPay.add(amount);
             }
-            arrearsService.markApplied(pending, run.getId());
         }
 
         payslip.setGrossPay(grossPay);
         payslip.setTotalDeductions(totalDeductions);
         payslip.setNetPay(grossPay.subtract(totalDeductions));
+        // Paid before the amount was recorded (V375): it was the net pay this calculation replaces.
+        if (payslip.getPaidAt() != null && payslip.getPaidAmount() == null) payslip.setPaidAmount(previousNet);
+        // The email the employee got shows other figures: not sent any more.
+        if (payslip.getNetPay().compareTo(previousNet) != 0) payslip.setEmailSentAt(null);
         payslipRepository.save(payslip);
 
         PayslipBuild result = new PayslipBuild();
@@ -1229,65 +1304,129 @@ public class PayrollRunService {
         return result;
     }
 
+    private static BigDecimal prorationFactor(int employedDays, BigDecimal lopDays, int cycleDays) {
+        return BigDecimal.valueOf(employedDays).subtract(lopDays)
+                .divide(BigDecimal.valueOf(cycleDays), 4, RoundingMode.HALF_UP)
+                .max(BigDecimal.ZERO);
+    }
+
+    private record SalaryMonth(SalaryMonthCalculator.Month month, List<PayslipCalculationDetails.SalaryPart> parts) {}
+
+    /**
+     * The salary structure's share of the cycle. One salary: every prorated component x (employed - LOP) / cycle days.
+     * A change inside the cycle: each salary for its own days, with the loss of pay that falls on them; a component that
+     * is not prorated is shared by days between the two.
+     */
+    private SalaryMonth salaryMonth(Employee employee, List<EmployeeCompensation> salaries, PayCycleWindow window,
+            int employedDays, int cycleDays, BigDecimal lopDays, Map<LocalDate, BigDecimal> lopByDate) {
+        LocalDate from = employee.getJoiningDate() != null && employee.getJoiningDate().isAfter(window.start())
+                ? employee.getJoiningDate() : window.start();
+        LocalDate to = employee.getLastWorkingDay() != null && employee.getLastWorkingDay().isBefore(window.end())
+                ? employee.getLastWorkingDay() : window.end();
+        List<SalaryMonthCalculator.Span> spans = SalaryMonthCalculator.spans(salaries, from, to);
+        List<BigDecimal> lopBySpan = SalaryMonthCalculator.splitLop(spans, lopDays, lopByDate);
+        boolean single = spans.size() == 1;
+
+        List<SalaryMonthCalculator.Part> parts = new ArrayList<>();
+        List<PayslipCalculationDetails.SalaryPart> details = new ArrayList<>();
+        for (int i = 0; i < spans.size(); i++) {
+            SalaryMonthCalculator.Span span = spans.get(i);
+            EmployeeCompensation comp = span.compensation();
+            BigDecimal lop = lopBySpan.get(i);
+            BigDecimal factor = single ? prorationFactor(employedDays, lopDays, cycleDays)
+                    : BigDecimal.valueOf(span.days()).subtract(lop).max(BigDecimal.ZERO)
+                            .divide(BigDecimal.valueOf(cycleDays), 10, RoundingMode.HALF_UP);
+            BigDecimal share = single ? BigDecimal.ONE
+                    : BigDecimal.valueOf(span.days()).divide(BigDecimal.valueOf(employedDays), 10, RoundingMode.HALF_UP);
+            // Resolved in annual terms first (matching Keka's own "Update Annual salary structure"
+            // convention), divided down to a monthly base only afterward — see the class javadoc.
+            List<SalaryStructureComponent> components = salaryStructureComponentRepository.findByStructureId(comp.getStructure().getId());
+            parts.add(new SalaryMonthCalculator.Part(components,
+                    salaryStructureResolutionService.resolveAnnualValues(components, comp.getCtc()), factor, share));
+            details.add(new PayslipCalculationDetails.SalaryPart(span.from().toString(), span.to().toString(), comp.getCtc(),
+                    comp.getStructure().getName(), span.days(), lop.setScale(2, RoundingMode.HALF_UP)));
+        }
+        return new SalaryMonth(SalaryMonthCalculator.month(parts), details);
+    }
+
+    private static PayslipCalculationDetails calculationDetails(SalaryMonth salary, PayrollLopCalculationService.RecomputeResult lop) {
+        Map<String, BigDecimal> byDate = new LinkedHashMap<>();
+        lop.lopByDate().forEach((d, days) -> byDate.put(d.toString(), days.setScale(2, RoundingMode.HALF_UP)));
+        Map<String, BigDecimal> unpaidLeave = new LinkedHashMap<>();
+        lop.unpaidDaysByRequest().forEach((id, days) -> unpaidLeave.put(id.toString(), days));
+        return new PayslipCalculationDetails(salary.parts(), byDate, unpaidLeave);
+    }
+
     /** PRK-04: what a deferred ("pay as arrears next month") employee would have been paid this cycle. */
-    private BigDecimal deferredNetPay(EmployeeCompensation comp, PayCycleWindow window, UUID payGroupId, PayrollRun run, String actorEmail) {
+    private BigDecimal deferredNetPay(EmployeeCompensation comp, List<EmployeeCompensation> salaries, PayCycleWindow window,
+            UUID payGroupId, PayrollRun run, String actorEmail) {
+        return netPayWithoutPayslip(comp, salaries, window, payGroupId, run, BigDecimal.ZERO, actorEmail);
+    }
+
+    /**
+     * What an employee on a processing hold would have been paid in {@code run}, for the arrears when the hold is
+     * released after the run was locked: salary less loss of pay, this run's ad-hoc payments and approved overtime, less
+     * statutory deductions. Recovery installments are not included: their plan simply continues in the next payroll.
+     */
+    @Transactional
+    public BigDecimal heldNetPay(PayrollRun run, UUID employeeId, String actorEmail) {
+        EmployeeCompensation comp = employeeCompensationRepository.findByEmployeeIdAndEffectiveAt(employeeId, run.getCycleEnd())
+                .orElseThrow(() -> new IllegalStateException("Employee " + employeeId + " has no compensation effective for this cycle"));
+        BigDecimal extra = adHocPaymentRepository.findByPayrollRunIdAndEmployeeId(run.getId(), employeeId).stream()
+                .map(AdHocPayment::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+        List<OtCalculation> overtime = otCalculationRepository.findPayable(employeeId, run.getCycleStart(), run.getCycleEnd(), run.getId());
+        for (OtCalculation c : overtime) {
+            extra = extra.add(c.getOtAmount());
+            c.setPayrollRunId(run.getId());
+        }
+        otCalculationRepository.saveAll(overtime);
+        return netPayWithoutPayslip(comp, employeeCompensationRepository.findByEmployeeIdOrderByEffectiveFromDesc(employeeId),
+                new PayCycleWindow(run.getCycleStart(), run.getCycleEnd()), run.getPayGroupId(), run,
+                extra.setScale(2, RoundingMode.HALF_UP), actorEmail);
+    }
+
+    private BigDecimal netPayWithoutPayslip(EmployeeCompensation comp, List<EmployeeCompensation> salaries, PayCycleWindow window,
+            UUID payGroupId, PayrollRun run, BigDecimal extraEarnings, String actorEmail) {
         RecomputeLopRequest lopReq = new RecomputeLopRequest();
         lopReq.setEmployeeId(comp.getEmployeeId());
         lopReq.setPayGroupId(payGroupId);
         lopReq.setReferenceDate(window.start());
         lopReq.setRunId(run.getId());
-        BigDecimal lopDays = payrollLopCalculationService.recomputeWithDetails(lopReq, actorEmail).response().getEffectiveLopDays();
+        PayrollLopCalculationService.RecomputeResult lop = payrollLopCalculationService.recomputeWithDetails(lopReq, actorEmail);
         RecomputeProrationRequest proReq = new RecomputeProrationRequest();
         proReq.setEmployeeId(comp.getEmployeeId());
         proReq.setPayGroupId(payGroupId);
         proReq.setReferenceDate(window.start());
         PayrollProrationResponse pro = payrollProrationService.recompute(proReq, actorEmail);
-        BigDecimal factor = BigDecimal.valueOf(pro.getEmployedDays()).subtract(lopDays)
-                .divide(BigDecimal.valueOf(pro.getCycleDays()), 4, RoundingMode.HALF_UP).max(BigDecimal.ZERO);
-        return previewNetPay(comp, window.start(), window.end(), factor);
+        return netPay(comp.getEmployeeId(), salaries.isEmpty() ? List.of(comp) : salaries, window, pro.getEmployedDays(), pro.getCycleDays(),
+                lop.response().getEffectiveLopDays(), lop.lopByDate(), extraEarnings);
     }
 
     /**
-     * Arrears triggers 2 (backdated salary revision) and 3 (salary hold release) both need "what
-     * would this ALREADY-CLOSED cycle's net pay be under {@code comp} instead of whatever was
-     * actually used" — without touching the real, already-persisted {@link Payslip} for that
-     * cycle. Deliberately NOT a reuse of {@link #buildPayslip}: that method recomputes LOP (a live
-     * side-effecting write to {@link PayrollLopCalculation}) and regenerates US-C22/US-C23 review
-     * items — both wrong here, since a closed cycle's LOP/attendance facts are frozen, not up for
-     * re-derivation. This reuses the historical payslip's own already-frozen {@code
-     * prorationFactor} instead, and otherwise mirrors buildPayslip's structure-component +
-     * statutory-deduction math exactly (same two collaborators, same formulas) so the two never
-     * drift apart. No {@link Payslip}/{@link PayslipLineItem} is created or saved.
+     * Salary-only net pay of an already paid cycle if {@code salaries} had been in force, with that payslip's own days
+     * and loss of pay (frozen facts: nothing is recomputed or saved). A backdated revision compares this before and
+     * after the new salary, so bonuses, recoveries and earlier corrections on the payslip never enter the difference.
      */
-    public BigDecimal previewNetPay(EmployeeCompensation comp, LocalDate cycleStart, LocalDate cycleEnd, BigDecimal prorationFactor) {
-        List<SalaryStructureComponent> components = salaryStructureComponentRepository.findByStructureId(comp.getStructure().getId());
-        Map<UUID, BigDecimal> annualByComponentId = salaryStructureResolutionService.resolveAnnualValues(components, comp.getCtc());
+    public BigDecimal previewNetPay(List<EmployeeCompensation> salaries, Payslip historical) {
+        PayrollRun run = historical.getPayrollRun();
+        PayslipCalculationDetails details = PayslipCalculationDetails.parse(historical.getCalculationDetails());
+        Map<LocalDate, BigDecimal> lopByDate = new HashMap<>();
+        if (details != null) details.lossOfPayByDate().forEach((d, days) -> lopByDate.put(LocalDate.parse(d), days));
+        return netPay(historical.getEmployeeId(), salaries, new PayCycleWindow(run.getCycleStart(), run.getCycleEnd()),
+                historical.getEmployedDays(), historical.getCycleDays(), historical.getLopDays(), lopByDate, BigDecimal.ZERO);
+    }
 
-        BigDecimal grossPay = BigDecimal.ZERO;
-        BigDecimal totalDeductions = BigDecimal.ZERO;
-        BigDecimal basicAmount = BigDecimal.ZERO;
-        Map<UUID, BigDecimal> monthlyByComponentId = monthlyWholeRupees(components, annualByComponentId, prorationFactor);
-        for (SalaryStructureComponent sc : components) {
-            SalaryComponent catalog = sc.getComponent();
-            boolean prorated = catalog.isProrateOnLop();
-            BigDecimal amount = monthlyByComponentId.get(sc.getId());
-            if (EARNING_TYPES.contains(catalog.getType())) {
-                grossPay = grossPay.add(amount);
-            } else if (DEDUCTION_TYPES.contains(catalog.getType())) {
-                totalDeductions = totalDeductions.add(amount);
-            }
-            if ("Basic".equalsIgnoreCase(catalog.getName())) {
-                basicAmount = amount;
-            }
+    private BigDecimal netPay(UUID employeeId, List<EmployeeCompensation> salaries, PayCycleWindow window, int employedDays, int cycleDays,
+            BigDecimal lopDays, Map<LocalDate, BigDecimal> lopByDate, BigDecimal extraEarnings) {
+        Employee employee = employeeRepository.findById(employeeId)
+                .orElseThrow(() -> new NoSuchElementException("Employee not found: " + employeeId));
+        SalaryMonthCalculator.Month month = salaryMonth(employee, salaries, window, employedDays, cycleDays, lopDays, lopByDate).month();
+        BigDecimal gross = month.gross().add(extraEarnings);
+        BigDecimal deductions = month.deductions();
+        for (StatutoryDeductionService.ComputedDeduction d : statutoryDeductionService.computeDeductions(employee, month.basic(), gross, window.start(), window.end())) {
+            deductions = deductions.add(d.amount());
         }
-
-        Employee employee = employeeRepository.findById(comp.getEmployeeId())
-                .orElseThrow(() -> new NoSuchElementException("Employee not found: " + comp.getEmployeeId()));
-        for (StatutoryDeductionService.ComputedDeduction deduction : statutoryDeductionService.computeDeductions(employee, basicAmount, grossPay, cycleStart, cycleEnd)) {
-            totalDeductions = totalDeductions.add(deduction.amount());
-        }
-
-        return grossPay.subtract(totalDeductions);
+        return gross.subtract(deductions);
     }
 
     /**
@@ -1414,39 +1553,5 @@ public class PayrollRunService {
                         .prorated(li.isProrated())
                         .build()).collect(Collectors.toList()))
                 .build();
-    }
-
-    /**
-     * Monthly payslip amount per structure component, in whole rupees (CTC calculator / payslip
-     * template). Each line is annual / 12 (x proration when the component prorates on LOP),
-     * rounded half-up; the BALANCING_REMAINDER earning (Special Allowance) then absorbs the
-     * rounding so total earnings equal the exact monthly gross rounded once, never drifting a
-     * rupee from the calculator's Gross.
-     */
-    private static Map<UUID, BigDecimal> monthlyWholeRupees(List<SalaryStructureComponent> components,
-                                                            Map<UUID, BigDecimal> annualByComponentId,
-                                                            BigDecimal prorationFactor) {
-        Map<UUID, BigDecimal> monthly = new HashMap<>();
-        BigDecimal exactEarnings = BigDecimal.ZERO;
-        BigDecimal roundedEarnings = BigDecimal.ZERO;
-        SalaryStructureComponent remainder = null;
-        for (SalaryStructureComponent sc : components) {
-            SalaryComponent catalog = sc.getComponent();
-            BigDecimal exact = annualByComponentId.get(sc.getId())
-                    .divide(BigDecimal.valueOf(MONTHS_PER_YEAR), 6, RoundingMode.HALF_UP);
-            if (catalog.isProrateOnLop()) exact = exact.multiply(prorationFactor);
-            BigDecimal rounded = exact.setScale(0, RoundingMode.HALF_UP).setScale(2);
-            monthly.put(sc.getId(), rounded);
-            if (EARNING_TYPES.contains(catalog.getType())) {
-                exactEarnings = exactEarnings.add(exact);
-                roundedEarnings = roundedEarnings.add(rounded);
-                if (SalaryCalculationType.BALANCING_REMAINDER.equals(sc.getCalcType())) remainder = sc;
-            }
-        }
-        if (remainder != null) {
-            BigDecimal drift = exactEarnings.setScale(0, RoundingMode.HALF_UP).subtract(roundedEarnings);
-            monthly.put(remainder.getId(), monthly.get(remainder.getId()).add(drift));
-        }
-        return monthly;
     }
 }

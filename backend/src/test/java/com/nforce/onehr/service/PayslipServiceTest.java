@@ -322,6 +322,61 @@ class PayslipServiceTest {
         assertNotNull(payslip);
     }
 
+    private void protectPayslips() {
+        when(payslipSettingsRepository.findById(payGroupId)).thenReturn(Optional.of(
+                PayslipSettings.builder().payGroupId(payGroupId).passwordProtected(true).build()));
+    }
+
+    @Test
+    void passwordProtected_noPanOnFile_neverProducesAnOpenPdf_onAnyRoute() {
+        stubUser("hr@x.com", UUID.randomUUID(), "PAYROLL_TEAM");
+        stubPayslip();
+        employeeRepository.findById(employeeId).orElseThrow().setPanNumber("  ");
+        protectPayslips();
+
+        IllegalStateException e = assertThrows(PayslipPasswordMissingException.class, () -> service.getPayslipPdf("hr@x.com", employeeId, "2026-11"));
+        assertTrue(e.getMessage().contains("Asha Rao") && e.getMessage().contains("PAN"), e.getMessage());
+        assertThrows(PayslipPasswordMissingException.class, () -> service.sendPayslipEmail("hr@x.com", employeeId, "2026-11"));
+        assertThrows(PayslipPasswordMissingException.class, () -> service.archive(List.of(employeeId), "2026-11", "hr@x.com"));
+        verifyNoInteractions(emailService);
+    }
+
+    @Test
+    void passwordProtected_noPanOnFile_tellsTheEmployeeWhatToDo() {
+        stubUser("emp@x.com", employeeId, "EMPLOYEE");
+        stubPayslip();
+        protectPayslips();
+
+        IllegalStateException e = assertThrows(PayslipPasswordMissingException.class, () -> service.getMyPayslipPdf("emp@x.com", "2026-11"));
+        assertTrue(e.getMessage().contains("Ask HR"), e.getMessage());
+    }
+
+    @Test
+    void archive_leavesOutWhoeverHasNoPan_andNamesThemInside() throws IOException {
+        UUID withPan = UUID.randomUUID();
+        stubUser("hr@x.com", UUID.randomUUID(), "PAYROLL_TEAM");
+        Payslip slip = stubPayslip();
+        when(payslipRepository.findVisibleForEmployeeBetween(eq(withPan), any(), any(), anyCollection())).thenReturn(List.of(slip));
+        Employee ravi = new Employee();
+        ravi.setUserId(withPan);
+        ravi.setEmployeeCode("EMP002");
+        ravi.setFullName("Ravi Kumar");
+        ravi.setPanNumber("ABCDE1234F");
+        when(employeeRepository.findById(withPan)).thenReturn(Optional.of(ravi));
+        protectPayslips();
+
+        PayslipService.Archive archive = service.archive(List.of(employeeId, withPan), "2026-11", "hr@x.com");
+
+        assertEquals(1, archive.included());
+        java.util.Map<String, byte[]> files = new java.util.HashMap<>();
+        try (java.util.zip.ZipInputStream in = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(archive.data()))) {
+            for (java.util.zip.ZipEntry e = in.getNextEntry(); e != null; e = in.getNextEntry()) files.put(e.getName(), in.readAllBytes());
+        }
+        assertEquals(Set.of("payslip-EMP002-2026-11.pdf", PayslipService.LEFT_OUT_FILE), files.keySet());
+        assertTrue(new String(files.get(PayslipService.LEFT_OUT_FILE), java.nio.charset.StandardCharsets.UTF_8).contains("Asha Rao"));
+        assertThrows(Exception.class, () -> new PdfReader(files.get("payslip-EMP002-2026-11.pdf")));
+    }
+
     @Test
     void payslipSettings_includeLeaveSummaryOn_stillPrintsNoLeaveSection() throws IOException {
         stubUser("emp@x.com", employeeId, "EMPLOYEE");
@@ -410,9 +465,9 @@ class PayslipServiceTest {
         employee.setDepartment(Department.builder().name("Engineering").build());
         employee.setDesignation(Designation.builder().title("Engineer").build());
         when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(employee));
-        when(payGroupRepository.findById(payGroupId)).thenReturn(Optional.of(
+        lenient().when(payGroupRepository.findById(payGroupId)).thenReturn(Optional.of(
                 PayGroup.builder().name("Default pay group").legalEntity("NForce One Pvt Ltd").currency("INR").build()));
-        when(lineItemRepository.findByPayslipId(payslip.getId()))
+        lenient().when(lineItemRepository.findByPayslipId(payslip.getId()))
                 .thenReturn(items.length == 0 ? List.of(item("Basic", SalaryComponentType.EARNING, "100.00")) : List.of(items));
         return payslip;
     }

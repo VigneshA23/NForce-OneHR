@@ -17,6 +17,7 @@ public class PayrollRunEvent {
     public static final String STEP_COMPLETED = "STEP_COMPLETED";
     public static final String LOCKED = "LOCKED";
     public static final String UNLOCKED = "UNLOCKED";
+    public static final String PAYSLIP_RECALCULATED = "PAYSLIP_RECALCULATED";
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)

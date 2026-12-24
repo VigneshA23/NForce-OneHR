@@ -81,6 +81,10 @@ public class PayrollRunReviewItem {
     @Builder.Default
     private String decision = LeaveReviewDecision.PENDING;
 
+    /** The decision the employee's payslip was last calculated with; null on items from before V375. */
+    @Column(name = "applied_decision", length = 20)
+    private String appliedDecision;
+
     @Column(name = "selected_leave_type_id")
     private UUID selectedLeaveTypeId;
 

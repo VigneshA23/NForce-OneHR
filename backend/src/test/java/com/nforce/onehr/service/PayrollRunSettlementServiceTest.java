@@ -49,12 +49,17 @@ class PayrollRunSettlementServiceTest {
         run = PayrollRun.builder().id(runId).payGroupId(UUID.randomUUID()).cycleStart(start).cycleEnd(end).build();
     }
 
+    private void inThisPayroll() {
+        when(eligibilityService.eligibleEmployeeIds(run)).thenReturn(List.of(empId));
+    }
+
     private PayrollRunPayAction action(String a) {
         return PayrollRunPayAction.builder().payrollRunId(runId).employeeId(empId).payAction(a).build();
     }
 
     @Test
     void holdSalary_placesAPayoutHold_andRemembersIt() {
+        inThisPayroll();
         PayrollRunPayAction a = action("HOLD");
         when(payActionRepository.findByPayrollRunId(runId)).thenReturn(List.of(a));
         when(salaryHoldRepository.existsByPayrollRunIdAndEmployeeIdAndStatus(runId, empId, SalaryHoldStatus.ACTIVE)).thenReturn(false);
@@ -74,6 +79,7 @@ class PayrollRunSettlementServiceTest {
 
     @Test
     void holdSalary_doesNotDoubleUpOnAnExistingActiveHold() {
+        inThisPayroll();
         when(payActionRepository.findByPayrollRunId(runId)).thenReturn(List.of(action("HOLD")));
         when(salaryHoldRepository.existsByPayrollRunIdAndEmployeeIdAndStatus(runId, empId, SalaryHoldStatus.ACTIVE)).thenReturn(true);
 
@@ -83,7 +89,17 @@ class PayrollRunSettlementServiceTest {
     }
 
     @Test
+    void someoneOfAnotherPayGroup_isLeftAlone() {
+        when(payActionRepository.findByPayrollRunId(runId)).thenReturn(List.of(action("HOLD"), action("ARREARS_NEXT")));
+
+        assertTrue(service.applyPayActions(run, "hr@test.com").isEmpty());
+
+        verifyNoInteractions(salaryHoldService);
+    }
+
+    @Test
     void changingAwayFromHold_releasesTheHoldItPlaced() {
+        inThisPayroll();
         UUID holdId = UUID.randomUUID();
         PayrollRunPayAction a = action("PAY");
         a.setSalaryHoldId(holdId);
@@ -98,6 +114,7 @@ class PayrollRunSettlementServiceTest {
 
     @Test
     void payAsArrears_isDeferred_andCreatesPendingArrearsForTheNetPay() {
+        inThisPayroll();
         when(payActionRepository.findByPayrollRunId(runId)).thenReturn(List.of(action("ARREARS_NEXT")));
         assertEquals(Set.of(empId), service.applyPayActions(run, "hr@test.com"));
 

@@ -16,6 +16,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -71,17 +72,19 @@ class LopReversalServiceTest {
     @Mock UserRepository userRepository;
     @Mock AuditService auditService;
     @Mock NotificationService notificationService;
+    @Mock ArrearsService arrearsService;
     @InjectMocks LopReversalService service;
 
     private final UUID hr = UUID.randomUUID();
     private final UUID approver = UUID.randomUUID();
     private final UUID employee = UUID.randomUUID();
+    private final UUID payGroup = UUID.randomUUID();
     private Payslip payslip;
     private final List<LopReversalEvent> events = new ArrayList<>();
 
     @BeforeEach
     void setUp() {
-        PayrollRun run = PayrollRun.builder().id(UUID.randomUUID()).status(PayrollRunStatus.LOCKED)
+        PayrollRun run = PayrollRun.builder().id(UUID.randomUUID()).payGroupId(payGroup).status(PayrollRunStatus.LOCKED)
                 .cycleStart(LocalDate.of(2026, 10, 1)).cycleEnd(LocalDate.of(2026, 10, 31)).build();
         payslip = Payslip.builder().id(UUID.randomUUID()).payrollRun(run).employeeId(employee)
                 .ctc(new BigDecimal("360000")).cycleDays(31).employedDays(31).lopDays(new BigDecimal("3.00")).build();
@@ -89,7 +92,7 @@ class LopReversalServiceTest {
         lenient().when(lineItemRepository.findByPayslipId(payslip.getId())).thenReturn(List.of(
                 PayslipLineItem.builder().componentType(SalaryComponentType.EARNING).prorated(true)
                         .amount(new BigDecimal("28000.00")).build()));
-        lenient().when(requestRepository.sumDaysByPayslipAndStatusIn(eq(payslip.getId()), anyCollection())).thenReturn(BigDecimal.ZERO);
+        lenient().when(arrearsService.lopDaysGivenBack(any())).thenReturn(Map.of());
         lenient().when(userRepository.findByEmail("hr@x.com")).thenReturn(Optional.of(User.builder().id(hr).email("hr@x.com").build()));
         lenient().when(userRepository.findByEmail("boss@x.com")).thenReturn(Optional.of(User.builder().id(approver).email("boss@x.com").build()));
         lenient().when(requestRepository.save(any(LopReversalRequest.class))).thenAnswer(i -> {
@@ -142,8 +145,8 @@ class LopReversalServiceTest {
     }
 
     @Test
-    void initiate_countsDaysAlreadyClaimedByOtherRequests() {
-        when(requestRepository.sumDaysByPayslipAndStatusIn(eq(payslip.getId()), anyCollection())).thenReturn(new BigDecimal("2.00"));
+    void initiate_countsDaysAlreadyGivenBackByAnyRoute() {
+        when(arrearsService.lopDaysGivenBack(List.of(payslip))).thenReturn(Map.of(payslip.getId(), new BigDecimal("2.00")));
         assertThrows(IllegalArgumentException.class, () ->
                 service.initiate(new InitiateRequest(payslip.getId(), new BigDecimal("1.5"), "x"), null, "hr@x.com"));
     }
@@ -157,6 +160,52 @@ class LopReversalServiceTest {
         verify(notificationService).send(eq(hr), eq("LOP_REVERSAL_APPROVED"), anyString(), anyString(), anyString());
         assertEquals("APPROVED", events.get(0).getEventType());
         assertEquals("ok", events.get(0).getComments());
+    }
+
+    @Test
+    void approve_owesTheAmountAsArrearsInTheNextPayroll_andHrCannotMarkItPaidByHand() {
+        LopReversalRequest r = pending(hr);
+        service.approve(r.getId(), null, "boss@x.com");
+        // 2 days at 1,000 a day, against the October cycle
+        verify(arrearsService).createPending(eq(employee), eq(payGroup), eq(new BigDecimal("2000.00")), anyString(), eq(ArrearsSourceType.LOP_REVERSAL),
+                eq(LocalDate.of(2026, 10, 1)), eq(LocalDate.of(2026, 10, 31)), eq(r.getId()), eq(new BigDecimal("2.00")), eq("boss@x.com"));
+
+        when(arrearsService.findBySource(r.getId())).thenReturn(Optional.of(Arrears.builder().status(ArrearsStatus.PENDING).build()));
+        assertThrows(IllegalStateException.class, () -> service.process(r.getId(), "paid", "hr@x.com"));
+        assertEquals("APPROVED", r.getStatus());
+    }
+
+    @Test
+    void approve_someoneWhoLeftInThatCycle_raisesNoArrears_soHrMarksItByHand() {
+        when(employeeRepository.findById(employee)).thenReturn(Optional.of(
+                Employee.builder().userId(employee).lastWorkingDay(LocalDate.of(2026, 10, 20)).build()));
+        LopReversalRequest r = pending(hr);
+        service.approve(r.getId(), null, "boss@x.com");
+        verify(arrearsService, never()).createPending(any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+        assertEquals("PROCESSED", service.process(r.getId(), "paid with the final settlement", "hr@x.com").summary().status());
+    }
+
+    @Test
+    void approve_whileTheMonthIsUnlocked_refused() {
+        LopReversalRequest r = pending(hr);
+        payslip.getPayrollRun().setStatus(PayrollRunStatus.PROCESSED);
+        assertThrows(IllegalStateException.class, () -> service.approve(r.getId(), null, "boss@x.com"));
+        assertEquals("PENDING", r.getStatus());
+    }
+
+    @Test
+    void lockingThePayrollThatPaysIt_marksItProcessed_andUnlockingMakesItApprovedAgain() {
+        LopReversalRequest r = pending(hr);
+        service.approve(r.getId(), null, "boss@x.com");
+        when(requestRepository.findAllById(List.of(r.getId()))).thenReturn(List.of(r));
+
+        service.markPaidByRun(List.of(r.getId()), hr);
+        assertEquals("PROCESSED", r.getStatus());
+        assertEquals("PROCESSED", events.get(1).getEventType());
+
+        service.reopenPaidByRun(List.of(r.getId()));
+        assertEquals("APPROVED", r.getStatus());
+        assertNull(r.getProcessedAt());
     }
 
     @Test

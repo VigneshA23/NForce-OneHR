@@ -58,7 +58,11 @@ public class PayrollRunSettlementService {
     @Transactional
     public Set<UUID> applyPayActions(PayrollRun run, String actorEmail) {
         Set<UUID> deferred = new HashSet<>();
-        for (PayrollRunPayAction a : payActionRepository.findByPayrollRunId(run.getId())) {
+        List<PayrollRunPayAction> actions = payActionRepository.findByPayrollRunId(run.getId());
+        // Older runs could hold actions for people of another pay group: this run no longer pays them.
+        Set<UUID> covered = actions.isEmpty() ? Set.of() : new HashSet<>(eligibilityService.eligibleEmployeeIds(run));
+        for (PayrollRunPayAction a : actions) {
+            if (!covered.contains(a.getEmployeeId())) continue;
             boolean activeHold = a.getSalaryHoldId() != null && salaryHoldRepository.findById(a.getSalaryHoldId())
                     .map(h -> SalaryHoldStatus.ACTIVE.equals(h.getStatus())).orElse(false);
             if (PayrollRunPayAction.HOLD.equals(a.getPayAction())) {

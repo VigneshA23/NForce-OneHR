@@ -281,4 +281,12 @@ public interface EmployeeRepository extends JpaRepository<Employee, UUID>, JpaSp
     /** Ex-employees sign in with their personal email (US-E13). */
     @Query("SELECT e FROM Employee e JOIN FETCH e.user WHERE lower(e.personalEmail) = lower(:email) AND e.exitedAt IS NOT NULL")
     List<Employee> findExitedByPersonalEmail(@Param("email") String email);
+
+    /** People employed at some point in [start, end] with no salary (and so no pay group) on its last day: [user id, name, code]. */
+    @Query("SELECT e.userId, e.fullName, e.employeeCode FROM Employee e JOIN e.user u WHERE u.deletedAt IS NULL "
+            + "AND e.joiningDate <= :end AND (e.lastWorkingDay IS NULL OR e.lastWorkingDay >= :start) "
+            + "AND (u.active = true OR e.lastWorkingDay IS NOT NULL) "
+            + "AND NOT EXISTS (SELECT c.id FROM EmployeeCompensation c WHERE c.employeeId = e.userId AND c.effectiveFrom <= :end "
+            + "AND (c.effectiveTo IS NULL OR c.effectiveTo > :end)) ORDER BY e.fullName")
+    List<Object[]> findEmployedWithoutSalary(@Param("start") LocalDate start, @Param("end") LocalDate end);
 }

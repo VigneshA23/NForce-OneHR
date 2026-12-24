@@ -28,4 +28,7 @@ public class PayrollRunReviewItemResponse {
     private LocalDateTime decidedAt;
     /** PN-02: for a PENALTY item whose penalty the employee disputed - PENDING_MANAGER/PENDING_HR/UPHELD/REVERSED; else null. */
     private String disputeStatus;
+
+    /** True when the decision changes loss of pay but the payslip was calculated without it: the payroll must be processed again. */
+    private boolean notInPayslip;
 }

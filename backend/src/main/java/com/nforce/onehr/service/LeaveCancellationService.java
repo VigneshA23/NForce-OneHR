@@ -566,14 +566,15 @@ public class LeaveCancellationService {
 
     /**
      * When cancelled days fall in a payroll cycle whose run is past draft (a draft just picks the change up when
-     * regenerated): unpaid leave in an approved / disbursed run raises arrears for the next run — the LOP deducted
-     * for those days, at the run's daily rate (gross ÷ cycle days, as for an LOP reversal); in a submitted run it is
-     * flagged REVIEW (roll the run back and regenerate). Paid leave never changed pay: NO_PAY_CHANGE.
+     * regenerated): unpaid leave in a locked run raises arrears for the next run — the LOP deducted for those days,
+     * at the run's daily rate (gross ÷ cycle days, as for an LOP reversal). Only days that run really deducted and that
+     * no LOP reversal gave back yet are paid. Runs from before leave was split between cycles deducted the whole leave
+     * in the cycle it started in, so those give back every cancelled day. Paid leave never changed pay: NO_PAY_CHANGE.
      */
     void flagPayroll(LeaveCancellation c, LeaveRequest r, NavigableMap<LocalDate, BigDecimal> cancelledDays, User actor) {
         if (cancelledDays.isEmpty()) return;
         List<Payslip> slips = payslipRepository.findVisibleForEmployeeBetween(r.getEmployeeUserId(),
-                cancelledDays.firstKey(), cancelledDays.lastKey().plusDays(62), LOCKED_RUNS);
+                r.getStartDate(), cancelledDays.lastKey().plusDays(62), LOCKED_RUNS);
         Set<String> cycles = new HashSet<>();
         List<String> notes = new ArrayList<>();
         String flag = null;
@@ -581,7 +582,8 @@ public class LeaveCancellationService {
             LocalDate start = slip.getPayrollRun().getCycleStart();
             LocalDate end = slip.getPayrollRun().getCycleEnd();
             if (!cycles.add(start + "|" + end)) continue; // the latest run of a cycle only
-            BigDecimal days = cancelledDays.subMap(start, true, end, true).values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
+            BigDecimal days = daysToGiveBack(slip, r, cancelledDays, start, end);
+            if (leftToLaterCycle(slip, slips, r, cancelledDays, start, end)) days = days.add(r.getTotalDays());
             if (days.signum() == 0) continue;
             String cycle = LeaveService.date(start) + " to " + LeaveService.date(end);
             String status = slip.getPayrollRun().getStatus();
@@ -595,7 +597,7 @@ public class LeaveCancellationService {
                         .divide(BigDecimal.valueOf(slip.getCycleDays()), 2, RoundingMode.HALF_UP);
                 Arrears a = arrearsService.createPending(r.getEmployeeUserId(), slip.getPayrollRun().getPayGroupId(), amount,
                         "Unpaid leave cancelled: " + LeaveBalanceService.formatDays(days) + " day(s) in cycle " + start + "-" + end,
-                        ArrearsSourceType.LEAVE_CANCEL, start, end, actor.getEmail());
+                        ArrearsSourceType.LEAVE_CANCEL, start, end, null, days, actor.getEmail());
                 if (a != null) c.setArrearsId(a.getId());
                 notes.add(LeaveBalanceService.formatDays(days) + " unpaid day(s) in the " + cycle
                         + " payroll: arrears of " + amount.toPlainString() + " added to the next payroll.");
@@ -604,6 +606,39 @@ public class LeaveCancellationService {
         }
         c.setPayrollFlag(flag);
         c.setPayrollNote(notes.isEmpty() ? null : String.join(" ", notes));
+    }
+
+    /** Cancelled days this payslip deducted. For paid leave (nothing deducted) simply the cancelled days in the cycle. */
+    private BigDecimal daysToGiveBack(Payslip slip, LeaveRequest r, NavigableMap<LocalDate, BigDecimal> cancelledDays,
+            LocalDate start, LocalDate end) {
+        BigDecimal inCycle = cancelledDays.subMap(start, true, end, true).values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (r.getLeaveType().isPaid()) return inCycle;
+        PayslipCalculationDetails details = PayslipCalculationDetails.parse(slip.getCalculationDetails());
+        // The request already shows the dates that are left, so where it began is the earlier of the two.
+        LocalDate began = cancelledDays.firstKey().isBefore(r.getStartDate()) ? cancelledDays.firstKey() : r.getStartDate();
+        BigDecimal days;
+        if (details != null) {
+            days = inCycle.min(details.unpaidLeaveDays().getOrDefault(String.valueOf(r.getId()), BigDecimal.ZERO));
+        } else if (began.isBefore(start)) {
+            days = BigDecimal.ZERO; // charged in the cycle it started in
+        } else {
+            days = began.isAfter(end) ? BigDecimal.ZERO
+                    : cancelledDays.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
+        }
+        BigDecimal given = arrearsService.lopDaysGivenBack(List.of(slip)).getOrDefault(slip.getId(), BigDecimal.ZERO);
+        return days.min(slip.getLopDays().subtract(given)).max(BigDecimal.ZERO);
+    }
+
+    /**
+     * An older payslip deducted the whole leave in the cycle it started in. When every day of that cycle is cancelled,
+     * the days left belong to a later cycle that will deduct them itself, so they are given back here too.
+     */
+    private static boolean leftToLaterCycle(Payslip slip, List<Payslip> locked, LeaveRequest r,
+            NavigableMap<LocalDate, BigDecimal> cancelledDays, LocalDate start, LocalDate end) {
+        return !r.getLeaveType().isPaid() && slip.getCalculationDetails() == null && "APPROVED".equals(r.getStatus())
+                && !cancelledDays.firstKey().isBefore(start) && !cancelledDays.firstKey().isAfter(end) && r.getStartDate().isAfter(end)
+                && locked.stream().noneMatch(p -> !p.getPayrollRun().getCycleStart().isAfter(r.getStartDate())
+                        && !p.getPayrollRun().getCycleEnd().isBefore(r.getStartDate()));
     }
 
     private static String stronger(String a, String b) {

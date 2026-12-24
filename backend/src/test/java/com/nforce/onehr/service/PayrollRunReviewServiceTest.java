@@ -184,11 +184,63 @@ class PayrollRunReviewServiceTest {
         verifyNoInteractions(leaveDebtService);
     }
 
-    @Test
-    void deleteItemsForEmployee_delegatesToRepository() {
-        service.deleteItemsForEmployee(runId, employeeId);
+    private PayrollRunReviewItem noAttendance(LocalDate date, String decision, String applied) {
+        return PayrollRunReviewItem.builder().id(UUID.randomUUID()).payrollRun(run()).employeeId(employeeId)
+                .stepType(PayrollRunReviewStepType.NO_ATTENDANCE).sourceType(PayrollReviewItemSourceType.NO_ATTENDANCE)
+                .itemDate(date).days(BigDecimal.ONE).decision(decision).appliedDecision(applied).comment("Never came").decidedBy(actorId)
+                .decidedAt(LocalDateTime.of(2026, 11, 26, 10, 0)).build();
+    }
 
-        verify(payrollRunReviewItemRepository).deleteByPayrollRunIdAndEmployeeId(runId, employeeId);
+    @Test
+    void generateItemsForEmployee_processingAgain_keepsWhatHrAlreadyDecided() {
+        LocalDate decidedDate = LocalDate.of(2026, 11, 2);
+        LocalDate newDate = LocalDate.of(2026, 11, 3);
+        when(payrollRunReviewItemRepository.findByPayrollRunIdAndEmployeeId(runId, employeeId))
+                .thenReturn(List.of(noAttendance(decidedDate, NoAttendanceReviewDecision.MARK_LOP, NoAttendanceReviewDecision.PENDING)));
+
+        service.generateItemsForEmployee(run(), employeeId, window,
+                PayrollLopCalculationResponse.builder().needsManualReviewDates(List.of(decidedDate, newDate)).build(), List.of(), List.of());
+
+        org.mockito.ArgumentCaptor<List<PayrollRunReviewItem>> captor = org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(payrollRunReviewItemRepository).saveAll(captor.capture());
+        PayrollRunReviewItem kept = captor.getValue().stream().filter(i -> decidedDate.equals(i.getItemDate())).findFirst().orElseThrow();
+        assertEquals(NoAttendanceReviewDecision.MARK_LOP, kept.getDecision());
+        assertEquals(NoAttendanceReviewDecision.MARK_LOP, kept.getAppliedDecision()); // now in the payslip
+        assertEquals("Never came", kept.getComment());
+        assertEquals(actorId, kept.getDecidedBy());
+        PayrollRunReviewItem fresh = captor.getValue().stream().filter(i -> newDate.equals(i.getItemDate())).findFirst().orElseThrow();
+        assertEquals(NoAttendanceReviewDecision.PENDING, fresh.getDecision());
+    }
+
+    private java.util.Set<UUID> toProcessAgain(String lopOnPayslip, PayrollRunReviewItem... items) {
+        when(payrollRunReviewItemRepository.findByPayrollRunIdAndStepType(runId, PayrollRunReviewStepType.NO_ATTENDANCE)).thenReturn(List.of(items));
+        return service.employeesToProcessAgain(run(), List.of(Payslip.builder().employeeId(employeeId).lopDays(new BigDecimal(lopOnPayslip)).build()));
+    }
+
+    @Test
+    void employeesToProcessAgain_lossOfPayMarkedAfterProcessing_untilThePayslipHasIt() {
+        LocalDate date = LocalDate.of(2026, 11, 2);
+        assertEquals(java.util.Set.of(employeeId), toProcessAgain("0", noAttendance(date, NoAttendanceReviewDecision.MARK_LOP, NoAttendanceReviewDecision.PENDING)));
+        assertEquals(java.util.Set.of(employeeId), toProcessAgain("1", noAttendance(date, NoAttendanceReviewDecision.NO_ACTION, NoAttendanceReviewDecision.MARK_LOP)));
+        assertEquals(java.util.Set.of(), toProcessAgain("1", noAttendance(date, NoAttendanceReviewDecision.MARK_LOP, NoAttendanceReviewDecision.MARK_LOP)));
+        assertEquals(java.util.Set.of(), toProcessAgain("0", noAttendance(date, NoAttendanceReviewDecision.NO_ACTION, NoAttendanceReviewDecision.PENDING)));
+    }
+
+    @Test
+    void employeesToProcessAgain_lossOfPayOverriddenAfterProcessing() {
+        when(lopCalculationService.effectiveLopDays(java.util.Set.of(employeeId), null, null)).thenReturn(java.util.Map.of(employeeId, new BigDecimal("2.00")));
+
+        assertEquals(java.util.Set.of(employeeId), toProcessAgain("3"));
+        assertEquals(java.util.Set.of(), toProcessAgain("2"));
+    }
+
+    @Test
+    void deleteUndecidedExcept_neverPassesAnEmptyListToTheQuery() {
+        service.deleteUndecidedExcept(runId, List.of());
+        verify(payrollRunReviewItemRepository).deletePendingExcept(eq(runId), argThat(ids -> !ids.isEmpty()));
+
+        service.deleteUndecidedExcept(runId, List.of(employeeId));
+        verify(payrollRunReviewItemRepository).deletePendingExcept(runId, List.of(employeeId));
     }
 
     @Test

@@ -35,6 +35,7 @@ class PayrollRunStatutoryOverrideServiceTest {
     @Mock private AuditService auditService;
     @Mock private AuditSnapshotSerializer auditSnapshot;
     @Mock private PayrollRunStepService stepService;
+    @Mock private PayrollRunEligibilityService eligibilityService;
 
     private PayrollRunStatutoryOverrideService service;
     private final UUID runId = UUID.randomUUID();
@@ -48,7 +49,9 @@ class PayrollRunStatutoryOverrideServiceTest {
     @BeforeEach
     void setUp() {
         service = new PayrollRunStatutoryOverrideService(runRepository, overrideRepository, employeeRepository, payslipRepository,
-                lineItemRepository, overrideService, deductionService, userRepository, auditService, auditSnapshot, stepService, taxSettings);
+                lineItemRepository, overrideService, deductionService, userRepository, auditService, auditSnapshot, stepService, taxSettings,
+                eligibilityService);
+        lenient().when(eligibilityService.eligibleEmployeeIds(any())).thenReturn(List.of(empId));
         run = PayrollRun.builder().id(runId).cycleStart(start).cycleEnd(end).status(PayrollRunStatus.OPEN).build();
         emp = Employee.builder().userId(empId).fullName("Asha Rao").employeeCode("E-101")
                 .location(Location.builder().id(UUID.randomUUID()).country("India").build()).build();
