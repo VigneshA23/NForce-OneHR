@@ -258,8 +258,10 @@ export default function App() {
           {/* US-F01: self-service for every role. Tabs live in the URL (/myfinances/pay/payslips ...); the
               Super Admin "Employee Finances" view (US-F15) will be a separate /finances/:userId route. */}
           <Route path="/myfinances/*"  element={<MyFinancesPage />} />
-          {/* US-F15: Super Admin only (server-gated on payroll:CONFIGURE:ALL); nobody else gets a nav entry. */}
+          {/* US-F15: needs finance:CONFIGURE:ALL; nobody else gets a nav entry. */}
           <Route path="/finances" element={<FinanceAdminPage />} />
+          {/* Old notifications about pending tax items link here. */}
+          <Route path="/finance-admin" element={<Navigate to="/finances?tab=proofs" replace />} />
           <Route path="/finances/:userId" element={<FinanceAdminPage />} />
           <Route path="/my-finances/*" element={<Navigate to="/myfinances/summary" replace />} />
           <Route path="/employees"    element={<EmployeeMasterPage />} />

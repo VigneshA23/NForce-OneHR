@@ -36,13 +36,14 @@ public class TaxDeclarationService {
     public record Access(boolean allowed, boolean late) {}
     public record Item(UUID id, String category, String name, BigDecimal amount, String proofStatus, BigDecimal acceptedAmount,
                        BigDecimal rejectedAmount, String reviewComment, int proofCount, BigDecimal counted,
-                       String approvalStatus, boolean late, LocalDate countsFrom, String pendingName, BigDecimal pendingAmount, boolean pendingDelete) {}
+                       String approvalStatus, boolean late, LocalDate countsFrom, String pendingName, BigDecimal pendingAmount, boolean pendingDelete,
+                       String approvalComment) {}
     public record ApprovalRow(UUID declarationId, UUID employeeId, String employeeCode, String employeeName, String category, String name,
                               BigDecimal amount, String status, boolean late, String pendingName, BigDecimal pendingAmount, boolean pendingDelete) {}
     public record Summary(int count, BigDecimal declared, int proofsSubmitted, BigDecimal rejected, BigDecimal accepted) {}
     public record Overview(int fyStartYear, String regime, WindowView declarationWindow, WindowView proofWindow, List<Item> items,
                            Summary summary, BigDecimal sec80cDeclared, boolean sec80cCapped, List<String> disabledCategories,
-                           boolean proofsRequired, Access access) {}
+                           boolean proofsRequired, Access access, int monthlyCutoffDay) {}
     public record Totals(BigDecimal otherIncome, BigDecimal deductions) {}
     public record Req(String category, String name, BigDecimal amount) {}
     public record ProofFile(String fileName, String contentType, byte[] data) {}
@@ -129,7 +130,7 @@ public class TaxDeclarationService {
         String regime = regimeOf(employeeId);
         boolean proofClosed = proofWindowClosed();
         List<Item> items = jdbc.query("SELECT d.id, d.category, d.name, d.amount, d.proof_status, d.accepted_amount, d.review_comment, "
-                + "(SELECT count(*) FROM tax_proof p WHERE p.declaration_id = d.id), d.approval_status, d.late, d.counts_from, d.pending_name, d.pending_amount, d.pending_delete FROM tax_declaration d "
+                + "(SELECT count(*) FROM tax_proof p WHERE p.declaration_id = d.id), d.approval_status, d.late, d.counts_from, d.pending_name, d.pending_amount, d.pending_delete, d.approval_comment FROM tax_declaration d "
                 + "WHERE d.employee_user_id = ? AND d.fy_start_year = ? ORDER BY d.category, d.created_at", (rs, i) -> {
             BigDecimal amount = rs.getBigDecimal(4), accepted = rs.getBigDecimal(6);
             String status = rs.getString(5);
@@ -138,7 +139,7 @@ public class TaxDeclarationService {
             BigDecimal counted = "PENDING".equals(approval) || "REJECTED".equals(approval) ? BigDecimal.ZERO : counted(amount, status, accepted, proofClosed);
             return new Item(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), amount, status, accepted, rejected,
                     rs.getString(7), rs.getInt(8), counted, approval, rs.getBoolean(10), rs.getObject(11, LocalDate.class), rs.getString(12),
-                    rs.getBigDecimal(13), rs.getBoolean(14));
+                    rs.getBigDecimal(13), rs.getBoolean(14), rs.getString(15));
         }, employeeId, fy);
         BigDecimal declared = items.stream().map(Item::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal accepted = items.stream().map(Item::acceptedAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -147,7 +148,7 @@ public class TaxDeclarationService {
         List<String> disabled = "NEW".equals(regime) ? List.of("SEC_80C", "OTHER_DEDUCTIONS", "ALLOWANCES", "HOUSE_PROPERTY") : List.of();
         return new Overview(fy, regime, window("DECLARATION"), window("PROOF"), items,
                 new Summary(items.size(), declared, (int) items.stream().filter(x -> x.proofCount() > 0).count(), rejected, accepted),
-                c80, c80.compareTo(CAP_80C) > 0, disabled, settings.get().proofsRequired(), access(employeeId));
+                c80, c80.compareTo(CAP_80C) > 0, disabled, settings.get().proofsRequired(), access(employeeId), settings.get().monthlyCutoffDay());
     }
 
     static BigDecimal counted(BigDecimal amount, String status, BigDecimal accepted, boolean proofClosed) {
@@ -223,7 +224,7 @@ public class TaxDeclarationService {
         } else {
             // an edit invalidates any earlier proof decision
             jdbc.update("UPDATE tax_declaration SET category = ?, name = ?, amount = ?, accepted_amount = 0, review_comment = NULL, reviewed_by = NULL, reviewed_at = NULL, "
-                    + "approval_status = 'APPROVED', pending_category = NULL, pending_name = NULL, pending_amount = NULL, pending_delete = FALSE, "
+                    + "approval_status = 'APPROVED', approval_comment = NULL, pending_category = NULL, pending_name = NULL, pending_amount = NULL, pending_delete = FALSE, "
                     + "proof_status = CASE WHEN EXISTS (SELECT 1 FROM tax_proof WHERE declaration_id = ?) THEN 'PENDING' ELSE 'NONE' END "
                     + "WHERE id = ? AND employee_user_id = ?", req.category(), req.name().trim(), req.amount(), id, id, employeeId);
         }

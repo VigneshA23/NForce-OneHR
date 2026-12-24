@@ -1,25 +1,19 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Wallet } from 'lucide-react';
 import PageTitleBlock from '../components/PageTitleBlock';
-import { TabBar, type TabDef } from '../components/TabBar';
+import { TabBar } from '../components/TabBar';
+import { FINANCE_TABS, canEditBankDetails, canViewBankDetails, employeeTabs, tabFromAddress } from '../lib/financeConsole';
 import { useAuthStore } from '../store/authStore';
 import { MySalaryPanel, MyPayslipsPanel, MyIncomeTaxPanel, useLoad, Status } from './MyPayPanels';
 import { DeclarationPanel, PreviousIncomePanel, FormsPanel } from './MyTaxPanels';
 import { adminTaxApi, financeAdminApi, CATEGORY_LABEL, type FinancialDetails, type QueueRow, type TaxSettings, type ApprovalRow, type Partner, type TaxRules, type Slab, type DeclCategory } from '../api/myTax';
 import { panelStyle, thStyle, tdStyle, inputStyle, labelStyle, fmtCurrency, fmtDate, fmtDateTime, SectionHead, BtnPrimary, BtnGhost, EmployeePicker } from './payroll/payrollShared';
 
-// US-F15 / F11 / F17 / F18 - Super Admin finance console. The server gates every call on payroll:CONFIGURE:ALL.
+// US-F15 / F11 / F17 / F18 - Super Admin finance console. The server gates every call on finance:CONFIGURE:ALL, except bank and
+// statutory details, which are payroll data (payroll:VIEW:ALL to read, payroll:CONFIGURE:ALL to save) - see lib/financeConsole.
 
 const muted = { fontSize: 13, color: 'var(--txt-mut)' } as const;
-const TOP: TabDef<string>[] = [
-  { key: 'employee', label: 'Employee Finances' }, { key: 'proofs', label: 'Proof Queue' },
-  { key: 'config', label: 'Configuration' }, { key: 'audit', label: 'Audit Log' },
-];
-const EMP_TABS: TabDef<string>[] = [
-  { key: 'summary', label: 'Bank & Statutory' }, { key: 'salary', label: 'My Salary' }, { key: 'payslips', label: 'Payslips' },
-  { key: 'income-tax', label: 'Income Tax' }, { key: 'declaration', label: 'Declarations' }, { key: 'previous', label: 'Previous Income' }, { key: 'forms', label: 'Forms' },
-];
 const IFSC = /^[A-Za-z]{4}0[A-Za-z0-9]{6}$/;
 const NAME = /^[A-Za-z]+(?:[ '.&-][A-Za-z]+)*$/;
 /** Bank & Statutory field rules - every field is optional, but a value that is given must be well formed (same rules the server applies). */
@@ -45,14 +39,17 @@ export default function FinanceAdminPage() {
   const { userId } = useParams();
   const navigate = useNavigate();
   const api = useMemo(() => financeAdminApi(token), [token]);
-  const [tab, setTab] = useState('employee');
+  const [search, setSearch] = useSearchParams();
+  // The tab lives in the address, so a notification can open the Proof Queue directly.
+  const tab = tabFromAddress(FINANCE_TABS, search.get('tab'));
+  const setTab = (key: string) => setSearch(key === 'employee' ? {} : { tab: key }, { replace: true });
   return (
     <div style={{ padding: '24px 28px' }}>
       <PageTitleBlock icon={Wallet} card>
         <h1 style={{ margin: 0, fontSize: 22, fontWeight: 800, color: 'var(--txt)' }}>Employee Finances</h1>
-        <p style={{ margin: '2px 0 0', fontSize: 13, color: 'var(--txt-mut)' }}>Super Admin view of pay, tax and finance settings. Every change is logged.</p>
+        <p style={{ margin: '2px 0 0', fontSize: 13, color: 'var(--txt-mut)' }}>Pay, tax and finance settings for every employee. Every change is logged.</p>
       </PageTitleBlock>
-      <TabBar tabs={TOP} active={tab} onChange={setTab} ariaLabel="Finance admin sections" style={{ marginBottom: 16 }} />
+      <TabBar tabs={FINANCE_TABS} active={tab} onChange={setTab} ariaLabel="Finance admin sections" style={{ marginBottom: 16 }} />
       {tab === 'employee' && <EmployeeView token={token} api={api} userId={userId} onPick={id => navigate(`/finances/${id}`)} />}
       {tab === 'proofs' && <ProofQueue api={api} />}
       {tab === 'config' && <Configuration api={api} />}
@@ -64,9 +61,16 @@ export default function FinanceAdminPage() {
 // ── employee view ───────────────────────────────────────────────────────────
 
 function EmployeeView({ token, api, userId, onPick }: { token: string; api: ReturnType<typeof financeAdminApi>; userId?: string; onPick: (id: string) => void }) {
-  const [sub, setSub] = useState('summary');
+  const permissions = useAuthStore(s => s.permissions);
+  const bankVisible = canViewBankDetails(permissions);
+  const empTabs = employeeTabs(bankVisible);
+  const [search] = useSearchParams();
+  const wanted = search.get('view');
+  const [sub, setSub] = useState(tabFromAddress(empTabs, wanted));
+  useEffect(() => { if (wanted) setSub(tabFromAddress(employeeTabs(true), wanted)); }, [wanted, userId]);
   const people = useLoad(() => api.employees(''), [api]);
-  const missing = useLoad(() => api.missingBank(), [api]);
+  // The list comes from payroll: without payroll access it would only show an error here.
+  const missing = useLoad(() => (bankVisible ? api.missingBank() : Promise.resolve([])), [api, bankVisible]);
   const missingIds = new Set((missing.data ?? []).map(m => m.employeeId));
   const options = (people.data ?? []).map(p => ({ id: p.id, label: `${p.name} (${p.code})` }));
   return (
@@ -102,7 +106,7 @@ function EmployeeView({ token, api, userId, onPick }: { token: string; api: Retu
       )}
       {userId && (
         <>
-          <TabBar tabs={EMP_TABS} active={sub} onChange={setSub} size="sm" className="nf-boxedtabs" style={{ marginBottom: 16 }} />
+          <TabBar tabs={empTabs} active={sub} onChange={setSub} size="sm" className="nf-boxedtabs" style={{ marginBottom: 16 }} />
           <EmployeeSection key={userId + sub} token={token} api={api} uid={userId} sub={sub} />
         </>
       )}
@@ -112,9 +116,11 @@ function EmployeeView({ token, api, userId, onPick }: { token: string; api: Retu
 
 function EmployeeSection({ token, api, uid, sub }: { token: string; api: ReturnType<typeof financeAdminApi>; uid: string; sub: string }) {
   const taxApi = useMemo(() => adminTaxApi(token, uid), [token, uid]);
+  const permissions = useAuthStore(s => s.permissions);
+  const bank = { view: canViewBankDetails(permissions), edit: canEditBankDetails(permissions) };
   const [period, setPeriod] = useState<string | null>(null);
   const periods = useLoad(() => api.payslipPeriods(uid), [api, uid]);
-  if (sub === 'summary') return <><BankStatutory api={api} uid={uid} /><AdminRegime api={api} uid={uid} /></>;
+  if (sub === 'summary') return <>{bank.view && <BankStatutory api={api} uid={uid} canEdit={bank.edit} />}<AdminRegime api={api} uid={uid} /></>;
   if (sub === 'salary') return <MySalaryPanel token={token} uid={uid} />;
   if (sub === 'income-tax') return <MyIncomeTaxPanel token={token} uid={uid} />;
   if (sub === 'payslips') return <MyPayslipsPanel token={token} uid={uid} periods={periods.data ?? []} selected={period} downloading={null} onSelect={setPeriod} onDownload={() => {}} />;
@@ -123,7 +129,7 @@ function EmployeeSection({ token, api, uid, sub }: { token: string; api: ReturnT
   return <FormsPanel token={token} api={taxApi} admin />;
 }
 
-function BankStatutory({ api, uid }: { api: ReturnType<typeof financeAdminApi>; uid: string }) {
+function BankStatutory({ api, uid, canEdit }: { api: ReturnType<typeof financeAdminApi>; uid: string; canEdit: boolean }) {
   const [rev, setRev] = useState(0);
   const { data, error } = useLoad<FinancialDetails>(() => api.financialDetails(uid), [api, uid, rev]);
   const [f, setF] = useState<FinancialDetails | null>(null);
@@ -139,7 +145,7 @@ function BankStatutory({ api, uid }: { api: ReturnType<typeof financeAdminApi>; 
   const upper = new Set<keyof FinancialDetails>(['panNumber', 'bankIfsc']);
   const text = (k: keyof FinancialDetails, label: string) => (
     <Field label={label}>
-      <input style={inputStyle} value={(f[k] as string | null) ?? ''} aria-invalid={!!errors[k]}
+      <input style={inputStyle} disabled={!canEdit} value={(f[k] as string | null) ?? ''} aria-invalid={!!errors[k]}
         onChange={e => set(k, (upper.has(k) ? e.target.value.toUpperCase() : e.target.value) as never)} />
       {errors[k] && <span role="alert" style={{ color: 'var(--err, #b91c1c)', fontSize: 12 }}>{errors[k]}</span>}
     </Field>
@@ -159,15 +165,15 @@ function BankStatutory({ api, uid }: { api: ReturnType<typeof financeAdminApi>; 
         {text('bankName', 'Bank name')}{text('bankAccountNumber', 'Account number')}{text('bankIfsc', 'IFSC')}
         {text('accountHolderName', 'Name on account')}{text('panNumber', 'PAN')}{text('uanNumber', 'UAN')}
         {text('pfNumber', 'PF number')}{text('nameAsPerPf', 'Name as per PF')}{text('esiNumber', 'ESI number')}{text('professionalTaxNumber', 'PT number')}
-        <Field label="PF join date"><input type="date" style={inputStyle} value={f.pfRegistrationDate ?? ''} onChange={e => set('pfRegistrationDate', e.target.value || null)} /></Field>
-        <Field label="PF enabled"><input type="checkbox" checked={f.pfEnabled} onChange={e => set('pfEnabled', e.target.checked)} /></Field>
-        <Field label="ESI enabled"><input type="checkbox" checked={f.esiEnabled} onChange={e => set('esiEnabled', e.target.checked)} /></Field>
+        <Field label="PF join date"><input type="date" disabled={!canEdit} style={inputStyle} value={f.pfRegistrationDate ?? ''} onChange={e => set('pfRegistrationDate', e.target.value || null)} /></Field>
+        <Field label="PF enabled"><input type="checkbox" disabled={!canEdit} checked={f.pfEnabled} onChange={e => set('pfEnabled', e.target.checked)} /></Field>
+        <Field label="ESI enabled"><input type="checkbox" disabled={!canEdit} checked={f.esiEnabled} onChange={e => set('esiEnabled', e.target.checked)} /></Field>
       </div>
-      <div style={{ display: 'flex', gap: 10, marginTop: 16, flexWrap: 'wrap' }}>
-        <BtnPrimary onClick={save} disabled={hasErrors}>Save</BtnPrimary>
-        <BtnGhost onClick={async () => { try { await api.unlockRegime(uid); setMsg('Regime change unlocked for this employee (one time).'); } catch (e) { setMsg(e instanceof Error ? e.message : 'Failed'); } }}>Unlock tax regime change</BtnGhost>
+      <div style={{ marginTop: 16 }}>
+        {canEdit ? <BtnPrimary onClick={save} disabled={hasErrors}>Save</BtnPrimary>
+          : <span style={muted}>You can view these details. Changing them needs the Payroll configure permission.</span>}
       </div>
-      {hasErrors && <div role="alert" style={{ color: 'var(--err, #b91c1c)', fontSize: 12, marginTop: 8 }}>Fix the highlighted fields to save.</div>}
+      {canEdit && hasErrors && <div role="alert" style={{ color: 'var(--err, #b91c1c)', fontSize: 12, marginTop: 8 }}>Fix the highlighted fields to save.</div>}
       {msg && <div role="status" style={{ ...muted, marginTop: 10 }}>{msg}</div>}
     </div>
   );
@@ -353,9 +359,10 @@ function AdminRegime({ api, uid }: { api: Api; uid: string }) {
       <div style={{ color: 'var(--txt)', marginBottom: 8 }}>
         {data.regime === 'OLD' ? 'Old Regime' : 'New Regime'}{!data.canChoose && <span style={muted}> · employees cannot change this themselves</span>}
       </div>
-      <div style={{ display: 'flex', gap: 8 }}>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <BtnGhost onClick={() => set('NEW')} disabled={data.regime === 'NEW'}>Set New Regime</BtnGhost>
         <BtnGhost onClick={() => set('OLD')} disabled={data.regime === 'OLD'}>Set Old Regime</BtnGhost>
+        <BtnGhost onClick={async () => { setMsg(null); try { await api.unlockRegime(uid); setMsg('Regime change unlocked for this employee (one time).'); } catch (e) { setMsg(e instanceof Error ? e.message : 'Failed'); } }}>Unlock tax regime change</BtnGhost>
       </div>
       {msg && <div role="status" style={{ ...muted, marginTop: 8 }}>{msg}</div>}
     </Card>
@@ -456,7 +463,7 @@ function PartnersCard({ api }: { api: ReturnType<typeof financeAdminApi> }) {
   const run = async (fn: () => Promise<unknown>) => { setMsg(null); try { await fn(); setEdit(null); setRev(r => r + 1); } catch (e) { setMsg(e instanceof Error ? e.message : 'Failed'); } };
   return (
     <Card title="Tax filing and tax saving partners">
-      {data?.length === 0 && <div style={muted}>No partners yet. Employees see no partner tabs until you add and enable one.</div>}
+      {data?.length === 0 && <div style={muted}>No partners yet. Until you add and turn one on, the Tax Filing and Tax Saving Investment tabs tell employees that no partners are available.</div>}
       {data?.map(p => (
         <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '8px 0', borderTop: '1px solid var(--line)' }}>
           <div style={{ color: 'var(--txt)' }}>{p.name} <span style={muted}>· {p.kind === 'FILING' ? 'Filing' : 'Saving'}{p.couponCode ? ` · ${p.couponCode}` : ''}</span></div>
@@ -556,6 +563,7 @@ function AuditLog({ api }: { api: ReturnType<typeof financeAdminApi> }) {
         <div style={{ minWidth: 260 }}><EmployeePicker value={emp} onChange={setEmp} options={(people.data ?? []).map(p => ({ id: p.id, label: `${p.name} (${p.code})` }))} /></div>
         {emp && <BtnGhost onClick={() => setEmp('')}>Clear employee</BtnGhost>}
       </div>
+      {!action && !emp && <div style={{ ...muted, marginBottom: 12 }}>Views of unmasked bank and ID details are recorded too. To see them, choose "user sensitive data viewed" or an employee.</div>}
       <div style={{ ...panelStyle, overflowX: 'auto' }}>
         <table style={{ width: '100%', borderCollapse: 'collapse' }}>
           <thead><tr>{['When', 'Action', 'By', 'Employee', 'Change'].map(h => <th key={h} style={thStyle}>{h}</th>)}</tr></thead>

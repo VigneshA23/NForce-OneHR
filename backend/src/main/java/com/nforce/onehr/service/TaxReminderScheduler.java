@@ -58,7 +58,7 @@ public class TaxReminderScheduler {
         if (approvals + proofs > 0) {
             String msg = "Waiting for your review: " + approvals + " declaration(s) and " + proofs + " proof(s).";
             for (User admin : userRepository.findActiveSuperAdmins()) {
-                notificationService.send(admin.getId(), "TAX_PROOF", "Tax declarations pending review", msg, "/finance-admin");
+                notificationService.send(admin.getId(), "TAX_PROOF", "Tax declarations pending review", msg, "/finances?tab=proofs");
                 emailService.sendTaxEmail(admin.getEmail(), admin.getEmail(), "Tax declarations pending review", "Pending tax items", msg,
                         "Declarations", String.valueOf(approvals), "Proofs", String.valueOf(proofs));
             }
