@@ -101,15 +101,42 @@ public class OvertimeRequestService {
         entity = requestRepository.save(entity);
 
         auditService.log(actor.getId(), "OVERTIME_REQUESTED", entity.getId());
-        if (notifyUserId != null) {
-            Employee requester = employeeRepository.findById(actor.getId()).orElse(null);
-            String requesterName = requester != null ? requester.getFullName() : "A colleague";
+        Employee requester = employeeRepository.findById(actor.getId()).orElse(null);
+        String requesterName = requester != null ? requester.getFullName() : "A colleague";
+        Set<UUID> approvers = approversToNotify(entity);
+        for (UUID approver : approvers) {
+            notificationService.send(approver, "OVERTIME_SUBMITTED",
+                    "Overtime request to review",
+                    requesterName + " has submitted an overtime request for " + req.getWorkDate() + ".",
+                    "/approvals?type=OVERTIME");
+        }
+        // The optional colleague only gets the "for your information" note when they aren't already
+        // being asked to act on it.
+        if (notifyUserId != null && !approvers.contains(notifyUserId)) {
             notificationService.send(notifyUserId, "ATTENDANCE",
                     "Overtime request submitted",
                     requesterName + " submitted an overtime request for " + req.getWorkDate() + " and wanted you to know.",
                     "/attendance");
         }
         return toResponse(entity);
+    }
+
+    /**
+     * Who is asked to act on a new request: the assigned approver plus every HR Admin able to approve
+     * overtime for the whole organisation (the same people AttendanceRequestService tells). If that
+     * leaves nobody, everyone who can approve it. Never the person who asked.
+     */
+    private Set<UUID> approversToNotify(OvertimeRequest request) {
+        Set<UUID> organisationApprovers = effectivePermissionService.activeUserIdsWithAuthority("overtime", "APPROVE", "ALL");
+        Set<UUID> recipients = new LinkedHashSet<>(organisationApprovers);
+        recipients.retainAll(userRepository.findActiveHrAdminUserIds());
+        if (request.getAssignedApproverId() != null) recipients.add(request.getAssignedApproverId());
+        recipients.remove(request.getEmployeeUserId());
+        if (recipients.isEmpty()) {
+            recipients.addAll(organisationApprovers);
+            recipients.remove(request.getEmployeeUserId());
+        }
+        return recipients;
     }
 
     /**

@@ -4,6 +4,7 @@ import PageTitleBlock from '../components/PageTitleBlock';
 import { useAuthStore } from '../store/authStore';
 import { useToast } from '../context/ToastContext';
 import { useCan } from '../lib/access';
+import { creditFormula, defaultDetectRange, detectRangeProblem, localIso as iso } from '../lib/compOff';
 import {
   compOffApi as api,
   type CompOffCredit, type CompOffDetectResult, type CompOffEvent, type CompOffReport, type CompOffRules,
@@ -20,7 +21,6 @@ const card: React.CSSProperties = { border: '1px solid var(--line2)', borderRadi
 const note: React.CSSProperties = { fontSize: 13, color: 'var(--txt-mut)', margin: '0 0 12px' };
 const COLOR: Record<string, string> = { AVAILABLE: '#3FB27F', PENDING_APPROVAL: '#E0A93B', REJECTED: '#E5534B', EXPIRED: '#8A8F98' };
 
-const iso = (d: Date) => d.toISOString().slice(0, 10);
 const num = (n: number) => Number(n.toFixed(2)).toString();
 
 function Badge({ text }: { text: string }) {
@@ -35,11 +35,11 @@ export default function CompOffManagementPage() {
   const token = useAuthStore(s => s.token)!;
   const { showToast } = useToast();
   const can = useCan();
-  // Everyone with access can view; only Super Admin (holds roles:VIEW:ALL) can edit, approve or change rules.
-  const isSuperAdmin = can('roles', 'VIEW', 'ALL');
-  const canApprove = isSuperAdmin;
-  const canConfigure = isSuperAdmin;
-  const canSetPolicy = isSuperAdmin;
+  // Everyone with access can view. Managers decide their direct reports' credits and leave approvers for everyone all
+  // of them; the policy, rules, detection and adjustments need Compensation Policy (Super Admin). Same as the server.
+  const canApprove = can('leave', 'APPROVE', 'TEAM');
+  const canConfigure = can('compensation_policy', 'CONFIGURE', 'ALL');
+  const canSetPolicy = canConfigure;
   const [tab, setTab] = useState<Tab>('summary');
   const fail = useCallback((e: unknown) => showToast('error', e instanceof Error ? e.message : 'Something went wrong'), [showToast]);
 
@@ -53,7 +53,7 @@ export default function CompOffManagementPage() {
       <PageTitleBlock card icon={CalendarCheck} style={{ marginBottom: 22 }}>
         <h1 style={{ fontFamily: 'Inter, sans-serif', fontSize: 20, fontWeight: 700, color: 'var(--txt)', margin: 0 }}>Comp-Off Management</h1>
         <p style={{ fontSize: 13, color: 'var(--txt-mut)', marginTop: 4 }}>
-          Monitor earned, available, utilized, pending and expired Comp-Off, approve credits, correct balances and set the policy.
+          Monitor earned, available, utilized, pending and expired Comp-Off{canApprove ? ', approve credits' : ''}{canConfigure ? ', correct balances and set the policy' : ''}.
         </p>
       </PageTitleBlock>
 
@@ -163,7 +163,7 @@ function ApprovalsTab({ token, fail }: TabProps) {
 
   return (
     <div>
-      <p style={note}>Comp-Off earned by your team that needs approval before it can be used. Leave requests that spend Comp-Off are approved in the Approval Center like any other leave.</p>
+      <p style={note}>Comp-Off credits that need your approval before they can be used; they are in the Approval Center too. Their validity starts on the day you approve them. Leave requests that spend Comp-Off are approved like any other leave.</p>
       {rows.length === 0 ? <p style={note}>Nothing waiting for approval.</p> : (
         <table style={{ borderCollapse: 'collapse', width: '100%' }}>
           <thead><tr>{['Employee', 'Department', 'Worked on', 'Credit', 'Reason', ''].map(h => <th key={h} style={th}>{h}</th>)}</tr></thead>
@@ -187,8 +187,9 @@ function ApprovalsTab({ token, fail }: TabProps) {
 function CreditsTab({ token, fail, canAdjust }: TabProps & { canAdjust: boolean }) {
   const { showToast } = useToast();
   const today = new Date();
-  const [from, setFrom] = useState(iso(new Date(today.getFullYear(), today.getMonth() - 2, 1)));
-  const [to, setTo] = useState(iso(today));
+  const [from, setFrom] = useState(() => defaultDetectRange(today).from);
+  const [to, setTo] = useState(() => defaultDetectRange(today).to);
+  const rangeProblem = detectRangeProblem(from, to);
   const [credits, setCredits] = useState<CompOffCredit[]>([]);
   const [detect, setDetect] = useState<CompOffDetectResult | null>(null);
   const [audit, setAudit] = useState<{ name: string; items: CompOffEvent[] } | null>(null);
@@ -200,8 +201,9 @@ function CreditsTab({ token, fail, canAdjust }: TabProps & { canAdjust: boolean 
   }, [token, from, to, fail]);
   useEffect(load, [load]);
   useEffect(() => {
-    api.report(token, {}).then(r => setEmployees(r.employees.map(e => ({ id: e.employeeUserId, name: e.employeeName })))).catch(() => undefined);
-  }, [token]);
+    if (!canAdjust) return;
+    api.employees(token).then(r => setEmployees(r.map(e => ({ id: e.employeeUserId, name: e.employeeCode ? `${e.employeeName} (${e.employeeCode})` : e.employeeName })))).catch(fail);
+  }, [token, canAdjust, fail]);
 
   const runDetect = () => api.detect(token, from, to)
     .then(r => { setDetect(r); showToast('success', `${r.created} eligible day(s) found, ${r.autoCredited} credited automatically`); load(); }).catch(fail);
@@ -225,14 +227,15 @@ function CreditsTab({ token, fail, canAdjust }: TabProps & { canAdjust: boolean 
           <div><label style={label}>Days (+ add / − deduct)</label><input style={{ ...input, width: 110 }} type="number" step="0.5" value={adj.days} onChange={e => setAdj(a => ({ ...a, days: e.target.value }))} /></div>
           <div style={{ flex: '1 1 220px' }}><label style={label}>Reason (audited)</label><input style={{ ...input, width: '100%' }} value={adj.reason} onChange={e => setAdj(a => ({ ...a, reason: e.target.value }))} /></div>
           <button type="submit" style={btn}>Apply adjustment</button>
-          <p style={{ ...note, width: '100%', margin: 0 }}>Employees without any credit yet are not in this list — detect their eligible days below first.</p>
+          <p style={{ ...note, width: '100%', margin: 0 }}>Days added here can be used straight away and expire after the usual validity. The employee is told, with your reason.</p>
         </form>
       )}
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14, alignItems: 'end', marginBottom: 14 }}>
         <div><label style={label}>Earned from</label><input type="date" style={input} value={from} onChange={e => setFrom(e.target.value)} /></div>
         <div><label style={label}>Earned to</label><input type="date" style={input} value={to} max={iso(today)} onChange={e => setTo(e.target.value)} /></div>
-        {canAdjust && <button style={btnGhost} onClick={runDetect}>Detect eligible days from attendance</button>}
+        {canAdjust && <button style={{ ...btnGhost, opacity: rangeProblem ? 0.6 : 1 }} disabled={!!rangeProblem} onClick={runDetect}>Detect eligible days from attendance</button>}
+        {canAdjust && rangeProblem && <span style={{ fontSize: 12, color: 'var(--txt-mut)' }}>{rangeProblem}</span>}
       </div>
 
       {detect && detect.skipped.length > 0 && (
@@ -252,7 +255,7 @@ function CreditsTab({ token, fail, canAdjust }: TabProps & { canAdjust: boolean 
               <tr key={c.id}>
                 <td style={td}>{c.employeeName}</td><td style={td}>{c.departmentName ?? '—'}</td>
                 <td style={td}>{c.source === 'MANUAL' ? 'Adjustment' : 'Worked'}</td>
-                <td style={td}>{c.workDate ?? '—'}</td><td style={td}>{c.earnedOn}</td><td style={td}>{c.expiresOn}</td>
+                <td style={td}>{c.workDate ?? '—'}</td><td style={td}>{c.earnedOn}</td><td style={td}>{c.expiresOn ?? (c.status === 'PENDING_APPROVAL' ? 'Set when approved' : '—')}</td>
                 <td style={td}>{num(c.creditDays)}</td><td style={td}>{num(c.usedDays + c.deductedDays)}</td><td style={td}>{num(c.expiredDays)}</td>
                 <td style={td}>{c.status === 'AVAILABLE' ? num(c.remainingDays) : '—'}</td>
                 <td style={td}><Badge text={c.status} /></td>
@@ -318,7 +321,7 @@ function SettingsTab({ token, fail, canRules, canPolicy }: TabProps & { canRules
         <h2 style={h2}>Company policy for extra working hours</h2>
         <p style={note}>
           Choose how eligible extra hours are compensated. Overtime keeps its existing calculation and approval flow unchanged.
-          With both on, each employee picks Overtime or Comp-Off per eligible day.
+          With both on, each employee chooses overtime pay or Comp-Off for every eligible day, on their Leave page under My Comp-Off.
         </p>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           {([['OT', 'Overtime only'], ['COMP_OFF', 'Comp-Off only'], ['BOTH', 'Both (employee chooses)']] as [string, string][]).map(([k, l]) => (
@@ -334,7 +337,7 @@ function SettingsTab({ token, fail, canRules, canPolicy }: TabProps & { canRules
           {check('eligibleWeeklyOff', 'Work on a weekly off earns Comp-Off')}
           {check('eligibleHoliday', 'Work on a holiday earns Comp-Off')}
           {check('includeWeekdayExtra', 'Extra hours beyond the shift on a working day also count')}
-          {check('requireCreditApproval', 'New credits need manager / HR approval before they can be used')}
+          {check('requireCreditApproval', 'New credits need approval from the reporting manager or HR before they can be used')}
           {check('allowPartialDay', 'Allow half-day Comp-Off leave')}
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 18, marginBottom: 16 }}>
@@ -344,8 +347,8 @@ function SettingsTab({ token, fail, canRules, canPolicy }: TabProps & { canRules
           {numField('expiryNoticeDays', 'Expiry reminder', 'days before')}
         </div>
         <p style={note}>
-          Credit formula: eligible minutes ≥ full-day minimum earns 1 day; ≥ half-day minimum earns ½ day; below that, nothing.
-          Unused credit expires automatically when its validity ends.
+          {creditFormula(s)} The validity is counted from the day the credit is added, or approved when approval is
+          needed; what is unused then expires automatically.
         </p>
         {canRules && <button type="submit" style={btn}>Save rules</button>}
       </form>

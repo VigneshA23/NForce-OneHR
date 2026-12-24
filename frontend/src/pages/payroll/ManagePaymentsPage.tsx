@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Download } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Download } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
 import { hasPermission } from '../../lib/permissions';
 import { useToast } from '../../context/ToastContext';
-import { payrollApi, type OutcomePayments, type PaymentMode, type PaymentRow } from '../../api/payroll';
+import { payrollApi, type BankTransferLeftOut, type OutcomePayments, type PaymentMode, type PaymentRow } from '../../api/payroll';
 import { panelStyle, thStyle, tdStyle, inputStyle, fmtCurrency, fmtDateTime, EmptyRow, BtnPrimary, BtnGhost, SectionHead } from './payrollShared';
 import './payroll.css';
 
@@ -22,6 +22,7 @@ export default function ManagePaymentsPage() {
   const { showToast } = useToast();
   const [data, setData] = useState<OutcomePayments | null>(null);
   const [sel, setSel] = useState<Set<string>>(new Set());
+  const [leftOut, setLeftOut] = useState<BankTransferLeftOut[]>([]);
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<PaymentMode>('CHEQUE');
 
@@ -29,6 +30,7 @@ export default function ManagePaymentsPage() {
     if (!runId) return;
     payrollApi.outcomePayments(runId, token).then(d => { setData(d); setSel(new Set()); })
       .catch(e => { setData({ rows: [], onHold: 0 }); showToast('error', e instanceof Error ? e.message : 'Failed to load payments'); });
+    payrollApi.bankTransferLeftOut(runId, token).then(setLeftOut).catch(() => setLeftOut([]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runId, token]);
   useEffect(() => { load(); }, [load]);
@@ -60,6 +62,17 @@ export default function ManagePaymentsPage() {
         </BtnGhost>
       </div>
       {data && data.onHold > 0 && <div style={{ fontSize: 13, color: 'var(--txt-mut)', marginBottom: 12 }}>{data.onHold} employee{data.onHold === 1 ? ' is' : 's are'} on a payout hold and not listed until the hold is released.</div>}
+      {leftOut.length > 0 && (
+        <div className="nf-pr-infobanner is-warn" role="note">
+          <AlertTriangle size={16} />
+          <details>
+            <summary style={{ cursor: 'pointer' }}>{leftOut.length} employee{leftOut.length === 1 ? ' is' : 's are'} not in the bank transfer file</summary>
+            <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+              {leftOut.map(l => <li key={l.employeeId}>{l.employeeName}{l.employeeCode ? ` (${l.employeeCode})` : ''}, {fmtCurrency(l.netPay)}: {l.reason}</li>)}
+            </ul>
+          </details>
+        </div>
+      )}
       {canConfigure && (
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', margin: '12px 0' }}>
           <span style={{ fontSize: 13, color: 'var(--txt-mut)' }}>{sel.size} selected</span>
@@ -90,7 +103,12 @@ export default function ManagePaymentsPage() {
                     <td style={tdStyle}>{fmtCurrency(r.netPay)}</td>
                     <td style={tdStyle}>{r.bankName ?? '\u2014'}</td>
                     <td style={tdStyle}>{r.accountLast4 ? `\u2022\u2022\u2022\u2022 ${r.accountLast4}` : '\u2014'}</td>
-                    <td style={tdStyle}>{r.paid ? `Paid ${fmtDateTime(r.paidAt)}` : 'Not paid'}</td>
+                    <td style={tdStyle}>
+                      {r.paid ? `Paid ${fmtDateTime(r.paidAt)}` : 'Not paid'}
+                      {r.paid && r.paidAmount != null && r.paidAmount !== r.netPay && (
+                        <div style={{ fontSize: 12, color: 'var(--warn)' }}>{fmtCurrency(r.paidAmount)} was paid; the payslip was recalculated since</div>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

@@ -116,6 +116,29 @@ class StatutoryDeductionServiceTest {
     }
 
     @Test
+    void esi_atExactlyTheCeiling_bothSharesApply_andOneRupeeAboveNeitherDoes() {
+        lenient().when(statutoryRuleRepository.findEffectiveAt(any(), any(), any())).thenReturn(Optional.empty());
+        lenient().when(statutoryRuleRepository.findEffectiveAt("India", "ESI", cycleEnd)).thenReturn(Optional.of(
+                rule("ESI", "{\"employeeRate\":0.0075,\"employerRate\":0.0325,\"wageCeiling\":21000}")));
+        lenient().when(salaryComponentRepository.findByNameIgnoreCase("ESI")).thenReturn(Optional.of(catalog("ESI")));
+        lenient().when(salaryComponentRepository.findByNameIgnoreCase("Employer ESI")).thenReturn(Optional.of(catalog("Employer ESI")));
+        BigDecimal basic = new BigDecimal("12000");
+
+        BigDecimal ceiling = new BigDecimal("21000.00");
+        List<StatutoryDeductionService.ComputedDeduction> employee = service.computeDeductions(employeeIn("India"), basic, ceiling, cycleStart, cycleEnd);
+        List<StatutoryDeductionService.ComputedDeduction> employer = service.computeEmployerContributions(employeeIn("India"), basic, ceiling, cycleStart, cycleEnd);
+        // 21,000 x 0.75% = 157.50 and 21,000 x 3.25% = 682.50
+        assertEquals(1, employee.size());
+        assertEquals(1, employer.size());
+        assertTrue(employee.get(0).amount().subtract(new BigDecimal("157.50")).abs().compareTo(BigDecimal.ONE) < 0, employee.toString());
+        assertTrue(employer.get(0).amount().subtract(new BigDecimal("682.50")).abs().compareTo(BigDecimal.ONE) < 0, employer.toString());
+
+        BigDecimal above = new BigDecimal("21001.00");
+        assertTrue(service.computeDeductions(employeeIn("India"), basic, above, cycleStart, cycleEnd).isEmpty());
+        assertTrue(service.computeEmployerContributions(employeeIn("India"), basic, above, cycleStart, cycleEnd).isEmpty());
+    }
+
+    @Test
     void esi_aboveEligibilityCeiling_isNotDeductedAtAll() {
         lenient().when(statutoryRuleRepository.findEffectiveAt(eq("India"), eq("PF"), any())).thenReturn(Optional.empty());
         lenient().when(statutoryRuleRepository.findEffectiveAt(eq("India"), eq("PROFESSIONAL_TAX"), any())).thenReturn(Optional.empty());

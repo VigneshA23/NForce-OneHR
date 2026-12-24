@@ -38,6 +38,7 @@ class AnnouncementServiceTest {
 
     @Mock private AnnouncementRepository announcementRepo;
     @Mock private UserRepository userRepo;
+    @Mock private NotificationService notificationService;
     @Spy private EffectivePermissionService effectivePermissionService = SeedMatrix.permissionService();
 
     @InjectMocks
@@ -283,5 +284,96 @@ class AnnouncementServiceTest {
 
         assertEquals(hrAdminAId, result.getCreatedBy());
         assertFalse(result.isPublished());
+    }
+
+    // ── Audience: each person reads only what is addressed to them ─────────
+
+    private Announcement forAudience(Long id, String audience) {
+        Announcement a = published(id, hrAdminAId);
+        a.setAudience(audience);
+        return a;
+    }
+
+    @Test
+    void listPublished_showsOnlyAnnouncementsAddressedToTheViewersRoles() {
+        when(announcementRepo.findPublished(any())).thenReturn(List.of(
+                forAudience(1L, "ALL"), forAudience(2L, "All Employees"), forAudience(3L, "EMPLOYEE,HR_ADMIN"),
+                forAudience(4L, "MANAGER,HR_ADMIN"), forAudience(5L, "SUPER_ADMIN"), forAudience(6L, "Somebody")));
+        when(userRepo.findByEmail("e@test.com")).thenReturn(Optional.of(user(UUID.randomUUID(), "e@test.com", "EMPLOYEE")));
+        when(userRepo.findByEmail("m@test.com")).thenReturn(Optional.of(user(UUID.randomUUID(), "m@test.com", "MANAGER")));
+        when(userRepo.findByEmail("c@test.com")).thenReturn(Optional.of(user(UUID.randomUUID(), "c@test.com", "CUSTOM_ROLE")));
+
+        assertEquals(List.of(1L, 2L, 3L), ids(service.listPublished("e@test.com")));
+        assertEquals(List.of(1L, 2L, 3L, 4L), ids(service.listPublished("m@test.com")));
+        assertEquals(List.of(1L, 2L, 3L), ids(service.listPublished("c@test.com")), "a custom role counts as an employee");
+        assertEquals(List.of(1L, 2L, 3L, 4L), ids(service.listPublished("hrA@test.com")));
+        assertEquals(List.of(1L, 2L, 3L, 5L), ids(service.listPublished("super@test.com")));
+    }
+
+    private static List<Long> ids(List<AnnouncementResponse> list) {
+        return list.stream().map(AnnouncementResponse::getId).toList();
+    }
+
+    // ── Publishing tells exactly the audience, once ─────────
+
+    private CreateAnnouncementRequest newAnnouncement(String audience, boolean publishNow, Instant scheduledFor) {
+        CreateAnnouncementRequest req = new CreateAnnouncementRequest();
+        req.setTitle("Town hall");
+        req.setBody("Friday at 4");
+        req.setAudience(audience);
+        req.setPublishNow(publishNow);
+        req.setScheduledFor(scheduledFor);
+        return req;
+    }
+
+    @Test
+    void create_publishedNow_notifiesExactlyTheAudience() {
+        when(announcementRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        List<UUID> managers = List.of(UUID.randomUUID(), UUID.randomUUID());
+        when(userRepo.findCurrentUserIdsByRoleCodes(Set.of("MANAGER"))).thenReturn(managers);
+
+        service.create("hrA@test.com", newAnnouncement("MANAGER", true, null));
+
+        verify(notificationService).sendToAll(eq(managers), eq("ANNOUNCEMENT"), any(), eq("Town hall"), eq("/my-documents?tab=announcements"));
+        verify(userRepo, never()).findCurrentUserIds();
+    }
+
+    @Test
+    void create_scheduled_waitsAndNotifiesNobody_andRefusesAPastTime() {
+        when(announcementRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        Instant tomorrow = Instant.now().plusSeconds(86_400);
+
+        AnnouncementResponse a = service.create("hrA@test.com", newAnnouncement("ALL", false, tomorrow));
+
+        assertFalse(a.isPublished());
+        assertEquals(tomorrow, a.getScheduledFor());
+        verifyNoInteractions(notificationService);
+        assertThrows(IllegalArgumentException.class,
+                () -> service.create("hrA@test.com", newAnnouncement("ALL", false, Instant.now().minusSeconds(60))));
+        assertThrows(IllegalArgumentException.class, () -> service.create("hrA@test.com", newAnnouncement("BOARD", true, null)));
+    }
+
+    @Test
+    void publishScheduled_notifiesOnlyWhenThisCallPublishedIt() {
+        Announcement a = draft(7L, hrAdminAId);
+        List<UUID> everyone = List.of(UUID.randomUUID());
+        lenient().when(announcementRepo.findById(7L)).thenReturn(Optional.of(a));
+        lenient().when(userRepo.findCurrentUserIds()).thenReturn(everyone);
+        when(announcementRepo.claimPublish(eq(7L), any())).thenReturn(1, 0);
+
+        assertTrue(service.publishScheduled(7L, Instant.now()));
+        assertFalse(service.publishScheduled(7L, Instant.now()));
+
+        verify(notificationService, times(1)).sendToAll(eq(everyone), any(), any(), any(), any());
+    }
+
+    @Test
+    void publish_again_doesNotNotifyTwice() {
+        when(announcementRepo.findById(8L)).thenReturn(Optional.of(published(8L, hrAdminAId)));
+        when(announcementRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        service.publish("hrA@test.com", 8L);
+
+        verifyNoInteractions(notificationService);
     }
 }

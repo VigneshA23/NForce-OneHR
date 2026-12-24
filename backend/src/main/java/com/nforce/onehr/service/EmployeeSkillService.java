@@ -66,14 +66,10 @@ public class EmployeeSkillService {
         UUID actorId = requireActor(actorEmail).getId();
         SkillMaster skill = requireActiveSkill(req.getSkillId());
         ProficiencyLevel level = requireActiveLevel(req.getProficiencyLevelId());
-        // A skill can be listed only once. Adding one the employee already has changes that entry's proficiency
-        // instead of creating a duplicate.
-        EmployeeSkill already = repository.findFirstByEmployeeUserIdAndSkillIdOrderByCreatedAtAsc(actorId, skill.getId()).orElse(null);
-        if (already != null) {
-            already.setProficiencyLevelId(level.getId());
-            already.setProficiencyLevel(level.getName());
-            repository.save(already);
-            return toResponse(already, Map.of(skill.getId(), skill.getName()), Map.of(level.getId(), level.getName()));
+        // A skill can be listed only once, and adding never changes an existing entry: someone who forgot they had
+        // listed a skill would silently overwrite its level. Add Skill offers to update that entry instead.
+        if (repository.existsByEmployeeUserIdAndSkillId(actorId, skill.getId())) {
+            throw duplicate(skill);
         }
         EmployeeSkill entity = EmployeeSkill.builder()
                 .employeeUserId(actorId)

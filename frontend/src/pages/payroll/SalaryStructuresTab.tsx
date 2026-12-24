@@ -230,7 +230,7 @@ function StructureEditorScreen({ structure, catalog, onClose, onSaved }: {
         ? await payrollApi.updateSalaryStructure(structure.id, payload, token)
         : await payrollApi.createSalaryStructure(payload, token);
       onSaved(saved);
-      showToast('success', structure ? 'Salary structure updated - takes effect on employees\' next payroll regenerate' : 'Salary structure created');
+      showToast('success', structure ? 'Salary structure updated - takes effect the next time payroll is processed' : 'Salary structure created');
       onClose();
     } catch (e) {
       showToast('error', e instanceof Error ? e.message : 'Failed to save structure');
@@ -263,8 +263,8 @@ function StructureEditorScreen({ structure, catalog, onClose, onSaved }: {
     >
       {structure && (
         <div className="nf-pr-ednote">
-          Changes apply going forward only: already-generated payslips keep their original amounts.
-          Every employee currently on this structure picks up the new components on their next payroll regenerate.
+          Changes apply going forward only: payslips in locked months keep their original amounts.
+          Every employee currently on this structure gets the new components the next time payroll is processed.
         </div>
       )}
       <div className="nf-pr-edwrap">

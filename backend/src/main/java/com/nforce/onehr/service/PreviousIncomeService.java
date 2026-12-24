@@ -1,5 +1,6 @@
 package com.nforce.onehr.service;
 
+import com.nforce.onehr.security.EffectivePermissionService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -34,6 +35,8 @@ public class PreviousIncomeService {
 
     private final JdbcTemplate jdbc;
     private final AuditService auditService;
+    private final NotificationService notificationService;
+    private final EffectivePermissionService effectivePermissionService;
 
     @Transactional(readOnly = true)
     public Grid grid(UUID employeeId, int fy) {
@@ -71,6 +74,7 @@ public class PreviousIncomeService {
         }
         if (admin) auditService.log(actor, "PREVIOUS_INCOME_ENTERED", employeeId, null,
                 "{\"fy\":" + fy + ",\"months\":" + input.size() + "}");
+        else if (!input.isEmpty()) notifyReviewers(employeeId, fy, input.size());
         return grid(employeeId, fy);
     }
 
@@ -78,9 +82,29 @@ public class PreviousIncomeService {
     public Grid approve(UUID employeeId, int fy, UUID admin) {
         int n = jdbc.update("UPDATE previous_employment SET status = 'APPROVED', approved_by = ? WHERE employee_user_id = ? AND fy_start_year = ? AND status = 'PENDING'",
                 admin, employeeId, fy);
-        if (n > 0) auditService.log(admin, "PREVIOUS_INCOME_APPROVED", employeeId, null, "{\"fy\":" + fy + ",\"months\":" + n + "}");
+        if (n > 0) {
+            auditService.log(admin, "PREVIOUS_INCOME_APPROVED", employeeId, null, "{\"fy\":" + fy + ",\"months\":" + n + "}");
+            notificationService.send(employeeId, "PREVIOUS_INCOME", "Previous income approved",
+                    "Your previous employment income for " + fyLabel(fy) + " was approved (" + months(n) + "). It now counts in your income tax.",
+                    "/myfinances/tax/previous-income");
+        }
         return grid(employeeId, fy);
     }
+
+    /** Whoever can approve it on Employee Finances, never the employee who submitted it. */
+    private void notifyReviewers(UUID employeeId, int fy, int months) {
+        String name = jdbc.queryForList("SELECT full_name FROM employees WHERE user_id = ?", String.class, employeeId).stream().findFirst().orElse("An employee");
+        for (UUID reviewer : effectivePermissionService.activeUserIdsWithAuthority("finance", "CONFIGURE", "ALL")) {
+            if (reviewer.equals(employeeId)) continue;
+            notificationService.send(reviewer, "PREVIOUS_INCOME", "Previous income waiting for approval",
+                    name + " submitted previous employment income for " + fyLabel(fy) + " (" + months(months) + ").",
+                    "/finances/" + employeeId + "?view=previous");
+        }
+    }
+
+    private static String fyLabel(int fy) { return "FY " + fy + "-" + String.valueOf(fy + 1).substring(2); }
+
+    private static String months(int n) { return n + (n == 1 ? " month" : " months"); }
 
     @Transactional(readOnly = true)
     public Approved approved(UUID employeeId, int fy) {

@@ -1,6 +1,7 @@
 package com.nforce.onehr.service;
 
 import com.nforce.onehr.dto.payroll.EmployeeFinancialDetailsResponse;
+import com.nforce.onehr.dto.payroll.MissingBankDetailsEntry;
 import com.nforce.onehr.dto.payroll.UpdateEmployeeFinancialDetailsRequest;
 import com.nforce.onehr.entity.Employee;
 import com.nforce.onehr.entity.User;
@@ -11,6 +12,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -36,28 +38,84 @@ public class EmployeeFinancialDetailsService {
     private final AuditService auditService;
     private final AuditSnapshotSerializer auditSnapshot;
 
+    /** The unmasked bank and statutory details of one employee (Employee Finances → Bank &amp; Statutory, and the
+     * import wizard's per-row read). An unmasked view is recorded as USER_SENSITIVE_DATA_VIEWED, like ProfileService's. */
     @Transactional(readOnly = true)
-    public EmployeeFinancialDetailsResponse get(UUID employeeId) {
+    public EmployeeFinancialDetailsResponse get(UUID employeeId, String viewerEmail) {
         Employee employee = requireEmployee(employeeId);
+        List<String> fields = sensitiveFields(employee);
+        if (!fields.isEmpty()) {
+            auditService.log(requireActor(viewerEmail).getId(), SENSITIVE_VIEWED, employeeId,
+                    null, viewedJson(fields, SOURCE_EMPLOYEE_FINANCES));
+        }
         return toResponse(employee);
     }
 
     // Keka restyle — "Financial Information" report (§3.6): every employee's bank/PAN/UAN/ESI
-    // details in one table, same unmasked admin view as the single-employee read above.
+    // details in one table, same unmasked admin view as the single-employee read above, so each
+    // employee whose sensitive data is in it gets their own audit entry (whose data, not just "a report").
     @Transactional(readOnly = true)
-    public List<EmployeeFinancialDetailsResponse> listAll() {
+    public List<EmployeeFinancialDetailsResponse> listAll(String viewerEmail) {
+        List<Employee> employees = employeeRepository.findAll();
+        List<AuditService.Target> viewed = new ArrayList<>();
+        for (Employee e : employees) {
+            List<String> fields = sensitiveFields(e);
+            if (!fields.isEmpty()) viewed.add(new AuditService.Target(e.getUserId(), viewedJson(fields, SOURCE_REPORT)));
+        }
+        if (!viewed.isEmpty()) auditService.logAll(requireActor(viewerEmail).getId(), SENSITIVE_VIEWED, viewed);
+        return employees.stream().map(this::toResponse).collect(Collectors.toList());
+    }
+
+    /** US-F03 — employees whose payroll bank details are incomplete. Names and which fields are
+     * missing only: the list never needs the values, so it carries none and is not a sensitive view. */
+    @Transactional(readOnly = true)
+    public List<MissingBankDetailsEntry> listMissingBank() {
         return employeeRepository.findAll().stream()
-                .map(this::toResponse)
+                .map(e -> {
+                    List<String> missing = new ArrayList<>();
+                    if (blank(e.getBankAccountNumber())) missing.add("bankAccountNumber");
+                    if (blank(e.getBankName())) missing.add("bankName");
+                    if (blank(e.getBankIfsc())) missing.add("bankIfsc");
+                    return missing.isEmpty() ? null
+                            : new MissingBankDetailsEntry(e.getUserId(), e.getEmployeeCode(), e.getFullName(), missing);
+                })
+                .filter(java.util.Objects::nonNull)
                 .collect(Collectors.toList());
     }
 
-    /** US-F03 — employees whose payroll bank details are incomplete. */
-    @Transactional(readOnly = true)
-    public List<EmployeeFinancialDetailsResponse> listMissingBank() {
-        return employeeRepository.findAll().stream()
-                .filter(e -> blank(e.getBankAccountNumber()) || blank(e.getBankName()) || blank(e.getBankIfsc()))
-                .map(this::toResponse)
-                .collect(Collectors.toList());
+    static final String SENSITIVE_VIEWED = "USER_SENSITIVE_DATA_VIEWED";
+    static final String SOURCE_EMPLOYEE_FINANCES = "Employee Finances";
+    static final String SOURCE_REPORT = "Financial Information report";
+
+    /** Names of the sensitive fields that hold a value: the audit entry lists these, never the values. */
+    static List<String> sensitiveFields(Employee e) {
+        List<String> fields = new ArrayList<>();
+        addIfPresent(fields, "bankAccountNumber", e.getBankAccountNumber());
+        addIfPresent(fields, "bankName", e.getBankName());
+        addIfPresent(fields, "bankIfsc", e.getBankIfsc());
+        addIfPresent(fields, "accountHolderName", e.getAccountHolderName());
+        addIfPresent(fields, "panNumber", e.getPanNumber());
+        addIfPresent(fields, "uanNumber", e.getUanNumber());
+        addIfPresent(fields, "esiNumber", e.getEsiNumber());
+        addIfPresent(fields, "pfNumber", e.getPfNumber());
+        addIfPresent(fields, "nameAsPerPf", e.getNameAsPerPf());
+        addIfPresent(fields, "professionalTaxNumber", e.getProfessionalTaxNumber());
+        return fields;
+    }
+
+    private static void addIfPresent(List<String> fields, String name, String value) {
+        if (!blank(value)) fields.add(name);
+    }
+
+    private String viewedJson(List<String> fields, String source) {
+        Map<String, Object> after = new LinkedHashMap<>();
+        after.put("fields", fields);
+        after.put("source", source);
+        return auditSnapshot.toJson(after);
+    }
+
+    private User requireActor(String email) {
+        return userRepository.findByEmail(email).orElseThrow(() -> new IllegalStateException("Actor not found"));
     }
 
     private static boolean blank(String s) { return s == null || s.isBlank(); }
@@ -81,16 +139,15 @@ public class EmployeeFinancialDetailsService {
         if (req.getPanNumber() != null) employee.setPanNumber(req.getPanNumber().trim().toUpperCase());
         if (req.getUanNumber() != null) employee.setUanNumber(req.getUanNumber().trim());
         if (req.getEsiNumber() != null) employee.setEsiNumber(req.getEsiNumber().trim());
-        employee.setPfEnabled(req.isPfEnabled());
+        if (req.getPfEnabled() != null) employee.setPfEnabled(req.getPfEnabled());
         if (req.getPfNumber() != null) employee.setPfNumber(req.getPfNumber().trim());
         if (req.getPfRegistrationDate() != null) employee.setPfRegistrationDate(req.getPfRegistrationDate());
         if (req.getNameAsPerPf() != null) employee.setNameAsPerPf(req.getNameAsPerPf().trim());
-        employee.setEsiEnabled(req.isEsiEnabled());
+        if (req.getEsiEnabled() != null) employee.setEsiEnabled(req.getEsiEnabled());
         if (req.getProfessionalTaxNumber() != null) employee.setProfessionalTaxNumber(req.getProfessionalTaxNumber().trim());
         employeeRepository.save(employee);
 
-        User actor = userRepository.findByEmail(actorEmail)
-                .orElseThrow(() -> new IllegalStateException("Actor not found"));
+        User actor = requireActor(actorEmail);
         String after = auditSnapshot.toJson(snapshot(employee));
         // targetId is the employee's own id directly — AuditTargetResolver's default fallback
         // (no LEAVE_REQUEST_/EXPENSE_/ATTENDANCE_ prefix match) treats it as exactly that.

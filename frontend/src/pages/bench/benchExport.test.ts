@@ -5,7 +5,7 @@ import { toExportRows } from './benchExport';
 
 const row = (over: Partial<BenchListRow> = {}): BenchListRow => ({
   id: '1', employeeId: 'e1', employeeName: 'Ann', reasonCode: 'PROJECT_ENDED', startDate: '2026-09-02',
-  daysOnBench: 40, agingBucket: '31-60 days', matchScore: 2, skills: ['Java (4/5)', 'SQL (3/5)'], ...over,
+  daysOnBench: 40, agingBucket: '31-60 days', matchScore: 2, skills: ['Java (4/5)', 'SQL (3/5)'], employeeActive: true, ...over,
 });
 
 describe('toExportRows', () => {

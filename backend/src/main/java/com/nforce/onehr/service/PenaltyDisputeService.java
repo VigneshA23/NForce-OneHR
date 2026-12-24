@@ -14,6 +14,7 @@ import com.nforce.onehr.repository.AttendancePenaltyRepository;
 import com.nforce.onehr.repository.EmployeeManagerHistoryRepository;
 import com.nforce.onehr.repository.EmployeeRepository;
 import com.nforce.onehr.repository.PayslipRepository;
+import com.nforce.onehr.repository.UserRepository;
 import com.nforce.onehr.security.EffectivePermissionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -27,6 +28,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -65,6 +67,7 @@ public class PenaltyDisputeService {
     private final AuditService auditService;
     private final EffectivePermissionService effectivePermissionService;
     private final AuditSnapshotSerializer auditSnapshot;
+    private final UserRepository userRepository;
 
     /** The audit log's before/after columns are JSONB, so a status goes in as a JSON document, not bare text. */
     private String statusJson(String status) {
@@ -117,9 +120,28 @@ public class PenaltyDisputeService {
             notificationService.send(UUID.fromString(manager.getUserId()), "ATTENDANCE_PENALTY_DISPUTE_RAISED",
                     "Penalty dispute to review",
                     actor.getFullName() + " disputed the attendance penalty for " + penalty.getIncidentDate().format(DATE_FMT) + ".",
-                    "/my-team");
+                    "/my-team?tab=penalties");
+        } else {
+            notifyHr(actor.getUserId(), actor.getFullName() + " disputed the attendance penalty for "
+                    + penalty.getIncidentDate().format(DATE_FMT) + ". There is no manager to review it first, so it needs your decision.");
         }
         return toResponse(dispute, penalty, actor);
+    }
+
+    /**
+     * Tells the people who can make the final decision that a dispute has reached them: HR Admins who
+     * hold the deciding permission, or everyone who holds it when no HR Admin does. Never the employee
+     * who raised it - they cannot decide their own dispute.
+     */
+    private void notifyHr(UUID employeeUserId, String message) {
+        Set<UUID> deciders = new LinkedHashSet<>(effectivePermissionService.activeUserIdsWithAuthority("attendance", "EDIT", "ALL"));
+        deciders.remove(employeeUserId);
+        Set<UUID> recipients = new LinkedHashSet<>(deciders);
+        recipients.retainAll(userRepository.findActiveHrAdminUserIds());
+        for (UUID recipient : recipients.isEmpty() ? deciders : recipients) {
+            notificationService.send(recipient, "ATTENDANCE_PENALTY_DISPUTE_RAISED", "Penalty dispute awaiting your decision",
+                    message, "/my-team?tab=penalties");
+        }
     }
 
     /** Approver queue: the caller's direct reports' disputes awaiting the manager, plus (HR) those awaiting HR. */
@@ -165,6 +187,11 @@ public class PenaltyDisputeService {
                 auditSnapshot.toJson(Map.of("status", AttendancePenaltyDispute.PENDING_HR, "recommendation", String.valueOf(req.getRecommendation()))));
         notificationService.send(dispute.getEmployeeUserId(), "ATTENDANCE_PENALTY_DISPUTE_FORWARDED",
                 "Penalty dispute sent to HR", "Your manager reviewed your penalty dispute and sent it to HR for the final decision.", "/attendance?tab=penalties");
+        String employeeName = employeeRepository.findById(dispute.getEmployeeUserId()).map(Employee::getFullName).orElse("An employee");
+        String penaltyDate = penaltyRepository.findById(dispute.getPenaltyId())
+                .map(p -> " for " + p.getIncidentDate().format(DATE_FMT)).orElse("");
+        notifyHr(dispute.getEmployeeUserId(), actor.getFullName() + " reviewed " + employeeName + "'s dispute of the attendance penalty"
+                + penaltyDate + " and sent it to HR. It needs your decision.");
         return toResponse(dispute);
     }
 

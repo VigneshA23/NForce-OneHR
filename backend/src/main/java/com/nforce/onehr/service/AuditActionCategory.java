@@ -30,7 +30,7 @@ public enum AuditActionCategory {
             // USER_UPDATED, which is classified as HR_OPERATIONAL (Employee Management) instead
             // — see below. AuthService's login and password self-service events are intentionally
             // absent — see class Javadoc.
-            "USER_CREATED", "PASSWORD_RESET",
+            "USER_CREATED", "PASSWORD_RESET", "USER_UNLOCKED",
             "USER_ACTIVATED", "USER_DEACTIVATED", "USER_SOFT_DELETED", "USER_RESTORED",
             // UserManagementService's role-change block, split out from the generic USER_UPDATED
             // it used to fall under (that one stays HR_OPERATIONAL for ordinary field edits) —
@@ -71,7 +71,7 @@ public enum AuditActionCategory {
             // AssetService — ASSET_REQUEST_SUBMITTED (self-submitted) intentionally omitted
             "ASSET_REQUEST_APPROVED", "ASSET_REQUEST_REJECTED",
             "ASSET_CREATED", "ASSETS_BULK_CREATED", "ASSET_ASSIGNED", "ASSET_REASSIGNED", "ASSET_RETURNED",
-            "ASSET_RETIRED", "ASSET_DELETED", "ASSET_REQUEST_FULFILLED",
+            "ASSET_RETIRED", "ASSET_DELETED", "ASSET_UPDATED", "ASSET_REPAIRED", "ASSET_REQUEST_FULFILLED",
             // EmployeeService — HR Admin's employee create/update path
             "EMPLOYEE_CREATED", "EMPLOYEE_UPDATED",
             // ProfileService — HR correcting an employee's name, date of birth, gender or marital status from their
@@ -141,6 +141,10 @@ public enum AuditActionCategory {
             "APPROVAL_DELEGATION_CREATED", "APPROVAL_DELEGATION_REVOKED",
             // OptionalHolidayService - LV-14 a location's optional-holiday allowance and approval setting.
             "OPTIONAL_HOLIDAY_SETTINGS_UPDATED",
+            // HolidayService - a location's holidays added, changed or removed.
+            "HOLIDAY_CREATED", "HOLIDAY_UPDATED", "HOLIDAY_DELETED",
+            // CompOffService - a Comp-Off balance changed by hand, with the reason.
+            "COMP_OFF_ADJUSTED",
             // SalaryStructureService — Payroll Epic (ONEHR-579) US-C01: defining a Salary
             // Structure template is HR configuration, not a self-submitted request, same
             // treatment as LeaveTypeService above.
@@ -187,9 +191,9 @@ public enum AuditActionCategory {
             // HelpdeskService — ticket-created and reply actions are self-submitted/mixed-sender
             // (like the other *_SUBMITTED actions above) and are intentionally omitted; only the
             // two actions that are always an HR/Super Admin operational decision are included.
-            "HELPDESK_TICKET_STATUS_CHANGED", "HELPDESK_TICKET_ASSIGNED",
+            "HELPDESK_TICKET_STATUS_CHANGED", "HELPDESK_TICKET_ASSIGNED", "HELPDESK_TICKET_PRIORITY_CHANGED",
             // BenchStatusService — HR Admin marking/ending an employee's bench status
-            "BENCH_STATUS_CHANGE", "INTERNAL_OPPORTUNITY_CLOSED",
+            "BENCH_STATUS_CHANGE", "INTERNAL_OPPORTUNITY_CLOSED", "PROJECT_ALLOCATION_REMOVED",
             // Talent & Skills (SkillMasterService/ProficiencyLevelService/CertificateCategoryService
             // /SkillRequestService) — Settings configuration changes, same treatment as
             // PenalizationPolicyService/LeaveTypeService above (both HR Admin and Super Admin see

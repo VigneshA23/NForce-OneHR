@@ -85,19 +85,15 @@ class KudosNotificationTest {
     }
 
     @Test
-    @DisplayName("a kudos notification offers no related page, because none exists")
-    void kudosNotificationHasNoLinkPath() {
+    @DisplayName("a kudos notification opens the recipient's own Kudos tab")
+    void kudosNotificationOpensTheKudosTab() {
         kudosService.send(request(), senderEmail);
 
         ArgumentCaptor<String> linkPath = ArgumentCaptor.forClass(String.class);
         verify(notificationService).send(eq(recipientId), eq("KUDOS"), anyString(), anyString(),
                 linkPath.capture());
 
-        // Null rather than a guess. KudosController exposes /received and kudosApi has received(),
-        // but no page renders either, so there is genuinely nowhere to send them. NotificationsPage
-        // hides the button when linkPath is null, which is the behaviour the bug report asked for
-        // when no related page exists.
-        assertThat(linkPath.getValue()).isNull();
+        assertThat(linkPath.getValue()).isEqualTo("/profile?tab=kudos");
     }
 
     @Test
@@ -109,9 +105,7 @@ class KudosNotificationTest {
         verify(notificationService).send(any(UUID.class), anyString(), anyString(), anyString(),
                 linkPath.capture());
 
-        // The exact regression: /my-team is where kudos are sent FROM. Pinned separately from the
-        // null assertion so that if somebody later adds a real destination, this still guards
-        // against reaching for the old wrong one.
+        // The exact regression: /my-team is where kudos are sent FROM.
         assertThat(linkPath.getValue()).isNotEqualTo("/my-team");
     }
 
@@ -124,8 +118,6 @@ class KudosNotificationTest {
         verify(notificationService).send(any(UUID.class), anyString(), anyString(),
                 message.capture(), any());
 
-        // With no page to open, the notification text is the whole of what the recipient gets, so
-        // it has to stand on its own.
         assertThat(message.getValue()).contains("Vyshnavi Guthala").contains("Great Work");
     }
 
@@ -145,15 +137,12 @@ class KudosNotificationTest {
     }
 
     @Test
-    @DisplayName("unused list endpoints exist, which is why there is no page to link to")
-    void receivedKudosAreQueryableButNotRendered() {
+    @DisplayName("someone with no kudos gets an empty list")
+    void noKudosIsAnEmptyList() {
         when(kudosRepository.findByToUserIdOrderByCreatedAtDesc(recipientId)).thenReturn(List.of());
         when(userRepository.findByEmail("recipient@nforceone.com")).thenReturn(Optional.of(
                 User.builder().id(recipientId).email("recipient@nforceone.com").build()));
 
-        // Documents why linkPath is null rather than pointing somewhere: the data is reachable, the
-        // UI for it simply does not exist yet. When a page is built, this test is the breadcrumb
-        // back to the decision.
         assertThat(kudosService.listReceived("recipient@nforceone.com")).isEmpty();
     }
 }

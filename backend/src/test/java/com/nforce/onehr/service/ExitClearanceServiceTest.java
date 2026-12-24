@@ -130,6 +130,18 @@ class ExitClearanceServiceTest {
     }
 
     @Test
+    void lastTaskClearedAfterTheEmployeeLeft_completesTheExit() {
+        exit.setFinalLwd(today.minusDays(4));
+        exit.setExitedAt(java.time.LocalDateTime.now().minusDays(4));
+        ExitClearanceTask a = task("HR", false);
+        when(taskRepository.findByCaseIdOrderByCreatedAtAsc(exit.getId())).thenReturn(List.of(a));
+        service.update(a.getId(), new ClearanceUpdateRequest("CLEARED", null, null), email(hrId));
+        assertEquals(ExitCase.COMPLETED, exit.getStatus());
+        assertNotNull(exit.getClosedAt());
+        assertNotNull(exit.getClearanceCompletedAt());
+    }
+
+    @Test
     void aTaskStillOpen_keepsTheCaseApproved() {
         ExitClearanceTask a = task("HR", false);
         ExitClearanceTask b = task("FINANCE", false);

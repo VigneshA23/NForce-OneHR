@@ -10,6 +10,8 @@ import { useAuthStore } from '../store/authStore';
 import { useCan } from '../lib/access';
 import { employeesApi, type EmployeeRecord, type UpdateEmployeePayload } from '../api/employees';
 import { orgApi } from '../api/org';
+import { getDepartmentOptions, getDesignationOptions } from './user-management/orgOptionsHelpers';
+import { organisationError } from './user-management/editLogic';
 import { inactiveDimStyle, InactiveEditBanner, InactiveFieldsConfirm } from '../components/EmployeeStatus';
 
 const EMPLOYMENT_TYPES = ['FULL_TIME', 'PART_TIME', 'CONTRACT', 'INTERN'];
@@ -34,15 +36,6 @@ type SortKey = 'fullName' | 'departmentName' | 'designationName' | 'locationName
 function SortIcon({ active, dir }: { active: boolean; dir: 'asc' | 'desc' }) {
   if (!active) return <ChevronDown size={11} style={{ opacity: 0.3 }} />;
   return dir === 'asc' ? <ChevronUp size={11} style={{ color: 'var(--brand)' }} /> : <ChevronDown size={11} style={{ color: 'var(--brand)' }} />;
-}
-
-// Department/Designation/Location dropdowns must only offer records still assignable for a NEW
-// selection — a deactivated (not deleted) master row shouldn't be pickable going forward. A
-// hard-deleted row never reaches here at all: it's physically gone from what the list endpoint
-// returns. `currentId` keeps this employee's EXISTING value visible/selected even if it was since
-// deactivated, rather than silently dropping it from the options.
-function assignableOptions<T extends { id: string; active?: boolean }>(rows: T[], currentId: string | null | undefined): T[] {
-  return rows.filter(r => r.active !== false || r.id === currentId);
 }
 
 // ─── Creatable Location Select ────────────────────────────────────────────────
@@ -151,17 +144,18 @@ export function EditModal({ emp, onClose, onUpdated, token }: { emp: EmployeeRec
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    // While these fields are locked (inactive employee, box not ticked) they can't be corrected here, so they aren't checked.
+    const problem = employmentFieldsLocked ? null : organisationError(emp, form);
+    if (problem) { setError(problem); return; }
     setSubmitting(true); setError(null);
     try {
-      const updated = await employeesApi.update(emp.userId, { ...form, confirmInactiveEdit }, token);
+      const updated = await employeesApi.update(emp.userId, { ...form, confirmInactiveEdit, clearBusinessUnit: !!emp.businessUnitId && !form.businessUnitId }, token);
       onUpdated(updated);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Update failed');
     } finally { setSubmitting(false); }
   }
-
-  const canSave = !(submitting || employmentFieldsLocked);
 
   return createPortal(
     <div className="nf-ee-overlay" role="presentation">
@@ -211,16 +205,18 @@ export function EditModal({ emp, onClose, onUpdated, token }: { emp: EmployeeRec
                 </div>
                 <div className="nf-ee-f">
                   <label className="nf-ee-l">Department</label>
-                  <select className="nf-ee-in" disabled={employmentFieldsLocked} value={form.departmentId ?? ''} onChange={e => setForm(f => ({ ...f, departmentId: e.target.value || undefined }))}>
-                    <option value="">None</option>
-                    {assignableOptions(opts.departments, form.departmentId).map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                  <select className="nf-ee-in" disabled={employmentFieldsLocked} value={form.departmentId ?? ''} onChange={e => setForm(f => ({ ...f, departmentId: e.target.value || undefined, designationId: undefined }))}>
+                    {!emp.departmentId && <option value="">None</option>}
+                    {getDepartmentOptions(opts.departments, form.departmentId).map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}
                   </select>
                 </div>
                 <div className="nf-ee-f full">
                   <label className="nf-ee-l">Designation</label>
-                  <select className="nf-ee-in" disabled={employmentFieldsLocked} value={form.designationId ?? ''} onChange={e => setForm(f => ({ ...f, designationId: e.target.value || undefined }))}>
-                    <option value="">None</option>
-                    {assignableOptions(opts.designations, form.designationId).map((d: any) => <option key={d.id} value={d.id}>{d.title}</option>)}
+                  <select className="nf-ee-in" disabled={employmentFieldsLocked || !form.departmentId} value={form.designationId ?? ''} onChange={e => setForm(f => ({ ...f, designationId: e.target.value || undefined }))}>
+                    {!(emp.designationId && form.designationId) && (
+                      <option value="">{!form.departmentId ? 'Select a Department first' : emp.designationId ? 'Select a Designation' : 'None'}</option>
+                    )}
+                    {getDesignationOptions(opts.designations, form.designationId, form.departmentId).map((d: any) => <option key={d.id} value={d.id}>{d.title}</option>)}
                   </select>
                 </div>
               </div>
@@ -272,7 +268,7 @@ export function EditModal({ emp, onClose, onUpdated, token }: { emp: EmployeeRec
 
           <div className="nf-ee-foot">
             <button type="button" className="nf-ee-cancel" onClick={onClose}>Cancel</button>
-            <button type="submit" className="nf-ee-save" disabled={!canSave}>{submitting ? 'Saving…' : 'Save Changes'}</button>
+            <button type="submit" className="nf-ee-save" disabled={submitting}>{submitting ? 'Saving…' : 'Save Changes'}</button>
           </div>
         </form>
       </div>

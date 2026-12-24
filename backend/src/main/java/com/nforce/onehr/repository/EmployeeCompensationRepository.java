@@ -54,4 +54,8 @@ public interface EmployeeCompensationRepository extends JpaRepository<EmployeeCo
          + "WHERE c.effectiveFrom <= :end AND (c.effectiveTo IS NULL OR c.effectiveTo >= :start) "
          + "ORDER BY c.effectiveFrom DESC")
     List<EmployeeCompensation> findAllEffectiveBetween(@Param("start") LocalDate start, @Param("end") LocalDate end);
+
+    /** Current (and future-dated) salaries on one structure. */
+    @Query("SELECT c FROM EmployeeCompensation c WHERE c.structure.id = :structureId AND c.effectiveTo IS NULL")
+    List<EmployeeCompensation> findCurrentByStructureId(@Param("structureId") UUID structureId);
 }

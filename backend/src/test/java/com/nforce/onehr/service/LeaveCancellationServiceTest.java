@@ -269,18 +269,67 @@ class LeaveCancellationServiceTest {
         LeaveRequest r = approved(unpaid, today.minusDays(10), 2);
         PayrollRun run = PayrollRun.builder().id(UUID.randomUUID()).payGroupId(UUID.randomUUID())
                 .cycleStart(r.getStartDate().minusDays(5)).cycleEnd(r.getEndDate().plusDays(5)).status(PayrollRunStatus.LOCKED).build();
-        Payslip slip = Payslip.builder().payrollRun(run).cycleDays(30).grossPay(new BigDecimal("30000")).build();
+        Payslip slip = Payslip.builder().id(UUID.randomUUID()).payrollRun(run).cycleDays(30).grossPay(new BigDecimal("30000")).lopDays(new BigDecimal("2.00")).build();
         when(payslipRepository.findVisibleForEmployeeBetween(any(), any(), any(), any())).thenReturn(List.of(slip));
         Arrears arrears = Arrears.builder().id(UUID.randomUUID()).build();
-        when(arrearsService.createPending(any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(arrears);
+        when(arrearsService.createPending(any(), any(), any(), any(), any(), any(), any(), any(), any(), any())).thenReturn(arrears);
 
         service.cancel(r.getId(), new CancelLeaveRequest(null, null, "Worked these days"), "hr@test.com");
 
         verify(arrearsService).createPending(eq(employeeId), eq(run.getPayGroupId()), eq(new BigDecimal("2000.00")), any(),
-                eq("LEAVE_CANCEL"), eq(run.getCycleStart()), eq(run.getCycleEnd()), eq("hr@test.com"));
+                eq("LEAVE_CANCEL"), eq(run.getCycleStart()), eq(run.getCycleEnd()), isNull(), argThat(d -> d.compareTo(new BigDecimal("2")) == 0), eq("hr@test.com"));
         LeaveCancellation c = savedCancellation();
         assertEquals(LeaveCancellation.PAYROLL_ARREARS, c.getPayrollFlag());
         assertEquals(arrears.getId(), c.getArrearsId());
+    }
+
+    /** A five day leave (Mon-Fri) over a cycle that ended on the Wednesday; 30,000 a month over 30 days = 1,000 a day. */
+    private Payslip lockedCycleEndingOnDayThree(LeaveRequest r, String lopDays, String details) {
+        PayrollRun run = PayrollRun.builder().id(UUID.randomUUID()).payGroupId(UUID.randomUUID())
+                .cycleStart(r.getStartDate().minusDays(27)).cycleEnd(r.getStartDate().plusDays(2)).status(PayrollRunStatus.LOCKED).build();
+        Payslip slip = Payslip.builder().id(UUID.randomUUID()).payrollRun(run).cycleDays(30).grossPay(new BigDecimal("30000"))
+                .lopDays(new BigDecimal(lopDays)).calculationDetails(details).build();
+        when(payslipRepository.findVisibleForEmployeeBetween(any(), any(), any(), any())).thenReturn(List.of(slip));
+        when(arrearsService.createPending(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(Arrears.builder().id(UUID.randomUUID()).build());
+        return slip;
+    }
+
+    private void verifyArrears(Payslip slip, String amount) {
+        verify(arrearsService).createPending(eq(employeeId), any(), eq(new BigDecimal(amount)), any(), eq("LEAVE_CANCEL"),
+                eq(slip.getPayrollRun().getCycleStart()), eq(slip.getPayrollRun().getCycleEnd()), any(), any(), any());
+    }
+
+    @Test
+    void unpaidLeaveOverTwoCyclesGivesBackOnlyTheDaysTheLockedCycleDeducted() {
+        LeaveRequest r = approved(unpaid, nextMonday(today.minusDays(40)), 5);
+        Payslip slip = lockedCycleEndingOnDayThree(r, "3.00", new PayslipCalculationDetails(List.of(), java.util.Map.of(),
+                java.util.Map.of(r.getId().toString(), new BigDecimal("3"))).toJson());
+
+        service.cancel(r.getId(), new CancelLeaveRequest(null, null, "Worked these days"), "hr@test.com");
+
+        verifyArrears(slip, "3000.00"); // the other two days belong to the cycle that is not processed yet
+    }
+
+    @Test
+    void unpaidLeaveDeductedInFullByAnOldPayslipGivesEveryDayBack() {
+        LeaveRequest r = approved(unpaid, nextMonday(today.minusDays(40)), 5);
+        Payslip slip = lockedCycleEndingOnDayThree(r, "5.00", null);
+
+        service.cancel(r.getId(), new CancelLeaveRequest(null, null, "Worked these days"), "hr@test.com");
+
+        verifyArrears(slip, "5000.00");
+    }
+
+    @Test
+    void daysAlreadyGivenBackByAReversalAreNotPaidAgainWhenTheLeaveIsCancelled() {
+        LeaveRequest r = approved(unpaid, nextMonday(today.minusDays(40)), 5);
+        Payslip slip = lockedCycleEndingOnDayThree(r, "5.00", null);
+        when(arrearsService.lopDaysGivenBack(List.of(slip))).thenReturn(java.util.Map.of(slip.getId(), new BigDecimal("4.00")));
+
+        service.cancel(r.getId(), new CancelLeaveRequest(null, null, "Worked these days"), "hr@test.com");
+
+        verifyArrears(slip, "1000.00");
     }
 
     @Test
@@ -440,6 +489,8 @@ class LeaveCancellationServiceTest {
 
         assertEquals(LeaveCancellation.WITHDRAWN, pending.getStatus());
         assertEquals("APPROVED", r.getStatus());
+        // The approver who was asked to decide it learns there is nothing left to decide.
+        verify(notificationService, times(1)).send(eq(managerId), eq("LEAVE_CANCELLATION_WITHDRAWN"), any(), contains("The leave stands"), any());
     }
 
     // ── what remains ──

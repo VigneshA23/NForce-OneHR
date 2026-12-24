@@ -18,6 +18,10 @@ public class PayrollRunSummaryResponse {
     private int exits;
     private int calendarDays;
     private int processedCount;
+    /** Employed in the cycle but not paid by this run, with the reason: shown so nobody is missed. */
+    private java.util.List<com.nforce.onehr.service.PayrollRunEligibilityService.NotCovered> notCovered;
+    /** Other pay groups with people employed in the cycle; each needs its own run. */
+    private java.util.List<com.nforce.onehr.service.PayrollRunEligibilityService.OtherPayGroup> otherPayGroups;
 
     private BigDecimal employeeDeposit;
     private BigDecimal totalDeductions;

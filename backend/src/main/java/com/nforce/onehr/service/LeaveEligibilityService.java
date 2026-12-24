@@ -198,6 +198,20 @@ public class LeaveEligibilityService {
         return availability(employeeUserId, type, date).available();
     }
 
+    /** {@link #isEligible(UUID, LeaveType)} for many employees at once, without a query per employee. */
+    @Transactional(readOnly = true)
+    public Set<UUID> eligibleEmployees(Collection<UUID> employeeUserIds, LeaveType type) {
+        LeavePlanCatalog catalog = planRuleService.catalog(employeeUserIds);
+        java.util.Map<UUID, LeaveEmployeeProfile> profiles = new java.util.HashMap<>();
+        employeeRepository.findLeaveProfiles().forEach(p -> profiles.put(p.userId(), p));
+        LocalDate today = today();
+        Set<UUID> out = new HashSet<>();
+        for (UUID id : employeeUserIds) {
+            if (applicableRule(catalog, id, profiles.get(id), type.getId(), today).isPresent()) out.add(id);
+        }
+        return out;
+    }
+
     /** {@code types} restricted to those the employee is eligible for today. */
     @Transactional(readOnly = true)
     public List<LeaveType> eligibleTypes(UUID employeeUserId, Collection<LeaveType> types) {

@@ -32,12 +32,10 @@ import java.util.stream.Collectors;
  * but only AFTER {@code recomputeWithDetails} has already read them — never before: a regenerate
  * resets review decisions, same as it resets payslips, but only once they've had their one chance
  * to affect this regenerate's numbers (a rejected leave request excluded from the sum, a
- * NO_ATTENDANCE item marked LOP added to it). Deleting up front, the way payslips themselves are
- * wiped, would destroy a decision before it could ever take effect — a real bug this design
- * deliberately avoids, not a hypothetical one. An employee excluded from the regenerate entirely
- * (a new "Hold processing" hold) never reaches {@link #generateItemsForEmployee} at all, so {@code
- * PayrollRunService#generateDraft} calls {@link #deleteItemsForEmployee} for them directly, or
- * their stale items would linger forever.
+ * NO_ATTENDANCE item marked LOP added to it). Decisions are carried over
+ * to the new items, so HR decides each day or penalty once per run however often it is processed. An
+ * employee excluded from the regenerate entirely (a new "Hold processing" hold) never reaches {@link
+ * #generateItemsForEmployee} at all: see {@link #deleteUndecidedExcept}.
  */
 @Service
 @RequiredArgsConstructor
@@ -57,16 +55,17 @@ public class PayrollRunReviewService {
     private final PayrollLopCalculationService lopCalculationService;
     private final LeaveDebtService leaveDebtService;
     private final LeaveBalanceRepository leaveBalanceRepository;
+    private final PayrollAbsenceLeaveService absenceLeaveService;
 
     @Transactional
     public void generateItemsForEmployee(PayrollRun run, UUID employeeId, PayCycleWindow window,
             PayrollLopCalculationResponse lop, List<LeaveRequest> unpaidLeaveRequests, List<AttendancePenalty> pendingPenalties) {
-        // Deleted here — AFTER the caller's PayrollLopCalculationService#recomputeWithDetails has
-        // already read this employee's OLD items (a rejected leave request, a MARK_LOP decision)
-        // to compute THIS regenerate's numbers — never before. Deleting up front, the way payslips
-        // themselves are wiped, would destroy a decision before it ever got a chance to take
-        // effect; this ordering is what actually makes "decide, then regenerate to bake it in"
-        // work, rather than silently discarding every decision on every regenerate.
+        // Rebuilt here — AFTER the caller's PayrollLopCalculationService#recomputeWithDetails has already read this
+        // employee's OLD items (a rejected leave request, a MARK_LOP decision) to compute THIS regenerate's numbers.
+        Map<String, PayrollRunReviewItem> decided = new HashMap<>();
+        for (PayrollRunReviewItem old : payrollRunReviewItemRepository.findByPayrollRunIdAndEmployeeId(run.getId(), employeeId)) {
+            if (!LeaveReviewDecision.PENDING.equals(old.getDecision())) decided.put(itemKey(old), old);
+        }
         payrollRunReviewItemRepository.deleteByPayrollRunIdAndEmployeeId(run.getId(), employeeId);
 
         List<PayrollRunReviewItem> items = new ArrayList<>();
@@ -99,6 +98,20 @@ public class PayrollRunReviewService {
                     .build());
         }
 
+        // A decision already made stays made: these are the same day / the same penalty, and the calculation above has
+        // just used it, so it is also the decision the payslip carries.
+        for (PayrollRunReviewItem item : items) {
+            PayrollRunReviewItem old = decided.get(itemKey(item));
+            if (old != null && !LeaveReviewDecision.REJECTED.equals(old.getDecision())) {
+                item.setDecision(old.getDecision());
+                item.setSelectedLeaveTypeId(old.getSelectedLeaveTypeId());
+                item.setComment(old.getComment());
+                item.setDecidedBy(old.getDecidedBy());
+                item.setDecidedAt(old.getDecidedAt());
+            }
+            item.setAppliedDecision(item.getDecision());
+        }
+
         // V365: leave taken beyond credits that will never arrive. HR's decision is kept apart (LeaveDebtSettlement),
         // so it survives this rebuild as long as the debt is still the same number of days.
         List<LeaveDebtService.ReviewLine> debts = leaveDebtService.reviewLines(run.getId(), employeeId, window.end());
@@ -128,6 +141,47 @@ public class PayrollRunReviewService {
         payrollRunReviewItemRepository.saveAll(items);
     }
 
+    /** The same day without attendance, or the same penalty for the same number of days. */
+    private static String itemKey(PayrollRunReviewItem i) {
+        if (PayrollReviewItemSourceType.PENALTY.equals(i.getSourceType())) {
+            return i.getSourceId() + "|" + (i.getDays() == null ? "0" : i.getDays().stripTrailingZeros().toPlainString());
+        }
+        return i.getStepType() + "|" + i.getItemDate();
+    }
+
+    /**
+     * Decisions made after Process Payroll that change loss of pay but are not in the payslip yet: a day marked (or no
+     * longer marked) as loss of pay, and a penalty that was rejected while its deduction is still in the payslip.
+     */
+    private static boolean notInPayslip(PayrollRunReviewItem i) {
+        if (PayrollRunReviewStepType.NO_ATTENDANCE.equals(i.getStepType())) {
+            return NoAttendanceReviewDecision.MARK_LOP.equals(i.getDecision())
+                    != NoAttendanceReviewDecision.MARK_LOP.equals(i.getAppliedDecision());
+        }
+        return PayrollReviewItemSourceType.PENALTY.equals(i.getSourceType()) && LeaveReviewDecision.REJECTED.equals(i.getDecision())
+                && i.getDays() != null && i.getDays().signum() > 0;
+    }
+
+    /**
+     * Employees whose payslip does not show the loss of pay it should: a decision above that came after the
+     * calculation, or an LOP figure (override, recompute, leave decided in this step) that changed since.
+     */
+    @Transactional(readOnly = true)
+    public Set<UUID> employeesToProcessAgain(PayrollRun run, List<Payslip> payslips) {
+        Map<UUID, BigDecimal> paidLop = new HashMap<>();
+        payslips.forEach(p -> paidLop.put(p.getEmployeeId(), p.getLopDays()));
+        Set<UUID> out = new LinkedHashSet<>();
+        for (String step : List.of(PayrollRunReviewStepType.NO_ATTENDANCE, PayrollRunReviewStepType.LEAVE_APPLIED)) {
+            payrollRunReviewItemRepository.findByPayrollRunIdAndStepType(run.getId(), step).stream()
+                    .filter(i -> paidLop.containsKey(i.getEmployeeId()) && notInPayslip(i))
+                    .forEach(i -> out.add(i.getEmployeeId()));
+        }
+        lopCalculationService.effectiveLopDays(paidLop.keySet(), run.getCycleStart(), run.getCycleEnd()).forEach((employeeId, days) -> {
+            if (days.compareTo(paidLop.get(employeeId)) != 0) out.add(employeeId);
+        });
+        return out;
+    }
+
     /**
      * PRK-03: builds the Leave Applied (penalty) and No Attendance review items for every employee the run covers,
      * right when the run is opened — so the step can be worked before Process Payroll. Also stores each employee's
@@ -147,12 +201,13 @@ public class PayrollRunReviewService {
         }
     }
 
-    /** Used for an employee EXCLUDED from a regenerate (e.g. a new "Hold processing" hold) — they
-     * never go through {@link #generateItemsForEmployee}, so their items from a prior regenerate
-     * would otherwise linger as stale PENDING rows blocking {@code PayrollRunService#submit}
-     * forever. A harmless no-op when there's nothing to delete. */
-    public void deleteItemsForEmployee(UUID runId, UUID employeeId) {
-        payrollRunReviewItemRepository.deleteByPayrollRunIdAndEmployeeId(runId, employeeId);
+    /**
+     * Drops the undecided items of everyone this run does not calculate (a processing hold, not employed in the cycle,
+     * another pay group): they never go through {@link #generateItemsForEmployee}, so the items would block the lock
+     * forever. Decisions already made are kept for when the employee is back in the run.
+     */
+    public void deleteUndecidedExcept(UUID runId, Collection<UUID> keepEmployeeIds) {
+        payrollRunReviewItemRepository.deletePendingExcept(runId, keepEmployeeIds.isEmpty() ? List.of(new UUID(0, 0)) : keepEmployeeIds);
     }
 
     public boolean isStepComplete(UUID runId, String stepType) {
@@ -297,6 +352,7 @@ public class PayrollRunReviewService {
         if (NoAttendanceReviewDecision.NO_ACTION.equals(req.getAction()) && (req.getComment() == null || req.getComment().isBlank())) {
             throw new IllegalArgumentException("comment is required for NO_ACTION");
         }
+        if (NoAttendanceReviewDecision.DEDUCT_FROM_LEAVE.equals(req.getAction())) requireLeaveFor(runId, List.of(item), req.getSelectedLeaveTypeId());
 
         User actor = requireActor(actorEmail);
         String before = auditSnapshot.toJson(itemSnapshot(item));
@@ -347,6 +403,7 @@ public class PayrollRunReviewService {
         if (items.stream().anyMatch(i -> !PayrollRunReviewStepType.NO_ATTENDANCE.equals(i.getStepType()))) {
             throw new IllegalArgumentException("One or more items are not NO_ATTENDANCE items");
         }
+        if (NoAttendanceReviewDecision.DEDUCT_FROM_LEAVE.equals(req.getAction())) requireLeaveFor(runId, items, req.getSelectedLeaveTypeId());
 
         User actor = requireActor(actorEmail);
         LocalDateTime decidedAt = LocalDateTime.now();
@@ -359,6 +416,52 @@ public class PayrollRunReviewService {
         stepService.touch(runId, PayrollRunStep.LEAVE_ATTENDANCE, actor.getId());
         recordStepIfComplete(runId, PayrollRunReviewStepType.NO_ATTENDANCE, actor.getId());
         return toResponses(payrollRunReviewItemRepository.findByIdIn(req.getItemIds()));
+    }
+
+    /** "Deduct from leave" is only accepted for days the balance covers, counting the days already decided that way in this run. */
+    private void requireLeaveFor(UUID runId, List<PayrollRunReviewItem> deciding, UUID leaveTypeId) {
+        LeaveType type = absenceLeaveService.requireDeductible(leaveTypeId);
+        Set<UUID> decidingIds = deciding.stream().map(PayrollRunReviewItem::getId).collect(Collectors.toSet());
+        Map<UUID, List<LocalDate>> dates = new LinkedHashMap<>();
+        deciding.forEach(i -> dates.computeIfAbsent(i.getEmployeeId(), k -> new ArrayList<>()).add(i.getItemDate()));
+        for (PayrollRunReviewItem i : payrollRunReviewItemRepository.findByPayrollRunIdAndStepType(runId, PayrollRunReviewStepType.NO_ATTENDANCE)) {
+            if (!decidingIds.contains(i.getId()) && dates.containsKey(i.getEmployeeId()) && leaveTypeId.equals(i.getSelectedLeaveTypeId())
+                    && NoAttendanceReviewDecision.DEDUCT_FROM_LEAVE.equals(i.getDecision())) dates.get(i.getEmployeeId()).add(i.getItemDate());
+        }
+        Set<UUID> shortOf = absenceLeaveService.shortOf(type, dates);
+        if (!shortOf.isEmpty()) {
+            throw new IllegalArgumentException("Not enough " + type.getName() + " for these days: " + namesOf(shortOf)
+                    + ". Choose another leave type or mark the days as LOP.");
+        }
+    }
+
+    /** Run locked: the days decided as "Deduct from leave" leave the balances. Stops the lock when a balance no longer covers them. */
+    @Transactional
+    public void applyLeaveDeductions(UUID runId, UUID actorId) {
+        record Key(UUID employee, UUID type) {}
+        Map<Key, List<LocalDate>> days = new LinkedHashMap<>();
+        for (PayrollRunReviewItem i : payrollRunReviewItemRepository.findByPayrollRunIdAndStepType(runId, PayrollRunReviewStepType.NO_ATTENDANCE)) {
+            if (!NoAttendanceReviewDecision.DEDUCT_FROM_LEAVE.equals(i.getDecision()) || i.getSelectedLeaveTypeId() == null) continue;
+            days.computeIfAbsent(new Key(i.getEmployeeId(), i.getSelectedLeaveTypeId()), k -> new ArrayList<>()).add(i.getItemDate());
+        }
+        Set<UUID> shortOf = new LinkedHashSet<>();
+        days.forEach((k, dates) -> {
+            if (!absenceLeaveService.debit(k.employee(), k.type(), dates, runId, actorId)) shortOf.add(k.employee());
+        });
+        if (!shortOf.isEmpty()) {
+            throw new IllegalStateException("Cannot lock — there is no longer enough leave for the days deducted on the \"No Attendance\" step: "
+                    + namesOf(shortOf) + ". Decide those days again.");
+        }
+    }
+
+    /** Run unlocked: the balances get those days back until the run is locked again. */
+    @Transactional
+    public void giveBackLeaveDeductions(UUID runId, UUID actorId) {
+        absenceLeaveService.giveBack(runId, actorId);
+    }
+
+    private String namesOf(Set<UUID> employeeIds) {
+        return employeeRepository.findAllById(employeeIds).stream().map(Employee::getFullName).sorted().collect(Collectors.joining(", "));
     }
 
     /** PRK-01 Activity panel: log once when a review step has no pending items left. */
@@ -472,6 +575,7 @@ public class PayrollRunReviewService {
                 .comment(i.getComment())
                 .decidedByName(namesById != null ? resolveName(namesById, i.getDecidedBy()) : displayName(i.getDecidedBy()))
                 .decidedAt(i.getDecidedAt())
+                .notInPayslip(PayrollRunStatus.PROCESSED.equals(i.getPayrollRun().getStatus()) && notInPayslip(i))
                 .disputeStatus(i.getSourceId() != null ? disputeStatusByPenalty.get(i.getSourceId()) : null)
                 .build();
     }

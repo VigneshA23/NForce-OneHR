@@ -9,8 +9,12 @@ import org.springframework.stereotype.Component;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -39,6 +43,22 @@ public class LeavePayrollLocks {
             if (seen.add(cycle)) out.add(cycle);
         }
         java.util.Collections.reverse(out); // the query lists the latest cycle first
+        return out;
+    }
+
+    /** For each of {@code dates} inside a locked cycle of the employee, that cycle ("1 Nov 2026 to 30 Nov 2026"); one query. */
+    public Map<LocalDate, String> lockedCycleByDate(UUID employeeUserId, Collection<LocalDate> dates) {
+        Map<LocalDate, String> out = new HashMap<>();
+        if (dates.isEmpty()) return out;
+        LocalDate from = Collections.min(dates);
+        LocalDate to = Collections.max(dates);
+        for (Payslip p : payslipRepository.findVisibleForEmployeeBetween(employeeUserId, from, to.plusDays(62), LOCKED_RUNS)) {
+            LocalDate start = p.getPayrollRun().getCycleStart();
+            LocalDate end = p.getPayrollRun().getCycleEnd();
+            for (LocalDate d : dates) {
+                if (!d.isBefore(start) && !d.isAfter(end)) out.put(d, start.format(DAY) + " to " + end.format(DAY));
+            }
+        }
         return out;
     }
 

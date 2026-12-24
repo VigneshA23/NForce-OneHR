@@ -12,7 +12,7 @@ export default function AuditHistoryPage() {
   const log = (
     <AuditLogView config={{
       title: 'Audit History',
-      subtitle: 'HR-operational actions across the organization',
+      subtitle: 'The actions you have taken, newest first',
       showAccessCategory: false,
       exportFilenamePrefix: 'audit-history',
     }} />

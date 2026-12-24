@@ -31,6 +31,7 @@ public class MeController {
     private final PermissionCatalogue permissionCatalogue;
     private final com.nforce.onehr.security.GovernanceFenceService governanceFenceService;
     private final com.nforce.onehr.repository.EmployeeRepository employeeRepository;
+    private final com.nforce.onehr.service.ExpenseService expenseService;
 
     /**
      * Which pages need which permission, from permission-catalogue.yml, so the sidebar and the route guard
@@ -68,6 +69,6 @@ public class MeController {
                 effectivePermissionService.effectivePermissionsOf(user),
                 effectivePermissionService.effectivePermissions(
                         user.getRoles().stream().filter(r -> !r.isSystem()).toList()),
-                owner, fenced, delegable);
+                owner, fenced, delegable, expenseService.holdsExpenseStage(user));
     }
 }

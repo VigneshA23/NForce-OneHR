@@ -69,13 +69,19 @@ describe('validateStep1', () => {
 });
 
 describe('validateStep2', () => {
-  const valid = { departmentId: 'd1', designationId: 'des1', locationId: 'l1', joiningDate: '2026-11-10' };
+  const valid = { role: 'EMPLOYEE', managerId: 'mgr-1', departmentId: 'd1', designationId: 'des1', locationId: 'l1', joiningDate: '2026-11-10' };
 
   it('requires location, department, designation, and joining date', () => {
     expect(validateStep2({ ...valid, locationId: undefined })).toBe('Location is required - Leave & Holidays depends on it.');
     expect(validateStep2({ ...valid, departmentId: undefined })).toBe('Department is required.');
     expect(validateStep2({ ...valid, designationId: undefined })).toBe('Designation is required.');
     expect(validateStep2({ ...valid, joiningDate: '' })).toBe('Joining Date is required.');
+  });
+
+  it('requires a role, and a reporting manager unless the role is Super Admin, before leaving the step that asks for them', () => {
+    expect(validateStep2({ ...valid, role: '' })).toBe('Role is required.');
+    expect(validateStep2({ ...valid, managerId: undefined })).toBe('Reporting Manager is required for this role.');
+    expect(validateStep2({ ...valid, role: 'SUPER_ADMIN', managerId: undefined })).toBeNull();
   });
 
   it('passes when all required fields are present', () => {
@@ -91,16 +97,7 @@ describe('validateStep2', () => {
 
 describe('validateStep3', () => {
   const today = '2026-11-09';
-  const valid = { role: 'EMPLOYEE', managerId: 'mgr-1', shiftId: undefined, effectiveFrom: undefined, weeklyOffPolicyId: undefined, weeklyOffEffectiveFrom: undefined, penalisationPolicyId: undefined, penalisationEffectiveFrom: undefined };
-
-  it('requires a role', () => {
-    expect(validateStep3({ ...valid, role: '' }, today)).toBe('Role is required.');
-  });
-
-  it('requires a reporting manager unless role is SUPER_ADMIN', () => {
-    expect(validateStep3({ ...valid, managerId: undefined }, today)).toBe('Reporting Manager is required for this role.');
-    expect(validateStep3({ ...valid, role: 'SUPER_ADMIN', managerId: undefined }, today)).toBeNull();
-  });
+  const valid = { shiftId: undefined, effectiveFrom: undefined, weeklyOffPolicyId: undefined, weeklyOffEffectiveFrom: undefined, penalisationPolicyId: undefined, penalisationEffectiveFrom: undefined };
 
   it('requires Shift Effective From only when a shift is selected, and rejects a past date', () => {
     expect(validateStep3({ ...valid, shiftId: 'shift-1', effectiveFrom: undefined }, today)).toBe('Shift Effective From is required and cannot be in the past.');

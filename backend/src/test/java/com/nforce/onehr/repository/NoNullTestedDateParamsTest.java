@@ -34,12 +34,6 @@ class NoNullTestedDateParamsTest {
     private static final Set<Class<?>> DATE_TYPES = Set.of(LocalDate.class, LocalDateTime.class, Instant.class,
             OffsetDateTime.class, ZonedDateTime.class, java.util.Date.class);
 
-    /**
-     * Known offenders, reported but owned elsewhere. LOP reversal search: fails on Postgres with a month filter
-     * (and, through its text {@code :status IS NULL}, without one). Remove the entry when it is fixed.
-     */
-    private static final Set<String> KNOWN = Set.of("LopReversalRequestRepository#search(month)");
-
     @Test
     void noQueryTestsADateParameterForNull() throws Exception {
         ClassPathScanningCandidateComponentProvider scanner = new ClassPathScanningCandidateComponentProvider(false) {
@@ -61,7 +55,7 @@ class NoNullTestedDateParamsTest {
                     Pattern nullTest = Pattern.compile(":" + Pattern.quote(name.value()) + "\\s+IS\\s+(NOT\\s+)?NULL",
                             Pattern.CASE_INSENSITIVE);
                     String id = repo.getSimpleName() + "#" + m.getName() + "(" + name.value() + ")";
-                    if (nullTest.matcher(q.value()).find() && !KNOWN.contains(id)) offenders.add(id);
+                    if (nullTest.matcher(q.value()).find()) offenders.add(id);
                 }
             }
         }

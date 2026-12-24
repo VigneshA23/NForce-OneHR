@@ -155,10 +155,10 @@ public class LeaveYearEndWizardService {
     public YearEndRunDetail preview(int fromYear, String actorEmail) {
         User actor = requireActor(actorEmail);
         if (fromYear >= LeaveBalanceService.leaveYearOf(balanceService.today())) {
-            throw new IllegalArgumentException("Leave year " + fromYear + " hasn't ended yet.");
+            throw new IllegalArgumentException("Leave year " + LeaveBalanceService.yearLabel(fromYear) + " hasn't ended yet.");
         }
         if (runRepository.findByFromYearAndStatus(fromYear, LeaveYearEndRun.CONFIRMED).isPresent()) {
-            throw new IllegalStateException("Leave year " + fromYear + " is already closed. Roll that run back to preview it again.");
+            throw new IllegalStateException("Leave year " + LeaveBalanceService.yearLabel(fromYear) + " is already closed. Roll that run back to preview it again.");
         }
         runRepository.findByFromYearAndStatus(fromYear, LeaveYearEndRun.PREVIEW).ifPresent(old -> {
             lineRepository.deleteAll(lineRepository.findByRunId(old.getId()));
@@ -330,7 +330,7 @@ public class LeaveYearEndWizardService {
                 Map.of("fromYear", fromYear, "lines", lines.size(), "skipped", skipped, "encashments", encashments.size()));
         Map<UUID, List<String>> notices = notices(lines, types, fromYear);
         // In-app notices commit with the year-end itself; emails go out only once it has committed.
-        String title = "Your " + fromYear + " leave year-end";
+        String title = "Your " + LeaveBalanceService.yearLabel(fromYear) + " leave year-end";
         notices.forEach((userId, text) -> notificationService.send(userId, "LEAVE_YEAR_END_OUTCOME", title, String.join(" ", text), "/leave"));
         AuditService.afterCommit(() -> email(notices, fromYear));
         return detail(run, 0, 0);
@@ -365,7 +365,7 @@ public class LeaveYearEndWizardService {
             String name = t == null ? "Leave" : t.getName();
             List<String> parts = new ArrayList<>();
             if (l.getCarryDays().signum() > 0) {
-                parts.add(plain(l.getCarryDays()) + " day(s) carried forward to " + (fromYear + 1)
+                parts.add(plain(l.getCarryDays()) + " day(s) carried forward to " + LeaveBalanceService.yearLabel(fromYear + 1)
                         + (l.getExpiresOn() != null ? " (use by " + DAY.format(l.getExpiresOn()) + ")" : ""));
             }
             if (l.getEncashDays().signum() > 0) {
@@ -374,10 +374,10 @@ public class LeaveYearEndWizardService {
             }
             if (l.getLapseDays().signum() > 0) parts.add(plain(l.getLapseDays()) + " day(s) lapsed");
             if (advanceOf(l).signum() > 0) {
-                parts.add(plain(advanceOf(l)) + " day(s) taken beyond your credits stay owed for " + fromYear
+                parts.add(plain(advanceOf(l)) + " day(s) taken beyond your credits stay owed for " + LeaveBalanceService.yearLabel(fromYear)
                         + " and will be reviewed in payroll");
             }
-            String sentence = name + " " + fromYear + ": " + (parts.isEmpty() ? "no unused days to carry forward." : String.join("; ", parts) + ".");
+            String sentence = name + " " + LeaveBalanceService.yearLabel(fromYear) + ": " + (parts.isEmpty() ? "no unused days to carry forward." : String.join("; ", parts) + ".");
             out.computeIfAbsent(l.getEmployeeUserId(), k -> new ArrayList<>()).add(sentence);
         }
         return out;
@@ -389,7 +389,7 @@ public class LeaveYearEndWizardService {
         if (!notices.isEmpty()) employeeRepository.findNamesByUserIds(notices.keySet()).forEach(r -> names.put((UUID) r[0], (String) r[1]));
         Map<UUID, User> users = new HashMap<>();
         userRepository.findAllById(notices.keySet()).forEach(u -> users.put(u.getId(), u));
-        String title = "Your " + fromYear + " leave year-end";
+        String title = "Your " + LeaveBalanceService.yearLabel(fromYear) + " leave year-end";
         for (Map.Entry<UUID, List<String>> e : notices.entrySet()) {
             try {
                 User u = users.get(e.getKey());

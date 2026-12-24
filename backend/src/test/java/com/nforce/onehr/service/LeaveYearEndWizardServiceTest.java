@@ -354,4 +354,17 @@ class LeaveYearEndWizardServiceTest {
         assertDays("17", raviOld.getUsedDays());
         assertDays("0", raviNext.getUsedDays());
     }
+
+    @Test
+    void theOutcomeNotice_namesALeaveYearSpanningTwoCalendarYearsWithBoth() {
+        LeaveYear.setStartMonth(4);
+        try {
+            LeaveYearEndRunLine line = LeaveYearEndRunLine.builder().employeeUserId(asha).leaveTypeId(UUID.randomUUID())
+                    .carryDays(new BigDecimal("5")).encashDays(BigDecimal.ZERO).lapseDays(BigDecimal.ZERO).build();
+            assertEquals(List.of("Leave FY 2026-27: 5 day(s) carried forward to FY 2027-28."),
+                    LeaveYearEndWizardService.notices(List.of(line), Map.of(), 2026).get(asha));
+        } finally {
+            LeaveYear.setStartMonth(1);
+        }
+    }
 }

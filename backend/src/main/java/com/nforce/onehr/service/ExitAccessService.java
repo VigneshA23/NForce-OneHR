@@ -49,7 +49,9 @@ public class ExitAccessService {
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         int n = 0;
         for (ExitCase c : due) {
-            if (c.getExitedAt() != null || c.getFinalLwd() == null || c.getFinalLwd().isAfter(today)) continue;
+            // Already exited: only a case whose clearance finished after the last day is left to close.
+            if (c.getExitedAt() != null && !ExitCase.CLEARANCE_COMPLETED.equals(c.getStatus())) continue;
+            if (c.getFinalLwd() == null || c.getFinalLwd().isAfter(today)) continue;
             try {
                 tx.executeWithoutResult(s -> exit(c.getId()));
                 n++;
@@ -63,8 +65,18 @@ public class ExitAccessService {
     @Transactional
     public void exit(UUID caseId) {
         ExitCase c = caseRepository.findById(caseId).orElseThrow(() -> new NoSuchElementException("Exit case not found"));
-        if (c.getExitedAt() != null) return;
         LocalDateTime now = LocalDateTime.now();
+        if (c.getExitedAt() != null) {
+            // Access was already removed on the last working day; the case was only waiting for clearance.
+            if (ExitCase.CLEARANCE_COMPLETED.equals(c.getStatus())) {
+                c.setStatus(ExitCase.COMPLETED);
+                c.setClosedAt(now);
+                caseRepository.save(c);
+                eventRepository.save(ExitEvent.builder().caseId(c.getId()).event("COMPLETED")
+                        .note("Clearance finished after the last working day").build());
+            }
+            return;
+        }
         UUID userId = c.getEmployeeUserId();
 
         Employee e = employeeRepository.findById(userId).orElseThrow(() -> new NoSuchElementException("Employee not found"));

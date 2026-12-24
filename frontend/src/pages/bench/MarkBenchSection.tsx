@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { UserPlus } from 'lucide-react';
 import { benchApi, BENCH_REASON_LABELS, type BenchReasonCode, type EligibleEmployee } from '../../api/bench';
+import { benchStartError, dayLabel } from './benchStart';
 import { card, CardTitle, ErrorBox, inputStyle, labelStyle, primaryBtn, todayLocal } from './ui';
 
 const REASONS = Object.keys(BENCH_REASON_LABELS) as BenchReasonCode[];
@@ -19,9 +20,13 @@ export default function MarkBenchSection({ token, onMarked }: { token: string; o
       .catch(e => { setEmployees([]); setError(e instanceof Error ? e.message : 'Failed to load employees'); });
   }, [token]);
 
+  const joiningDate = employees.find(e => e.userId === employeeId)?.joiningDate ?? null;
+  const dateError = benchStartError(startDate, joiningDate);
+
   async function submit() {
     setError('');
     if (!employeeId) { setError('Select an employee'); return; }
+    if (dateError) return; // shown under the field
     setSubmitting(true);
     try {
       const created = await benchApi.start(token, { employeeId, reasonCode, startDate });
@@ -50,10 +55,14 @@ export default function MarkBenchSection({ token, onMarked }: { token: string; o
       </select>
 
       <label style={labelStyle}>Start date</label>
-      <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} style={{ ...inputStyle, marginBottom: 18 }} />
+      <input type="date" value={startDate} min={joiningDate ?? undefined} onChange={e => setStartDate(e.target.value)}
+        aria-invalid={!!dateError} aria-describedby="bench-start-note" style={{ ...inputStyle, ...(dateError ? { borderColor: 'var(--risk)' } : {}) }} />
+      <div id="bench-start-note" role={dateError ? 'alert' : undefined} style={{ fontSize: 11.5, margin: '5px 0 18px', color: dateError ? 'var(--risk)' : 'var(--txt-dim)' }}>
+        {dateError ?? (joiningDate ? `Joined on ${dayLabel(joiningDate)}. Bench can start on that day or later.` : '')}
+      </div>
 
       <ErrorBox message={error} />
-      <button type="button" onClick={submit} disabled={submitting} style={{ ...primaryBtn(submitting), width: '100%' }}>
+      <button type="button" onClick={submit} disabled={submitting || !!dateError} style={{ ...primaryBtn(submitting || !!dateError), width: '100%' }}>
         {submitting ? 'Saving…' : 'Mark On Bench'}
       </button>
     </div>

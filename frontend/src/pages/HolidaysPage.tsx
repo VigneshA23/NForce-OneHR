@@ -419,7 +419,7 @@ function OptionalSettingsPanel({ token, canEdit, rows, onSaved }: {
         </div>
       </div>
       <p style={{ padding: '0 16px', margin: '0 0 10px', fontSize: 12.5, color: 'var(--txt-mut)' }}>
-        How many of a location's optional holidays each employee there may take per calendar year (requests waiting for approval count),
+        How many of a location's optional holidays each employee there may take per leave year (requests waiting for approval count),
         and whether their manager approves them. 0 = none.
       </p>
       {error && <div role="alert" style={{ margin: '0 16px 10px', color: 'var(--risk)', fontSize: 12.5 }}>{error}</div>}
@@ -486,14 +486,14 @@ export default function HolidaysPage({ onTakeOptional }: {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [adminLocations, setAdminLocations] = useState<LocationRow[]>([]);
   const [locationFilter, setLocationFilter] = useState(''); // admin only; '' = All Locations
-  // LV-14: the employee's optional holidays (non-admin view) and each location's allowance (admin view).
+  // LV-14: the viewer's own optional holidays (everyone, also those who manage holidays) and each location's allowance (admin view).
   const [myOptional, setMyOptional] = useState<OptionalHolidayOptions | null>(null);
   const [optionalSettings, setOptionalSettings] = useState<OptionalHolidaySettings[]>([]);
 
   useEffect(() => {
     if (!token) return;
     if (isAdmin) holidaysApi.optionalSettings(token).then(setOptionalSettings).catch(() => setOptionalSettings([]));
-    else holidaysApi.myOptional(token).then(setMyOptional).catch(() => setMyOptional(null));
+    holidaysApi.myOptional(token).then(setMyOptional).catch(() => setMyOptional(null));
   }, [isAdmin, token]);
 
   useEffect(() => {
@@ -691,7 +691,7 @@ export default function HolidaysPage({ onTakeOptional }: {
           )}
         </div>
 
-        {!isAdmin && myOptional && myOptional.perYear > 0 && myOptional.holidays.length > 0 && (
+        {myOptional && myOptional.perYear > 0 && myOptional.holidays.length > 0 && (
           <MyOptionalHolidays options={myOptional} onTake={onTakeOptional} />
         )}
         </div>

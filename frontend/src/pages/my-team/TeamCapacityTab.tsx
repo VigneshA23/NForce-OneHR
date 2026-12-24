@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { projectAllocationsApi, type EmployeeCapacity } from '../../api/projectAllocations';
-import { card, inputStyle, labelStyle, th, td, CardTitle, Empty, ErrorBox } from '../bench/ui';
+import { allocationState, ALLOCATION_STATE_LABEL, effectiveEnd } from '../../lib/allocations';
+import { card, inputStyle, labelStyle, th, td, CardTitle, Empty, ErrorBox, todayLocal } from '../bench/ui';
 
 /**
  * US-B13: team capacity view with optional department/project filters (ANDed server-side).
@@ -38,6 +39,7 @@ export default function TeamCapacityTab({ token }: { token: string }) {
     return { departments: sorted(d), projects: sorted(p) };
   }, [all]);
 
+  const today = todayLocal();
   const select = { ...inputStyle, width: 220 };
 
   return (
@@ -65,7 +67,7 @@ export default function TeamCapacityTab({ token }: { token: string }) {
         <div style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse' }}>
             <thead>
-              <tr><th style={th}>Employee</th><th style={th}>Department</th><th style={th}>Projects</th><th style={th}>Total capacity</th></tr>
+              <tr><th style={th}>Employee</th><th style={th}>Department</th><th style={th}>Projects</th><th style={th}>Capacity today</th></tr>
             </thead>
             <tbody>
               {rows.map(r => (
@@ -74,7 +76,7 @@ export default function TeamCapacityTab({ token }: { token: string }) {
                   <td style={{ ...td, color: 'var(--txt-mut)' }}>{r.departmentName ?? '–'}</td>
                   <td style={{ ...td, color: 'var(--txt-mut)' }}>
                     {r.allocations.length === 0 ? '–' : r.allocations.map((a, i) => (
-                      <div key={i}>{a.projectName ?? 'Unnamed project'} · {a.capacityPercent}% ({a.startDate} → {a.endDate})</div>
+                      <div key={i}>{a.projectName ?? 'Unnamed project'} · {a.capacityPercent}% ({a.startDate} → {effectiveEnd(a)}){allocationState(a, today) !== 'CURRENT' && `, ${ALLOCATION_STATE_LABEL[allocationState(a, today)].toLowerCase()}`}</div>
                     ))}
                   </td>
                   <td style={{ ...td, fontWeight: 700, color: r.totalCapacityPercent > 100 ? 'var(--risk)' : 'var(--txt)' }}>

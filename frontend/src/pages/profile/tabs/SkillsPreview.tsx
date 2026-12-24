@@ -9,8 +9,8 @@ import { PreviewChrome, PreviewSection } from '../../penalization/PreviewChrome'
  * ============================================================================
  *  US-A07 defect: the same skill could be added several times with different proficiency levels.
  *   - The REAL "Skills & Expertise" card from Employee Services, My Skills.
- *   - The sample server below behaves like the fixed backend: adding a skill that is already listed changes
- *     that entry's level, and editing an entry onto another listed skill is refused.
+ *   - The sample server below behaves like the backend: adding a skill that is already listed is refused, and
+ *     so is editing an entry onto another listed skill. Add Skill offers to update the listed entry instead.
  *    /skills-ui-preview
  */
 
@@ -18,7 +18,7 @@ const card: React.CSSProperties = { background: 'var(--panel)', border: '1px sol
 
 const STEPS = [
   { icon: Copy, title: 'One entry per skill', text: 'JavaScript can be listed only once, whatever the level.' },
-  { icon: RefreshCw, title: 'Add again, level updates', text: 'Adding a skill you already have changes its proficiency instead of adding a second row.' },
+  { icon: RefreshCw, title: 'Already listed? Update it', text: 'Picking a skill you already have shows its current level and offers to update it. Nothing changes until you save.' },
   { icon: ShieldCheck, title: 'Edits are checked too', text: 'Editing one entry onto a skill you already list is refused with a clear message.' },
 ];
 
@@ -50,7 +50,7 @@ function makeBackend() {
       const p = JSON.parse(body ?? '{}') as { skillId: string; proficiencyLevelId: string };
       const s = skill(p.skillId), l = level(p.proficiencyLevelId);
       const existing = state.rows.find(r => r.skillId === s.id);
-      if (existing) { Object.assign(existing, { proficiencyLevelId: l.id, proficiencyLevel: l.name, updatedAt: now }); return json(existing); }
+      if (existing) return json({ message: `"${s.name}" is already in your skills. Edit that entry to change its proficiency.` }, 400);
       const row: Row = { id: 'e' + (++state.n), skillId: s.id, skillName: s.name, proficiencyLevelId: l.id, proficiencyLevel: l.name, createdAt: now, updatedAt: now };
       state.rows.push(row); return json(row, 201);
     }
@@ -85,8 +85,8 @@ export default function SkillsPreview() {
 
   return (
     <PreviewChrome story="US-A07" title="My Skills: one entry per skill" icon={Sparkles}
-      subtitle="An employee lists a skill once. Choosing it again changes its proficiency level."
-      stats={[{ label: 'Duplicates', value: 'Prevented' }, { label: 'Add again', value: 'Updates level' }, { label: 'Edit onto another', value: 'Refused' }]}>
+      subtitle="An employee lists a skill once. Choosing it again offers to update its level."
+      stats={[{ label: 'Duplicates', value: 'Prevented' }, { label: 'Add again', value: 'Offers update' }, { label: 'Edit onto another', value: 'Refused' }]}>
       <PreviewSection n={1} title="How it works" hint="Three rules, enforced by the server.">
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))', gap: 12 }}>
           {STEPS.map(s => (
@@ -99,7 +99,7 @@ export default function SkillsPreview() {
         </div>
       </PreviewSection>
 
-      <PreviewSection n={2} title="Skills & Expertise" hint="The real card. Add JavaScript, then add it again at another level.">
+      <PreviewSection n={2} title="Skills & Expertise" hint="The real card. Add JavaScript, then try to add it again.">
         <div style={{ ...card, padding: 16 }}>{ready && <SkillsCard token="mock" />}</div>
       </PreviewSection>
     </PreviewChrome>

@@ -6,11 +6,11 @@ import { payrollApi, type ArrearsResponse } from '../../api/payroll';
 import { panelStyle, thStyle, tdStyle, fmtCurrency, fmtDate, EmptyRow, StatusBadge, SectionHead, FilterBar } from './payrollShared';
 
 const SOURCE_LABEL: Record<string, string> = {
-  SALARY_REVISION: 'Salary Revision', LOP_REVERSAL: 'LOP Reversal', HOLD_RELEASE: 'Hold Release', LEAVE_CANCEL: 'Leave Cancelled',
+  SALARY_REVISION: 'Salary Revision', LOP_REVERSAL: 'LOP Reversal', HOLD_RELEASE: 'Hold Release', LEAVE_CANCEL: 'Leave Cancelled', PAY_DEFERRED: 'Pay Deferred',
 };
 
-/** Keka's "Arrears" step - read-only, auto-computed from three triggers (backdated salary
- * revision, LOP reversal, salary hold release). A PENDING row becomes a real "Arrears"/"Arrears
+/** Keka's "Arrears" step - read-only, auto-computed (backdated salary revision, LOP reversal,
+ * leave cancellation, deferred pay, salary hold release). A PENDING row becomes a real "Arrears"/"Arrears
  * Recovery" payslip line item the next time that employee's payslip is (re)generated. */
 export function ArrearsTab({ runId }: { runId: string }) {
   const token = useAuthStore(s => s.token)!;
@@ -39,8 +39,8 @@ export function ArrearsTab({ runId }: { runId: string }) {
         )}
       />
       <div style={{ fontSize: 13, color: 'var(--txt-mut)', marginBottom: 14 }}>
-        Auto-computed from backdated salary revisions, LOP reversals and salary hold releases - never manually entered.
-        A PENDING row lands on this employee's next payslip; an APPLIED one already has.
+        Auto-computed from backdated salary revisions, LOP reversals, unpaid leave cancelled after the month was locked, deferred pay and salary hold releases - never manually entered.
+        A PENDING row lands on this employee's next payslip; an APPLIED one already has, and stays there however often the payroll is processed again.
       </div>
       <FilterBar search={search} onSearchChange={setSearch} />
       <div style={panelStyle}>

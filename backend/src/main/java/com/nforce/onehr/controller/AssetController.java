@@ -126,6 +126,16 @@ public class AssetController {
         return bulkImportService.importAssets(file, principal.getName());
     }
 
+    @PutMapping("/{id}")
+    public AssetResponse updateAsset(@PathVariable Long id, @Valid @RequestBody CreateAssetRequest req, Principal principal) {
+        return assetService.updateAsset(id, req, principal.getName());
+    }
+
+    @PostMapping("/{id}/complete-repair")
+    public AssetResponse completeRepair(@PathVariable Long id, @RequestBody Map<String, String> req, Principal principal) {
+        return assetService.completeRepair(id, req.get("condition"), principal.getName());
+    }
+
     @PostMapping("/{id}/assign")
     public AssetResponse assignAsset(@PathVariable Long id,
                                      @Valid @RequestBody AssignAssetRequest req,

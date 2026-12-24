@@ -407,8 +407,8 @@ public class LeaveService {
      * RegularizationService#update's precedent). Re-runs every validation {@link #submitRequest}
      * enforces (working days, overlap, balance, unpaid-vs-paid rule), excluding this request's own
      * reservation from each check — see {@link LeaveBalanceService#requireAvailable} — so editing
-     * a request never counts its own pre-edit reservation against itself. No notification is sent
-     * (same as RegularizationService#update); the approver sees the new details next time they open it.
+     * a request never counts its own pre-edit reservation against itself. The approver is told once when
+     * something actually changed: by the approval chain when the request has levels, else here.
      */
     @Transactional
     public LeaveRequestResponse update(UUID requestId, CreateLeaveRequestRequest req, String actorEmail) {
@@ -531,7 +531,13 @@ public class LeaveService {
         if (newFile) storeAttachment(existing.getId(), attachment, actor.getId());
         auditService.log(actor.getId(), "LEAVE_REQUEST_UPDATED", existing.getId(), before, after);
         // LV-12: the changed request is routed again from level 1 (the levels' approvals were for the old details).
-        if (superAdminRouting(actor.getId()).isEmpty()) approvalChain.route(existing, actor, true);
+        boolean chained = superAdminRouting(actor.getId()).isEmpty() && approvalChain.route(existing, actor, true);
+        if (edited && !chained) {
+            String message = employeeName(actor.getId()) + " has updated their " + describe(existing) + " request. Please review the new details.";
+            for (UUID recipient : approverRecipients(actor.getId())) {
+                notificationService.send(recipient, "LEAVE_REQUEST_UPDATED", "Leave Request Updated", message, APPROVALS_LINK);
+            }
+        }
         return toRequestResponse(existing);
     }
 

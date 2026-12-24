@@ -16,13 +16,15 @@ export interface DeclItem {
   /** TX-03: APPROVED counts; PENDING (a late declaration) and REJECTED do not; CHANGE_PENDING keeps its live values while a change is reviewed. */
   approvalStatus?: 'APPROVED' | 'PENDING' | 'CHANGE_PENDING' | 'REJECTED'; late?: boolean; countsFrom?: string | null;
   pendingName?: string | null; pendingAmount?: number | null; pendingDelete?: boolean;
+  /** What the reviewer wrote when approving or rejecting a late declaration or a change. */
+  approvalComment?: string | null;
 }
 export interface DeclAccess { allowed: boolean; late: boolean }
 export interface DeclOverview {
   fyStartYear: number; regime: 'OLD' | 'NEW'; declarationWindow: WindowView; proofWindow: WindowView; items: DeclItem[];
   summary: { count: number; declared: number; proofsSubmitted: number; rejected: number; accepted: number };
   sec80cDeclared: number; sec80cCapped: boolean; disabledCategories: DeclCategory[];
-  proofsRequired?: boolean; access?: DeclAccess;
+  proofsRequired?: boolean; access?: DeclAccess; monthlyCutoffDay?: number;
 }
 export interface DeclReq { category: DeclCategory; name: string; amount: number }
 export interface ProofMeta { id: string; fileName: string }
@@ -189,10 +191,10 @@ export const financeAdminApi = (token: string) => {
     auditActions: () => call<{ actions: string[] }>('GET', `${b}/audit-log/actions`, token),
     // reuse the existing payroll endpoints for bank/statutory edits and the missing-bank list
     financialDetails: (uid: string) => call<FinancialDetails>('GET', `/api/payroll/employees/${uid}/financial-details`, token),
-    // the server treats the PF/ESI switches as always-sent, so callers send the whole record back
+    // the form sends the whole record back; a field left out (or null) stays as it is on the server
     saveFinancialDetails: (uid: string, d: Omit<FinancialDetails, 'employeeId' | 'employeeCode' | 'employeeName'>) =>
       call<FinancialDetails>('PUT', `/api/payroll/employees/${uid}/financial-details`, token, d),
-    missingBank: () => call<{ employeeId: string; employeeCode: string; employeeName: string }[]>('GET', '/api/payroll/employees/missing-bank-details', token),
+    missingBank: () => call<{ employeeId: string; employeeCode: string; employeeName: string; missingFields: string[] }[]>('GET', '/api/payroll/employees/missing-bank-details', token),
     // income-tax / salary / payslips for any employee
     salaryTimeline: (uid: string) => call<import('./myPay').SalaryTimeline>('GET', `${b}/${uid}/salary-timeline`, token),
     incomeTax: (uid: string, fy?: number) => call<import('./myPay').IncomeTax>('GET', `${b}/${uid}/income-tax${fyQ(fy)}`, token),

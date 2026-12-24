@@ -75,7 +75,7 @@ public class PayrollCostReportService {
                 .orElseThrow(() -> new NoSuchElementException("Payroll run not found"));
         if (!REPORTABLE_STATUSES.contains(run.getStatus())) {
             throw new IllegalStateException(
-                    "Cannot report cost for a run that is not APPROVED or DISBURSED (current status: " + run.getStatus() + ")");
+                    "The cost report is available once the month is locked (current status: " + run.getStatus() + ")");
         }
 
         List<Payslip> payslips = payslipRepository.findByPayrollRunId(runId);

@@ -4,6 +4,7 @@ import { MyInterviewCard } from './InterviewViews';
 import { exitApi, type ExitCase, type MyExit, type ReasonCategory, type ResignPreview } from '../../api/exit';
 import { useAuthStore } from '../../store/authStore';
 import { useToast } from '../../context/ToastContext';
+import { noticeShortfall, withdrawalNeedsApproval } from '../../lib/exitRules';
 import {
   btn, btnGhost, btnDanger, card, CaseSummary, ClearanceProgress, Field, fmt, input, REASON_LABEL, StatusBadge, Timeline,
   today, WithdrawalNote, labelStyle, td, th, effectiveLwd,
@@ -12,8 +13,6 @@ import {
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_RE = /^[0-9+()\-\s]{7,20}$/;
 const MAX_LETTER_BYTES = 5 * 1024 * 1024;
-
-const daysBetween = (a: string, b: string) => Math.round((new Date(`${b}T00:00:00`).getTime() - new Date(`${a}T00:00:00`).getTime()) / 86400000);
 
 function ResignForm({ preview, onCancel, onDone }: { preview: ResignPreview; onCancel: () => void; onDone: () => void }) {
   const token = useAuthStore((s) => s.token)!;
@@ -27,7 +26,7 @@ function ResignForm({ preview, onCancel, onDone }: { preview: ResignPreview; onC
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
 
-  const shortfall = requestedLwd && requestedLwd < preview.calculatedLwd ? daysBetween(requestedLwd, preview.calculatedLwd) : 0;
+  const shortfall = requestedLwd ? noticeShortfall(preview.resignationDate, requestedLwd, preview.noticeDays) : 0;
 
   const validate = () => {
     const e: Record<string, string> = {};
@@ -71,7 +70,7 @@ function ResignForm({ preview, onCancel, onDone }: { preview: ResignPreview; onC
       </div>
       {shortfall > 0 && (
         <div style={{ ...card, borderColor: '#E0A93B', fontSize: 13 }}>
-          Your requested date is {shortfall} day{shortfall === 1 ? '' : 's'} earlier than your notice period ends. The shortfall may be recovered or need a buyout, as decided by HR.
+          Your requested date leaves your notice {shortfall} day{shortfall === 1 ? '' : 's'} short. HR decides whether the shortfall is waived or recovered from your final settlement.
         </div>
       )}
       <Field label="Reason category" error={errors.reasonCategory}>
@@ -109,7 +108,7 @@ function WithdrawBox({ c, onDone }: { c: ExitCase; onDone: () => void }) {
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const approved = c.status === 'APPROVED';
+  const approved = withdrawalNeedsApproval(c.status);
 
   const submit = async () => {
     if (!reason.trim()) { setError('A reason is required'); return; }
@@ -181,9 +180,9 @@ export default function MyExitView() {
                 {!active.exitCase.finalLwd && <span style={{ color: 'var(--txt-mut)' }}> (proposed – not confirmed yet)</span>}
               </span>
             </div>
-            {active.exitCase.status === 'UNDER_DISCUSSION' && active.exitCase.managerComment && (
+            {active.exitCase.status === 'UNDER_DISCUSSION' && (
               <div style={{ ...card, borderColor: '#5B8DEF', fontSize: 13 }}>
-                <strong>Your manager’s note:</strong> {active.exitCase.managerComment}
+                Your manager wants to discuss your resignation with you. Their note is in your notifications.
               </div>
             )}
             <div>

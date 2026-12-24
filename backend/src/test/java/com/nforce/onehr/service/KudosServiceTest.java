@@ -352,9 +352,17 @@ class KudosServiceTest {
         when(kudosRepository.findByToUserIdOrderByCreatedAtDesc(recipientId)).thenReturn(List.of(
                 Kudos.builder().id(1L).fromUserId(senderId).toUserId(recipientId).category("Great Work").build()));
 
+        when(employeeRepository.findAllById(any())).thenReturn(List.of(
+                Employee.builder().userId(senderId).fullName("Sender Name").build()));
+        when(userRepository.findAllById(any())).thenReturn(List.of(recipient));
+
         assertThat(kudosService.listReceived("recipient@nforceone.com"))
                 .hasSize(1)
-                .allSatisfy(k -> assertThat(k.getToUserId()).isEqualTo(recipientId.toString()));
+                .allSatisfy(k -> {
+                    assertThat(k.getToUserId()).isEqualTo(recipientId.toString());
+                    assertThat(k.getFromName()).isEqualTo("Sender Name");
+                    assertThat(k.getToName()).isEqualTo("recipient@nforceone.com"); // no employee record: the email stands in
+                });
     }
 
     // ── 9. Existing functionality / regression coverage ──────────────────────────────

@@ -110,6 +110,20 @@ class PayrollOutcomeServiceTest {
         assertEquals(1, r.done());
         assertNotNull(pa.getPaidAt());
         assertNull(pc.getPaidAt());
+        assertEquals(new BigDecimal("50000"), pa.getPaidAmount()); // kept, so a later recalculation shows the difference
+    }
+
+    @Test
+    void email_withoutPan_isCountedSeparately_andTheOthersStillGoOut() {
+        when(payslipService.sendPayslipEmail("hr@test.com", a, "2026-12")).thenReturn(true);
+        when(payslipService.sendPayslipEmail("hr@test.com", b, "2026-12")).thenThrow(new PayslipPasswordMissingException("No PAN"));
+
+        ActionResult r = service.sendPayslipEmails(runId, List.of(a, b), "hr@test.com");
+
+        assertEquals(1, r.done());
+        assertEquals(1, r.skipped());
+        assertTrue(r.message().contains("1 not sent because the employee has no PAN"), r.message());
+        assertNull(pb.getEmailSentAt());
     }
 
     @Test

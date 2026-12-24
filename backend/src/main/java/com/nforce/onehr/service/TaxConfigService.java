@@ -26,11 +26,14 @@ public class TaxConfigService {
                         BigDecimal cessRate, List<Slab> slabs) {}
     public record AuditRow(long id, String action, String actor, String employee, String before, String after, java.time.OffsetDateTime at) {}
 
-    /** Every action the finance stories write; the Finance Audit Log shows exactly these. */
+    /** Every action the finance stories write; the Finance Audit Log shows exactly these. An unmasked view is listed only when it
+     * was made from a finance screen ({@link #VIEW_SOURCES}): profile views carry the same action but belong to Audit &amp; Security. */
     public static final List<String> FINANCE_ACTIONS = List.of("EMPLOYEE_FINANCIAL_DETAILS_UPDATED", "DOCUMENT_VERIFIED", "DOCUMENT_REJECTED",
             "TAX_REGIME_CHANGED", "TAX_REGIME_UNLOCKED", "TAX_REGIME_WINDOW_SET", "TAX_WINDOW_SET", "DECLARATION_EDITED_BY_ADMIN",
             "TAX_PROOF_DECISION", "PREVIOUS_INCOME_ENTERED", "PREVIOUS_INCOME_APPROVED", "FORM130_PUBLISHED", "TAX_PARTNER_CHANGED",
-            "TAX_RULES_UPDATED", "TAX_FILING_DUE_DATE_SET");
+            "TAX_RULES_UPDATED", "TAX_FILING_DUE_DATE_SET", "TAX_SETTINGS_UPDATED", "TAX_DECLARATION_APPROVAL", "TAX_REGIME_SET_BY_ADMIN",
+            EmployeeFinancialDetailsService.SENSITIVE_VIEWED);
+    static final List<String> VIEW_SOURCES = List.of(EmployeeFinancialDetailsService.SOURCE_EMPLOYEE_FINANCES, EmployeeFinancialDetailsService.SOURCE_REPORT);
 
     private final JdbcTemplate jdbc;
     private final AuditService auditService;
@@ -49,7 +52,7 @@ public class TaxConfigService {
         return jdbc.query(PARTNER_COLS + "ORDER BY kind, featured DESC, name", (rs, i) -> partner(rs));
     }
 
-    /** Enabled partners and the due date; the front end hides the tab for an empty list. */
+    /** Enabled partners and the due date; for an empty list the employee's tab says that no partners are available. */
     @Transactional(readOnly = true)
     public Filing filing(int fy) {
         List<Partner> on = jdbc.query(PARTNER_COLS + "WHERE enabled ORDER BY featured DESC, name", (rs, i) -> partner(rs));
@@ -124,16 +127,23 @@ public class TaxConfigService {
 
     // ── finance audit log (US-F18) ───────────────────────────────────────────
 
+    /** Views are listed only when asked for by action or employee: one report writes an entry per person, which would push every change off the list. */
     @Transactional(readOnly = true)
     public List<AuditRow> auditLog(UUID employeeId, String action, int limit) {
-        String in = String.join(",", FINANCE_ACTIONS.stream().map(a -> "'" + a + "'").toList());
+        boolean withViews = employeeId != null || (action != null && !action.isBlank());
+        String in = quoted(FINANCE_ACTIONS.stream().filter(a -> withViews || !EmployeeFinancialDetailsService.SENSITIVE_VIEWED.equals(a)).toList());
         return jdbc.query("SELECT a.id, a.action, COALESCE(ae.full_name, au.email), COALESCE(te.full_name, tu.email), a.before_state::text, a.after_state::text, a.occurred_at "
                 + "FROM audit_log a LEFT JOIN users au ON au.id = a.actor_id LEFT JOIN employees ae ON ae.user_id = a.actor_id "
                 + "LEFT JOIN users tu ON tu.id = a.target_id LEFT JOIN employees te ON te.user_id = a.target_id "
                 + "WHERE a.action IN (" + in + ") AND (?::uuid IS NULL OR a.target_id = ?::uuid) AND (?::text IS NULL OR a.action = ?::text) "
+                + "AND (a.action <> '" + EmployeeFinancialDetailsService.SENSITIVE_VIEWED + "' OR a.after_state->>'source' IN (" + quoted(VIEW_SOURCES) + ")) "
                 + "ORDER BY a.occurred_at DESC LIMIT ?",
                 (rs, i) -> new AuditRow(rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5), rs.getString(6),
                         rs.getObject(7, java.time.OffsetDateTime.class)),
                 employeeId, employeeId, action, action, Math.min(Math.max(limit, 1), 500));
+    }
+
+    private static String quoted(List<String> values) {
+        return String.join(",", values.stream().map(v -> "'" + v + "'").toList());
     }
 }

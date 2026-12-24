@@ -16,7 +16,7 @@ const iso = (ago: number) => new Date(Date.now() - ago * 864e5).toISOString().sl
 const item = (n: number, name: string, ago: number, days: number, source: string, dispute: PayrollRunReviewItemResponse['disputeStatus'], decision = 'PENDING'): PayrollRunReviewItemResponse => ({
   id: 'ri-' + n, payrollRunId: RUN, employeeId: 'emp-' + n, employeeName: name, stepType: 'LEAVE_APPLIED', sourceType: source, sourceId: 'src-' + n,
   itemDate: iso(ago), days, leaveTypeName: source === 'PENALTY' ? null : 'Unpaid Leave', decision: decision as PayrollRunReviewItemResponse['decision'],
-  selectedLeaveTypeId: null, comment: null, decidedByName: null, decidedAt: null, disputeStatus: dispute,
+  selectedLeaveTypeId: null, comment: null, decidedByName: null, decidedAt: null, notInPayslip: false, disputeStatus: dispute,
 });
 const ITEMS: PayrollRunReviewItemResponse[] = [
   item(1, 'Rahul Verma', 6, 0.5, 'PENALTY', 'PENDING_MANAGER'),

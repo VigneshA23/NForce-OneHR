@@ -82,6 +82,7 @@ public class MyPenaltyService {
     private final AttendanceProperties attendanceProperties;
     private final ObjectMapper objectMapper;
     private final PenaltyDisputeService penaltyDisputeService;
+    private final ExpectedWorkHoursService expectedWorkHoursService;
 
     @Transactional(readOnly = true)
     public MyPenaltiesResponse getMine(String actorEmail, LocalDate from, LocalDate to) {
@@ -139,11 +140,13 @@ public class MyPenaltyService {
         // Detected incidents the buffer period is still holding back — "may become a penalty".
         if (buffer > 0 && policy != null) {
             for (AttendanceException e : incidents) {
-                if (!PENALIZABLE_TYPES.contains(e.getExceptionType())) continue;
+                boolean noAttendance = ExceptionType.NO_ATTENDANCE.equals(e.getExceptionType());
+                if (!noAttendance && !PENALIZABLE_TYPES.contains(e.getExceptionType())) continue;
+                if (noAttendance && !awaitingNoAttendancePenalty(employee, policy, e, attendanceByDate)) continue;
                 if (penalizedKeys.contains(e.getExceptionDate() + "|" + e.getExceptionType())) continue;
                 LocalDate until = e.getExceptionDate().plusDays(buffer - 1L);
                 if (today.isAfter(until)) continue;
-                if (!couldBecomePenalty(userId, policy, e)) continue;
+                if (!noAttendance && !couldBecomePenalty(userId, policy, e)) continue;
                 rows.add(toBufferRow(e, attendanceByDate.get(e.getExceptionDate()), until,
                         openRegularizationDates.contains(e.getExceptionDate())));
             }
@@ -275,6 +278,19 @@ public class MyPenaltyService {
             default:
                 return false;
         }
+    }
+
+    /**
+     * A day with no attendance at all that the engine is still holding in the buffer. The engine itself
+     * marked it (penaltyDueOn), so weekly offs and holidays never get here; it stops being a warning once
+     * attendance exists for the day or leave covers all of it.
+     */
+    private boolean awaitingNoAttendancePenalty(Employee employee, PenalizationPolicyVersion policy, AttendanceException e,
+                                                Map<LocalDate, Attendance> attendanceByDate) {
+        return policy.isNoAttendanceEnabled()
+                && e.getPenaltyDueOn() != null
+                && !attendanceByDate.containsKey(e.getExceptionDate())
+                && expectedWorkHoursService.unaccountedDayShare(employee, e.getExceptionDate()).signum() > 0;
     }
 
     static String ruleLabel(String discrepancyType) {

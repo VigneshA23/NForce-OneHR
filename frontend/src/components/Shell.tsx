@@ -15,6 +15,7 @@ import { useAuthStore } from '../store/authStore';
 import { BrandMark } from './BrandMark';
 import { notificationsApi } from '../api/notifications';
 import { publishNewNotifications, subscribeToNewNotifications } from '../lib/notificationEvents';
+import { showBrowserAlerts } from '../lib/browserAlerts';
 import { KudosCelebrationToast, type KudosCelebrationItem } from './KudosCelebrationToast';
 import { NotificationToast, type NotificationToastItem } from './NotificationToast';
 import { authApi } from '../api/auth';
@@ -178,6 +179,9 @@ export function Shell() {
   // state never affects rendering at tablet/desktop widths.
   const [navOpen, setNavOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  // The shell mounts right after the sign-in click/Enter; a click event still in flight from that gesture
+  // must not be able to toggle the profile menu open.
+  const shellMountedAt = useRef(Date.now());
 
   // ── Global search ────────────────────────────────────────────────────────────
   const [searchQuery, setSearchQuery] = useState('');
@@ -511,6 +515,9 @@ export function Shell() {
     return () => clearInterval(id);
   }, [pollNotifications]);
 
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
+
   // "A teammate appreciated you" celebration — reacts to whatever the poll above just found,
   // same as AttendancePage/LeavePage/MyRequestsPage already do via this same pub/sub, except
   // this lives in Shell (the root layout) so it fires no matter which page is currently open.
@@ -519,6 +526,7 @@ export function Shell() {
   // the animation can appear up to ~30s after the kudos was actually sent, not instantly.
   useEffect(() => {
     return subscribeToNewNotifications((items) => {
+      showBrowserAlerts(items, (path) => navigateRef.current(path));
       const kudos = items.filter(n => n.type === 'KUDOS');
       if (kudos.length > 0) {
         setKudosQueue(prev => [...prev, ...kudos.map(n => ({ id: n.id, title: n.title, message: n.message }))]);
@@ -949,7 +957,10 @@ export function Shell() {
                   aria-label="Open profile menu"
                   aria-expanded={dropdownOpen}
                   aria-haspopup="menu"
-                  onClick={() => setDropdownOpen((v) => !v)}
+                  onClick={(e) => {
+                    if (!e.isTrusted || Date.now() - shellMountedAt.current < 800) return;
+                    setDropdownOpen((v) => !v);
+                  }}
                   style={{
                     position: 'relative', background: 'transparent', border: 'none',
                     cursor: 'pointer', padding: 4, borderRadius: '50%',

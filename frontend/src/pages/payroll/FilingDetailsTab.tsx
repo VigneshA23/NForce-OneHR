@@ -4,6 +4,7 @@ import { ActionDock } from '../../components/ActionDock';
 import { TabBar, type TabDef } from '../../components/TabBar';
 import { useAuthStore } from '../../store/authStore';
 import { useToast } from '../../context/ToastContext';
+import { initialPayGroupId, payGroupLabel } from '../../lib/payGroups';
 import {
   payrollApi, type PayGroupResponse, type PayGroupFilingDetailsResponse, type PtRegisteredLocationResponse,
 } from '../../api/payroll';
@@ -271,7 +272,7 @@ const FILING_VIEWS: TabDef<FilingView>[] = [
 export function FilingDetailsTab({ payGroups }: { payGroups: PayGroupResponse[] }) {
   const token = useAuthStore(s => s.token)!;
   const { showToast } = useToast();
-  const [payGroupId, setPayGroupId] = useState(payGroups[0]?.id ?? '');
+  const [payGroupId, setPayGroupId] = useState(initialPayGroupId(payGroups));
   const [view, setView] = useState<FilingView>('income-tax');
   const [details, setDetails] = useState<PayGroupFilingDetailsResponse | null>(null);
   const [saving, setSaving] = useState(false);
@@ -312,7 +313,7 @@ export function FilingDetailsTab({ payGroups }: { payGroups: PayGroupResponse[] 
       <div className="nf-pr-pgsel">
         <label style={labelStyle}>Pay Group</label>
         <select value={payGroupId} onChange={e => setPayGroupId(e.target.value)} style={inputStyle}>
-          {payGroups.map(pg => <option key={pg.id} value={pg.id}>{pg.name}</option>)}
+          {payGroups.map(pg => <option key={pg.id} value={pg.id}>{payGroupLabel(pg)}</option>)}
         </select>
       </div>
 

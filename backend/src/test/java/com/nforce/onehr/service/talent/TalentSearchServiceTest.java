@@ -176,4 +176,22 @@ class TalentSearchServiceTest {
         assertThrows(org.springframework.security.access.AccessDeniedException.class,
                 () -> service.deleteSavedSearch(saved.getId(), "other@test.com"));
     }
+
+    @Test
+    void search_notStartedFindsPlannedLearning() {
+        UUID planning = UUID.randomUUID();
+        UUID done = UUID.randomUUID();
+        when(employeeService.listDirectory()).thenReturn(List.of(employee(planning, "Planning", "Eng"), employee(done, "Done", "Eng")));
+        stubCommonEmptyData();
+        when(employeeSkillRepo.findByEmployeeUserIdInOrderByCreatedAtAsc(any())).thenReturn(List.of());
+        when(employeeLearningEntryRepo.findByEmployeeUserIdInOrderByCreatedAtDesc(any())).thenReturn(List.of(
+                com.nforce.onehr.entity.EmployeeLearningEntry.builder().employeeUserId(planning).title("Kafka").status("Planned").build(),
+                com.nforce.onehr.entity.EmployeeLearningEntry.builder().employeeUserId(done).title("Java").status("Completed").build()));
+        for (String status : List.of("Planned", "Not Started")) {
+            TalentSearchRequest req = new TalentSearchRequest();
+            req.setLearningStatus(status);
+            TalentSearchPageResponse res = service.search(req);
+            assertEquals(1, res.getTotalElements(), status);
+        }
+    }
 }

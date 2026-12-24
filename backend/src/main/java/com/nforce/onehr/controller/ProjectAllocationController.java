@@ -56,6 +56,14 @@ public class ProjectAllocationController {
         return service.update(principal.getName(), id, req);
     }
 
+    /** Remove an allocation; same rule as edit, limited to people in the caller's scope. */
+    @DeleteMapping("/{id}")
+    @PreAuthorize("hasAuthority('project_allocations:CREATE:TEAM')")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void remove(@PathVariable UUID id, Principal principal) {
+        service.remove(principal.getName(), id);
+    }
+
     /** US-B10: bulk-allocate the same project/capacity/date-range to multiple employees, with per-employee partial success. */
     @PostMapping("/bulk")
     @PreAuthorize("hasAuthority('project_allocations:CREATE:TEAM')")

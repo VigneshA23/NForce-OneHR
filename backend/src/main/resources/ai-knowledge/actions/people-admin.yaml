@@ -1,0 +1,1198 @@
+# Accounts and people administration. Authored from AuthService, UserManagementService,
+# EmployeeService, ProfileService, EmployeeAssignmentService, OnboardingService, ProbationService and the
+# Login, Change Password, User Management (Create Employee wizard), Employee Master, My Team
+# (Time Assignments), Onboarding and employee profile screens.
+knowledge:
+
+  # ── Signing in and account access ──────────────────────────────────────────
+
+  - knowledgeId: action.account.sign-in
+    type: ACTION
+    module: profile
+    actionId: account.sign-in
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Signing in, Remember me and signing out
+    synonyms:
+      - how do I log in
+      - login not working
+      - invalid credentials
+      - remember me
+      - stay logged in
+      - keep me signed in
+      - how do I log out
+      - which email do I use to sign in
+      - former employee login
+    body: |
+      To sign in, enter your company email in "Email address" and your password in "Password" on the
+      Welcome back page, then choose "Sign in". The eye icon shows what you typed.
+
+      Remember me. Tick "Remember me" on your own device to stay signed in after closing the browser
+      and to have your email filled in next time (never your password). Without it, you are signed in
+      only for that browser tab, and the session ends after a set number of hours (8 by default).
+      Leave it unticked on a shared computer.
+
+      Messages you may see:
+      - "Invalid credentials": the email or password is wrong. OneHR does not say which.
+      - "Whitespace is not allowed." or "Password cannot contain whitespace characters.": remove
+        spaces, which often come from copy and paste.
+      - "Account has been deactivated": an administrator has switched the account off. Contact HR.
+      - "Your post-exit access period has ended": a former employee's limited access has run out.
+      - A message that the account has been locked: too many wrong passwords were entered.
+
+      If this is your first time, use the temporary password from your welcome email. You will be
+      asked to set your own password before anything else opens.
+
+      Former employees can still sign in for a period set by the organisation after leaving, with
+      their work email or the personal email on their record. They see only payslips, tax forms and
+      their exit documents.
+
+      To sign out, open the menu on your avatar at the top right and choose "Sign out". The same menu
+      has My Profile, User preferences and Change password.
+
+  - knowledgeId: action.account.locked
+    type: ERROR
+    module: profile
+    actionId: account.locked
+    version: 2
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Account locked after too many wrong passwords
+    synonyms:
+      - my account is locked
+      - locked out
+      - unlock my account
+      - too many login attempts
+      - account blocked for security reasons
+      - can't sign in for 4 hours
+      - unlock a user
+      - how many wrong passwords before lockout
+    body: |
+      After 7 wrong passwords in a row, OneHR locks the account for 4 hours. The sign-in page shows
+      that the account "has been locked due to multiple incorrect login attempts" and when to try
+      again.
+
+      While it is locked, even the correct password is refused. Only that account is affected: someone
+      else can still sign in on the same browser.
+
+      Any one of these ends the lock:
+      - Choose "Forgot password?" on the sign-in page. The reset ends the lock, and the temporary
+        password in the email works straight away. This is quickest if you do not remember the password.
+      - Ask a Super Admin to unlock the account. Your password stays the same.
+      - Wait until the 4 hours are over, then sign in with your correct password.
+
+      A successful sign-in clears the count of wrong attempts.
+
+      For administrators: in User Management a locked person shows "Locked" beside their status. Open
+      their three-dot menu and choose "Unlock Account" to end the lock and keep the password, or Reset
+      Password to end it and issue a new one. Both need the User Management edit permission, which Super
+      Admins have by default. Unlocking is recorded in the audit history.
+
+      A locked account is not the same as a deactivated one. "Account has been deactivated" means an
+      administrator switched the account off, and waiting will not help: it has to be reactivated in
+      User Management.
+
+  - knowledgeId: action.account.forgot-password
+    type: ACTION
+    module: profile
+    actionId: account.forgot-password
+    version: 2
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Forgotten password
+    synonyms:
+      - forgot my password
+      - I can't remember my password
+      - reset my password
+      - password reset email
+      - didn't get the reset email
+      - temporary password not working
+      - unable to reset password
+      - lost password
+    body: |
+      1. On the sign-in page choose "Forgot password?".
+      2. On the Reset password page enter your company email and choose "Reset".
+      3. "Check your inbox" appears. OneHR emails you a temporary password. Look in the spam folder if
+         it does not arrive.
+      4. Choose "Reset your password" in the email, enter the temporary password, then your new
+         password twice, and choose "Set password & continue". You go straight into OneHR.
+
+      Know before you start: the reset takes effect as soon as you choose "Reset". Your old password
+      stops working and you are signed out everywhere, so do not use it just to test. If you ask
+      twice, only the newest temporary password works.
+
+      The new password must follow the password rules, and it cannot be the temporary password or the
+      password you had just before the reset.
+
+      If "Unable to reset password" appears:
+      - "No account found with this email address": check the spelling and use your company email.
+      - "This account has been deactivated" or "This account has been deleted": contact your HR
+        administrator. A reset cannot bring the account back.
+      - "Invalid E-mail": the address is not in a valid form.
+
+      If the email never arrives, a Super Admin can reset your password from User Management and give
+      you a temporary password directly. If your account is locked after wrong attempts, the reset ends
+      the lock as well.
+
+      If you know your current password and only want a new one, use Change password in the avatar
+      menu instead.
+
+  - knowledgeId: action.account.change-password
+    type: ACTION
+    module: profile
+    actionId: account.change-password
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Changing your password and the password rules
+    synonyms:
+      - change my password
+      - update password
+      - set a new password
+      - password requirements
+      - password rules
+      - how long must my password be
+      - you cannot reuse your previous password
+      - current password is incorrect
+      - does my password expire
+    body: |
+      1. Open the menu on your avatar at the top right and choose "Change password".
+      2. Enter "Current password", "New password" and "Confirm new password".
+      3. Choose "Update password". You stay signed in here, and every other device or browser is
+         signed out.
+
+      Password rules:
+      - 8 to 128 characters.
+      - At least three of these four: an uppercase letter, a lowercase letter, a number, a special
+        character.
+      - No spaces.
+      - Not your current password and not the one immediately before it.
+
+      Messages and what they mean:
+      - "Current password is incorrect": the first box does not match. If you do not remember it, sign
+        out and use "Forgot password?".
+      - "Must include at least 3 of: uppercase, lowercase, number, special character": add another
+        kind of character.
+      - "Passwords do not match": the two new entries differ.
+      - "You cannot reuse your previous password. Please choose a different password.": pick one you
+        have not just used.
+
+      Everyone can change their own password; no approval is needed. OneHR has no password expiry, so
+      you are not asked to change it on a schedule. You are only made to change it after a temporary
+      password was issued: on your first sign-in, or after a reset.
+
+      You cannot see your current password, and nobody else can see it either, including HR and Super
+      Admins.
+
+  - knowledgeId: action.account.first-login
+    type: ACTION
+    module: profile
+    actionId: account.first-login
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: First sign-in with a temporary password
+    synonyms:
+      - first time login
+      - I got a welcome email
+      - new joiner login
+      - activate my account
+      - set my password for the first time
+      - why must I change my password
+      - this step cannot be skipped
+      - where is my temporary password
+      - didn't receive my invite
+    body: |
+      When your account is created, OneHR sends a welcome email to your company address with the
+      subject "Welcome to NForce OneHR: your account is ready". It contains a temporary password.
+
+      1. Choose "Sign in to OneHR" in the email.
+      2. Sign in with your company email and the temporary password. Copying it is safest, but make
+         sure no space is copied with it.
+      3. The "Set your password" page opens. Enter a new password twice.
+      4. Choose "Set password & continue".
+
+      This step cannot be skipped, and no other page opens until it is done. The same page appears
+      after an administrator resets your password.
+
+      The new password needs 8 to 128 characters, no spaces, and at least three of: uppercase letter,
+      lowercase letter, number, special character. It cannot be the temporary password itself.
+
+      If you have no welcome email, check the spam folder, then ask whoever set up your account. They
+      saw the temporary password once when they created it and cannot look it up again, but a Super
+      Admin can issue a new one with Reset Password. You can also choose "Forgot password?" on the
+      sign-in page, which emails a new temporary password to your company address.
+
+      Your account works from the moment it is created, even if your joining date is still ahead.
+
+  - knowledgeId: action.account.signed-out
+    type: ERROR
+    module: profile
+    actionId: account.signed-out
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Why you were signed out
+    synonyms:
+      - why was I logged out
+      - session timed out
+      - session expired
+      - your session is no longer valid
+      - keeps logging me out
+      - account details were updated by an administrator
+      - your password was changed please sign in again
+      - kicked out of OneHR
+    body: |
+      OneHR shows the reason on the sign-in page.
+
+      - "Your session has timed out. Please sign in again.": the session reached its time limit. This
+        is counted from when you signed in, not from when you last clicked. Tick "Remember me" on your
+        own device for a long-lasting session.
+      - "Your password was changed. Please sign in again.": you changed it on another device, used
+        "Forgot password?", or an administrator reset it. If you did none of these, tell HR straight
+        away.
+      - "Your account details were updated by an administrator. Please sign in again.": a Super Admin
+        saved a change to your account, such as your role, manager, department, shift or email. Sign
+        in again with the same password. If your email was changed, use the new one.
+      - "Your account has been deactivated. Please contact your HR administrator.": your access was
+        switched off, and only an administrator can restore it.
+      - "Your session is no longer valid. Please sign in again.": a general message. Sign in again.
+
+      If you did not tick "Remember me", closing the tab also ends the session, and a new tab asks you
+      to sign in.
+
+      Not everything signs you out. HR correcting your personal details, or updating your record in
+      Employee Master, leaves you signed in.
+
+      Work you had typed but not saved is lost when a session ends, so submit long forms promptly.
+
+  # ── User Management ────────────────────────────────────────────────────────
+
+  - knowledgeId: action.users.who-can-create
+    type: FAQ
+    module: users
+    actionId: users.who-can-create
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Who can create, change or deactivate user accounts
+    synonyms:
+      - who creates user accounts
+      - can HR add a new employee
+      - who can add a new joiner
+      - can a manager create a user
+      - who can reset someone's password
+      - who can change my role
+      - who can deactivate an account
+      - why can't I see User Management
+      - add button missing in Employee Master
+    body: |
+      User accounts are managed in User Management. By default only Super Admins have it. Creating an
+      employee, changing a role, reporting manager or joining date, resetting a password, deactivating
+      and deleting an account are all done there.
+
+      What each role can do by default:
+      - Employee and Manager: cannot create or change accounts. Managers cannot add someone to their
+        team either; ask HR or a Super Admin.
+      - HR Admin: cannot create accounts, change roles or reset passwords. HR Admins edit existing
+        people in Employee Master, correct personal details, and run onboarding and probation.
+        Employee Master has no "add" button on purpose: new hires come from User Management.
+      - Super Admin: can do all of it.
+
+      The organisation can give these rights to others through a custom role holding the User
+      Management permissions, which has separate rights to view, create, edit and delete. Someone with
+      such a role sees User Management in their sidebar.
+
+      Limits that apply even to Super Admins: nobody can change their own roles or deactivate their
+      own account, the last active Super Admin cannot be removed, and nobody can assign a role that
+      carries more access than they have themselves.
+
+      If you need an account created or a role changed, contact your HR team or a Super Admin. OneHR
+      has no request form for a new user account, and people cannot register themselves.
+
+  - knowledgeId: action.users.create
+    type: ACTION
+    module: users
+    pageId: access
+    actionId: users.create
+    version: 1
+    audience: [ADMIN]
+    title: Creating an employee - steps 1 and 2 (basic and job details)
+    synonyms:
+      - create a new user
+      - add a user
+      - add a new employee
+      - create employee
+      - register a new hire
+      - new joiner account
+      - what is mandatory when creating an employee
+      - employee ID format
+      - create a user account
+    body: |
+      Open User Management and choose "Add User". "Create Employee" has four steps: Basic Information,
+      Employment & Job Details, Work & Policy Configuration, Compensation. Use Continue and Back; steps
+      cannot be skipped by clicking them. Nothing is saved until "Save & Continue" on step 3, so
+      Cancel before that creates nothing.
+
+      Step 1, Basic Information
+      Mandatory: Full Name and Company Email. Full Name fills itself from First, Middle and Last Name
+      until you type in it. The email becomes the sign-in name and must not be used by another account.
+      Optional: Date of Birth, Gender, Marital Status, Phone Number, Personal Email, and an emergency
+      contact's name, phone and relationship. Entering any of these except Gender also needs the
+      Sensitive Employee Data edit permission, which Super Admins have.
+
+      Step 2, Employment & Job Details
+      Mandatory:
+      - Joining Date. Starts as today; a past or future date is allowed.
+      - Role: Employee, Manager, HR Admin or Super Admin. Custom roles are added afterwards with
+        Manage Roles.
+      - Department, then Designation. Only designations of that department are listed.
+      - Location. Only existing locations are listed; new ones are added in Organization Structure.
+      - Reporting Manager, unless the role is Super Admin. Choose the Role first. An Employee reports
+        to a Manager or HR Admin, a Manager to an HR Admin or Super Admin, and an HR Admin to a Super
+        Admin.
+      Optional:
+      - Employee ID. A suggestion like NF-YYYYNNNN is filled in. You can change it, or clear it to
+        have one assigned. It cannot be edited after creation.
+      - Employment Type (full time if left blank), Work Mode (onsite if left blank), Business Unit.
+      - "Employee joins on probation" and the Probation end date, prefilled from the probation policy.
+        Untick it if there is no probation.
+
+      Then choose Continue for step 3, which covers shift, weekly off, attendance policy and starting
+      onboarding, and saves the account. Step 4 is compensation and is optional.
+
+      Employees are created one at a time. There is no import of new users from a file.
+
+      Who can do it: holders of the User Management create permission who can also assign roles. By
+      default that is Super Admins only.
+
+  - knowledgeId: action.users.create-finish
+    type: ACTION
+    module: users
+    pageId: access
+    actionId: users.create-finish
+    version: 2
+    audience: [ADMIN]
+    title: Creating an employee - steps 3 and 4 (policies, saving, compensation)
+    synonyms:
+      - work and policy configuration
+      - assign a shift to a new employee
+      - save and continue create employee
+      - employee created successfully
+      - set salary while creating an employee
+      - skip compensation
+      - start onboarding when creating an employee
+      - what happens after I create a user
+      - copy the temporary password
+    body: |
+      Step 3, Work & Policy Configuration
+      Everything here is optional:
+      - Shift, with an Effective From date. "+ Add New Shift" creates one on the spot.
+      - Weekly-Off Policy and Attendance Policy, each with its own Effective From, which starts as today.
+      - Effective From must be today or later. For someone joining in the future, it must also not be
+        before the joining date.
+      - The holiday calendar shown comes from the location and cannot be changed here. Leave balances
+        are set up automatically.
+      - "Start onboarding for this employee" is ticked already. Untick it to start onboarding later.
+
+      Choose "Save & Continue". This creates the account, and you cannot go back to earlier steps
+      afterwards; later corrections are made with Edit.
+
+      If the role carries high-sensitivity access, such as HR Admin or Super Admin, "Confirm a
+      high-risk change" opens first. Give a reason of 10 to 500 characters. Cancelling saves nothing.
+
+      Step 4, Compensation
+      The employee already exists, so this can be left. To set pay now, choose Pay Group, Salary
+      Structure, Annual CTC and Effective From, then "Assign Compensation". Without payroll access you
+      see a note instead. Choose "Skip for Now" to leave it; pay can be set later in Payroll Setup.
+
+      The last screen
+      "Employee Created Successfully" shows the employee ID, the login email and the temporary
+      password with Reveal and Copy. The password is not shown again after you leave. It also says
+      whether onboarding started, with "Retry now" if it did not, and whether compensation was assigned.
+      Choose Done to finish.
+
+      Sent automatically: a welcome email with the temporary password to the company email, and an
+      in-app welcome message. The account is active at once, even if the joining date is in the future.
+
+  - knowledgeId: action.users.create-errors
+    type: ERROR
+    module: users
+    pageId: access
+    actionId: users.create-errors
+    version: 2
+    audience: [ADMIN]
+    title: Create Employee errors and how to fix them
+    synonyms:
+      - can't create a user
+      - a user with this email already exists
+      - employee ID already exists
+      - reporting manager is required for this role
+      - weekly-off effective from is required
+      - designation is not under the department
+      - create employee access denied
+      - no managers found add one first
+      - employee must be at least 18 years old
+      - phone number must be exactly 10 digits
+    body: |
+      Step 1
+      - "Name and email required.": Full Name or Company Email is empty.
+      - "Full name can only contain letters, spaces, hyphens, and apostrophes": remove digits, full
+        stops and symbols.
+      - "An account with this company email already exists." or "A user with this email already
+        exists": use another email, or find the person in the list; they may be inactive. The email of
+        a deleted account can be used again.
+      - Phone numbers must be exactly 10 digits, and the emergency number must differ from the
+        employee's own.
+      - The personal email must differ from the company email.
+      - The employee must be at least 18 years old, if a date of birth is entered.
+
+      Step 2
+      - "Role is required." or "Reporting Manager is required for this role.": only a Super Admin can be
+        created without a reporting manager.
+      - Location, Department, Designation and Joining Date are each required.
+      - "Probation end date cannot be before the joining date.": correct either date.
+      - No people in the Reporting Manager list: choose the Role first. "No ... users found - add one
+        first" means you must create a suitable manager before this person.
+
+      Shown on step 3 when saving
+      - "Employee ID is unavailable. Please go back and retry.": someone else took that ID. Go back to
+        step 2 and choose the link beside Employee ID to get a new one.
+      - "Shift Effective From", "Weekly-Off Effective From" or "Attendance Policy Effective From is
+        required and cannot be in the past.": pick today or a later date.
+      - "Effective From cannot be before this employee's joining date": use the joining date or later.
+      - "... is inactive and cannot be assigned": choose an active department, designation, shift or
+        location, or reactivate it in Organization Structure.
+      - "... is not a designation under the ... department": choose the department again, then a
+        designation.
+      - "Access denied": you filled in sensitive personal details without permission for them, or
+        the role chosen has more access than you hold yourself.
+      - "Employee creation is temporarily unavailable. Please try again later.": creation is paused for
+        the whole organisation.
+
+      Until step 3 saves without an error, no account exists and no email has been sent.
+
+  - knowledgeId: action.users.invite
+    type: ACTION
+    module: users
+    pageId: access
+    actionId: users.invite
+    version: 2
+    audience: [ADMIN]
+    title: Welcome email and helping a new user sign in
+    synonyms:
+      - resend invite
+      - invite a user
+      - new user didn't get the email
+      - welcome email not received
+      - send login details again
+      - lost temporary password
+      - how does a new employee log in the first time
+      - invitation email
+    body: |
+      There is no separate invite step. Creating an employee sends the welcome email by itself, to the
+      company email, with a temporary password and a sign-in button. The personal email is not used.
+
+      The new user signs in with the company email and the temporary password, and must set their own
+      password before anything else opens.
+
+      If the email did not arrive:
+      1. Ask them to check spam, and check the company email in User Management for a typing mistake.
+      2. If you are still on "Employee Created Successfully", choose Copy beside the temporary
+         password and give it to them privately. It is not shown again once you leave.
+      3. Otherwise open the person's row menu and choose Reset Password. OneHR emails
+         a new temporary password to the company email and shows it to you once, so you can also hand it
+         over yourself.
+      4. Or, if their mailbox works, they can use "Forgot password?" on the sign-in page, which does
+         email a temporary password.
+
+      There is no "resend invite" button.
+
+      If the company email was wrong, correct it with Edit. The new address then gets a notice that
+      the account email was updated, but that notice has no password in it, so also use Reset Password.
+
+      Any reset makes the earlier temporary password stop working, so tell the person to use only the
+      latest one. A new user who enters it wrongly 7 times is locked out for 4 hours, unless you choose Unlock
+      Account or Reset Password on their row.
+
+  - knowledgeId: action.users.list
+    type: PAGE
+    module: users
+    pageId: access
+    actionId: users.list
+    version: 2
+    audience: [ADMIN]
+    title: The User Management list
+    synonyms:
+      - find a user account
+      - list of users
+      - filter users by role
+      - see inactive users
+      - search users
+      - export users
+      - user status active inactive
+      - manage users
+    body: |
+      User Management, under Administration, lists every account that has not been deleted.
+
+      The tiles show Total Users, Active and Inactive. Active means the person can sign in; it does not
+      mean they are signed in now or present today.
+
+      Finding someone: search by name, email or employee ID, or filter by status, department and role.
+      "Clear" removes the filters. The columns are Name, Email, Role, Department, Reporting Manager and
+      Status, with 15 people per page.
+
+      The three-dot menu on a row offers:
+      - Edit: account and employment details, role and manager.
+      - Manage Roles: add or remove roles, including custom roles.
+      - Reset Password: issue a new temporary password.
+      - Unlock Account: only for someone marked "Locked" after too many wrong passwords.
+      - Deactivate or Reactivate: switch sign-in off or on.
+      - Delete: remove the account.
+
+      Some entries are missing on purpose. You do not see Deactivate or Delete on your own row, and the
+      last active Super Admin cannot be deactivated. Manage Roles needs the right to assign roles, and
+      the other entries need the matching User Management permission.
+
+      "Add User" at the top creates a new employee.
+
+      The list cannot be exported from this page, and changes are made one person at a time. To change
+      shifts or weekly offs for many people together, use Time Assignments in My Team.
+
+  - knowledgeId: action.users.edit
+    type: ACTION
+    module: users
+    pageId: access
+    actionId: users.edit
+    version: 2
+    audience: [ADMIN]
+    title: Editing a user in User Management
+    synonyms:
+      - edit a user
+      - change someone's manager
+      - change reporting manager
+      - change an employee's department
+      - update company email
+      - change a user's shift
+      - change employee location
+      - change employee ID
+      - transfer an employee
+    body: |
+      1. In User Management open the person's three-dot menu and choose Edit.
+      2. Change what you need and choose "Save Changes".
+
+      You can change: full name, company email, role, reporting manager, business unit, department,
+      designation, employment type, work mode, date of joining and shift. A new shift needs an
+      "Effective from" date that is today or later and not before the joining date.
+
+      You cannot change here:
+      - Location. It shows as locked: "Location changes are currently unavailable when updating an
+        employee."
+      - Employee ID, which is fixed when the account is created.
+      - Date of birth, marital status and other personal details. These are corrected on the person's
+        profile.
+
+      What happens on saving:
+      - Any change except the joining date signs the person out at once. They sign in again with the
+        same password.
+      - A new company email becomes the sign-in name immediately. A notice goes to the new address.
+      - A role or manager change sends the person an in-app notification.
+      - Granting high-sensitivity access asks you to confirm and give a reason.
+
+      Rules for the manager: a person cannot be their own manager, and a choice that would create a
+      circular reporting chain is refused.
+
+      For an inactive user, Role, Reporting Manager, Department, Designation and Employment Type are
+      locked until you tick the confirmation box in the form. Everything else can be saved without it.
+
+      Emptying a field: Business unit can be set to "None", and so can the reporting manager of a Super
+      Admin. A department, designation or shift can be replaced but not removed. After changing the
+      department, choose a designation from it.
+
+      The form is saved as a whole. If any part is refused, nothing is changed.
+
+      Who can do it: holders of the User Management edit permission, by default Super Admins. HR Admins
+      can change name, department, designation, business unit, employment type and work mode in Employee
+      Master instead.
+
+  - knowledgeId: action.users.joining-date
+    type: ACTION
+    module: users
+    pageId: access
+    actionId: users.joining-date
+    version: 1
+    audience: [HR, ADMIN]
+    title: Correcting a joining date
+    synonyms:
+      - change joining date
+      - wrong date of joining
+      - update DOJ
+      - employee's start date is wrong
+      - new hire start date moved
+      - postpone joining
+      - who can change the joining date
+    body: |
+      The joining date is changed in User Management, which by default only Super Admins have. HR Admins
+      see it on the profile but cannot change it in Employee Master; ask a Super Admin.
+
+      1. In User Management open the person's three-dot menu and choose Edit.
+      2. Change the date of joining. A "Reason for date change" box appears; it is optional.
+      3. Choose "Save Changes".
+
+      What it affects:
+      - Probation: if the probation end date is still the one worked out from the policy, it moves with
+        the new joining date. An end date that someone set by hand stays as it is.
+      - Shift and weekly-off assignments cannot start before the joining date, so set the date first and
+        the shift afterwards.
+      - Leave cannot be taken for days before the joining date.
+
+      The person is not signed out and is not notified, so tell them yourself.
+
+      Check afterwards: if onboarding was already started, its due dates were set from the joining date
+      at that time and may need to be read with the change in mind.
+
+      Employees who think their joining date is wrong should contact HR. It cannot be changed from My
+      Profile.
+
+  - knowledgeId: action.users.assign-role
+    type: ACTION
+    module: users
+    pageId: access
+    actionId: users.assign-role
+    version: 1
+    audience: [ADMIN]
+    title: Changing a user's role
+    synonyms:
+      - make someone a manager
+      - promote to HR admin
+      - give super admin access
+      - assign a custom role
+      - manage roles for a user
+      - remove a role from a user
+      - you cannot change your own roles
+      - give a user more permissions
+    body: |
+      There are two places in User Management, both in a person's three-dot menu.
+
+      Edit: the Role field replaces the main role with Employee, Manager, HR Admin or Super Admin. Any
+      custom roles the person has are kept.
+
+      Manage Roles: shows all their roles, so you can add or remove one, including custom roles. Use
+      this when someone needs an extra role on top of their main one.
+
+      What happens on saving:
+      - From Edit, the person is signed out and gets a "Role Updated" notification.
+      - Their pages and buttons follow the new role.
+      - A role with high-sensitivity access, such as HR Admin or Super Admin, opens "Confirm a high-risk
+        change". Give a reason of 10 to 500 characters. Cancelling saves nothing.
+
+      What is refused:
+      - Your own roles: "You cannot change your own roles. Ask another administrator to do this."
+      - Taking the Super Admin role away from the last active Super Admin.
+      - Giving a role that carries access you do not have yourself.
+      - Changing an account the Account Owner has protected.
+
+      After changing someone to Employee, check their team. Their direct reports are not moved to
+      anyone else automatically, so give each one a new reporting manager with Edit.
+
+      What each role may do is set separately, in Roles & Permissions. Changing it there affects
+      everyone who has the role.
+
+      Who can do it: people with the right to assign roles to users, by default Super Admins.
+
+  - knowledgeId: action.users.reset-password
+    type: ACTION
+    module: users
+    pageId: access
+    actionId: users.reset-password
+    version: 2
+    audience: [ADMIN]
+    title: Resetting another user's password
+    synonyms:
+      - reset a user's password
+      - employee forgot password
+      - generate a temporary password
+      - give a user a new password
+      - user can't log in
+      - admin password reset
+      - does the user get an email when I reset
+      - see a user's password
+    body: |
+      1. In User Management open the person's three-dot menu and choose Reset Password.
+      2. Confirm. A new temporary password is shown.
+      3. OneHR also emails it to the person. If no email could be sent, the window says so: copy the
+         password and give it to them privately. It is shown once and cannot be looked up later.
+
+      What happens:
+      - The old password stops working and the person is signed out everywhere.
+      - They must set their own password at the next sign-in.
+      - If the account was locked after 7 wrong passwords, the lock ends too, so the temporary password
+        works straight away.
+      - The email goes to the company address, or to the personal email of someone who has left.
+
+      If the person knows their password and is only locked out, choose "Unlock Account" instead. It
+      ends the lock and leaves the password alone.
+
+      If the account is inactive, a reset does not help and no email is sent. Reactivate it first.
+
+      Nobody can see a user's existing password, and you cannot choose the temporary one.
+
+      Who can do it: holders of the User Management edit permission, by default Super Admins. HR Admins
+      cannot reset passwords unless the organisation has given them that permission.
+
+  - knowledgeId: action.users.deactivate
+    type: ACTION
+    module: users
+    pageId: access
+    actionId: users.deactivate
+    version: 1
+    audience: [ADMIN]
+    title: Deactivating and reactivating a user
+    synonyms:
+      - deactivate a user
+      - disable an account
+      - block someone's access
+      - suspend a user
+      - reactivate an account
+      - restore a deactivated user
+      - turn off login
+      - cannot deactivate the last active super admin
+      - you cannot deactivate your own account
+    body: |
+      1. In User Management open the person's three-dot menu.
+      2. Choose Deactivate and confirm. For an inactive person the entry is Reactivate.
+
+      Deactivating:
+      - Ends their access at once. They cannot sign in or use "Forgot password?".
+      - Keeps all their data and history, and they stay in the list as Inactive.
+      - Does not notify or email them.
+      - Does not move their direct reports. Give those people a new reporting manager yourself.
+      - Moves an onboarding that is still open to the Deactivated tab on the Onboarding page.
+
+      Reactivating lets them sign in again with the password they had. If they have forgotten it, use
+      Reset Password afterwards.
+
+      What is refused:
+      - Your own account: "You cannot deactivate your own account. Ask another Super Admin to do this."
+      - The last active Super Admin: "Cannot deactivate the last active Super Admin. Assign Super Admin
+        to another user first."
+      - The only Account Owner, and accounts the Account Owner has protected.
+      - Someone who has more access than you do.
+
+      If someone is leaving the company, use the exit process instead of only deactivating them. It
+      handles the last working day and clearance, moves their reports to their manager, and leaves them
+      limited access to payslips and exit documents.
+
+      Who can do it: people with the matching User Management permission, by default Super Admins.
+
+  - knowledgeId: action.users.delete
+    type: ACTION
+    module: users
+    pageId: access
+    actionId: users.delete
+    version: 2
+    audience: [ADMIN]
+    title: Deleting a user
+    synonyms:
+      - delete a user
+      - remove an employee permanently
+      - delete account
+      - delete a duplicate user
+      - restore a deleted user
+      - undo delete employee
+      - can I delete someone who left
+      - deactivate or delete
+    body: |
+      Delete is meant for accounts created by mistake, such as duplicates. For someone who has left, use
+      the exit process or Deactivate, so that the record stays in the lists and reports.
+
+      1. In User Management open the person's three-dot menu and choose Delete.
+      2. Type the person's email exactly as shown.
+      3. Choose "Delete User".
+
+      What happens:
+      - The person can no longer sign in and disappears from the user, employee and directory lists.
+      - Their link to their reporting manager is closed.
+      - Their company email can be used for a new account.
+      - Their direct reports are not moved to anyone, so give them a new reporting manager first.
+
+      What is refused: your own account, the last active Super Admin, the only Account Owner, accounts
+      the Account Owner has protected, and anyone who has more access than you do.
+
+      Undoing it: there is no restore option in User Management. A person who holds the Employee Master revert permission may be able to bring a
+      recently deleted employee back from "Recent changes" in Employee Master, which covers about the
+      last 30 days. Few people have that permission, so do not rely on it.
+
+      Who can do it: holders of the User Management delete permission, by default Super Admins.
+
+  # ── Employee Master and HR corrections ─────────────────────────────────────
+
+  - knowledgeId: action.employees.edit-master
+    type: ACTION
+    module: people
+    pageId: employees
+    actionId: employees.edit
+    version: 2
+    audience: [HR, ADMIN]
+    title: Editing a record in Employee Master
+    synonyms:
+      - edit an employee record
+      - change an employee's designation
+      - change department as HR
+      - update employment type
+      - change work mode
+      - employee master edit
+      - why can't I add an employee
+      - location locked
+      - change reporting manager as HR
+    body: |
+      Employee Master lists everyone, including managers and administrators. Search by name, email or
+      employee ID, and filter by status, department or work mode.
+
+      To edit someone:
+      1. Choose Edit on their row.
+      2. Change full name, business unit, department, designation, employment type or work mode.
+      3. Save.
+
+      The person is not signed out and is not notified.
+
+      What you cannot do here:
+      - Add an employee. New hires are created in User Management, by default by a Super Admin.
+      - Change the role or reporting manager. "Manager and Role are managed by Super Admin only."
+      - Change the location, which is locked, or the company email, employee ID and joining date.
+      - Change the shift or weekly off. Use Time Assignments in My Team.
+      - Change date of birth, gender or marital status. Do that on the person's profile.
+
+      Things to watch:
+      - After changing the department, also choose a designation that belongs to it. The list shows
+        only the designations of the chosen department.
+      - Business unit can be set to "None". Department and designation can be replaced but not removed.
+      - For an inactive employee, tick the confirmation box to change department, designation or
+        employment type. Other details can be saved without it.
+
+      Undoing an edit: "Recent changes" and "Revert" appear only for people with the Employee Master
+      revert permission. Most HR Admins do not have it. Without it, correct the record by editing it
+      again.
+
+      Who can do it: holders of the Employee Master edit permission. HR Admins have it by default.
+
+  - knowledgeId: action.employees.personal-details
+    type: ACTION
+    module: people
+    pageId: directory
+    actionId: employees.personal-details
+    version: 2
+    audience: [HR, ADMIN]
+    title: Correcting an employee's name, date of birth, gender or marital status
+    synonyms:
+      - fix an employee's date of birth
+      - change marital status for an employee
+      - correct gender on a record
+      - employee name spelled wrong
+      - edit primary details
+      - update employee personal information as HR
+      - name change after marriage
+      - employee can't see maternity leave because of gender
+    body: |
+      HR can correct these details directly on the person's profile.
+
+      1. Find the person in People Directory or with the search box at the top, and open their profile.
+      2. On the Profile tab, find Primary Details and choose Edit.
+      3. In "Edit Primary Details" change First Name, Middle Name, Last Name, Date of Birth, Gender or
+         Marital Status, and save.
+
+      First and last name are mandatory. Names can contain only letters, spaces, hyphens, apostrophes
+      and full stops. A new date of birth cannot be in the future, and the person must be at least 18.
+      Leaving an optional field empty clears it.
+
+      What happens:
+      - The change applies at once; no approval is needed.
+      - The full name shown everywhere is rebuilt from the first, middle and last name.
+      - The employee gets a "Your profile was updated" notification naming the fields that changed.
+      - They stay signed in, and the change is recorded in the audit history without the values.
+
+      Why it matters: gender and marital status can decide which leave types a person may use, so a
+      wrong value can hide a leave type from them.
+
+      No Edit button means you lack one of the two permissions needed: Employee Master edit, and
+      Sensitive Employee Data view. HR Admins and Super Admins have both by default.
+
+      Department, designation and employment type are edited in Employee Master. Role, manager, company
+      email and joining date are changed in User Management.
+
+  - knowledgeId: action.onboarding.start
+    type: ACTION
+    module: onboarding
+    pageId: onboarding
+    actionId: onboarding.start
+    version: 2
+    audience: [HR, ADMIN]
+    title: Starting onboarding for a new joiner
+    synonyms:
+      - start onboarding
+      - begin onboarding a new hire
+      - onboarding not started
+      - pending onboarding
+      - new joiner not in onboarding
+      - restart onboarding
+      - cancel onboarding
+      - onboarding has already been started
+    body: |
+      Onboarding often starts by itself. When an employee is created in User Management,
+      "Start onboarding for this employee" is ticked unless someone unticks it. If it was not started
+      then:
+
+      1. Open Onboarding under Employee Services.
+      2. On the Pending Onboarding tab, find the person by name or employee code.
+      3. Choose "Start Onboarding".
+
+      The person moves to the Onboarding Started tab with a fixed checklist of nine tasks, and is
+      notified that onboarding has started. Due dates are worked out from the joining date, so for
+      someone who joined long ago the tasks show as overdue straight away.
+
+      Good to know:
+      - Onboarding can be started only once per person: "Onboarding has already been started for this
+        employee". It cannot be cancelled, restarted or repeated for a rehire on the same account.
+      - The task list is the same for everyone. Tasks cannot be added, removed or renamed.
+      - Starting it does not create the account, send the welcome email or assign equipment. The
+        checklist records that those things were done.
+      - If the person is deactivated part-way, their onboarding moves to the Deactivated tab.
+
+      If the person is not on any tab, their account may not exist yet, or it is deactivated. A Super
+      Admin creates or reactivates it in User Management.
+
+      Who can do it: holders of the Onboarding create permission, by default HR Admins and Super Admins.
+      The page is in the HR Admin sidebar.
+
+  - knowledgeId: action.onboarding.checklist
+    type: WORKFLOW
+    module: onboarding
+    pageId: onboarding
+    actionId: onboarding.checklist
+    version: 1
+    audience: [HR, ADMIN]
+    title: Working through and completing onboarding
+    synonyms:
+      - complete onboarding
+      - onboarding tasks
+      - onboarding checklist items
+      - tick off onboarding
+      - why can't I complete onboarding
+      - onboarding is not ready to be completed
+      - onboarding overdue
+      - required documents not verified
+      - assign laptop onboarding
+    body: |
+      Open Onboarding, choose the Onboarding Started tab and open the person. The nine tasks are:
+
+      Pre-boarding
+      - Offer letter countersigned
+      - Welcome email & day-1 logistics sent
+      - Onboarding buddy assigned
+      - Workstation & seating prepared
+      Document collection
+      - Required documents verified
+      Setup tasks
+      - Laptop assigned
+      - Access card assigned
+      - Email & system access created
+      - Payroll & benefits enrolment
+
+      Most tasks are ticked by hand and can be unticked until onboarding is complete. Ticking one only
+      records it; ticking the welcome email task does not send an email.
+
+      Three tasks tick themselves:
+      - Required documents verified: when the person has at least one required document and every
+        required document is Verified. Use "View Documents" to check them.
+      - Laptop assigned and Access card assigned: when that asset is assigned to the person. Use
+        "Assign Laptop" and "Assign Access Card".
+
+      Statuses: On track, Attention (something is due within 2 days), Overdue (a due date has passed)
+      and Complete.
+
+      Finishing: onboarding does not complete by itself. When all nine tasks are done, choose "Complete
+      onboarding". The person moves to Successfully Onboarded, and the checklist becomes read-only.
+      - "Onboarding is not ready to be completed" means a task is still open, often the documents or an
+        asset.
+      - You cannot complete your own onboarding.
+      - A completed onboarding cannot be reopened.
+
+      Completing onboarding does not confirm the person's probation. That is a separate step in the
+      Probation view on the same page.
+
+      Who can do it: HR Admins and Super Admins by default. Completing needs the Onboarding approve
+      permission.
+
+  - knowledgeId: action.onboarding.my-onboarding
+    type: FAQ
+    module: onboarding
+    actionId: onboarding.mine
+    version: 2
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: My own onboarding as a new joiner
+    synonyms:
+      - my onboarding
+      - I just joined what do I do
+      - onboarding started notification
+      - where is my onboarding checklist
+      - what do I need to do as a new joiner
+      - is my onboarding complete
+      - first day in OneHR
+      - who handles onboarding
+    body: |
+      Onboarding is run by HR. When it starts you get an "Onboarding started" notification, which opens
+      My Documents. There is no page where you can see your own checklist or tick its tasks. Ask HR if you want to know what is
+      still open.
+
+      What you can do as a new joiner:
+      1. Sign in with the temporary password from your welcome email and set your own password.
+      2. Open My Profile from your avatar and check your details. Complete what you can edit, and tell
+         HR about anything you cannot.
+      3. Upload the documents HR asks for in My Documents. HR verifies them, and onboarding cannot be
+         completed until every required document is verified.
+      4. Check your manager, shift and work location. If something is wrong, contact HR.
+      5. Look at the Job tab in My Profile to see whether you are on probation and until when.
+
+      HR also records your laptop, access card, system access and payroll set-up as part of onboarding.
+      If you are waiting for one of these, ask HR.
+
+      Only HR Admins and Super Admins can start, update or complete an onboarding. Managers do not see
+      their new joiner's checklist unless the organisation has given them that permission.
+
+  # ── Probation ──────────────────────────────────────────────────────────────
+
+  - knowledgeId: action.probation.my-status
+    type: FAQ
+    module: probation
+    pageId: profile
+    actionId: probation.mine
+    version: 2
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: My probation and confirmation
+    synonyms:
+      - am I on probation
+      - when does my probation end
+      - when will I be confirmed
+      - my confirmation date
+      - my probation was extended
+      - who confirms my probation
+      - can my manager extend my probation
+      - confirmation pending
+      - probation period length
+    body: |
+      Open My Profile from your avatar and choose the Job tab. The Probation card shows your status,
+      the start and end dates, and your confirmation date once you are confirmed. You can read it but
+      not change it.
+
+      What the statuses mean:
+      - Not on probation: no probation period is recorded for you.
+      - On probation: your period is running until the end date shown.
+      - Probation extended: HR has moved the end date later.
+      - Confirmation pending: the end date has passed and HR has not confirmed you yet.
+      - Confirmed: your probation is over.
+
+      Passing the end date does not normally confirm you by itself. HR has to confirm you, unless your
+      organisation has switched on automatic confirmation.
+
+      You and your manager get an in-app notification when your probation is set, extended or confirmed.
+      If it is extended, your notification also gives the reason HR entered. Your manager's does not.
+      Older extensions were notified without a reason; ask HR about those.
+
+      Who decides: people with the Employee Master edit permission, by default HR Admins and Super
+      Admins, can confirm, extend or change probation. Managers cannot do it in OneHR; they are reminded
+      before it ends and can tell HR their view. There is no request button for early confirmation, so
+      speak to your manager or HR.
+
+      How long probation lasts, the number of extensions and whether confirmation is automatic are set
+      by your organisation. Some leave types may have rules about probation; see the Leave page for what
+      applies to you.
+
+  - knowledgeId: action.probation.manage
+    type: ACTION
+    module: probation
+    pageId: onboarding
+    actionId: probation.manage
+    version: 2
+    audience: [HR, ADMIN]
+    title: Confirming, extending or changing probation
+    synonyms:
+      - confirm an employee
+      - extend probation
+      - end probation early
+      - put someone on probation
+      - remove probation
+      - whose probation is ending
+      - probation ending in 30 days
+      - confirmation pending list
+      - change probation end date
+      - probation already extended the most allowed
+    body: |
+      Open Onboarding and switch from Onboarding to Probation. The tabs are On probation, Ending in 30
+      days, Confirmation pending, Confirmed, and No probation on file. Choose Review or View on a row to
+      open the Job tab of that person's profile, where the Probation card has the actions.
+
+      - Confirm employee: choose the date confirmation takes effect, which cannot be before the joining
+        date, and add a note if you like. It can be done before the end date.
+      - Extend probation: choose a new end date later than the current one and give a reason, up to 500
+        characters. The employee's notification shows the new date and your reason, so word it for them.
+        The manager's notification shows only the date.
+      - Change end date: corrects the date without counting as an extension.
+      - Put on probation: for someone who has no probation recorded.
+      - Remove probation: for someone who should not have been on probation.
+
+      The employee and their manager are notified when probation is set, extended or confirmed, but not
+      when it is removed.
+
+      What is refused:
+      - Any change after confirmation: "This employee is already confirmed; probation can no longer be
+        changed." Check before you confirm.
+      - More extensions than the probation policy allows (2 by default).
+
+      Reminders: OneHR reminds the manager and HR before a probation ends (15 days by default). Once the
+      end date passes, the person shows as Confirmation pending and stays there until somebody acts,
+      unless the policy confirms people automatically.
+
+      Actions are done one person at a time. Managers cannot confirm or extend.
+
+      Who can do it: holders of the Employee Master edit permission, by default HR Admins and Super
+      Admins. The Employee Master view permission is enough to see the list.
+
+  - knowledgeId: action.probation.policy
+    type: ACTION
+    module: probation
+    pageId: onboarding
+    actionId: probation.policy
+    version: 1
+    audience: [HR, ADMIN]
+    title: Setting the probation policy
+    synonyms:
+      - probation policy
+      - change the default probation length
+      - probation months for contract staff
+      - automatic confirmation
+      - turn off probation for interns
+      - how many times can probation be extended
+      - probation reminder days
+      - probation settings
+    body: |
+      1. Open Onboarding and switch to Probation.
+      2. Choose "Probation policy".
+      3. Change the settings and choose "Save policy".
+
+      The settings:
+      - New joiners start on probation: whether the box in Create Employee is ticked to begin with.
+      - Default probation length in months: 6 unless your organisation has changed it.
+      - A separate length for Full time, Part time, Contract and Intern. Leave one blank to use the
+        default, or enter 0 for no probation.
+      - Reminder days: how long before the end the manager and HR are reminded. 15 by default.
+      - Maximum number of extensions: 2 by default.
+      - Confirm automatically: when on, people are confirmed after their end date without anyone acting.
+        It is off by default.
+
+      How the end date is worked out: joining date plus the number of months, less one day. Someone
+      joining on 1 January with 6 months ends probation on 30 June.
+
+      A new length applies only to people created after you save. People already on probation keep their
+      end date; change it on their profile if needed. Reminders, the extension limit and automatic
+      confirmation apply to everyone from then on, so check the Confirmation pending tab before switching
+      automatic confirmation on.
+
+      The end date can still be changed for one person while creating them, using the Probation end date
+      box in Create Employee.
+
+      Who can do it: holders of the Employee Master edit permission, by default HR Admins and Super
+      Admins.

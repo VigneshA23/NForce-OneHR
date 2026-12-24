@@ -23,4 +23,6 @@ public class AssetRequestResponse {
     private Instant fulfilledAt;
     private String rejectionReason;
     private Instant createdAt;
+    /** The caller's own request, which someone else decides (set in the approver list only). */
+    private boolean own;
 }

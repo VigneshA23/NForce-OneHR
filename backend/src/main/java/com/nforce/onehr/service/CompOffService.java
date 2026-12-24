@@ -7,6 +7,7 @@ import com.nforce.onehr.dto.compoff.CompOffDtos.CreditDto;
 import com.nforce.onehr.dto.compoff.CompOffDtos.DecisionRequest;
 import com.nforce.onehr.dto.compoff.CompOffDtos.DetectRequest;
 import com.nforce.onehr.dto.compoff.CompOffDtos.DetectResult;
+import com.nforce.onehr.dto.compoff.CompOffDtos.EmployeeOption;
 import com.nforce.onehr.dto.compoff.CompOffDtos.EventDto;
 import com.nforce.onehr.dto.compoff.CompOffDtos.MyCompOff;
 import com.nforce.onehr.dto.compoff.CompOffDtos.SkippedRecord;
@@ -66,14 +67,18 @@ import java.util.stream.Collectors;
  *
  * <pre>
  *   eligibleMinutes = worked                       (weekly off / holiday, when the policy covers that day type)
- *                   = worked - scheduled shift     (weekday, only when the policy includes weekday extra hours)
+ *                   = extra time clocked           (weekday, only when the policy includes weekday extra hours;
+ *                                                   the same extra time overtime counts, see ClockedTimeService)
  *   credit          = 1 day   when eligibleMinutes >= full-day minimum
  *                   = 0.5 day when eligibleMinutes >= half-day minimum
  *                   = none    otherwise
  * </pre>
+ * Longer work earns more in the same steps ({@link #creditFor}).
  * Every eligible day becomes one {@link CompOffClaim} (unique per employee and date). When both OT and
- * Comp-Off are enabled the employee picks one per claim and the choice is final; when only Comp-Off is
- * enabled the credit is issued automatically. Credits are consumed oldest-expiry first, by approved
+ * Comp-Off are enabled the employee picks one per claim (Leave page, My Comp-Off) and the choice is final; when only
+ * Comp-Off is enabled the credit is issued automatically. A day already claimed or calculated as overtime never earns
+ * Comp-Off, and overtime can't be chosen for a day whose payroll is locked (it could no longer be paid). A credit's
+ * validity runs from its approval when approval is required. Credits are consumed oldest-expiry first, by approved
  * Comp-Off leave (see {@link #validateLeaveRequest}/{@link #consumeForApprovedLeave}) or by an HR deduction.
  */
 @Service
@@ -84,6 +89,9 @@ public class CompOffService {
     private static final String APPROVE_ALL = "leave:APPROVE:ALL";
     private static final String APPROVE_TEAM = "leave:APPROVE:TEAM";
     private static final int MAX_RANGE_DAYS = 62;
+    /** The employee's own Comp-Off section of the Leave page: the choice, the credits and the history. */
+    private static final String MY_COMP_OFF_LINK = "/leave?section=comp-off";
+    private static final String APPROVALS_LINK = "/approvals?type=COMP_OFF";
     private static final BigDecimal HALF = new BigDecimal("0.5");
     private static final LocalDate FAR_PAST = LocalDate.of(1900, 1, 1);
     private static final LocalDate FAR_FUTURE = LocalDate.of(2999, 12, 31);
@@ -108,6 +116,9 @@ public class CompOffService {
     private final EffectivePermissionService permissionService;
     private final AuditService auditService;
     private final NotificationService notificationService;
+    private final LeavePayrollLocks payrollLocks;
+    private final AuditSnapshotSerializer auditSnapshot;
+    private final ClockedTimeService clockedTimeService;
 
     // ------------------------------------------------------------------ eligibility
 
@@ -161,6 +172,12 @@ public class CompOffService {
         }
         Set<String> existing = claimRepository.findByEmployeeUserIdInAndWorkDateBetween(ids, from, to).stream()
                 .map(c -> key(c.getEmployeeUserId(), c.getWorkDate())).collect(Collectors.toSet());
+        // Credited without asking the employee (Comp-Off only): days already claimed or calculated as overtime stay overtime.
+        Set<String> overtimeDays = settings.isOvertimeEnabled() ? Set.of() : overtimeDays(ids, from, to);
+        Map<UUID, Set<UUID>> approvers = new HashMap<>();
+
+        Map<UUID, List<ClockedTimeService.Session>> sessions = settings.isIncludeWeekdayExtra()
+                ? clockedTimeService.closedSessions(records, from, to) : Map.of();
 
         int created = 0, auto = 0, unchanged = 0;
         List<SkippedRecord> skipped = new ArrayList<>();
@@ -194,7 +211,9 @@ public class CompOffService {
                     skipped.add(new SkippedRecord(emp.getUserId(), emp.getFullName(), date, "Shift has no timings for this date"));
                     continue;
                 }
-                eligible = worked - OtCalculationService.scheduledMinutes(version.get());
+                ClockedTimeService.ClockedTime clocked = ClockedTimeService.split(att, sessions.get(att.getId()), version.get());
+                worked = clocked.total();
+                eligible = clocked.extraMinutes(OtCalculationService.scheduledMinutes(version.get()));
             }
             if (requestedMinutes != null) {
                 if (requestedMinutes > eligible) {
@@ -207,18 +226,22 @@ public class CompOffService {
             }
             BigDecimal credit = creditFor(settings, eligible);
             if (credit.signum() == 0) continue; // below the minimum working hours for Comp-Off
+            if (overtimeDays.contains(key(emp.getUserId(), date))) {
+                skipped.add(new SkippedRecord(emp.getUserId(), emp.getFullName(), date, "Already recorded as overtime"));
+                continue;
+            }
 
             CompOffClaim claim = claimRepository.save(CompOffClaim.builder()
                     .employeeUserId(emp.getUserId()).workDate(date).dayType(dayType)
                     .workedMinutes(worked).eligibleMinutes(eligible).creditDays(credit).build());
             created++;
             if (!settings.isOvertimeEnabled()) {
-                award(claim, settings, emp.getUserId(), actorId);
+                award(claim, settings, emp.getUserId(), actorId, approvers);
                 auto++;
             } else {
                 notificationService.send(emp.getUserId(), "COMP_OFF_CHOICE", "Choose OT or Comp-Off",
                         "You worked on " + date + ". Choose whether to receive overtime or " + credit.stripTrailingZeros().toPlainString()
-                                + " day Comp-Off for it.", "/leave");
+                                + " day Comp-Off for it, on the Leave page under My Comp-Off.", MY_COMP_OFF_LINK);
             }
         }
         return new DetectResult(created, auto, unchanged, skipped);
@@ -278,7 +301,7 @@ public class CompOffService {
     @Transactional
     public ClaimDto choose(UUID claimId, String choice, String actorEmail) {
         User actor = actor(actorEmail);
-        CompOffClaim claim = claimRepository.findById(claimId).orElseThrow(() -> new IllegalArgumentException("Claim not found"));
+        CompOffClaim claim = claimRepository.findLockedById(claimId).orElseThrow(() -> new IllegalArgumentException("Claim not found"));
         if (!claim.getEmployeeUserId().equals(actor.getId())) throw new AccessDeniedException("You can only decide your own working days");
         if (!CompOffClaim.PENDING.equals(claim.getChoice())) {
             throw new IllegalStateException("This day is already settled as " + ("OT".equals(claim.getChoice()) ? "overtime" : "Comp-Off"));
@@ -286,11 +309,13 @@ public class CompOffService {
         CompOffSettings settings = policyService.settings();
         if (CompOffClaim.OT.equals(choice)) {
             if (!settings.isOvertimeEnabled()) throw new IllegalStateException("Overtime is not enabled by company policy");
+            String blocked = blocksFor(actor.getId(), List.of(claim)).get(claim.getId()).overtime();
+            if (blocked != null) throw new IllegalStateException(blocked);
             claim.setChoice(CompOffClaim.OT);
         } else {
             if (!settings.isCompOffEnabled()) throw new IllegalStateException("Comp-Off is not enabled by company policy");
             assertNoOvertimeClaim(claim);
-            award(claim, settings, actor.getId(), actor.getId());
+            award(claim, settings, actor.getId(), actor.getId(), new HashMap<>());
             return toClaimDto(claim, null, claimCredit(claim));
         }
         claim.setChosenAt(LocalDateTime.now());
@@ -316,8 +341,43 @@ public class CompOffService {
         }
     }
 
-    /** Issues the credit for a claim and settles it as COMP_OFF. */
-    private CompOffCredit award(CompOffClaim claim, CompOffSettings settings, UUID employeeId, UUID actorId) {
+    /** "employee|date" of the days claimed (request not refused) or calculated (not rejected) as overtime. */
+    private Set<String> overtimeDays(Collection<UUID> employeeIds, LocalDate from, LocalDate to) {
+        Set<String> out = new HashSet<>();
+        for (OtCalculation c : otCalculationRepository.findByEmployeeUserIdInAndWorkDateBetween(employeeIds, from, to)) {
+            if (!OtCalculation.REJECTED.equals(c.getStatus())) out.add(key(c.getEmployeeUserId(), c.getWorkDate()));
+        }
+        for (OvertimeRequest r : overtimeRequestRepository.findByEmployeeUserIdInAndWorkDateBetween(employeeIds, from, to)) {
+            if (!"REJECTED".equals(r.getStatus()) && !"CANCELLED".equals(r.getStatus())) out.add(key(r.getEmployeeUserId(), r.getWorkDate()));
+        }
+        return out;
+    }
+
+    /** Why a day waiting for its choice can't be settled one way or the other; null = it can. */
+    private record Blocks(String overtime, String compOff) {}
+
+    /**
+     * The blocks of one employee's undecided days, by claim id. Overtime recorded for the day rules Comp-Off out;
+     * without any, a locked payroll cycle rules overtime out (only days inside a cycle being processed are paid).
+     */
+    private Map<UUID, Blocks> blocksFor(UUID employeeId, List<CompOffClaim> claims) {
+        if (claims.isEmpty()) return Map.of();
+        List<LocalDate> dates = claims.stream().map(CompOffClaim::getWorkDate).toList();
+        Set<String> overtime = overtimeDays(List.of(employeeId), java.util.Collections.min(dates), java.util.Collections.max(dates));
+        Map<LocalDate, String> locked = payrollLocks.lockedCycleByDate(employeeId, dates);
+        Map<UUID, Blocks> out = new HashMap<>();
+        for (CompOffClaim c : claims) {
+            boolean recorded = overtime.contains(key(employeeId, c.getWorkDate()));
+            String cycle = locked.get(c.getWorkDate());
+            out.put(c.getId(), new Blocks(
+                    !recorded && cycle != null ? "Payroll for " + cycle + " is closed, so overtime can no longer be paid for this day" : null,
+                    recorded ? "Overtime is already recorded for this day" : null));
+        }
+        return out;
+    }
+
+    /** Issues the credit for a claim and settles it as COMP_OFF. {@code approvers}: who to tell, remembered per employee. */
+    private CompOffCredit award(CompOffClaim claim, CompOffSettings settings, UUID employeeId, UUID actorId, Map<UUID, Set<UUID>> approvers) {
         LocalDate today = LocalDate.now();
         boolean needsApproval = settings.isRequireCreditApproval();
         CompOffCredit credit = creditRepository.save(CompOffCredit.builder()
@@ -334,25 +394,34 @@ public class CompOffService {
         event(employeeId, credit.getId(), "CREDIT_GENERATED", credit.getCreditDays(),
                 "Comp-Off for " + claim.getWorkDate() + (needsApproval ? " (awaiting approval)" : ""), actorId);
         auditService.log(actorId != null ? actorId : employeeId, "COMP_OFF_CREDIT_GENERATED", credit.getId());
-        if (needsApproval) notifyApprovers(employeeId, credit);
+        if (needsApproval) notifyApprovers(approvers.computeIfAbsent(employeeId, this::approversOf), employeeId, credit);
         return credit;
     }
 
-    private void notifyApprovers(UUID employeeId, CompOffCredit credit) {
+    /** Who decides the employee's credits: the reporting manager when they may approve leave, else everyone who may for all. */
+    private Set<UUID> approversOf(UUID employeeId) {
         Set<UUID> recipients = new HashSet<>();
         historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(employeeId)
-                .map(EmployeeManagerHistory::getManagerUserId).ifPresent(recipients::add);
+                .map(EmployeeManagerHistory::getManagerUserId)
+                .filter(m -> !m.equals(employeeId))
+                .filter(m -> userRepository.findById(m).map(u -> permissionService.hasAuthority(u, APPROVE_TEAM)).orElse(false))
+                .ifPresent(recipients::add);
         if (recipients.isEmpty()) recipients.addAll(permissionService.activeUserIdsWithAuthority("leave", "APPROVE", "ALL"));
         recipients.remove(employeeId);
+        return recipients;
+    }
+
+    private void notifyApprovers(Set<UUID> recipients, UUID employeeId, CompOffCredit credit) {
         String message = employeeName(employeeId) + " earned " + credit.getCreditDays().stripTrailingZeros().toPlainString()
                 + " day Comp-Off for " + credit.getWorkDate() + ". It needs your approval.";
         for (UUID r : recipients) {
-            notificationService.send(r, "COMP_OFF_APPROVAL", "Comp-Off awaiting approval", message, "/comp-off-management");
+            notificationService.send(r, "COMP_OFF_APPROVAL", "Comp-Off awaiting approval", message, APPROVALS_LINK);
         }
     }
 
     // ------------------------------------------------------------------ credit approval
 
+    /** Credits the caller may decide: everyone's with leave:APPROVE:ALL, else their direct reports'; never their own. */
     @Transactional(readOnly = true)
     public List<CreditDto> pendingApprovals(String actorEmail) {
         User actor = actor(actorEmail);
@@ -361,7 +430,7 @@ public class CompOffService {
             Set<UUID> team = new HashSet<>(historyRepository.findCurrentDirectReportIds(actor.getId()));
             pending = pending.stream().filter(c -> team.contains(c.getEmployeeUserId())).toList();
         }
-        return toCreditDtos(pending);
+        return toCreditDtos(pending.stream().filter(c -> !c.getEmployeeUserId().equals(actor.getId())).toList());
     }
 
     @Transactional
@@ -378,15 +447,21 @@ public class CompOffService {
         credit.setReviewedBy(actor.getId());
         credit.setReviewedAt(LocalDateTime.now());
         credit.setReviewComment(req.comment());
+        if (approve) {
+            // The validity runs from the approval, so waiting for it never uses the credit up.
+            LocalDate fromApproval = LocalDate.now().plusDays(policyService.settings().getValidityDays());
+            if (fromApproval.isAfter(credit.getExpiresOn())) credit.setExpiresOn(fromApproval);
+        }
         creditRepository.save(credit);
         event(credit.getEmployeeUserId(), credit.getId(), approve ? "CREDIT_APPROVED" : "CREDIT_REJECTED",
                 credit.getCreditDays(), req.comment(), actor.getId());
         auditService.log(actor.getId(), approve ? "COMP_OFF_CREDIT_APPROVED" : "COMP_OFF_CREDIT_REJECTED", credit.getId());
         notificationService.send(credit.getEmployeeUserId(), approve ? "COMP_OFF_APPROVED" : "COMP_OFF_REJECTED",
                 approve ? "Comp-Off credited" : "Comp-Off not approved",
-                approve ? "Your Comp-Off for " + credit.getWorkDate() + " has been approved and added to your balance."
+                approve ? "Your Comp-Off for " + credit.getWorkDate() + " has been approved and added to your balance. Use it by "
+                                + credit.getExpiresOn() + "."
                         : "Your Comp-Off for " + credit.getWorkDate() + " was not approved. Reason: " + req.comment().trim(),
-                "/leave");
+                MY_COMP_OFF_LINK);
         return toCreditDtos(List.of(credit)).get(0);
     }
 
@@ -423,11 +498,20 @@ public class CompOffService {
             result = touched.get(0);
             for (CompOffCredit c : touched) event(req.employeeUserId(), c.getId(), "ADJUSTED_DEDUCT", null, req.reason().trim(), actor.getId());
         }
-        auditService.log(actor.getId(), "COMP_OFF_ADJUSTED", req.employeeUserId());
+        auditService.log(actor.getId(), "COMP_OFF_ADJUSTED", req.employeeUserId(), null,
+                auditSnapshot.toJson(Map.of("days", days, "reason", req.reason().trim())));
         notificationService.send(req.employeeUserId(), "COMP_OFF_ADJUSTED", "Comp-Off balance adjusted",
                 "Your Comp-Off balance was adjusted by " + days.stripTrailingZeros().toPlainString() + " day(s). Reason: " + req.reason().trim(),
-                "/leave");
+                MY_COMP_OFF_LINK);
         return toCreditDtos(List.of(result)).get(0);
+    }
+
+    /** Every active employee, for the adjustment list: a first credit can be added for someone who has none yet. */
+    @Transactional(readOnly = true)
+    public List<EmployeeOption> adjustableEmployees() {
+        return employeeRepository.findActiveCodeRows().stream()
+                .map(r -> new EmployeeOption((UUID) r[0], (String) r[1], (String) r[2]))
+                .sorted(Comparator.comparing(EmployeeOption::employeeName, String.CASE_INSENSITIVE_ORDER)).toList();
     }
 
     // ------------------------------------------------------------------ expiry
@@ -444,7 +528,7 @@ public class CompOffService {
             creditRepository.save(c);
             event(c.getEmployeeUserId(), c.getId(), "CREDIT_EXPIRED", left, "Validity ended on " + c.getExpiresOn(), null);
             notificationService.send(c.getEmployeeUserId(), "COMP_OFF_EXPIRED", "Comp-Off expired",
-                    left.stripTrailingZeros().toPlainString() + " day(s) of Comp-Off expired on " + c.getExpiresOn() + ".", "/leave");
+                    left.stripTrailingZeros().toPlainString() + " day(s) of Comp-Off expired on " + c.getExpiresOn() + ".", MY_COMP_OFF_LINK);
             expired++;
         }
         int notice = policyService.settings().getExpiryNoticeDays();
@@ -453,7 +537,7 @@ public class CompOffService {
             if (c.remaining().signum() <= 0) continue;
             notificationService.send(c.getEmployeeUserId(), "COMP_OFF_EXPIRING", "Comp-Off expiring soon",
                     c.remaining().stripTrailingZeros().toPlainString() + " day(s) of Comp-Off expire on " + c.getExpiresOn()
-                            + ". Apply for leave before then.", "/leave");
+                            + ". Your leave must start by then.", MY_COMP_OFF_LINK);
             c.setExpiryNotified(true);
             creditRepository.save(c);
         }
@@ -584,8 +668,11 @@ public class CompOffService {
         List<CompOffCredit> credits = creditRepository.findByEmployeeUserIdOrderByEarnedOnDescCreatedAtDesc(id);
         Map<UUID, CompOffCredit> byClaim = credits.stream().filter(c -> c.getClaimId() != null)
                 .collect(Collectors.toMap(CompOffCredit::getClaimId, c -> c, (a, b) -> a));
-        List<ClaimDto> claims = claimRepository.findByEmployeeUserIdOrderByWorkDateDesc(id).stream()
-                .map(c -> toClaimDto(c, null, byClaim.get(c.getId()))).toList();
+        List<CompOffClaim> claimRows = claimRepository.findByEmployeeUserIdOrderByWorkDateDesc(id);
+        Map<UUID, Blocks> blocks = blocksFor(id, claimRows.stream().filter(c -> CompOffClaim.PENDING.equals(c.getChoice())).toList());
+        Employee me = claimRows.isEmpty() ? null : employeeRepository.findById(id).orElse(null);
+        List<ClaimDto> claims = claimRows.stream()
+                .map(c -> toClaimDto(c, me, byClaim.get(c.getId()), blocks.get(c.getId()))).toList();
         List<EventDto> history = toEventDtos(eventRepository.findByEmployeeUserIdOrderByCreatedAtDesc(id));
         return new MyCompOff(policyService.getPolicy(), balance(id, credits), claims, toCreditDtos(credits), history);
     }
@@ -644,11 +731,21 @@ public class CompOffService {
     }
 
     private ClaimDto toClaimDto(CompOffClaim c, Employee e, CompOffCredit credit) {
+        return toClaimDto(c, e, credit, null);
+    }
+
+    private ClaimDto toClaimDto(CompOffClaim c, Employee e, CompOffCredit credit, Blocks blocks) {
         if (e == null) e = employeeRepository.findById(c.getEmployeeUserId()).orElse(null);
         return new ClaimDto(c.getId(), c.getEmployeeUserId(), e != null ? e.getEmployeeCode() : null,
                 e != null ? e.getFullName() : "Unknown", c.getWorkDate(), c.getDayType(), c.getWorkedMinutes(),
                 c.getEligibleMinutes(), c.getCreditDays(), c.getChoice(), credit != null ? credit.getStatus() : null,
-                credit != null ? credit.getExpiresOn() : null);
+                credit != null ? shownExpiry(credit) : null,
+                blocks != null ? blocks.overtime() : null, blocks != null ? blocks.compOff() : null);
+    }
+
+    /** A credit waiting for approval has no expiry date yet: its validity starts when it is approved. */
+    private static LocalDate shownExpiry(CompOffCredit c) {
+        return CompOffCredit.PENDING_APPROVAL.equals(c.getStatus()) ? null : c.getExpiresOn();
     }
 
     List<CreditDto> toCreditDtos(List<CompOffCredit> credits) {
@@ -659,7 +756,7 @@ public class CompOffService {
                     e != null ? e.getFullName() : "Unknown",
                     e != null && e.getDepartment() != null ? e.getDepartment().getName() : null, c.getSource(),
                     c.getWorkDate(), c.getCreditDays(), c.getUsedDays(), c.getDeductedDays(), c.getExpiredDays(),
-                    c.remaining(), c.getStatus(), c.getEarnedOn(), c.getExpiresOn(), c.getReason(), c.getReviewComment());
+                    c.remaining(), c.getStatus(), c.getEarnedOn(), shownExpiry(c), c.getReason(), c.getReviewComment());
         }).toList();
     }
 

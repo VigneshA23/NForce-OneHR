@@ -41,14 +41,12 @@ const NON_NAV_TARGETS: Record<string, PageTarget> = {
   // NAV item with client-side tab/category state (see MyTeamPage.tsx's `tab` and `category`), not
   // separate routes, so these piggyback on its `/my-team` path with the same query params the page
   // already reads — never a route that does not exist. Server-side, `NavigationValidator` only
-  // ever hands a pageId like this to a Manager or HR Admin (the registry variants for these ids
-  // list no other role — Super Admin has no My Team nav item at all, see registry.yaml's own
-  // comment there), so no extra role check is needed here — the same "server authorises, this is
-  // defence in depth only" reasoning the rest of this file already documents.
-  'my-team-efforts': { route: '/my-team?tab=effort', label: 'My Team → Efforts' },
+  // ever hands a pageId like this to a Manager, HR Admin or Super Admin, so no extra role check is
+  // needed here. Labels match the tabs on screen and `pages/registry.yaml` (registryLabels.test.ts).
+  'my-team-efforts': { route: '/my-team?tab=effort', label: 'My Team → Efforts / Punctuality' },
   'my-team-negligence': { route: '/my-team?tab=negligence', label: 'My Team → Negligence' },
-  'my-team-penalties': { route: '/my-team?tab=penalties', label: 'My Team → Penalties' },
-  'my-team-assignments': { route: '/my-team?tab=assignments', label: 'My Team → Time Assignments' },
+  'my-team-penalties': { route: '/my-team?tab=penalties', label: 'My Team → Regularize & Cancel Penalties' },
+  'my-team-assignments': { route: '/my-team?tab=assignments', label: 'My Team → Employee Assignments' },
   'my-team-reports': { route: '/my-team?tab=reports', label: 'My Team → Reports' },
   'my-team-reports-attendance': {
     route: '/my-team?tab=reports&category=' + encodeURIComponent('Attendance Reports'),

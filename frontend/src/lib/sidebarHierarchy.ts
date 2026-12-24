@@ -115,7 +115,7 @@ const SIDEBAR: Spec[] = [
     { label: 'My Finances', note: EVERYONE },
     { label: 'Employee Finances', leaves: ['finance'] },
   ] },
-  { label: 'Payroll & Compensation', note: 'Backend only: there is no payroll page in the sidebar yet', children: [
+  { label: 'Payroll & Compensation', note: 'Payroll Runs, Payroll Setup, Statutory Compliance, Payroll Reports and LOP Reversal', children: [
     { label: 'Payroll', leaves: ['payroll'] },
   ] },
 ];

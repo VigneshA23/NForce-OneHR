@@ -12,6 +12,7 @@ import { Link } from 'react-router-dom';
 import { AlertTriangle, CalendarClock, CalendarDays, ChevronLeft, ChevronRight, CircleCheck, Hourglass, MessageSquareWarning, Pencil, Scale, Timer, Wallet, X } from 'lucide-react';
 import { myPenaltiesApi, penaltyDisputeApi, type MyPenalties, type MyPenaltyRow, type MyPenaltyStatus, type PenaltyDispute, type PenaltyDisputeStatus } from '../../api/attendance';
 import { useToast } from '../../context/ToastContext';
+import { PENALTY_STATUS_LABEL } from '../../lib/penaltyStatus';
 import './myPenalties.css';
 import { previewMyPenalties } from '../attendance-ui-preview/attendancePreviewData';
 
@@ -26,10 +27,10 @@ function fmtDate(iso: string): string {
 const fmtDays = (n: number | null | undefined) => (n == null ? '-' : `${+n.toFixed(2)}`);
 
 const STATUS_META: Record<MyPenaltyStatus, { label: string; color: string }> = {
-  PENDING_REVIEW: { label: 'Applied', color: 'var(--risk)' },
+  PENDING_REVIEW: { label: PENALTY_STATUS_LABEL.PENDING_REVIEW, color: 'var(--risk)' },
   IN_BUFFER: { label: 'In buffer', color: 'var(--warn)' },
-  CANCELLED: { label: 'Cancelled', color: 'var(--ok)' },
-  REVERSED: { label: 'Reversed', color: 'var(--ok)' },
+  CANCELLED: { label: PENALTY_STATUS_LABEL.CANCELLED, color: 'var(--ok)' },
+  REVERSED: { label: PENALTY_STATUS_LABEL.REVERSED, color: 'var(--ok)' },
 };
 
 const DISPUTE_META: Record<PenaltyDisputeStatus, { label: string; color: string }> = {
@@ -186,7 +187,7 @@ export default function MyPenaltiesSection({ token, isPreview = false, refreshKe
         <div className="nf-mp-tiles">
           <Tile testId="tile-late-marks" icon={Timer} accent="var(--warn)" label="Late marks" value={lateTile.value} sub={lateTile.sub} />
           <Tile icon={Scale} accent="var(--risk)" label="Penalty days (this month)" value={fmtDays(s.deductionDays)}
-            sub={`${s.activePenalties} active penalt${s.activePenalties === 1 ? 'y' : 'ies'}`} />
+            sub={`${s.activePenalties} applied penalt${s.activePenalties === 1 ? 'y' : 'ies'}`} />
           <Tile icon={CalendarDays} accent="var(--info)" label="Deducted from leave" value={fmtDays(s.leaveDays)} sub="days taken from your leave balance" />
           <Tile icon={Wallet} accent="var(--brand)" label="Loss of pay" value={fmtDays(s.lopDays)} sub="days reflected in your payslip" />
         </div>

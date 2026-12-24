@@ -77,9 +77,9 @@ describe('resolvePageTarget', () => {
   it("resolves My Team's own sections to the same /my-team route with the tab/category it opens on", () => {
     // My Team is one NAV item with client-side ?tab=/?category= state, not separate routes (ONEHR
     // - My Team AI access) - these piggyback on that path rather than inventing a new route.
-    expect(resolvePageTarget('my-team-efforts', 'MANAGER')).toEqual({ route: '/my-team?tab=effort', label: 'My Team → Efforts' });
+    expect(resolvePageTarget('my-team-efforts', 'MANAGER')).toEqual({ route: '/my-team?tab=effort', label: 'My Team → Efforts / Punctuality' });
     expect(resolvePageTarget('my-team-negligence', 'HR_ADMIN')).toEqual({ route: '/my-team?tab=negligence', label: 'My Team → Negligence' });
-    expect(resolvePageTarget('my-team-penalties', 'HR_ADMIN')).toEqual({ route: '/my-team?tab=penalties', label: 'My Team → Penalties' });
+    expect(resolvePageTarget('my-team-penalties', 'HR_ADMIN')).toEqual({ route: '/my-team?tab=penalties', label: 'My Team → Regularize & Cancel Penalties' });
     expect(resolvePageTarget('my-team-assignments', 'MANAGER')?.route).toBe('/my-team?tab=assignments');
     expect(resolvePageTarget('my-team-reports', 'MANAGER')?.route).toBe('/my-team?tab=reports');
     expect(resolvePageTarget('my-team-reports-attendance', 'MANAGER')?.route)

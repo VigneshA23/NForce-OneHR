@@ -17,9 +17,8 @@ public class DecideNoAttendanceReviewRequest {
             message = "action must be DEDUCT_FROM_LEAVE, MARK_LOP or NO_ACTION")
     private String action;
 
-    /** Required when action is DEDUCT_FROM_LEAVE. Payroll-side record only — does not debit the
-     * employee's actual leave balance or create a LeaveRequest. See PayrollRunReviewItem's own
-     * Javadoc for why. */
+    /** Required when action is DEDUCT_FROM_LEAVE. The day is taken from this leave type's balance
+     * when the run is locked; no LeaveRequest is created. */
     private UUID selectedLeaveTypeId;
 
     /** Required when action is NO_ACTION. */

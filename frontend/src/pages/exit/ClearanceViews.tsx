@@ -176,10 +176,10 @@ function TaskRow({ task, caseId, canAct, onChanged }: { task: ClearanceTask; cas
       </div>
       {task.status === 'DUES_FOUND' && <div style={{ fontSize: 12, color: '#E5534B' }}>Dues {money(task.duesAmount)}{task.remarks ? ` – ${task.remarks}` : ''}</div>}
       {task.status !== 'DUES_FOUND' && task.remarks && <div style={{ fontSize: 12, color: 'var(--txt-mut)' }}>{task.remarks}</div>}
-      {task.tracksAssets && task.status !== 'CANCELLED' && (
+      {canAct && task.tracksAssets && task.status !== 'CANCELLED' && (
         <div>
           <button style={{ ...btnGhost, padding: '4px 10px', fontSize: 12 }} onClick={() => setAssets((v) => !v)}>{assets ? 'Hide assets' : 'Show assets'}</button>
-          {assets && <div style={{ marginTop: 10 }}>{canAct ? <AssetsPanel caseId={caseId} onChanged={onChanged} /> : null}</div>}
+          {assets && <div style={{ marginTop: 10 }}><AssetsPanel caseId={caseId} onChanged={onChanged} /></div>}
         </div>
       )}
       {canAct && <TaskActions task={task} onChanged={onChanged} />}
@@ -189,8 +189,8 @@ function TaskRow({ task, caseId, canAct, onChanged }: { task: ClearanceTask; cas
 
 // ---------------------------------------------------------------------------------------------------- HR case view
 
-/** Org case detail: the whole checklist, with every task actionable by HR. */
-export function ClearancePanel({ detail, onChanged }: { detail: ExitCaseDetail; onChanged: () => void }) {
+/** Org case detail: the whole checklist, actionable by HR with approve rights and read-only for everyone else. */
+export function ClearancePanel({ detail, editable, onChanged }: { detail: ExitCaseDetail; editable: boolean; onChanged: () => void }) {
   const tasks = detail.clearance;
   if (tasks.length === 0) return null;
   const live = detail.exitCase.status === 'APPROVED' || detail.exitCase.status === 'CLEARANCE_COMPLETED';
@@ -200,7 +200,7 @@ export function ClearancePanel({ detail, onChanged }: { detail: ExitCaseDetail; 
       <div style={labelStyle}>Clearance checklist</div>
       {detail.exitCase.status === 'CLEARANCE_COMPLETED' && <div style={{ fontSize: 13, color: '#3FB27F', marginBottom: 6 }}>Every department has cleared. Completed {fmt(detail.exitCase.clearanceCompletedAt)}.</div>}
       {dues > 0 && <div style={{ fontSize: 13, color: '#E5534B', marginBottom: 6 }}>Dues of {money(dues)} will be deducted in the final settlement.</div>}
-      {tasks.map((t) => <TaskRow key={t.id} task={t} caseId={detail.exitCase.id} canAct={live} onChanged={onChanged} />)}
+      {tasks.map((t) => <TaskRow key={t.id} task={t} caseId={detail.exitCase.id} canAct={live && editable} onChanged={onChanged} />)}
     </div>
   );
 }

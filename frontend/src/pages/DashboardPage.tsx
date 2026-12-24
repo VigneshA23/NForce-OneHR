@@ -664,7 +664,7 @@ function TeamDashboardView({ scope }: { scope: DashboardScope }) {
             <div style={{ padding: '20px', fontSize: 13, color: 'var(--risk)' }}>{error}</div>
           ) : !data || data.directReports.length === 0 ? (
             <div style={{ padding: '32px 20px', fontSize: 13, color: 'var(--txt-mut)' }}>
-              {isHr ? 'No employees found.' : 'No direct reports assigned. HR assigns them in Employee Master.'}
+              {isHr ? 'No employees found.' : 'No direct reports assigned. A Super Admin assigns them in User Management.'}
             </div>
           ) : (
             // Scroll treatment (vertical scroll capped to ~4 rows, sticky header, fixed table
@@ -821,7 +821,7 @@ export function QuickActions({ actions }: { actions: QuickActionItem[] }) {
 export const EMPLOYEE_QUICK_ACTIONS: QuickActionItem[] = [
   { icon: Calendar,   label: 'Apply Leave',     sub: 'Request time off',        path: '/leave',     color: '#4E9EE8' },
   { icon: HelpCircle, label: 'Raise a Ticket',  sub: 'Report an issue or query', path: '/help',     color: '#8B5CF6' },
-  { icon: Zap,        label: 'Submit Expense',   sub: 'Log reimbursement claim', path: '/assets',   color: '#E0A93B' },
+  { icon: Zap,        label: 'Submit Expense',   sub: 'Log reimbursement claim', path: '/assets?tab=claims',   color: '#E0A93B' },
   { icon: FileText,   label: 'My Requests',      sub: 'Track your submissions',  path: '/requests', color: '#2FB67C' },
 ];
 
@@ -829,7 +829,7 @@ export const MANAGER_QUICK_ACTIONS: QuickActionItem[] = [
   { icon: CheckSquare, label: 'Approval Center',      sub: 'Process pending requests',  path: '/approvals',  color: '#2FB67C' },
   { icon: Users,       label: 'My Team',              sub: 'View your direct reports',  path: '/my-team',    color: '#4E9EE8' },
   { icon: Clock,       label: 'Team Attendance',      sub: 'Monitor team check-ins',    path: '/attendance', color: '#E0A93B' },
-  { icon: Calendar,    label: 'Team Leave',           sub: 'Leave & holidays overview', path: '/leave',      color: '#8B5CF6' },
+  { icon: Calendar,    label: 'Leave & Holidays',     sub: 'Your leave and holidays',   path: '/leave',      color: '#8B5CF6' },
 ];
 
 export const HR_ADMIN_QUICK_ACTIONS: QuickActionItem[] = [
@@ -841,7 +841,7 @@ export const HR_ADMIN_QUICK_ACTIONS: QuickActionItem[] = [
 
 export const SUPER_ADMIN_QUICK_ACTIONS: QuickActionItem[] = [
   { icon: Shield,      label: 'User Management',      sub: 'All users, roles & lifecycle', path: '/access',    color: 'var(--brand)' },
-  { icon: Layers,      label: 'Org Masters',          sub: 'Departments, locations, shifts', path: '/masters', color: '#8B5CF6' },
+  { icon: Layers,      label: 'Organization Structure', sub: 'Departments, locations, shifts', path: '/masters', color: '#8B5CF6' },
   { icon: ShieldCheck, label: 'Audit & Security',     sub: 'System-wide security events',  path: '/audit',     color: '#E0A93B' },
   { icon: CheckSquare, label: 'Approval Center',      sub: 'Company-wide pending queue',   path: '/approvals', color: '#2FB67C' },
 ];
@@ -1544,12 +1544,12 @@ const ROLE_LABELS: Record<string, string> = {
 const APPROVAL_TYPE_COLORS: Record<string, string> = {
   LEAVE: '#4E9EE8', REGULARIZATION: '#2FB67C',
   EXPENSE: '#8B5CF6', ASSET_REQUEST: '#F97316', WFH: '#EC4899',
-  PARTIAL_DAY: '#14B8A6', OVERTIME: '#6366F1', HELP_CONTENT: '#6B7280',
+  PARTIAL_DAY: '#14B8A6', OVERTIME: '#6366F1', HELP_CONTENT: '#6B7280', COMP_OFF_CREDIT: '#0EA5A4',
 };
 const APPROVAL_TYPE_LABELS: Record<string, string> = {
   LEAVE: 'Leave', REGULARIZATION: 'Regularization',
   EXPENSE: 'Expense', ASSET_REQUEST: 'Asset Request', WFH: 'WFH',
-  PARTIAL_DAY: 'Partial Day', OVERTIME: 'Overtime', HELP_CONTENT: 'Document Review',
+  PARTIAL_DAY: 'Partial Day', OVERTIME: 'Overtime', HELP_CONTENT: 'Document Review', COMP_OFF_CREDIT: 'Comp-Off Credit',
 };
 const AUDIT_GROUP_COLOR: Record<string, string> = {
   EMPLOYEE: '#4E9EE8', ATTENDANCE: '#2FB67C', LEAVE: '#E0A93B',

@@ -47,6 +47,12 @@ public interface EmployeeDocumentRepository extends JpaRepository<EmployeeDocume
 
     List<EmployeeDocument> findByEmployeeUserIdAndStatus(UUID employeeUserId, String status);
 
+    /** [document id, employee, type name, expiry date] of current verified documents of active people expiring in the range (no file bytes). */
+    @Query("SELECT d.id, d.employeeUserId, d.documentType.name, d.expiryDate FROM EmployeeDocument d JOIN User u ON u.id = d.employeeUserId "
+         + "WHERE d.superseded = false AND d.status = 'VERIFIED' AND d.expiryDate BETWEEN :from AND :to "
+         + "AND u.active = true AND u.deletedAt IS NULL")
+    List<Object[]> findExpiringBetween(@Param("from") java.time.LocalDate from, @Param("to") java.time.LocalDate to);
+
     /** HR Revert: the document row locked for the rest of the transaction. */
     @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT d FROM EmployeeDocument d WHERE d.id = :id")

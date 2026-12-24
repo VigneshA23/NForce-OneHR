@@ -33,6 +33,9 @@ export class LoginLockedError extends Error {
   }
 }
 
+/** The server refused the email or password (401), which also means the account isn't locked right now. */
+export class LoginRejectedError extends Error {}
+
 async function handle<T>(res: Response): Promise<T> {
   let body: ApiErrorBody = {};
   try {
@@ -44,6 +47,7 @@ async function handle<T>(res: Response): Promise<T> {
     if (res.status === 423 && body.code === 'ACCOUNT_LOCKED' && body.lockedUntil) {
       throw new LoginLockedError(body.message ?? 'Account locked', body.lockedUntil);
     }
+    if (res.status === 401) throw new LoginRejectedError(body.message ?? 'Request failed');
     throw new Error(body.message ?? 'Request failed');
   }
   return body as T;

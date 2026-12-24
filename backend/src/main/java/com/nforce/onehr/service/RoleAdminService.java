@@ -348,7 +348,10 @@ public class RoleAdminService {
         role.setActive(active);
         roleRepository.save(role);
         notifyHoldersAfterCommit(roleId);
-        Map<String, Object> afterState = new LinkedHashMap<>(Map.of("role", role.getCode(), "active", active));
+        Map<String, Object> afterState = new LinkedHashMap<>();
+        afterState.put("role", role.getCode());
+        afterState.put("name", role.getDisplayName());
+        afterState.put("active", active);
         withReason(afterState, reason);
         auditService.log(actor.getId(), active ? "ROLE_ACTIVATED" : "ROLE_DEACTIVATED", null,
                 auditSnapshot.toJson(Map.of("role", role.getCode(), "active", !active)),
@@ -430,7 +433,10 @@ public class RoleAdminService {
             roleRepository.save(role);
             notifyHoldersAfterCommit(roleId);
             List<String> highImpact = changed.stream().filter(this::isHighImpact).toList();
-            Map<String, Object> afterState = new LinkedHashMap<>(Map.of("role", role.getCode(), "permissions", after));
+            Map<String, Object> afterState = new LinkedHashMap<>();
+            afterState.put("role", role.getCode());
+            afterState.put("name", role.getDisplayName()); // so the audit entry names the role even after a rename or delete
+            afterState.put("permissions", after);
             if (!highImpact.isEmpty()) afterState.put("highImpact", highImpact);
             if (!highRisk.isEmpty()) afterState.put("highRisk", true);
             withReason(afterState, reason);

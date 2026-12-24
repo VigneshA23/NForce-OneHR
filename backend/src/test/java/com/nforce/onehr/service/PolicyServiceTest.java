@@ -442,4 +442,17 @@ class PolicyServiceTest {
         assertFalse(result.get(0).isHasAttachment());
         verify(policyRepo, never()).findAllByOrderByPublishedAtDesc();
     }
+
+    @Test
+    void uploadAttachment_auditsTheFileThatWasReplaced_notTheNewOneTwice() throws Exception {
+        AuditService audit = mock(AuditService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(policyService, "auditService", audit);
+        Policy policy = Policy.builder().id(54L).title("Code of Conduct").version("1.0").attachmentName("old.pdf").build();
+        when(policyRepo.findById(54L)).thenReturn(Optional.of(policy));
+        when(policyRepo.save(any(Policy.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        policyService.uploadAttachment(ADMIN_EMAIL, 54L, new MockMultipartFile("file", "new.pdf", "application/pdf", "x".getBytes()));
+
+        verify(audit).log(any(), eq("POLICY_ATTACHMENT_REPLACED"), any(), contains("old.pdf"), contains("new.pdf"));
+    }
 }

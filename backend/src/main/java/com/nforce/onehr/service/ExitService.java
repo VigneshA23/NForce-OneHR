@@ -26,7 +26,6 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -64,6 +63,17 @@ public class ExitService {
     private static final List<String> ACTIVE = List.of(ExitCase.PENDING_MANAGER, ExitCase.UNDER_DISCUSSION,
             ExitCase.PENDING_HR, ExitCase.APPROVED, ExitCase.CLEARANCE_COMPLETED);
     private static final long MAX_LETTER_BYTES = 5L * 1024 * 1024;
+    /** Timeline notes the employee may read on their own exit; every other note is for management and HR. */
+    private static final Set<String> OWN_NOTES = Set.of("SUBMITTED", "ROUTED_TO_HR", "HR_APPROVED", "HR_REJECTED", "LWD_CHANGED",
+            "PAST_LWD_CONFIRMED", "ESCALATED", "WITHDRAWN", "WITHDRAWAL_REQUESTED", "WITHDRAWAL_APPROVED", "WITHDRAWAL_HR_REJECTED",
+            "INITIATED", "FNF_HOLD", "ACCESS_REVOKE_SCHEDULED", "CLEARANCE_CLEARED", "CLEARANCE_REOPENED", "CLEARANCE_COMPLETED",
+            "ASSET_RETURNED", "INTERVIEW_SUBMITTED", "LETTERS_GENERATED", "EXITED", "COMPLETED");
+    /** Working steps of the settlement: the employee gets the finished statement, not each draft. */
+    private static final Set<String> SETTLEMENT_WORKINGS = Set.of("FNF_CALCULATED", "FNF_LINE_ADDED", "FNF_LINE_REMOVED", "FNF_REOPENED");
+    /** Notes that carry the resignation reason, a dues amount or a settlement figure: not for managers further up the line. */
+    private static final Set<String> RESTRICTED_NOTES = Set.of("WITHDRAWN", "WITHDRAWAL_REQUESTED", "NOTICE_CALCULATED", "SHORTFALL_WAIVED",
+            "FNF_CALCULATED", "FNF_LINE_ADDED", "FNF_LINE_REMOVED", "FNF_FINALIZED", "FNF_REOPENED", "FNF_RELEASED",
+            "CLEARANCE_DUES_FOUND", "ASSET_LOST", "ASSET_DAMAGED");
     private static final Set<String> LETTER_EXTENSIONS = Set.of("pdf", "doc", "docx", "png", "jpg", "jpeg");
 
     private final ExitCaseRepository caseRepository;
@@ -79,6 +89,7 @@ public class ExitService {
     private final NotificationService notificationService;
     private final ExitNoticeService noticeService;
     private final ExitClearanceService clearanceService;
+    private final ExitAccessService exitAccessService;
 
     // ================================================================== access / settings
 
@@ -255,12 +266,12 @@ public class ExitService {
         return detail(c, view(List.of(c), me.getUserId()));
     }
 
-    /** The resignation letter, for the employee, anyone above them in the reporting line, or HR. */
+    /** The resignation letter, for the employee, the manager handling the exit, or HR. */
     @Transactional(readOnly = true)
     public Letter letter(UUID caseId, String email) {
         User viewer = user(email);
         ExitCase c = load(caseId);
-        assertCanView(c, viewer);
+        assertCanReadLetter(c, viewer);
         if (c.getLetterContent() == null) throw new java.util.NoSuchElementException("No resignation letter was uploaded");
         return new Letter(c.getLetterName(), c.getLetterType(), c.getLetterContent());
     }
@@ -297,7 +308,7 @@ public class ExitService {
         }
         String comment = trimToNull(req.comment());
         if (req.rehireEligible() != null) c.setRehireEligible(req.rehireEligible());
-        if (req.shortfallRecommendation() != null) c.setShortfallRecommendation(req.shortfallRecommendation());
+        if (req.shortfallRecommendation() != null) c.setShortfallRecommendation(shortfallChoice(req.shortfallRecommendation()));
         Employee emp = employeeByUserId(c.getEmployeeUserId());
 
         switch (req.action()) {
@@ -433,8 +444,8 @@ public class ExitService {
         }
 
         if (req.exitType() != null) c.setExitType(req.exitType());
-        if (req.reasonCode() != null) c.setReasonCode(trimToNull(req.reasonCode()));
-        if (req.shortfallDecision() != null) c.setShortfallDecision(req.shortfallDecision());
+        if (req.reasonCode() != null) c.setReasonCode(reasonCode(req.reasonCode(), c.getReasonCode(), loadSettings()));
+        if (req.shortfallDecision() != null) c.setShortfallDecision(shortfallChoice(req.shortfallDecision()));
         c.setHrComment(comment);
         finalizeApproval(c, finalLwd, actor, "WAIVE".equals(req.shortfallDecision()), req.waiverReason(), req.adjustLeave() == null || req.adjustLeave());
         event(c, "HR_APPROVED", join("LWD " + finalLwd, comment), actor.getId());
@@ -514,7 +525,7 @@ public class ExitService {
     /**
      * US-E07. The case skips employee submission and is approved straight away ("serving notice", or "immediate" when
      * the LWD is today). Retirement defaults the LWD from date of birth + retirement age; absconding keeps the employee
-     * un-notified and holds F&amp;F until HR releases it; termination with immediate effect revokes access on the LWD.
+     * un-notified and holds F&amp;F until HR releases it; termination with immediate effect ends access right away.
      */
     @Transactional
     public ExitCaseDetail initiate(InitiateRequest req, MultipartFile letter, String email) {
@@ -534,6 +545,9 @@ public class ExitService {
         if (lwd == null && "RETIREMENT".equals(type)) lwd = retirementDateOf(emp, st).retirementDate();
         if (lwd == null && immediateEffect) lwd = today;
         if (lwd == null) throw new IllegalArgumentException("The last working day is required");
+        if (immediateEffect && lwd.isAfter(today)) {
+            throw new IllegalArgumentException("With immediate effect the last working day must be today or earlier");
+        }
         LocalDate noticeDate = req.noticeDate() != null ? req.noticeDate() : today;
         if (noticeDate.isAfter(lwd)) throw new IllegalArgumentException("The notice date cannot be after the last working day");
         if (absconding) {
@@ -561,12 +575,12 @@ public class ExitService {
                 .exitType(type)
                 .reasonCategory("OTHER")
                 .reasonDetail(req.reasonDetail().trim())
-                .reasonCode(trimToNull(req.reasonCode()))
+                .reasonCode(reasonCode(req.reasonCode(), null, st))
                 .resignationDate(noticeDate)
                 .probation(probation)
                 .noticeDays(noticeDays)
                 .calculatedLwd(lwd)
-                .shortfallDecision(req.shortfallDecision())
+                .shortfallDecision(shortfallChoice(req.shortfallDecision()))
                 .initiatedByHr(true)
                 .immediateEffect(immediateEffect)
                 .absentSince(absconding ? req.absentSince() : null)
@@ -583,7 +597,6 @@ public class ExitService {
         event(c, "HR_APPROVED", "LWD " + lwd, actor.getId());
         if (past) event(c, "PAST_LWD_CONFIRMED", "Initiated with a last working day in the past (" + lwd + ")", actor.getId());
         if (absconding) event(c, "FNF_HOLD", "F&F on hold until HR releases it (absent since " + req.absentSince() + ")", actor.getId());
-        if (immediateEffect) event(c, "ACCESS_REVOKE_SCHEDULED", "Access to be revoked on " + lwd, actor.getId());
         auditService.log(actor.getId(), "EXIT_INITIATED", c.getId());
         // An absconding employee is not told on their work email.
         if (!absconding) {
@@ -592,6 +605,8 @@ public class ExitService {
         if (c.getApproverUserId() != null) {
             notify(c.getApproverUserId(), "EXIT_APPROVED", "Exit initiated", emp.getFullName() + "'s exit was initiated by HR.", "/exit/team");
         }
+        // Immediate effect does not wait for the nightly job: the same exit step runs now, after the notice above went out.
+        if (immediateEffect) exitAccessService.exit(c.getId());
         return detail(c, view(List.of(c), actor.getId()));
     }
 
@@ -774,10 +789,15 @@ public class ExitService {
         }
     }
 
-    private void assertCanView(ExitCase c, User viewer) {
-        if (c.getEmployeeUserId().equals(viewer.getId())) return;
+    /** The letter states the reason for leaving, so it follows the same rule as the reason itself. */
+    private void assertCanReadLetter(ExitCase c, User viewer) {
+        UUID id = viewer.getId();
+        if (c.getEmployeeUserId().equals(id)) return;
         if (permissionService.hasAuthority(viewer, VIEW_ALL)) return;
-        if (reporteeTree(viewer.getId()).contains(c.getEmployeeUserId())) return;
+        UUID manager = historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(c.getEmployeeUserId())
+                .map(EmployeeManagerHistory::getManagerUserId).orElse(null);
+        if (id.equals(manager) || id.equals(c.getApproverUserId())) return;
+        if (c.getEscalatedAt() != null && isSkipLevel(c, id)) return;
         throw new AccessDeniedException("Access denied");
     }
 
@@ -846,6 +866,25 @@ public class ExitService {
         }
     }
 
+    /** "Buyout" and "Recover" always deducted the same amount, so there is one choice now; older cases read as recovered. */
+    static String shortfallChoice(String decision) {
+        return "BUYOUT".equals(decision) ? "RECOVER" : decision;
+    }
+
+    /**
+     * The reason code must be one HR set up under Exit settings. A code already on the case stays valid after it is
+     * taken off the list, and with no list configured any code is accepted.
+     */
+    static String reasonCode(String requested, String current, ExitSettings s) {
+        String code = trimToNull(requested);
+        if (code == null || code.equals(current)) return code;
+        if (s.getReasonCodes() == null || s.getReasonCodes().isBlank()) return code;
+        for (String known : s.getReasonCodes().split(",")) {
+            if (known.trim().equalsIgnoreCase(code)) return known.trim();
+        }
+        throw new IllegalArgumentException("Choose a reason code from the list in Exit settings");
+    }
+
     private static String trimToNull(String s) {
         return s == null || s.isBlank() ? null : s.trim();
     }
@@ -857,7 +896,8 @@ public class ExitService {
     // ------------------------------------------------------------------ DTO assembly
 
     /** Names and per-case clearance counts for one rendering pass, resolved in bulk. */
-    private record View(UUID viewerId, boolean hr, Map<UUID, Employee> employees, Map<UUID, String> managers,
+    private record View(UUID viewerId, boolean hr, boolean hrView, Map<UUID, Employee> employees, Map<UUID, String> managers,
+                        Map<UUID, UUID> managerIds,
                         Map<UUID, List<ExitClearanceTask>> clearance, Map<UUID, UUID> skipLevelOf) {}
 
     private View view(Collection<ExitCase> cases, UUID viewerId) {
@@ -871,10 +911,12 @@ public class ExitService {
         Map<UUID, Employee> employees = employeeRepository.findAllById(ids).stream()
                 .collect(Collectors.toMap(Employee::getUserId, e -> e, (a, b) -> a));
         Map<UUID, String> managers = new HashMap<>();
+        Map<UUID, UUID> managerIds = new HashMap<>();
         Set<UUID> empIds = cases.stream().map(ExitCase::getEmployeeUserId).collect(Collectors.toSet());
         if (!empIds.isEmpty()) {
             for (Object[] m : historyRepository.findCurrentManagerInfoByEmployeeIds(empIds)) {
                 managers.put((UUID) m[0], m[3] != null ? (String) m[3] : (String) m[2]);
+                managerIds.put((UUID) m[0], (UUID) m[1]);
             }
         }
         Map<UUID, List<ExitClearanceTask>> clearance = new HashMap<>();
@@ -886,8 +928,34 @@ public class ExitService {
                         .ifPresent(h -> skip.put(c.getId(), h.getManagerUserId()));
             }
         }
-        boolean hr = permissionService.hasAuthority(userRepository.findById(viewerId).orElse(null), APPROVE_ALL);
-        return new View(viewerId, hr, employees, managers, clearance, skip);
+        User viewer = userRepository.findById(viewerId).orElse(null);
+        boolean hr = permissionService.hasAuthority(viewer, APPROVE_ALL);
+        boolean hrView = hr || permissionService.hasAuthority(viewer, VIEW_ALL);
+        return new View(viewerId, hr, hrView, employees, managers, managerIds, clearance, skip);
+    }
+
+    /** What a viewer may read on a case, whichever page they opened it from. */
+    private enum Audience {
+        /** The employee: never the manager's comment, rehire eligibility or settlement figures. */
+        OWN,
+        /** HR, the direct manager and whoever is deciding on the request. */
+        FULL,
+        /** Managers further up: progress only, without contact details, the reason for leaving or money. */
+        UPPER_LINE
+    }
+
+    private static Audience audience(ExitCase c, View v) {
+        UUID me = v.viewerId();
+        if (me.equals(c.getEmployeeUserId())) return Audience.OWN;
+        if (v.hrView() || me.equals(c.getApproverUserId()) || me.equals(v.managerIds().get(c.getEmployeeUserId()))) return Audience.FULL;
+        if (c.getEscalatedAt() != null && me.equals(v.skipLevelOf().get(c.getId()))) return Audience.FULL;
+        return Audience.UPPER_LINE;
+    }
+
+    /** The notice position with the day counts only: no salary-based figures and no waiver remarks. */
+    private static NoticeSettlementDto daysOnly(NoticeSettlementDto n) {
+        return n == null ? null : new NoticeSettlementDto(n.servedDays(), n.policyNoticeDays(), n.shortfallDays(), n.leaveAdjustedDays(),
+                n.netShortfallDays(), null, null, null, n.waived(), null, null, null, false);
     }
 
     private ExitCaseDto toDto(ExitCase c, View v) {
@@ -897,22 +965,38 @@ public class ExitService {
         long cleared = tasks.stream().filter(t -> ExitClearanceTask.CLEARED.equals(t.getStatus())).count();
         LocalDate effective = c.getFinalLwd() != null ? c.getFinalLwd()
                 : c.getManagerLwd() != null ? c.getManagerLwd() : c.getRequestedLwd();
-        long shortfall = effective == null ? 0 : Math.max(0, ChronoUnit.DAYS.between(effective, c.getCalculatedLwd()));
+        // Same rule as the notice settlement (both end days count), so the two always show the same number.
+        long shortfall = effective == null ? 0
+                : ExitNoticeService.shortfall(c.getNoticeDays(), ExitNoticeService.served(c.getResignationDate(), effective));
+        Audience who = audience(c, v);
+        boolean own = who == Audience.OWN;
+        boolean upper = who == Audience.UPPER_LINE;
+        NoticeSettlementDto notice = ExitNoticeService.toDto(c, c.getWaivedBy() == null ? null
+                : employeeRepository.findById(c.getWaivedBy()).map(Employee::getFullName).orElse(null));
         return new ExitCaseDto(c.getId(), c.getEmployeeUserId(), e == null ? null : e.getEmployeeCode(),
                 e == null ? "Unknown" : e.getFullName(),
                 e == null || e.getDepartment() == null ? null : e.getDepartment().getName(),
-                v.managers().get(c.getEmployeeUserId()), c.getStatus(), c.getExitType(), c.getReasonCategory(),
-                c.getReasonDetail(), c.getReasonCode(), c.getResignationDate(), c.isProbation(), c.getNoticeDays(),
+                v.managers().get(c.getEmployeeUserId()), c.getStatus(), c.getExitType(), upper ? null : c.getReasonCategory(),
+                upper ? null : c.getReasonDetail(), upper ? null : c.getReasonCode(), c.getResignationDate(), c.isProbation(), c.getNoticeDays(),
                 c.getCalculatedLwd(), c.getRequestedLwd(), c.getManagerLwd(), c.getFinalLwd(), c.isLwdLocked(), shortfall,
-                c.getPersonalEmail(), c.getPersonalPhone(), c.getLetterName(), c.getManagerDecision(), c.getManagerComment(),
-                c.getRehireEligible(), c.getShortfallRecommendation(), c.getHrComment(), c.getShortfallDecision(),
-                c.getEscalatedAt() != null, c.getWithdrawalStatus(), c.getWithdrawalReason(),
-                c.getWithdrawalManagerComment(), c.getWithdrawalHrComment(), actions(c, v), (int) total, (int) cleared,
-                c.getCreatedAt(),
-                ExitNoticeService.toDto(c, c.getWaivedBy() == null ? null : employeeRepository.findById(c.getWaivedBy()).map(Employee::getFullName).orElse(null)),
+                upper ? null : c.getPersonalEmail(), upper ? null : c.getPersonalPhone(), upper ? null : c.getLetterName(),
+                c.getManagerDecision(), own ? null : c.getManagerComment(),
+                own ? null : c.getRehireEligible(), own ? null : shortfallChoice(c.getShortfallRecommendation()),
+                c.getHrComment(), shortfallChoice(c.getShortfallDecision()),
+                c.getEscalatedAt() != null, c.getWithdrawalStatus(), upper ? null : c.getWithdrawalReason(),
+                own ? null : c.getWithdrawalManagerComment(), c.getWithdrawalHrComment(), actions(c, v), (int) total, (int) cleared,
+                c.getCreatedAt(), who == Audience.FULL ? notice : daysOnly(notice),
                 c.isInitiatedByHr(), c.isImmediate(), c.isImmediateEffect(), c.getAbsentSince(), parseDates(c.getNoticesSentDates()),
-                c.isFnfHold(), c.getFnfHoldReason(), c.getFnfReleasedAt(), c.getFnfReleaseComment(), c.getAccessRevokeOn(),
-                c.getClearanceCompletedAt());
+                c.isFnfHold(), c.getFnfHoldReason(), c.getFnfReleasedAt(), who == Audience.FULL ? c.getFnfReleaseComment() : null, c.getAccessRevokeOn(),
+                c.getClearanceCompletedAt(), own);
+    }
+
+    private static boolean noteVisible(String event, Audience who) {
+        return switch (who) {
+            case OWN -> OWN_NOTES.contains(event);
+            case UPPER_LINE -> !RESTRICTED_NOTES.contains(event);
+            case FULL -> true;
+        };
     }
 
     /** What the viewer can do with this case right now - the UI shows exactly these buttons. */
@@ -941,15 +1025,17 @@ public class ExitService {
     }
 
     private ExitCaseDetail detail(ExitCase c, View v) {
-        List<EventDto> timeline = eventRepository.findByCaseIdOrderByCreatedAtAsc(c.getId()).stream().map(ev -> {
+        Audience who = audience(c, v);
+        List<EventDto> timeline = eventRepository.findByCaseIdOrderByCreatedAtAsc(c.getId()).stream()
+                .filter(ev -> who != Audience.OWN || !SETTLEMENT_WORKINGS.contains(ev.getEvent())).map(ev -> {
             String actor = null;
             if (ev.getActorId() != null) {
                 Employee e = v.employees().get(ev.getActorId());
                 actor = e != null ? e.getFullName() : userRepository.findById(ev.getActorId()).map(User::getEmail).orElse(null);
             }
-            return new EventDto(ev.getEvent(), ev.getNote(), actor, ev.getCreatedAt());
+            return new EventDto(ev.getEvent(), noteVisible(ev.getEvent(), who) ? ev.getNote() : null, actor, ev.getCreatedAt());
         }).toList();
-        List<ClearanceTaskDto> clearance = clearanceService.toDtos(v.clearance().getOrDefault(c.getId(), List.of()), v.viewerId().equals(c.getEmployeeUserId()));
+        List<ClearanceTaskDto> clearance = clearanceService.toDtos(v.clearance().getOrDefault(c.getId(), List.of()), who != Audience.FULL);
         List<LeaveBalanceDto> balances = leaveBalanceRepository
                 .findByEmployeeUserIdAndYear(c.getEmployeeUserId(), LeaveBalanceService.leaveYearOf(LocalDate.now())).stream()
                 .map(b -> new LeaveBalanceDto(b.getLeaveType().getName(), b.getTotalDays(), b.getUsedDays(),

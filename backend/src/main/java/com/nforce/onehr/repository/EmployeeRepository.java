@@ -79,6 +79,10 @@ public interface EmployeeRepository extends JpaRepository<Employee, UUID>, JpaSp
     @Query("SELECT COUNT(e) FROM Employee e JOIN e.user u WHERE e.location.id = :id AND u.deletedAt IS NULL")
     long countByLocationId(@Param("id") UUID id);
 
+    /** Active people with no location at all: no country, so no statutory rule can apply to them. */
+    @Query("SELECT COUNT(e) FROM Employee e JOIN e.user u WHERE e.location IS NULL AND u.active = true AND u.deletedAt IS NULL")
+    long countActiveWithoutLocation();
+
     @Query("SELECT COUNT(e) FROM Employee e JOIN e.user u WHERE e.shift.id = :id AND u.deletedAt IS NULL")
     long countByShiftId(@Param("id") UUID id);
 
@@ -207,7 +211,7 @@ public interface EmployeeRepository extends JpaRepository<Employee, UUID>, JpaSp
     // (ONEHR-488/489), server-side search + pagination instead of loading every staff
     // member into the browser to filter/paginate client-side. Same not-deleted scoping as
     // EmployeeService#listEmployees (every employee — no EMPLOYEE role row is required, baseline
-    // access never depended on one), plus excluding anyone who already
+    // access never depended on one), minus deactivated accounts and anyone who already
     // has an onboarding checklist (any status) — same exclusion listEmployees' caller
     // (OnboardingService#eligibleEmployees) applies today. `pattern` is a pre-lowercased
     // "%term%" wrapper built by the service, or "%" (matches every row) when there's no search —
@@ -216,11 +220,11 @@ public interface EmployeeRepository extends JpaRepository<Employee, UUID>, JpaSp
     // prepared statement, so the service always binds a concrete String here instead.
     @Query(
             value = "SELECT e FROM Employee e JOIN e.user u "
-                    + "WHERE u.deletedAt IS NULL "
+                    + "WHERE u.deletedAt IS NULL AND u.active = true "
                     + "AND e.userId NOT IN (SELECT c.employeeUserId FROM OnboardingChecklist c) "
                     + "AND (LOWER(e.fullName) LIKE :pattern OR LOWER(e.employeeCode) LIKE :pattern)",
             countQuery = "SELECT COUNT(e) FROM Employee e JOIN e.user u "
-                    + "WHERE u.deletedAt IS NULL "
+                    + "WHERE u.deletedAt IS NULL AND u.active = true "
                     + "AND e.userId NOT IN (SELECT c.employeeUserId FROM OnboardingChecklist c) "
                     + "AND (LOWER(e.fullName) LIKE :pattern OR LOWER(e.employeeCode) LIKE :pattern)")
     Page<Employee> findEligibleForOnboarding(@Param("pattern") String pattern, Pageable pageable);
@@ -245,6 +249,10 @@ public interface EmployeeRepository extends JpaRepository<Employee, UUID>, JpaSp
     /** User ids of every active, non-deleted employee — the leave year-end carry-forward population. */
     @Query("SELECT e.userId FROM Employee e JOIN e.user u WHERE u.deletedAt IS NULL AND u.active = true")
     List<java.util.UUID> findActiveEmployeeUserIds();
+
+    /** User ids of the active, non-deleted employees at the given locations — who a holiday change concerns. */
+    @Query("SELECT e.userId FROM Employee e JOIN e.user u WHERE e.location.id IN :locationIds AND u.deletedAt IS NULL AND u.active = true ORDER BY e.userId")
+    List<java.util.UUID> findActiveUserIdsByLocationIds(@Param("locationIds") Collection<UUID> locationIds);
 
     /** [userId, employeeCode, fullName] of every active, non-deleted employee — leave opening-balance upload (YE-02). */
     @Query("SELECT e.userId, e.employeeCode, e.fullName FROM Employee e JOIN e.user u WHERE u.deletedAt IS NULL AND u.active = true ORDER BY e.employeeCode")
@@ -273,4 +281,12 @@ public interface EmployeeRepository extends JpaRepository<Employee, UUID>, JpaSp
     /** Ex-employees sign in with their personal email (US-E13). */
     @Query("SELECT e FROM Employee e JOIN FETCH e.user WHERE lower(e.personalEmail) = lower(:email) AND e.exitedAt IS NOT NULL")
     List<Employee> findExitedByPersonalEmail(@Param("email") String email);
+
+    /** People employed at some point in [start, end] with no salary (and so no pay group) on its last day: [user id, name, code]. */
+    @Query("SELECT e.userId, e.fullName, e.employeeCode FROM Employee e JOIN e.user u WHERE u.deletedAt IS NULL "
+            + "AND e.joiningDate <= :end AND (e.lastWorkingDay IS NULL OR e.lastWorkingDay >= :start) "
+            + "AND (u.active = true OR e.lastWorkingDay IS NOT NULL) "
+            + "AND NOT EXISTS (SELECT c.id FROM EmployeeCompensation c WHERE c.employeeId = e.userId AND c.effectiveFrom <= :end "
+            + "AND (c.effectiveTo IS NULL OR c.effectiveTo > :end)) ORDER BY e.fullName")
+    List<Object[]> findEmployedWithoutSalary(@Param("start") LocalDate start, @Param("end") LocalDate end);
 }

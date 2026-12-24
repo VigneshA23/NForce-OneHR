@@ -28,11 +28,15 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -42,6 +46,8 @@ import java.util.NoSuchElementException;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 /**
  * US-C12 — employee self-service payslip PDF.
@@ -176,7 +182,8 @@ public class PayslipService {
         return getPayslipPdf(actorEmail, resolveUser(actorEmail).getId(), period);
     }
 
-    @Transactional(readOnly = true)
+    // noRollbackFor: the bulk downloads skip a payslip that cannot be made and go on with the rest in one transaction.
+    @Transactional(readOnly = true, noRollbackFor = IllegalStateException.class)
     public PayslipFile getPayslipPdf(String actorEmail, UUID employeeId, String period) {
         Rendered r = renderForEmployee(actorEmail, employeeId, period);
         return new PayslipFile(r.pdf(), "application/pdf", "payslip-" + r.employee().getEmployeeCode() + "-" + r.month() + ".pdf");
@@ -188,7 +195,7 @@ public class PayslipService {
      * a failed send never rolls back or re-throws, it only logs — the payslip itself was already
      * real before this was ever called.
      * @return true once Resend accepted the message, false on any send failure. */
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, noRollbackFor = IllegalStateException.class)
     public boolean sendPayslipEmail(String actorEmail, UUID employeeId, String period) {
         Rendered r = renderForEmployee(actorEmail, employeeId, period);
         User employeeUser = r.employee().getUser();
@@ -198,6 +205,43 @@ public class PayslipService {
         String periodLabel = PERIOD_LABEL.format(r.month());
         String fileName = "payslip-" + r.employee().getEmployeeCode() + "-" + r.month() + ".pdf";
         return emailService.sendPayslipEmail(employeeUser.getEmail(), r.employee().getFullName(), periodLabel, r.pdf(), fileName).join();
+    }
+
+    static final String LEFT_OUT_FILE = "NOT INCLUDED - no PAN on file.txt";
+
+    record Archive(byte[] data, int included) {}
+
+    /** One archive of payslip PDFs. Anyone whose PDF cannot be protected is left out and named in a text file inside it. */
+    Archive archive(List<UUID> employeeIds, String period, String actorEmail) {
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        List<String> leftOut = new ArrayList<>();
+        int included = 0;
+        try (ZipOutputStream zip = new ZipOutputStream(buffer)) {
+            for (UUID employeeId : employeeIds) {
+                PayslipFile file;
+                try {
+                    file = getPayslipPdf(actorEmail, employeeId, period);
+                } catch (PayslipPasswordMissingException e) {
+                    leftOut.add(e.getMessage());
+                    continue;
+                }
+                zip.putNextEntry(new ZipEntry(file.fileName()));
+                zip.write(file.data());
+                zip.closeEntry();
+                included++;
+            }
+            if (!leftOut.isEmpty()) {
+                zip.putNextEntry(new ZipEntry(LEFT_OUT_FILE));
+                zip.write(String.join("\r\n", leftOut).getBytes(StandardCharsets.UTF_8));
+                zip.closeEntry();
+            }
+        } catch (IOException e) {
+            throw new IllegalStateException("Failed to build the payslips archive", e);
+        }
+        if (included == 0 && !leftOut.isEmpty()) {
+            throw new PayslipPasswordMissingException("No payslip could be added: payslips are protected with the employee's PAN, and none of the selected employees has a PAN on file");
+        }
+        return new Archive(buffer.toByteArray(), included);
     }
 
     private record Rendered(Employee employee, YearMonth month, byte[] pdf) {}
@@ -221,8 +265,16 @@ public class PayslipService {
         Employee employee = employeeRepository.findById(employeeId)
                 .orElseThrow(() -> new NoSuchElementException("Employee not found"));
         PayslipSettings settings = payslipSettingsRepository.findById(payslip.getPayrollRun().getPayGroupId()).orElse(null);
-        String password = (settings != null && settings.isPasswordProtected() && employee.getPanNumber() != null)
-                ? employee.getPanNumber().toUpperCase(Locale.ENGLISH) : null;
+        String password = null;
+        if (settings != null && settings.isPasswordProtected()) {
+            if (employee.getPanNumber() == null || employee.getPanNumber().isBlank()) {
+                throw new PayslipPasswordMissingException(selfService
+                        ? "Your payslip PDF is protected with your PAN, and there is no PAN on file for you. Ask HR to add it; you can still view the payslip on screen."
+                        : "No payslip PDF for " + employee.getFullName() + ": payslips are protected with the employee's PAN, and no PAN is on file. "
+                                + "Add the PAN to the employee's profile and try again.");
+            }
+            password = employee.getPanNumber().trim().toUpperCase(Locale.ENGLISH);
+        }
         byte[] pdf = pdfService.render(toModel(payslip, employee, month, settings), password);
         return new Rendered(employee, month, pdf);
     }

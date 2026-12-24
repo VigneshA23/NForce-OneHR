@@ -2,12 +2,13 @@ import { useEffect, useState } from 'react';
 import { useToast } from '../../../context/ToastContext';
 import { profileSkillsApi, type SkillEntry } from '../../../api/profile';
 import { skillMasterApi, proficiencyLevelApi, skillRequestApi, type SkillMasterOption, type ProficiencyLevelOption } from '../../../api/talentMasterData';
-import { EditModal, EditField, SelectField, SearchableSelectField, FieldLabel, INPUT_STYLE, nameCharsOnly } from '../shared';
+import { LevelSelect } from './LevelSelect';
+import { EditModal, EditField, SearchableSelectField, FieldLabel, INPUT_STYLE, nameCharsOnly } from '../shared';
 
 export function SkillModal({ token, existing, listed, onClose, onSaved, onRequestSubmitted }: {
   token: string;
   existing: SkillEntry | null;
-  /** The employee's current skills. Adding one already in the list changes its level, so the message says so. */
+  /** The employee's current skills. Picking one of these in Add Skill offers to update its level instead. */
   listed?: SkillEntry[];
   onClose: () => void;
   onSaved: (s: SkillEntry) => void;
@@ -16,6 +17,8 @@ export function SkillModal({ token, existing, listed, onClose, onSaved, onReques
   onRequestSubmitted?: () => void;
 }) {
   const { showToast } = useToast();
+  // The entry being edited: `existing`, or one the employee tried to add again and chose to update.
+  const [editing, setEditing] = useState<SkillEntry | null>(existing);
   const [skills, setSkills] = useState<SkillMasterOption[]>([]);
   const [levels, setLevels] = useState<ProficiencyLevelOption[]>([]);
   const [loading, setLoading] = useState(true);
@@ -43,7 +46,15 @@ export function SkillModal({ token, existing, listed, onClose, onSaved, onReques
   }, [token]);
 
   const selectedLevel = levels.find(l => l.name === levelName);
-  const hasErrors = !skillId || !selectedLevel;
+  const alreadyListed = editing || !skillId ? undefined : listed?.find(s => s.skillId === skillId);
+  // Editing the same skill has to change its level. Moving the entry to another skill may keep the level.
+  const currentLevel = editing && editing.skillId === skillId ? editing.proficiencyLevel : null;
+  const hasErrors = !skillId || !selectedLevel || !!alreadyListed || levelName === currentLevel;
+
+  function editListed(entry: SkillEntry) {
+    setEditing(entry);
+    setLevelName(entry.proficiencyLevel);
+  }
 
   async function handleSave() {
     if (hasErrors) {
@@ -53,11 +64,11 @@ export function SkillModal({ token, existing, listed, onClose, onSaved, onReques
     setSaving(true);
     try {
       const payload = { skillId, proficiencyLevelId: selectedLevel!.id };
-      const saved = existing
-        ? await profileSkillsApi.update(token, existing.id, payload)
+      const saved = editing
+        ? await profileSkillsApi.update(token, editing.id, payload)
         : await profileSkillsApi.create(token, payload);
       onSaved(saved);
-      showToast('success', existing || listed?.some(s => s.id === saved.id) ? 'Skill updated' : 'Skill added');
+      showToast('success', editing ? 'Skill updated' : 'Skill added');
       onClose();
     } catch (e) {
       showToast('error', e instanceof Error ? e.message : 'Save failed');
@@ -90,11 +101,11 @@ export function SkillModal({ token, existing, listed, onClose, onSaved, onReques
 
   if (requesting) {
     return (
-      <EditModal title="Request a New Skill" onClose={onClose} onSave={handleSubmitRequest} saving={submittingRequest}
+      <EditModal title="Request a New Skill" subtitle="HR reviews your request before the skill is added to the list." onClose={onClose} onSave={handleSubmitRequest} saving={submittingRequest}
         saveDisabled={!requestName.trim()} width={420}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <p style={{ fontSize: 12.5, color: 'var(--txt-mut)', margin: 0 }}>
-            Not in the list yet? Ask HR to add it - you'll be able to add it to your own Skills tab once it's approved.
+            Not in the list yet? Ask HR to add it. Once approved it is added to your skills automatically at the lowest level, and you can then set the right level.
           </p>
           <EditField label="Skill Name" value={requestName} onChange={setRequestName} filter={nameCharsOnly} placeholder="e.g. Rust" />
           <EditField label="Category (optional)" value={requestCategory} onChange={setRequestCategory} placeholder="e.g. Programming Language" />
@@ -113,7 +124,7 @@ export function SkillModal({ token, existing, listed, onClose, onSaved, onReques
   }
 
   return (
-    <EditModal title={existing ? 'Edit Skill' : 'Add Skill'} onClose={onClose} onSave={handleSave} saving={saving} saveDisabled={hasErrors || loading}>
+    <EditModal title={editing ? 'Edit Skill' : 'Add Skill'} onClose={onClose} onSave={handleSave} saving={saving} saveDisabled={hasErrors || loading}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <SearchableSelectField
           label="Skill"
@@ -131,7 +142,25 @@ export function SkillModal({ token, existing, listed, onClose, onSaved, onReques
             </button>
           )}
         />
-        <SelectField label="Proficiency Level" value={levelName} onChange={setLevelName} options={levels.map(l => l.name)} />
+        {alreadyListed ? (
+          <div role="status" style={{
+            display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '10px 12px', borderRadius: 8,
+            background: 'color-mix(in srgb, var(--warn) 10%, transparent)', border: '1px solid color-mix(in srgb, var(--warn) 30%, transparent)',
+            fontSize: 12.5, color: 'var(--txt)',
+          }}>
+            <span style={{ flex: '1 1 200px' }}>
+              <b>{alreadyListed.skillName}</b> is already in your skills at {alreadyListed.proficiencyLevel} level.
+            </span>
+            <button type="button" onClick={() => editListed(alreadyListed)} style={{
+              padding: '6px 12px', background: 'var(--brand)', border: 'none', borderRadius: 6,
+              fontSize: 12, fontWeight: 600, color: '#fff', cursor: 'pointer',
+            }}>
+              Update level
+            </button>
+          </div>
+        ) : (
+          <LevelSelect value={levelName} onChange={setLevelName} options={levels.map(l => l.name)} current={currentLevel} />
+        )}
       </div>
     </EditModal>
   );

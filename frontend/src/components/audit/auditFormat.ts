@@ -18,6 +18,12 @@ export function affectedPersonText(code: string | null | undefined, name: string
   return c ? `${c} - ${plain(n)}` : plain(n);
 }
 
+/** The role a role-level entry is about ("Role: Sales Lead" from the server), or null for an entry about a person. */
+export function affectedRoleName(targetLabel: string | null | undefined): string | null {
+  const m = /^Role: (.+)$/.exec((targetLabel ?? '').trim());
+  return m ? m[1] : null;
+}
+
 export function fmtValue(v: unknown): string {
   if (v === null || v === undefined || v === '') return '-';
   if (typeof v === 'boolean') return v ? 'Yes' : 'No';

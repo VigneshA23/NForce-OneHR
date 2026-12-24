@@ -29,8 +29,8 @@ function Lines({ title, lines, total, editable, onRemove }: { title: string; lin
   );
 }
 
-/** US-E11: the F&F sheet - earnings, deductions, net payable or recoverable; locked once finalized. */
-export function FnfCard({ caseId, onChanged }: { caseId: string; onChanged: () => void }) {
+/** US-E11: the F&F sheet - earnings, deductions, net payable or recoverable; locked once finalized. Read-only without approve rights. */
+export function FnfCard({ caseId, editable, onChanged }: { caseId: string; editable: boolean; onChanged: () => void }) {
   const token = useAuthStore((s) => s.token)!;
   const { showToast } = useToast();
   const [sheet, setSheet] = useState<FnfSheet | null>(null);
@@ -78,8 +78,8 @@ export function FnfCard({ caseId, onChanged }: { caseId: string; onChanged: () =
       ) : (
         <>
           <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap' }}>
-            <Lines title="Earnings" lines={sheet.earnings} total={sheet.totalEarnings} editable={!finalized} onRemove={(id) => run(() => exitApi.removeFnfLine(token, caseId, id), 'Line removed')} />
-            <Lines title="Deductions" lines={sheet.deductions} total={sheet.totalDeductions} editable={!finalized} onRemove={(id) => run(() => exitApi.removeFnfLine(token, caseId, id), 'Line removed')} />
+            <Lines title="Earnings" lines={sheet.earnings} total={sheet.totalEarnings} editable={editable && !finalized} onRemove={(id) => run(() => exitApi.removeFnfLine(token, caseId, id), 'Line removed')} />
+            <Lines title="Deductions" lines={sheet.deductions} total={sheet.totalDeductions} editable={editable && !finalized} onRemove={(id) => run(() => exitApi.removeFnfLine(token, caseId, id), 'Line removed')} />
           </div>
           <div style={{ borderTop: '1px solid var(--line2)', paddingTop: 10, display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
             <div>
@@ -94,7 +94,7 @@ export function FnfCard({ caseId, onChanged }: { caseId: string; onChanged: () =
         <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, color: '#E0A93B' }}>{sheet.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>
       )}
 
-      {adding && !finalized && (
+      {editable && adding && !finalized && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12 }}>
           <Field label="Type">
             <select style={input} value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
@@ -110,7 +110,7 @@ export function FnfCard({ caseId, onChanged }: { caseId: string; onChanged: () =
           </div>
         </div>
       )}
-      {reopening && (
+      {editable && reopening && (
         <div style={{ display: 'grid', gap: 10 }}>
           <Field label="Reason for reopening" error={error}><input style={input} maxLength={2000} value={reason} onChange={(e) => { setReason(e.target.value); setError(''); }} /></Field>
           <div style={{ display: 'flex', gap: 8 }}>
@@ -123,18 +123,18 @@ export function FnfCard({ caseId, onChanged }: { caseId: string; onChanged: () =
         </div>
       )}
 
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      {editable && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         {!finalized && <button style={btnGhost} disabled={busy} onClick={() => run(() => exitApi.calculateFnf(token, caseId), 'F&F calculated')}>{sheet.calculated ? 'Recalculate' : 'Calculate F&F'}</button>}
         {!finalized && sheet.calculated && !adding && <button style={btnGhost} onClick={() => setAdding(true)}>+ Add line</button>}
         {!finalized && sheet.canFinalize && <button style={btn} disabled={busy} onClick={() => { if (window.confirm('Finalize the F&F? It cannot be edited afterwards without a reopen.')) void run(() => exitApi.finalizeFnf(token, caseId), 'F&F finalized'); }}>Finalize</button>}
         {finalized && !reopening && <button style={btnGhost} onClick={() => setReopening(true)}>Reopen…</button>}
-      </div>
+      </div>}
     </div>
   );
 }
 
 /** US-E12 (HR): generate the relieving and experience letters once clearance is complete and the F&F is final. */
-export function DocumentsCard({ caseId, refreshKey }: { caseId: string; refreshKey?: unknown }) {
+export function DocumentsCard({ caseId, editable, refreshKey }: { caseId: string; editable: boolean; refreshKey?: unknown }) {
   const token = useAuthStore((s) => s.token)!;
   const { showToast } = useToast();
   const [state, setState] = useState<DocumentsState | null>(null);
@@ -169,7 +169,9 @@ export function DocumentsCard({ caseId, refreshKey }: { caseId: string; refreshK
           ))}
         </ul>
       )}
-      {state.blockedReason ? <div style={{ fontSize: 13, color: 'var(--txt-mut)' }}>{state.blockedReason}</div> : (
+      {state.blockedReason ? <div style={{ fontSize: 13, color: 'var(--txt-mut)' }}>{state.blockedReason}</div> : !editable ? (
+        state.documents.length === 0 && <div style={{ fontSize: 13, color: 'var(--txt-mut)' }}>No letters have been generated yet.</div>
+      ) : (
         <>
           {state.experienceNeedsOverride ? (
             <>

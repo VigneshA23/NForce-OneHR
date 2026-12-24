@@ -73,6 +73,19 @@ public class EmailService {
     @Value("${app.cors.allowed-origins:http://localhost:5180}")
     private String allowedOriginsConfig;
 
+    /** The recipient's own switches; absent when this class is built by hand. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private NotificationPreferenceService preferences;
+
+    /**
+     * For an email that only repeats a notification the person already gets in the app: false when they switched
+     * "Email notifications" off. Never asked for account, payslip, exit, attendance-problem or penalty emails,
+     * which are always sent.
+     */
+    private boolean copyWanted(String toEmail) {
+        return preferences == null || preferences.allowsEmailCopy(toEmail);
+    }
+
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(5))
             .build();
@@ -87,8 +100,14 @@ public class EmailService {
         String subject = "NForce OneHR: your password has been reset";
         String resolvedBaseUrl = resolveBaseUrl(requestOrigin);
         log.info("Password-reset email for {}: request Origin={}, resolved link base={}", toEmail, requestOrigin, resolvedBaseUrl);
-        String html = buildResetHtml(fullName, toEmail, tempPassword, resolvedBaseUrl);
+        String html = buildResetHtml(fullName, toEmail, tempPassword, resolvedBaseUrl, "a password reset was requested for");
         sendAsync(toEmail, subject, html);
+    }
+
+    /** An administrator reset the password: the same temporary-password email as "Forgot password", saying who did it. */
+    public void sendAdminPasswordResetEmail(String toEmail, String fullName, String tempPassword) {
+        String html = buildResetHtml(fullName, toEmail, tempPassword, baseUrlOfCurrentRequest(), "an administrator has reset the password for");
+        sendAsync(toEmail, "NForce OneHR: your password has been reset", html);
     }
 
     /** Sent to the NEW email address after a Super Admin edits a user's account email — confirms
@@ -241,6 +260,7 @@ public class EmailService {
      */
     public CompletableFuture<Boolean> sendLeaveNoticeEmail(String toEmail, String fullName, String subject, String heading,
                                                            java.util.List<String> lines, String linkPath) {
+        if (!copyWanted(toEmail)) return CompletableFuture.completedFuture(true);
         StringBuilder content = new StringBuilder();
         for (String line : lines) {
             content.append("<p style=\"margin:0 0 14px;font-size:15px;color:#334155;line-height:1.6;\">").append(esc(line)).append("</p>");
@@ -255,6 +275,7 @@ public class EmailService {
      * alternating label/value pairs shown in the details card (escaped here).
      */
     public void sendEarlyWarningEmail(String toEmail, String fullName, String heading, String message, String... rows) {
+        if (!copyWanted(toEmail)) return;
         String[] escaped = new String[rows.length];
         for (int i = 0; i < rows.length; i++) escaped[i] = esc(rows[i]);
         String html = layout(esc(heading),
@@ -276,6 +297,7 @@ public class EmailService {
 
     /** TX-03: a tax-declaration notice (cut-off reminder, pending items for the payroll admin, approved/rejected). {@code rows} are label/value pairs. */
     public void sendTaxEmail(String toEmail, String fullName, String subject, String heading, String message, String... rows) {
+        if (!copyWanted(toEmail)) return;
         String[] escaped = new String[rows.length];
         for (int i = 0; i < rows.length; i++) escaped[i] = esc(rows[i]);
         String html = layout(esc(heading), "Hi " + esc(fullName) + ", " + esc(message), details(escaped), null, null,
@@ -547,17 +569,17 @@ public class EmailService {
                 "If you didn't expect this change, contact your HR administrator immediately.<br>This is an automated message, please do not reply.");
     }
 
-    private String buildResetHtml(String fullName, String email, String tempPassword, String baseUrl) {
+    private String buildResetHtml(String fullName, String email, String tempPassword, String baseUrl, String whatHappened) {
         // Carries the email as a query param so the linked page (ResetPasswordPage in the
         // frontend) never has to ask the user to type it again — see forgot-password flow.
         String resetLink = baseUrl + "/reset-password?email=" + java.net.URLEncoder.encode(email, java.nio.charset.StandardCharsets.UTF_8);
         return layout("Reset your password",
-                "Hi " + esc(fullName) + ", a password reset was requested for <strong style=\"color:#374151;font-weight:600;\">"
+                "Hi " + esc(fullName) + ", " + whatHappened + " <strong style=\"color:#374151;font-weight:600;\">"
                         + esc(email) + "</strong>. Use the temporary password below to sign in.",
                 passwordBox(tempPassword)
                         + callout("This password is for one-time use only. Enter it on the next page along with your new password to finish resetting your account.", true),
                 "Reset your password", resetLink,
-                "If you didn't request this reset, contact your HR administrator immediately.<br>This is an automated message, please do not reply.");
+                "If you didn't expect this reset, contact your HR administrator immediately.<br>This is an automated message, please do not reply.");
     }
 
     private String buildLateArrivalHtml(String fullName, LocalDate date, LocalTime expectedTime,

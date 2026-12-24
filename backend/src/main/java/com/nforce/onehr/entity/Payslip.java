@@ -88,6 +88,14 @@ public class Payslip {
     @Column(name = "paid_by")
     private UUID paidBy;
 
+    /** Net pay at the moment it was marked as paid; differs from {@link #netPay} when the month was reprocessed since. */
+    @Column(name = "paid_amount")
+    private BigDecimal paidAmount;
+
+    /** JSON of {@link com.nforce.onehr.service.PayslipCalculationDetails}; null on payslips from before V375. */
+    @Column(name = "calculation_details", columnDefinition = "TEXT")
+    private String calculationDetails;
+
     @Column(name = "payment_withheld", nullable = false)
     @Builder.Default
     private boolean paymentWithheld = false;

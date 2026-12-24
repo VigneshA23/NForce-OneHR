@@ -300,7 +300,7 @@ public class AssistantDataService {
         }
         if (LEAVE_TYPES.matcher(question).find()) relevance.put("leave-balances", QUESTION_RELEVANCE);
         // The caller's balances omit unpaid types and are empty for a Super Admin with none, so
-        // "how many leave types are configured" was sent to Organization Masters (ONEHR).
+        // "how many leave types are configured" was sent to the wrong page (ONEHR).
         if (LEAVE_TYPE_NAMES.matcher(question).find()) relevance.put("leave-types", QUESTION_RELEVANCE);
         // Regularization shares "attendance" with five other families and sorts fifth for four
         // slots, so "how many regularizations did I raise" got no rows at all (ONEHR).

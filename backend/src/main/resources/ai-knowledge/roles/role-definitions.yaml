@@ -1,87 +1,130 @@
-# Roles and what each one can do.
+# What roles are, and who approves what.
 #
-# Authored from RoleUtils, SecurityConfig, the @PreAuthorize guards across the controllers, and
-# nav.config.ts. Note the gap between the seven role codes that exist in the database and the four
-# roles the interface is built around - it explains why some people see an Employee sidebar despite
-# holding a different role code.
+# Authored from the current code of: permission-catalogue.yml, access.ts (sidebar), RoleAdminService,
+# LeaveService, LeaveApprovalChainService, RegularizationService, ApprovalGuards, ExpenseService,
+# AssetService, CompOffService, ExitService, HelpContentService, DocumentService and the profile
+# change service.
 
 knowledge:
 
   - knowledgeId: role.overview
     type: ROLE
     module: foundation
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
-    title: The roles in OneHR
+    title: Roles in OneHR and what each one can do
     synonyms:
-      - what roles are there
-      - what is my role
-      - role types
-      - who can do what
-      - permission levels
+      - what can I do in OneHR
+      - what can a manager do
+      - difference between HR admin and super admin
+      - my role
+      - my access
+      - what is a super admin
+      - employee manager hr admin
+      - why does my colleague see more pages than me
+      - custom role
+      - can I have two roles
     body: |
-      OneHR presents four roles, and the sidebar you see is decided by which one you hold:
+      What you can see and do in OneHR comes from permissions. Your role is a set of permissions, and your organisation can change
+      what a role includes or create its own roles. You can hold several roles at once, and you get the total of all of them.
 
-      Employee. Your own records: attendance, leave, documents, assets and expenses, and the
-      requests you raise. You can see the People Directory, the Org Hierarchy and My Team.
+      The built-in roles, with what they usually allow
 
-      Manager. Everything an Employee has, plus your direct reports. You can see their attendance
-      and leave, approve what they submit through the Approval Center, and use the Exception
-      Dashboard and Audit History.
+      Employee: your own work. Attendance, leave and holidays, requests, expenses, assets, documents and policies, pay details,
+      skills, profile, exit, the people directory, help and tickets to HR.
 
-      HR Admin. Organisation-wide HR administration: Employee Master, Onboarding, Documents and
-      Compliance, Policies and Announcements, Organization Structure, and organisation-wide
-      Attendance and Leave administration. HR Admins can approve most requests regardless of
-      reporting line, and they author and publish Help and Guidance content.
+      Manager: the same, plus the people who report directly to you. See their attendance and leave, decide their requests, and use My
+      Team, the Approval Center, attendance exceptions, project allocations, the team bench and team reports.
 
-      Super Admin. User Management (accounts and role assignment) and Organization Masters, plus
-      organisation-wide Attendance, Leave, Approvals, Assets and the full Audit and Security trail.
+      HR Admin: most HR work for the whole organisation. Employee records, onboarding, exits, leave and attendance administration,
+      documents, policies, announcements, help articles, HR tickets, assets and expenses, organization structure and reports.
+      By default this does not include payroll, creating user accounts or changing roles.
 
-      People can hold more than one role. Every Manager, HR Admin and Super Admin also holds the
-      base Employee role, which is why they still have their own attendance and leave.
+      Super Admin: everything above, plus user accounts, roles, payroll, employee finances, Workflow Studio, API usage and the access
+      history. An Account Owner can limit some sensitive areas.
 
-      A few additional role codes exist in the system - Leadership, Finance and Delivery - which
-      are recorded against the account but do not have a distinct interface of their own. Someone
-      holding one of these sees the Employee sidebar.
+      Account Owner is not a role. One or two people hold it, and they decide those limits.
+
+      Your organisation may have changed these defaults. The sidebar shows only the pages you can open.
+
+      Being someone's reporting manager does not by itself give you the Manager role. If people report to you but you have no team
+      pages, ask a Super Admin.
+
+      Nobody can change their own role or approve their own requests. To get more access, ask your manager or a Super Admin.
 
   - knowledgeId: role.who-approves
     type: ROLE
     module: approvals
-    version: 1
+    version: 3
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Who approves what
     synonyms:
+      - who approves my leave
       - who approves my request
+      - approval chain
+      - does HR approve
       - who is my approver
-      - who can approve leave
-      - who signs off
-      - why cant I approve this
-      - approval permissions
+      - why is my request pending
+      - my manager is away who will approve
+      - I have no reporting manager
+      - who approves expenses
+      - can I approve my own request
     body: |
-      Approvals depend on the request type and on your relationship to the person who raised it.
+      Your reporting manager decides most requests. People with approval rights for the whole organisation, by default HR Admins and
+      Super Admins, can also decide them. Nobody decides their own request.
 
-      Leave. The employee's current reporting manager, or any HR Admin or Super Admin regardless of
-      reporting line. A Super Admin's own leave is the exception: it goes to a specific assigned
-      approver, and holding a senior role does not override that.
+      - Leave and Comp-Off leave: your manager, or the person standing in for them. Your organisation can add levels, up to five, for
+        example for long leave. Then each level approves in turn and one rejection ends it. With no manager, it goes to HR.
+      - Cancelling approved leave: your manager or HR. Once the leave has started, only HR. Some
+        cancellations are approved at once, if your leave plan allows it.
+      - Regularization, Work From Home, partial day and overtime: your manager or HR. One approval is final.
+        Work From Home can be approved at once if your organisation's policy allows it.
+      - Asset requests: your manager or HR approves, then the item is assigned. With no manager, HR decides.
+      - Expense claims: normally your manager first, then HR for final approval, by two different people. Your organisation can set
+        other stages by amount. With no manager, HR decides the first stage too.
+      - Bank account and ID or passport changes: HR, not your manager.
+      - Your documents: HR.
+      - Comp-Off credits for extra days worked: if your organisation requires approval, your manager or HR.
+      - Resignation: your manager reviews it first, then HR confirms the last working day. With no manager, it goes straight to HR.
+      - FAQs and guides: the nearest manager above the author who may approve them, otherwise a Super Admin.
 
-      Regularization. A Manager can decide their own direct reports' requests, and that approval is
-      final. HR Admins and Super Admins can decide any request.
+      Here HR means anyone given organisation-wide approval for that type.
 
-      Work From Home, Partial Day and Overtime. A Manager decides for their own reports; HR Admins
-      and Super Admins can decide any.
+      A Super Admin's own leave is decided by their manager if that person can approve leave, otherwise by another Super Admin.
 
-      Expense claims. Two stages. A Manager approves first, then it goes to a final approver for
-      payroll clearance. HR Admins and Super Admins see claims at either stage.
+      If your request is still pending
+      - Open it in My Requests. For leave you can see which level it has reached.
+      - Remind your approver. If they are away, HR can usually decide it.
+      - A request is never approved just because time has passed.
 
-      Asset requests. A Manager decides for their own reports; HR Admins and Super Admins see all
-      pending requests.
+  - knowledgeId: faq.access.get-more-access
+    type: FAQ
+    module: access
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Getting access to a page or changing your role
+    synonyms:
+      - request access
+      - I need access to a page
+      - can I change my own role
+      - make me a manager
+      - who can give me permission
+      - a page is missing from my sidebar
+      - I was promoted but my access is the same
+      - my menu changed
+      - who manages roles
+    body: |
+      Access is given by administrators. You cannot change your own role, and there is no request form for it in OneHR.
 
-      Help content. Approval goes to the author's own reporting manager, who is often an ordinary
-      Manager rather than HR. A Super Admin can decide any pending help content approval.
+      1. Decide what you need: the name of the page or the action you cannot do.
+      2. Ask your manager or HR whether it belongs to your job.
+      3. A Super Admin gives you the role. If you do not know who that is, raise a ticket from Help & Guidance.
 
-      Two rules hold for every type:
-      - You can never approve or reject something you submitted yourself.
-      - A request that has already been decided cannot be decided again.
+      After the change you may be asked to sign in again. Then the new pages appear in the sidebar.
 
-      If you expected to be able to approve something and cannot, see "Why you might see Access
-      denied".
+      If something disappeared, your role was changed or what it allows was changed. A Super Admin can tell you which.
+
+      Common cases
+      - You became a manager but have no team pages: people reporting to you is not enough. You also need a role with team access.
+      - You can open a page but a button is missing: your role lets you view, but not make that change.
+      - You cannot decide a request of your own: this is true for everyone, whatever their role.

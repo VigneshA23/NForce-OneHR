@@ -33,6 +33,11 @@ public class ExpenseService {
     private static final String OVERRIDE = "expenses_override:APPROVE:ALL";
     private static final String STAGE_HR_ADMIN = "HR_ADMIN";
     private static final String STAGE_SUPER_ADMIN = "SUPER_ADMIN";
+    /** Oldest claimable expense, counted back from today. The form's date picker uses the same limit. */
+    public static final int MAX_CLAIM_AGE_DAYS = 365;
+    /** A rejected claim no longer uses up its day's limit. */
+    private static final List<String> REJECTED_STATUSES = List.of("MANAGER_REJECTED", "FINAL_REJECTED");
+    private static final java.time.format.DateTimeFormatter DAY = java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH);
 
     private final ExpenseClaimRepository claimRepo;
     private final ExpenseCategoryRepository categoryRepo;
@@ -94,6 +99,10 @@ public class ExpenseService {
         if (req.getExpenseDate() != null && req.getExpenseDate().isAfter(today)) {
             throw new IllegalArgumentException("Expense date cannot be in the future");
         }
+        LocalDate oldest = today.minusDays(MAX_CLAIM_AGE_DAYS);
+        if (req.getExpenseDate() != null && req.getExpenseDate().isBefore(oldest)) {
+            throw new IllegalArgumentException("Expense date is too old. It must be on or after " + oldest.format(DAY));
+        }
 
         // Server-side receipt requirement check — mirrors the frontend's live validation
         boolean receiptRequired = req.getAmount().compareTo(category.getRequiresReceiptAbove()) > 0;
@@ -102,11 +111,20 @@ public class ExpenseService {
                     "A receipt is required for " + category.getName()
                     + " claims above " + category.getRequiresReceiptAbove());
         }
+        requireWithinDailyLimit(category, actor.getId(), req.getExpenseDate(), req.getAmount());
+
+        // Someone other than the claimant must be able to decide it, or it would wait forever.
+        Set<UUID> firstApprovers = managerStageApprovers(actor.getId());
+        if (firstApprovers.isEmpty()) {
+            throw new IllegalStateException("Nobody can approve your claim yet: you have no reporting manager who approves "
+                    + "expenses, and no one else approves expenses for the company. Ask an administrator to set this up, then submit again.");
+        }
 
         // Workflow Studio: snapshot the routing decision NOW, at submission, from whichever rule
         // is active for EXPENSE at this exact moment — see ExpenseClaim.requiresSecondApproval's
         // own Javadoc for why this is never re-evaluated later at managerApprove() time.
-        ApprovalRuleEvaluationService.Decision decision = approvalRuleEvaluationService.evaluateExpense(req.getAmount());
+        ApprovalRuleEvaluationService.Decision decision = approvalRuleEvaluationService
+                .evaluateExpense(req.getAmount(), category.getSecondApprovalAbove());
 
         ExpenseClaim claim = ExpenseClaim.builder()
                 .employeeUserId(actor.getId())
@@ -122,16 +140,34 @@ public class ExpenseService {
                 .build();
         claim = claimRepo.save(claim);
         auditService.log(actor.getId(), "EXPENSE_SUBMITTED", actor.getId());
-        // Notify manager
+        // Notify the manager, or whoever approves for someone without one
         String submitterName = employeeName(actor.getId());
         String catName = category.getName();
         String amtStr = String.format("₹%.2f", claim.getAmount());
-        historyRepo.findByEmployeeUserIdAndEffectiveToIsNull(actor.getId())
-                .ifPresent(h -> notificationService.send(h.getManagerUserId(), "EXPENSE_SUBMITTED",
-                        "New Expense Claim",
-                        submitterName + " submitted a " + catName + " claim for " + amtStr,
-                        "/approvals?type=EXPENSE"));
+        for (UUID approverId : firstApprovers) {
+            notificationService.send(approverId, "EXPENSE_SUBMITTED",
+                    "New Expense Claim",
+                    submitterName + " submitted a " + catName + " claim for " + amtStr,
+                    "/approvals?type=EXPENSE");
+        }
         return toClaimResponse(claim, category.getName());
+    }
+
+    /**
+     * The category's Daily Limit caps what one person claims in it for one expense date, whatever the number of
+     * claims. Blank or 0 = no limit. Rejected claims don't count.
+     */
+    private void requireWithinDailyLimit(ExpenseCategory category, UUID employeeId, LocalDate date, BigDecimal amount) {
+        BigDecimal limit = category.getDailyLimit();
+        if (limit == null || limit.signum() <= 0 || date == null) return;
+        BigDecimal already = claimRepo.sumClaimedOnDate(employeeId, category.getId(), date, REJECTED_STATUSES);
+        if (already == null) already = BigDecimal.ZERO;
+        if (already.add(amount).compareTo(limit) <= 0) return;
+        BigDecimal left = limit.subtract(already).max(BigDecimal.ZERO);
+        throw new IllegalArgumentException(String.format("The daily limit for %s is ₹%.2f. ", category.getName(), limit)
+                + (already.signum() == 0 ? "This claim is above it."
+                : String.format("You have already claimed ₹%.2f for %s, so you can claim at most ₹%.2f more for that day.",
+                        already, date.format(DAY), left)));
     }
 
     @Transactional(readOnly = true)
@@ -274,6 +310,7 @@ public class ExpenseService {
                     "Expense Claim Approved",
                     "Your " + catName + " claim for " + amountStr + " was approved " + approverPhrase + ".",
                     "/assets?tab=claims");
+            notifyFinalStage(claim, catName);
         } else {
             // No HR/final stage required for this claim — Manager approval was the only approval
             // needed, so tell the employee it's fully cleared rather than "approved by your
@@ -331,12 +368,17 @@ public class ExpenseService {
         // (every caller that got this far before V236) — a custom-stage-only approver sees just
         // the claims awaiting their stage.
         boolean managerStageOverride = approver.can(APPROVE_ALL);
+        UUID actorId = approver.user().getId();
+        Map<String, Set<UUID>> holders = new HashMap<>();
         // A multi-layer claim (see ExpenseClaim.pendingFinalStage) only shows at the final stage
         // for whoever can act on its CURRENT stage — an HR Admin who already approved a
         // Manager -> HR Admin -> Super Admin claim no longer sees it once it moves on to Super Admin.
+        // Claims this person may not decide (their own, or one they already approved at the manager stage while
+        // someone else can take the final one) are left out, so the queue never offers a refused action.
         return toClaimResponses(claimRepo.findSummaryByStatusIn(List.of("SUBMITTED", "MANAGER_APPROVED")).stream()
+                .filter(c -> !actorId.equals(c.getEmployeeUserId()))
                 .filter(c -> "MANAGER_APPROVED".equals(c.getStatus())
-                        ? canActAtFinalStage(approver, c.getPendingFinalStage())
+                        ? mayDecideFinalStage(approver, c.getPendingFinalStage(), c.getEmployeeUserId(), c.getManagerDecidedBy(), holders)
                         : managerStageOverride)
                 .collect(Collectors.toList()));
     }
@@ -348,6 +390,20 @@ public class ExpenseService {
         return hasFinalStageAccess(approver(requireActor(actorEmail)));
     }
 
+    /**
+     * Whether this person approves expense claims only because their custom role is a stage of the expense approval
+     * rule (Workflow Studio) or of a claim still waiting: they may open the Approval Center for those claims, without
+     * any expense permission. False for anyone who does not hold a custom role.
+     */
+    @Transactional(readOnly = true)
+    public boolean holdsExpenseStage(User user) {
+        List<String> customRoles = EffectivePermissionService.activeRoles(user.getRoles()).stream()
+                .filter(r -> !r.isSystem()).map(Role::getCode).toList();
+        if (customRoles.isEmpty()) return false;
+        return approvalRuleEvaluationService.activeExpenseStages().stream().anyMatch(customRoles::contains)
+                || claimRepo.existsByStatusAndPendingFinalStageIn("MANAGER_APPROVED", customRoles);
+    }
+
     @Transactional
     public ExpenseClaimResponse finalApprove(UUID claimId, String actorEmail) {
         User actor = requireActor(actorEmail);
@@ -355,9 +411,7 @@ public class ExpenseService {
         requireFinalStageAccess(approver);
         ExpenseClaim claim = requireClaimInStatus(claimId, "MANAGER_APPROVED");
         Map<String, Object> revertBefore = com.nforce.onehr.service.revert.ExpenseRevertHandler.state(claim);
-        requireCanActAtFinalStage(approver, claim);
-        requireNotOwnClaim(actor, claim.getEmployeeUserId());
-        requireNotSameApproverAsManagerStage(actor, claim);
+        requireMayDecideFinalStage(approver, claim);
 
         // Multi-layer approval: this approval satisfies the current stage, plus any immediately
         // following stages this same actor also holds the role for (a Super Admin approving at the
@@ -379,6 +433,7 @@ public class ExpenseService {
                     "Your " + categoryName(claim.getCategoryId()) + " claim for " + String.format("₹%.2f", claim.getAmount())
                             + " was approved and is now awaiting " + stageLabel(next) + " approval.",
                     "/assets?tab=claims");
+            notifyFinalStage(claim, categoryName(claim.getCategoryId()));
             return toClaimResponse(claim, categoryName(claim.getCategoryId()));
         }
 
@@ -405,9 +460,8 @@ public class ExpenseService {
         requireFinalStageAccess(approver);
         ExpenseClaim claim = requireClaimInStatus(claimId, "MANAGER_APPROVED");
         Map<String, Object> revertBefore = com.nforce.onehr.service.revert.ExpenseRevertHandler.state(claim);
-        requireCanActAtFinalStage(approver, claim);
-        requireNotOwnClaim(actor, claim.getEmployeeUserId());
-        requireNotSameApproverAsManagerStage(actor, claim);
+        requireMayDecideFinalStage(approver, claim);
+        String rejectedBy = finalStageApproverLabel(approver, claim.getPendingFinalStage());
 
         String before = auditSnapshot.toJson(Map.of("status", "MANAGER_APPROVED"));
         claim.setPendingFinalStage(null);
@@ -421,7 +475,7 @@ public class ExpenseService {
         journalDecision(claim, actor, revertBefore, "rejected at the final stage");
         notificationService.send(claim.getEmployeeUserId(), "EXPENSE_FINAL_REJECTED",
                 "Expense Claim Rejected",
-                "Your " + categoryName(claim.getCategoryId()) + " claim for " + String.format("₹%.2f", claim.getAmount()) + " was rejected by HR. Reason: " + reason.trim(),
+                "Your " + categoryName(claim.getCategoryId()) + " claim for " + String.format("₹%.2f", claim.getAmount()) + " was rejected by " + rejectedBy + ". Reason: " + reason.trim(),
                 "/assets?tab=claims");
         return toClaimResponse(claim, categoryName(claim.getCategoryId()));
     }
@@ -578,10 +632,94 @@ public class ExpenseService {
         return approver.activeRoleCodes().contains(stage);
     }
 
-    private void requireCanActAtFinalStage(Approver approver, ExpenseClaim claim) {
+    private void requireMayDecideFinalStage(Approver approver, ExpenseClaim claim) {
+        User actor = approver.user();
+        requireNotOwnClaim(actor, claim.getEmployeeUserId());
+        if (mayDecideFinalStage(approver, claim.getPendingFinalStage(), claim.getEmployeeUserId(), claim.getManagerDecidedBy(), new HashMap<>())) return;
         if (!canActAtFinalStage(approver, claim.getPendingFinalStage())) {
             throw new AccessDeniedException("This claim is awaiting " + stageLabel(claim.getPendingFinalStage()) + " approval");
         }
+        requireNotSameApproverAsManagerStage(actor, claim);
+    }
+
+    /**
+     * May this person decide a claim waiting at {@code stage}? Normally whoever can act at that stage and did not
+     * already decide it at the manager stage. When that leaves nobody at all (say, the only Super Admin's own claim at
+     * the Super Admin stage) {@link #finalStageDeciders} names who steps in. Never the claimant.
+     */
+    private boolean mayDecideFinalStage(Approver approver, String stage, UUID ownerId, UUID managerDecidedBy, Map<String, Set<UUID>> holders) {
+        UUID actorId = approver.user().getId();
+        if (actorId.equals(ownerId)) return false;
+        boolean atStage = canActAtFinalStage(approver, stage);
+        if (atStage && !actorId.equals(managerDecidedBy)) return true;
+        if (!atStage && !approver.can(APPROVE_ALL)) return false;
+        return finalStageDeciders(stage, ownerId, managerDecidedBy, holders).contains(actorId);
+    }
+
+    /**
+     * The people a claim waiting at {@code stage} is for, so that it can never be stuck: whoever holds the stage;
+     * failing that, anyone else who approves expenses for the whole company; and only when there is no such second
+     * person, the one who already approved it at the manager stage. Never the claimant.
+     */
+    private Set<UUID> finalStageDeciders(String stage, UUID ownerId, UUID managerDecidedBy, Map<String, Set<UUID>> holders) {
+        Set<UUID> atStage = holders.computeIfAbsent(String.valueOf(stage), k -> finalStageHolders(stage));
+        Set<UUID> others = without(atStage, ownerId, managerDecidedBy);
+        if (!others.isEmpty()) return others;
+        Set<UUID> companyWide = holders.computeIfAbsent(STAGE_HR_ADMIN, k -> finalStageHolders(STAGE_HR_ADMIN));
+        others = without(companyWide, ownerId, managerDecidedBy);
+        if (!others.isEmpty()) return others;
+        Set<UUID> anyone = new LinkedHashSet<>(atStage);
+        anyone.addAll(companyWide);
+        return without(anyone, ownerId, null);
+    }
+
+    /** Every active user {@link #canActAtFinalStage} would accept at this stage, except overriding Super Admins at a custom-role stage. */
+    private Set<UUID> finalStageHolders(String stage) {
+        if (stage == null || STAGE_HR_ADMIN.equals(stage)) return effectivePermissionService.activeUserIdsWithAuthority("expenses", "APPROVE", "ALL");
+        if (!STAGE_SUPER_ADMIN.equals(stage)) {
+            Set<UUID> holders = roleRepo.findByCode(stage).filter(Role::isActive)
+                    .map(r -> userRepo.findHoldersOfRole(r.getId()).stream().filter(User::isActive).map(User::getId).collect(Collectors.toSet()))
+                    .orElse(Set.of());
+            if (!holders.isEmpty()) return holders;
+        }
+        return effectivePermissionService.activeUserIdsWithAuthority("expenses_override", "APPROVE", "ALL");
+    }
+
+    private static Set<UUID> without(Set<UUID> ids, UUID a, UUID b) {
+        return ids.stream().filter(id -> !id.equals(a) && !id.equals(b)).collect(Collectors.toCollection(LinkedHashSet::new));
+    }
+
+    /**
+     * Who decides a new claim: the employee's reporting manager when that person can approve expenses, otherwise
+     * everyone who approves expenses for the whole company. Never the claimant.
+     */
+    private Set<UUID> managerStageApprovers(UUID employeeId) {
+        Optional<UUID> manager = historyRepo.findByEmployeeUserIdAndEffectiveToIsNull(employeeId)
+                .map(EmployeeManagerHistory::getManagerUserId)
+                .filter(id -> !id.equals(employeeId))
+                .flatMap(userRepo::findById)
+                .filter(m -> m.isActive() && m.getDeletedAt() == null && effectivePermissionService.hasAuthority(m, APPROVE_TEAM))
+                .map(User::getId);
+        if (manager.isPresent()) return Set.of(manager.get());
+        return without(effectivePermissionService.activeUserIdsWithAuthority("expenses", "APPROVE", "ALL"), employeeId, null);
+    }
+
+    /** Tells whoever can decide the stage the claim has just reached that it is waiting for them. */
+    private void notifyFinalStage(ExpenseClaim claim, String catName) {
+        String message = employeeName(claim.getEmployeeUserId()) + "'s " + catName + " claim for "
+                + String.format("₹%.2f", claim.getAmount()) + " is waiting for your approval.";
+        for (UUID id : finalStageDeciders(claim.getPendingFinalStage(), claim.getEmployeeUserId(), claim.getManagerDecidedBy(), new HashMap<>())) {
+            notificationService.send(id, "EXPENSE_SUBMITTED", "Expense Claim Awaiting Approval", message, "/approvals?type=EXPENSE&stage=FINAL");
+        }
+    }
+
+    /** Who rejected at a final stage, for the employee's notice: the stage they hold, else their own role. */
+    private String finalStageApproverLabel(Approver approver, String stage) {
+        if (stage != null && holdsStage(approver, stage)) return stageLabel(stage);
+        if (approver.activeRoleCodes().contains(STAGE_SUPER_ADMIN)) return stageLabel(STAGE_SUPER_ADMIN);
+        if (approver.activeRoleCodes().contains(STAGE_HR_ADMIN)) return stageLabel(STAGE_HR_ADMIN);
+        return EffectivePermissionService.activeRoles(approver.user().getRoles()).stream().filter(r -> !r.isSystem())
+                .map(Role::getDisplayName).filter(Objects::nonNull).sorted().findFirst().orElse("the final approver");
     }
 
     // Closes the loophole an HR Admin/Super Admin override at the Manager stage would otherwise

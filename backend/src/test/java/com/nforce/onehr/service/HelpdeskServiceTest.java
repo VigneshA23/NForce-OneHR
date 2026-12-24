@@ -844,4 +844,67 @@ class HelpdeskServiceTest {
 
         assertThrows(AccessDeniedException.class, () -> helpdeskService.listAssignableAgents(other.getEmail()));
     }
+
+    // ── The reopen window counts from closing; rating does not extend it ──
+
+    @Test
+    void submitSatisfaction_doesNotExtendTheReopenWindow() {
+        HelpdeskTicket ticket = closedTicket();
+        Instant closed = Instant.now().minus(6, java.time.temporal.ChronoUnit.DAYS);
+        ticket.setUpdatedAt(closed); // closed before closed_at existed
+        when(userRepo.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
+        when(ticketRepo.findById(ticket.getId())).thenReturn(Optional.of(ticket));
+        SubmitSatisfactionRequest rating = new SubmitSatisfactionRequest();
+        rating.setRating(4);
+
+        helpdeskService.submitSatisfaction(ticket.getId(), rating, employeeEmail);
+        ticket.setUpdatedAt(Instant.now()); // what @PreUpdate does on that save
+
+        assertEquals(closed, ticket.getClosedAt());
+        ticket.setClosedAt(closed.minus(2, java.time.temporal.ChronoUnit.DAYS));
+        assertThrows(IllegalStateException.class, () -> helpdeskService.reopenTicket(ticket.getId(), null, employeeEmail));
+    }
+
+    @Test
+    void closeTicket_recordsWhenItWasClosed() {
+        HelpdeskTicket ticket = openTicket();
+        ticket.setStatus(TicketStatus.RESOLVED.name());
+        when(userRepo.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
+        when(ticketRepo.findById(ticket.getId())).thenReturn(Optional.of(ticket));
+
+        helpdeskService.closeTicket(ticket.getId(), employeeEmail);
+
+        assertNotNull(ticket.getClosedAt());
+    }
+
+    // ── Priority ──
+
+    @Test
+    void updatePriority_byHr_isSavedAndAudited_butNotByTheEmployeeOrOnAClosedTicket() {
+        HelpdeskTicket ticket = openTicket();
+        when(userRepo.findByEmail(hrAdminEmail)).thenReturn(Optional.of(hrAdminUser));
+        when(userRepo.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
+        when(ticketRepo.findById(ticket.getId())).thenReturn(Optional.of(ticket));
+
+        assertEquals("URGENT", helpdeskService.updatePriority(ticket.getId(), "urgent", hrAdminEmail).getPriority());
+        verify(auditService).log(eq(hrAdminId), eq("HELPDESK_TICKET_PRIORITY_CHANGED"), eq(ticket.getId()), any(), any());
+        assertThrows(IllegalArgumentException.class, () -> helpdeskService.updatePriority(ticket.getId(), "SOON", hrAdminEmail));
+        assertThrows(AccessDeniedException.class, () -> helpdeskService.updatePriority(ticket.getId(), "LOW", employeeEmail));
+        ticket.setStatus(TicketStatus.CLOSED.name());
+        assertThrows(IllegalStateException.class, () -> helpdeskService.updatePriority(ticket.getId(), "LOW", hrAdminEmail));
+    }
+
+    @Test
+    void listAssignableAgents_marksAnActiveAdminWhoCannotWorkTicketsAsNotAssignable() {
+        when(userRepo.findByEmail(hrAdminEmail)).thenReturn(Optional.of(hrAdminUser));
+        UUID formerAgent = UUID.randomUUID();
+        lenient().when(userRepo.findById(formerAgent)).thenReturn(Optional.of(User.builder().id(formerAgent).email("f@test.com").active(true).build()));
+        doReturn(Set.of(hrAdminId)).when(effectivePermissionService).activeUserIdsWithAuthority("helpdesk", "EDIT", "ALL");
+        when(userRepo.findAdminUserIds()).thenReturn(Set.of(hrAdminId, formerAgent));
+
+        var byId = helpdeskService.listAssignableAgents(hrAdminEmail).stream()
+                .collect(java.util.stream.Collectors.toMap(a -> a.getUserId(), a -> a.isAssignable()));
+
+        assertEquals(java.util.Map.of(hrAdminId, true, formerAgent, false), byId);
+    }
 }

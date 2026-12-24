@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Users, CalendarCheck, Clock, Package, Shield, Tag, X, ChevronRight, CalendarClock, UserCog, ArrowRightLeft } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { ActionGroup, AuditLogEntry } from '../../api/audit';
-import { affectedPersonText, fmtDateTime, fmtSnapshotValue } from './auditFormat';
+import { affectedPersonText, affectedRoleName, fmtDateTime, fmtSnapshotValue } from './auditFormat';
 import { AffectedCount, AffectedUsersDialog } from './AffectedUsersDialog';
 import './auditTable.css';
 
@@ -155,7 +155,9 @@ function AuditDetailModal({ entry, onClose, onShowAffected }: { entry: AuditLogE
               <AffectedCount users={entry.affectedUsers ?? []} onOpen={onShowAffected} />
             </div>
           ) : (
-            <InfoCard icon={<Users size={14} />} label="Affected User" value={affectedPersonText(entry.targetEmployeeCode, entry.targetLabel)} />
+            affectedRoleName(entry.targetLabel)
+              ? <InfoCard icon={<Users size={14} />} label="Affected Role" value={affectedRoleName(entry.targetLabel) ?? '-'} />
+              : <InfoCard icon={<Users size={14} />} label="Affected User" value={affectedPersonText(entry.targetEmployeeCode, entry.targetLabel)} />
           )}
 
           {keys.length > 0 && (

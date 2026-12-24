@@ -4,6 +4,7 @@ import { useAuthStore } from '../../store/authStore';
 import { useToast } from '../../context/ToastContext';
 import { payrollApi, type PayrollRunReviewItemResponse } from '../../api/payroll';
 import { leaveApi, type LeaveType } from '../../api/leave';
+import { deductibleLeaveTypes } from '../../lib/payrollLeave';
 import {
   panelStyle, thStyle, tdStyle, fmtDate, StatusBadge, EmptyRow, Modal, FormRow, labelStyle,
   inputStyle, BtnPrimary, BtnGhost, SectionHead, FilterBar,
@@ -38,7 +39,7 @@ function DecideModal({ count, leaveTypes, onClose, onConfirm }: {
   return (
     <Modal
       title={count > 1 ? `Decide ${count} No-Attendance Days` : 'Decide No-Attendance Day'}
-      subtitle="Deducting from leave is a payroll-side record only - it does not debit the employee's actual leave balance."
+      subtitle="Deduct From Leave pays the day and takes it from the employee's balance when the payroll is locked. Unlocking gives it back."
       onClose={onClose}
     >
       <FormRow>
@@ -86,7 +87,7 @@ export function NoAttendanceReviewTab({ runId, canConfigure }: { runId: string; 
   }
 
   useEffect(reload, [runId, token]);
-  useEffect(() => { leaveApi.listTypes(token).then(setLeaveTypes).catch(() => {}); }, [token]);
+  useEffect(() => { leaveApi.listTypes(token).then(types => setLeaveTypes(deductibleLeaveTypes(types))).catch(() => {}); }, [token]);
 
   const filtered = items.filter(i => i.employeeName.toLowerCase().includes(search.trim().toLowerCase()));
   const pendingIds = filtered.filter(i => i.decision === 'PENDING').map(i => i.id);
@@ -152,7 +153,10 @@ export function NoAttendanceReviewTab({ runId, canConfigure }: { runId: string; 
                 )}
                 <td style={tdStyle}><PersonCellById userId={item.employeeId} name={item.employeeName} /></td>
                 <td style={tdStyle}>{fmtDate(item.itemDate)}</td>
-                <td style={tdStyle}><StatusBadge status={item.decision} /></td>
+                <td style={tdStyle}>
+                  <StatusBadge status={item.decision} />
+                  {item.notInPayslip && <div style={{ fontSize: 12, color: 'var(--warn)', marginTop: 4 }}>Not in the payslip yet - process payroll again</div>}
+                </td>
                 {canConfigure && (
                   <td style={tdStyle}>
                     <BtnGhost onClick={() => setDeciding(item)}>{item.decision === 'PENDING' ? 'Decide' : 'Change'}</BtnGhost>

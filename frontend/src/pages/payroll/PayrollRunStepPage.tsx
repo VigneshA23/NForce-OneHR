@@ -119,8 +119,8 @@ export default function PayrollRunStepPage() {
     case 'REIMBURSEMENT_ADHOC/claims': body = <SalaryComponentClaimTab runId={runId} />; break;
     case 'REIMBURSEMENT_ADHOC/adhoc-payments': body = <AdHocPaymentsTab runId={runId} canConfigure={canEdit} kind="ADHOC" />; break;
     case 'REIMBURSEMENT_ADHOC/adhoc-deductions': body = <AdHocDeductionsTab runId={runId} canConfigure={canEdit} onChanged={touch('REIMBURSEMENT_ADHOC')} />; break;
-    case 'HOLDS_ARREARS/processing-hold': body = <SalaryHoldsTab runId={runId} holdType="PROCESSING" canConfigure={canEdit} />; break;
-    case 'HOLDS_ARREARS/payout-hold': body = <SalaryHoldsTab runId={runId} holdType="PAYOUT" canConfigure={canEdit} />; break;
+    case 'HOLDS_ARREARS/processing-hold': body = <SalaryHoldsTab runId={runId} holdType="PROCESSING" canConfigure={canEdit} canRelease={canConfigure} locked={locked} />; break;
+    case 'HOLDS_ARREARS/payout-hold': body = <SalaryHoldsTab runId={runId} holdType="PAYOUT" canConfigure={canEdit} canRelease={canConfigure} locked={locked} />; break;
     case 'HOLDS_ARREARS/arrears': body = <ArrearsTab runId={runId} />; break;
     case 'OVERRIDE/pt': body = <StatutoryOverrideTab runId={runId} ruleType="PROFESSIONAL_TAX" canConfigure={canEdit} />; break;
     case 'OVERRIDE/esi': body = <StatutoryOverrideTab runId={runId} ruleType="ESI" canConfigure={canEdit} />; break;
@@ -144,7 +144,7 @@ export default function PayrollRunStepPage() {
       </ol>
 
       <div className="nf-pr-infobanner" role="note"><Info size={16} /><span>{current.info}</span></div>
-      {locked && <div className="nf-pr-infobanner is-warn" role="status"><Info size={16} /><span>This run is locked, so this step is read-only. Unlock the run to change it.</span></div>}
+      {locked && <div className="nf-pr-infobanner is-warn" role="status"><Info size={16} /><span>This run is locked, so this step is read-only{def.key === 'HOLDS_ARREARS' ? ', except that a hold can still be released' : ''}. Unlock the run to change it.</span></div>}
 
       <div style={{ marginBottom: 20 }}>{body}</div>
 

@@ -4,6 +4,7 @@ import { type IncomeTax } from '../api/myPay';
 import {
   CATEGORY_LABEL, selfTaxApi, financeAdminApi, type TaxApi, type DeclOverview, type DeclItem, type DeclCategory, type PrevGrid, type Filing, type Partner, type WindowView,
 } from '../api/myTax';
+import { approvalNote, monthlyCutoffNote, proofUploadOpen } from '../lib/taxDeclaration';
 import { useLoad, Status } from './MyPayPanels';
 import { panelStyle, thStyle, tdStyle, inputStyle, fmtCurrency, fmtDate, SectionHead, StatTile, BtnPrimary, BtnGhost } from './payroll/payrollShared';
 
@@ -33,8 +34,7 @@ function WindowCard({ title, w, extra }: { title: string; w: WindowView; extra?:
       </div>
       <div style={{ ...muted, marginTop: 6 }}>
         {w.closesOn ? `Window ends ${fmtDate(w.closesOn)}` : 'Window not set'}
-        {w.monthly && w.closesOn && <div>Open from the 1st to the 22nd of each month until {fmtDate(w.closesOn)}.</div>}
-        {extra}
+        {extra && <div>{extra}</div>}
       </div>
     </div>
   );
@@ -59,7 +59,7 @@ export function DeclarationPanel({ api, loadTax, adminMode = false }: { api: Tax
     if (proofs[id]) { setProofs(({ [id]: _hide, ...rest }) => rest); return; }
     api.proofs(id).then(list => setProofs(p => ({ ...p, [id]: list })), e => setError(e instanceof Error ? e.message : "Could not load proofs"));
   };
-  const canProve = !adminMode && data.proofWindow.open && !!api.uploadProof;
+  const canProve = !adminMode && proofUploadOpen(data) && !!api.uploadProof;
 
   const run = async (fn: () => Promise<unknown>) => {
     setError(null);
@@ -74,7 +74,7 @@ export function DeclarationPanel({ api, loadTax, adminMode = false }: { api: Tax
         {adminMode && <> · <strong>Editing on the employee's behalf. Each change is logged.</strong></>}
       </div>
       <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', marginBottom: 16 }}>
-        <WindowCard title="Investment Declaration" w={data.declarationWindow} />
+        <WindowCard title="Investment Declaration" w={data.declarationWindow} extra={monthlyCutoffNote(data.monthlyCutoffDay)} />
         <WindowCard title="Proof Submission" w={data.proofWindow} />
       </div>
       {!canEdit && <div style={{ ...panelStyle, padding: '12px 18px', marginBottom: 16, color: 'var(--warn, #b45309)', fontSize: 13 }}>Window closed. Your declarations are read-only.</div>}
@@ -119,6 +119,7 @@ export function DeclarationPanel({ api, loadTax, adminMode = false }: { api: Tax
                       {i.countsFrom && i.approvalStatus !== 'REJECTED' && ` · counts from ${i.countsFrom.slice(0, 7)}`}
                       {i.reviewComment && ` · "${i.reviewComment}"`}
                     </div>
+                    {approvalNote(i) && <div style={{ ...muted, color: i.approvalStatus === 'REJECTED' ? 'var(--err, #b91c1c)' : muted.color }}>{approvalNote(i)}</div>}
                     {proofs[i.id] && proofs[i.id].map(p => (
                       <button key={p.id} onClick={() => run(() => api.openProof(p.id, p.fileName))} style={{ display: 'block', background: 'none', border: 'none', color: 'var(--brand)', cursor: 'pointer', padding: 0, fontSize: 12 }}>{p.fileName}</button>
                     ))}
@@ -219,7 +220,7 @@ export function PreviousIncomePanel({ api, admin = false }: { api: TaxApi; admin
       <div style={{ ...muted, marginBottom: 12 }}>
         Enter your income and tax from your previous employer for the months before you joined.{' '}
         <button onClick={() => setHelp(h => !h)} style={{ background: 'none', border: 'none', color: 'var(--brand)', cursor: 'pointer', padding: 0, fontSize: 13 }}>How to fill this?</button>
-        {help && <div style={{ marginTop: 6 }}>Copy each month from your last payslips or Form 16 Part B. Anything you submit stays "Pending approval" until a Super Admin approves it; only approved months count in your tax.</div>}
+        {help && <div style={{ marginTop: 6 }}>Copy each month from your last payslips or Form 16 Part B. Anything you submit stays "Pending approval" until an administrator approves it, and you are notified then; only approved months count in your tax.</div>}
       </div>
       {!data.applicable
         ? <div style={{ ...panelStyle, padding: 24, ...muted }}>This section doesn't apply: you joined at the start of this financial year.</div>

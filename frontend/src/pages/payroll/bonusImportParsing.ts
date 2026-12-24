@@ -60,7 +60,7 @@ function isBlankRow(a: string, b: string, c: string): boolean {
 /** Resolving which run a payout date belongs to is the one step this import does that the
  * salary/financial imports don't — Keka ties a bonus to a payout DATE, not a specific run, but
  * every write this app can actually make (AdHocPaymentService#add) is run-scoped. A date with no
- * run covering it (that cycle's draft was never generated) is reported per-row rather than
+ * run covering it (that month was never opened) is reported per-row rather than
  * queued anywhere — there's no "pending bonus" concept to hold it in. */
 export function findRunForDate(runs: RunWindow[], date: string): RunWindow | undefined {
   return runs.find(r => r.cycleStart <= date && date <= r.cycleEnd);
@@ -109,7 +109,7 @@ export function validateBonusRows(
 
     const run = findRunForDate(runs, payoutDate);
     if (!run) {
-      rows.push({ ...base, employeeId: employee.userId, employeeName: employee.fullName, amount, payoutDate, reason, error: `No payroll run covers ${payoutDate} — generate that cycle's draft first` });
+      rows.push({ ...base, employeeId: employee.userId, employeeName: employee.fullName, amount, payoutDate, reason, error: `No payroll run covers ${payoutDate} — open that month's payroll first` });
       return;
     }
 

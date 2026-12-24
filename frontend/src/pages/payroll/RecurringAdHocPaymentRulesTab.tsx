@@ -3,6 +3,7 @@ import { Plus, Pause, Play, Repeat } from 'lucide-react';
 import { ActionDock } from '../../components/ActionDock';
 import { useAuthStore } from '../../store/authStore';
 import { useToast } from '../../context/ToastContext';
+import { assignablePayGroups } from '../../lib/payGroups';
 import {
   payrollApi, type RecurringAdHocPaymentRuleResponse, type SalaryComponentCatalogResponse, type PayGroupResponse,
 } from '../../api/payroll';
@@ -67,7 +68,7 @@ function AddRuleModal({ components, payGroups, onClose, onCreated }: {
         <label style={labelStyle}>Pay Group</label>
         <select value={payGroupId} onChange={e => setPayGroupId(e.target.value)} style={inputStyle}>
           <option value="">All Pay Groups</option>
-          {payGroups.map(pg => <option key={pg.id} value={pg.id}>{pg.name}</option>)}
+          {assignablePayGroups(payGroups).map(pg => <option key={pg.id} value={pg.id}>{pg.name}</option>)}
         </select>
       </FormRow>
       <FormRow>
@@ -120,7 +121,7 @@ export function RecurringAdHocPaymentRulesTab({ catalog, payGroups, canConfigure
       <SectionHead
         icon={Repeat}
         title="Recurring Payments"
-        subtitle="Standing payments added to every new or regenerated payroll run, so you do not add them by hand each cycle."
+        subtitle="Standing payments added every time a month is processed, so you do not add them by hand each cycle."
         action={canConfigure ? (
           <BtnPrimary onClick={() => setShowAdd(true)}><Plus size={14} style={{ marginRight: 6, verticalAlign: 'text-bottom' }} />Add Rule</BtnPrimary>
         ) : <NoPermissionNote action="add recurring payment rules" />}

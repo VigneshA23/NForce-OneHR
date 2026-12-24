@@ -23,7 +23,9 @@ import java.util.stream.Collectors;
  *   <li>Initiate: HR picks a payslip and a number of days; the amount is per-day pay x days and the days may not
  *       exceed the original LOP days still unclaimed by other (non-rejected) requests.</li>
  *   <li>Approve/reject: a different person from the requester decides, with comments; the requester is notified.</li>
- *   <li>Process: an approved reversal is marked processed once the adjustment has been paid.</li>
+ *   <li>Pay: approving creates arrears, which the employee's next payroll pays. Locking that payroll marks the
+ *       reversal processed; unlocking it makes it approved again. HR marks it processed by hand only when no payroll
+ *       will pay it (a leaver, or a request approved before arrears were created here).</li>
  * </ul>
  * Every step is appended to {@link LopReversalEvent}; nothing here ever deletes or edits history.
  */
@@ -34,7 +36,6 @@ public class LopReversalService {
     static final long MAX_DOCUMENT_BYTES = 5L * 1024 * 1024;
     static final int MAX_DOCUMENTS = 5;
     static final Set<String> DOCUMENT_EXTENSIONS = Set.of("pdf", "doc", "docx", "png", "jpg", "jpeg", "xls", "xlsx");
-    private static final Set<String> ACTIVE = Set.of(LopReversalRequest.PENDING, LopReversalRequest.APPROVED, LopReversalRequest.PROCESSED);
     private static final Set<String> PROCESSED_RUN = Set.of(PayrollRunStatus.LOCKED);
 
     private final LopReversalRequestRepository requestRepository;
@@ -46,6 +47,7 @@ public class LopReversalService {
     private final UserRepository userRepository;
     private final AuditService auditService;
     private final NotificationService notificationService;
+    private final ArrearsService arrearsService;
 
     // ================================================================== pure rules (unit-tested)
 
@@ -74,7 +76,7 @@ public class LopReversalService {
         BigDecimal reversible = original.subtract(alreadyClaimed);
         if (days.compareTo(reversible) > 0) {
             throw new IllegalArgumentException("Only " + reversible.stripTrailingZeros().toPlainString()
-                    + " LOP day(s) are left to reverse for this cycle; the rest is covered by other reversal requests");
+                    + " LOP day(s) are left to reverse for this cycle; the rest was already given back");
         }
     }
 
@@ -127,14 +129,13 @@ public class LopReversalService {
                 || (e.getEmployeeCode() != null && e.getEmployeeCode().toLowerCase().contains(needle));
     }
 
+    /** Days already given back per payslip: by other requests, an override of the cycle's LOP, or cancelled leave. */
     private Map<UUID, BigDecimal> claimedDays(List<Payslip> slips) {
-        if (slips.isEmpty()) return Map.of();
-        List<UUID> ids = slips.stream().map(Payslip::getId).toList();
-        Map<UUID, BigDecimal> m = new HashMap<>();
-        for (LopReversalRequest r : requestRepository.findByPayslipIdIn(ids)) {
-            if (ACTIVE.contains(r.getStatus())) m.merge(r.getPayslipId(), r.getReversalDays(), BigDecimal::add);
-        }
-        return m;
+        return arrearsService.lopDaysGivenBack(slips);
+    }
+
+    private BigDecimal claimedDays(Payslip p) {
+        return claimedDays(List.of(p)).getOrDefault(p.getId(), BigDecimal.ZERO);
     }
 
     // ================================================================== initiating
@@ -142,7 +143,7 @@ public class LopReversalService {
     @Transactional(readOnly = true)
     public PreviewResponse preview(UUID payslipId, BigDecimal days) {
         Payslip p = processedPayslip(payslipId);
-        BigDecimal claimed = requestRepository.sumDaysByPayslipAndStatusIn(p.getId(), ACTIVE);
+        BigDecimal claimed = claimedDays(p);
         BigDecimal perDay = perDay(p);
         BigDecimal reversible = p.getLopDays().subtract(claimed).max(BigDecimal.ZERO);
         BigDecimal amount = days == null || days.signum() <= 0 ? BigDecimal.ZERO : amountFor(perDay, days);
@@ -155,7 +156,7 @@ public class LopReversalService {
         Payslip p = processedPayslip(req.payslipId());
         List<MultipartFile> docs = files == null ? List.of() : files.stream().filter(f -> f != null && !f.isEmpty()).toList();
         validateDocuments(docs);
-        checkDays(req.reversalDays(), p.getLopDays(), requestRepository.sumDaysByPayslipAndStatusIn(p.getId(), ACTIVE));
+        checkDays(req.reversalDays(), p.getLopDays(), claimedDays(p));
 
         BigDecimal perDay = perDay(p);
         BigDecimal days = req.reversalDays().setScale(2, RoundingMode.HALF_UP);
@@ -175,6 +176,13 @@ public class LopReversalService {
         event(r, LopReversalEvent.INITIATED, actor.getId(), r.getReason(), null);
         auditService.log(actor.getId(), "LOP_REVERSAL_INITIATED", r.getId());
         return detail(r);
+    }
+
+    /** Which of these payslips a reversal request points at; those payslips cannot be removed. */
+    @Transactional(readOnly = true)
+    public Set<UUID> payslipsWithRequests(Collection<UUID> payslipIds) {
+        if (payslipIds.isEmpty()) return Set.of();
+        return requestRepository.findByPayslipIdIn(payslipIds).stream().map(LopReversalRequest::getPayslipId).collect(Collectors.toSet());
     }
 
     // ================================================================== deciding / processing
@@ -200,11 +208,13 @@ public class LopReversalService {
             throw new IllegalStateException("You cannot decide a reversal you requested yourself");
         }
         String note = comments == null || comments.isBlank() ? null : comments.trim();
+        Payslip payslip = approve ? processedPayslip(r.getPayslipId()) : null;
         r.setStatus(approve ? LopReversalRequest.APPROVED : LopReversalRequest.REJECTED);
         r.setDecidedBy(actor.getId());
         r.setDecidedAt(java.time.LocalDateTime.now());
         r.setDecisionComments(note);
         requestRepository.save(r);
+        boolean inNextPayroll = approve && raiseArrears(r, payslip, actorEmail);
         event(r, approve ? LopReversalEvent.APPROVED : LopReversalEvent.REJECTED, actor.getId(), null, note);
         auditService.log(actor.getId(), approve ? "LOP_REVERSAL_APPROVED" : "LOP_REVERSAL_REJECTED", r.getId());
 
@@ -213,17 +223,63 @@ public class LopReversalService {
                 approve ? "LOP reversal approved" : "LOP reversal rejected",
                 "Your LOP reversal of " + fmt(r.getReversalDays()) + " day(s) for " + name + " ("
                         + r.getPayrollMonth().getMonth() + " " + r.getPayrollMonth().getYear() + ") was "
-                        + (approve ? "approved" : "rejected") + (note == null ? "." : ": " + note),
+                        + (approve ? "approved" : "rejected") + (note == null ? "." : ": " + note)
+                        + (inNextPayroll ? " It will be paid as arrears in the employee's next payroll." : ""),
                 "/payroll-lop-reversal");
         return detail(r);
     }
 
+    /**
+     * The approved amount becomes arrears for the employee's next payroll. False for someone who left in the corrected
+     * cycle: no later payroll covers them, so it has to be paid outside payroll (for example in the final settlement).
+     */
+    private boolean raiseArrears(LopReversalRequest r, Payslip p, String actorEmail) {
+        PayrollRun run = p.getPayrollRun();
+        LocalDate lastDay = employeeRepository.findById(r.getEmployeeId()).map(Employee::getLastWorkingDay).orElse(null);
+        if (lastDay != null && !lastDay.isAfter(run.getCycleEnd())) return false;
+        arrearsService.createPending(r.getEmployeeId(), run.getPayGroupId(), r.getReversalAmount(),
+                "LOP reversal of " + fmt(r.getReversalDays()) + " day(s) for the cycle " + run.getCycleStart() + "-" + run.getCycleEnd(),
+                ArrearsSourceType.LOP_REVERSAL, run.getCycleStart(), run.getCycleEnd(), r.getId(), r.getReversalDays(), actorEmail);
+        return true;
+    }
+
+    /** The payroll that pays these reversals was locked: they are processed. */
+    @Transactional
+    public void markPaidByRun(Collection<UUID> requestIds, UUID actorId) {
+        for (LopReversalRequest r : requestRepository.findAllById(requestIds)) {
+            if (!LopReversalRequest.APPROVED.equals(r.getStatus())) continue;
+            r.setStatus(LopReversalRequest.PROCESSED);
+            r.setProcessedBy(actorId);
+            r.setProcessedAt(java.time.LocalDateTime.now());
+            r.setProcessingComments("Paid as arrears in a locked payroll");
+            requestRepository.save(r);
+            event(r, LopReversalEvent.PROCESSED, actorId, null, r.getProcessingComments());
+        }
+    }
+
+    /** That payroll was unlocked: the reversals are approved but not paid again. */
+    @Transactional
+    public void reopenPaidByRun(Collection<UUID> requestIds) {
+        for (LopReversalRequest r : requestRepository.findAllById(requestIds)) {
+            if (!LopReversalRequest.PROCESSED.equals(r.getStatus())) continue;
+            r.setStatus(LopReversalRequest.APPROVED);
+            r.setProcessedBy(null);
+            r.setProcessedAt(null);
+            r.setProcessingComments(null);
+            requestRepository.save(r);
+        }
+    }
+
+    /** By hand, only for a reversal no payroll will pay. */
     @Transactional
     public ReversalDetail process(UUID id, String comments, String actorEmail) {
         User actor = user(actorEmail);
         LopReversalRequest r = load(id);
         if (!LopReversalRequest.APPROVED.equals(r.getStatus())) {
             throw new IllegalStateException("Only an approved reversal can be processed");
+        }
+        if (arrearsService.findBySource(id).isPresent()) {
+            throw new IllegalStateException("This reversal is paid as arrears: it is marked as processed when the payroll that pays it is locked");
         }
         r.setStatus(LopReversalRequest.PROCESSED);
         r.setProcessedBy(actor.getId());
@@ -273,7 +329,8 @@ public class LopReversalService {
         PayrollRun run = p == null ? null : p.getPayrollRun();
         return new ReversalDetail(summaries(List.of(r)).get(0), r.getPerDayAmount(),
                 run == null ? null : run.getCycleStart(), run == null ? null : run.getCycleEnd(),
-                names.get(r.getProcessedBy()), r.getProcessedAt(), r.getProcessingComments(), docs, events);
+                names.get(r.getProcessedBy()), r.getProcessedAt(), r.getProcessingComments(),
+                arrearsService.findBySource(r.getId()).map(Arrears::getStatus).orElse(null), docs, events);
     }
 
     private Set<UUID> collectActors(LopReversalRequest r) {

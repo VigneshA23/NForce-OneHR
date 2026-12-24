@@ -325,8 +325,8 @@ public final class OrganisationDataProviders {
 
     /**
      * The organisation masters - departments, designations, locations, business units, shifts,
-     * weekly-off policies and leave types - with the employee counts Organization Structure /
-     * Organization Masters show beside each one.
+     * weekly-off policies and leave types - with the employee counts
+     * Organization Structure shows beside each one.
      */
     @Component
     @RequiredArgsConstructor
@@ -364,7 +364,7 @@ public final class OrganisationDataProviders {
                     WeeklyOffPolicyResponse::getEmployeeCount));
             // The masters' Leave tab, from the same listTypes read. A leave type has no active flag
             // (no column, no toggle), so every configured type is an active one. A Super Admin with no
-            // balances got no leave types at all and was sent to Organization Masters (ONEHR).
+            // balances got no leave types at all and was sent to the wrong page (ONEHR).
             List<LeaveTypeResponse> leaveTypes = Objects.requireNonNullElse(leaveService.listTypes(), List.of());
             out.append("\nLeave types: exactly %d configured, all active (leave types have no inactive state): %s".formatted(
                     leaveTypes.size(), leaveTypes.isEmpty() ? "none" : leaveTypes.stream()

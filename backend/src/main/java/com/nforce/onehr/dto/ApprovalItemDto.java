@@ -15,7 +15,7 @@ import java.util.UUID;
  * no other page may issue approval decisions.
  *
  * requestType discriminator: LEAVE | REGULARIZATION | WEB_CLOCK_IN | EXPENSE | ASSET_REQUEST |
- * WFH | PARTIAL_DAY | OVERTIME | HELP_CONTENT | PROFILE_CHANGE
+ * WFH | PARTIAL_DAY | OVERTIME | HELP_CONTENT | PROFILE_CHANGE | COMP_OFF_CREDIT
  */
 @Data
 @Builder
@@ -75,6 +75,12 @@ public class ApprovalItemDto {
     private java.util.List<LeaveApprovalStepDto> leaveApprovalSteps;
     /** LV-12: whose approval the viewer gives here as their delegate (null = their own). */
     private String leaveApprovingFor;
+
+    // ── Comp-Off credit (COMP_OFF_CREDIT; decided at /api/comp-off/credits/{id}/decision) ──
+    /** The off-day worked; null for a credit without one. */
+    private LocalDate compOffWorkDate;
+    private BigDecimal compOffDays;
+    private String compOffReason;
 
     // ── Attendance Regularization / Web Clock-In / WFH / Partial Day / Overtime (shared
     //    fields — WEB_CLOCK_IN has no requestedCheckOut; WFH/PARTIAL_DAY have neither;

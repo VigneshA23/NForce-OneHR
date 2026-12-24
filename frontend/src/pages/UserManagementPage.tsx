@@ -6,7 +6,7 @@ import { createPortal } from 'react-dom';
 import { Plus, User as UserIcon, Users2, ShieldCheck, UserX, Search as SearchIcon, UserCog, X as XIcon, AlertCircle, Building2, Briefcase, MapPin, Lock, Clock3, UserCheck } from 'lucide-react';
 import { KebabMenu } from '../components/KebabMenu';
 import { useAuthStore } from '../store/authStore';
-import { usersApi, employeesApi, type EmployeeRecord, type UpdateUserPayload, type UpdateJoiningDatePayload, type ResetPasswordResult } from '../api/employees';
+import { usersApi, employeesApi, type EmployeeRecord, type UpdateUserPayload, type ResetPasswordResult } from '../api/employees';
 import { orgApi } from '../api/org';
 import { employeeAssignmentsApi } from '../api/employeeAssignments';
 import { useToast } from '../context/ToastContext';
@@ -16,6 +16,7 @@ import { CreatableLocationSelect, ShiftSelect } from './user-management/SharedCo
 import { ROLES, EMPLOYMENT_TYPES, WORK_MODES, fmtEffectiveDate, getShiftOptions, getDepartmentOptions, getDesignationOptions, getLocationOptions, getManagersForRole, type OrgOptions } from './user-management/orgOptionsHelpers';
 import { overlayStyle, modalStyle, inputStyle, labelStyle, ModalHeader, ManagerApprovalWarning } from './user-management/formPrimitives';
 import { EMAIL_PATTERN } from './user-management/wizardLogic';
+import { clearedFields, isLockedOut, organisationError } from './user-management/editLogic';
 import { CreateEmployeeWizard } from './user-management/CreateEmployeeWizard';
 import { hasPermission } from '../lib/permissions';
 import { useCan } from '../lib/access';
@@ -131,11 +132,8 @@ export function EditModal({ user, onClose, onUpdated, token, opts, setOpts }: {
   const [confirmInactiveEdit, setConfirmInactiveEdit] = useState(false);
   const gatedFieldsLocked = isInactive && !confirmInactiveEdit;
 
-  // Joining date moved in from the old standalone "Update Date of Joining" modal — same
-  // usersApi.updateJoiningDate call and audit-trail note, just triggered from this form instead
-  // of a separate 3-dot menu entry. Kept as its own request (not part of `form`/usersApi.update)
-  // because the backend deliberately keeps it a separate endpoint with its own audit trail —
-  // see UserManagementService.updateJoiningDate.
+  // Kept apart from `form` because it is sent only when changed. It goes in the same request as everything else, so
+  // the whole form is saved or none of it is; the server still gives it its own audit entry with the reason.
   const [joiningDate, setJoiningDate] = useState(user.joiningDate);
   const [joiningDateNote, setJoiningDateNote] = useState('');
 
@@ -153,7 +151,13 @@ export function EditModal({ user, onClose, onUpdated, token, opts, setOpts }: {
     // (untrimmed) value is checked rather than silently trimming a leading/trailing space.
     if (rawEmail !== rawEmail.trim()) { setError('Email must not have leading or trailing spaces.'); return; }
     if (!EMAIL_PATTERN.test(rawEmail)) { setError('Enter a valid email address with a proper domain (e.g. name@company.com).'); return; }
-    if (form.role !== 'SUPER_ADMIN' && !form.managerId) { setError('Reporting Manager is required for this role.'); return; }
+    // While these fields are locked (inactive user, box not ticked) they can't be corrected here, so they aren't checked.
+    if (!gatedFieldsLocked) {
+      if (form.role !== 'SUPER_ADMIN' && !form.managerId) { setError('Reporting Manager is required for this role.'); return; }
+      const problem = organisationError(user, form);
+      if (problem) { setError(problem); return; }
+    }
+    if (!joiningDate) { setError('Date of joining is required.'); return; }
     // Defense-in-depth: the date input's own `required`/`min` already keep this from happening
     // through normal use — the backend independently rejects it too regardless. Only enforced
     // when the shift is an actual CHANGE from the employee's current one (see shiftChanged below)
@@ -164,11 +168,10 @@ export function EditModal({ user, onClose, onUpdated, token, opts, setOpts }: {
     }
     setSubmitting(true); setError(null);
     try {
-      let updated = await usersApi.update(user.userId, { ...form, confirmInactiveEdit }, token);
-      if (joiningDate !== user.joiningDate) {
-        const payload: UpdateJoiningDatePayload = { newJoiningDate: joiningDate, note: joiningDateNote.trim() || undefined };
-        updated = await usersApi.updateJoiningDate(user.userId, payload, token);
-      }
+      const updated = await usersApi.update(user.userId, {
+        ...form, confirmInactiveEdit, clear: clearedFields(user, form),
+        ...(joiningDate !== user.joiningDate ? { joiningDate, joiningDateNote: joiningDateNote.trim() || undefined } : {}),
+      }, token);
       onUpdated(updated);
       showToast('success', `${updated.fullName} updated successfully`);
       onClose();
@@ -181,7 +184,6 @@ export function EditModal({ user, onClose, onUpdated, token, opts, setOpts }: {
 
   const set = (key: keyof UpdateUserPayload, val: any) => setForm(f => ({ ...f, [key]: val || undefined }));
 
-  const canSave = !(submitting || gatedFieldsLocked);
   const isSA = form.role === 'SUPER_ADMIN';
   const mgrList = getManagersForRole(form.role ?? 'EMPLOYEE', opts.managers).filter(m => m.userId !== user.userId);
   const mgrRoleLabel = (form.role ?? '') === 'EMPLOYEE' ? 'Manager or HR Admin'
@@ -280,13 +282,15 @@ export function EditModal({ user, onClose, onUpdated, token, opts, setOpts }: {
                 <div className="nf-ee-f">
                   <label className="nf-ee-l">Department</label>
                   <select className="nf-ee-in" disabled={gatedFieldsLocked} value={form.departmentId ?? ''} onChange={e => setForm(f => ({ ...f, departmentId: e.target.value || undefined, designationId: undefined }))}>
-                    <option value="">None</option>{getDepartmentOptions(opts.departments, form.departmentId).map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                    {!user.departmentId && <option value="">None</option>}{getDepartmentOptions(opts.departments, form.departmentId).map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}
                   </select>
                 </div>
                 <div className="nf-ee-f full">
                   <label className="nf-ee-l">Designation</label>
                   <select className="nf-ee-in" disabled={gatedFieldsLocked || !form.departmentId} value={form.designationId ?? ''} onChange={e => set('designationId', e.target.value)}>
-                    <option value="">{form.departmentId ? 'None' : 'Select a Department first'}</option>
+                    {!(user.designationId && form.designationId) && (
+                      <option value="">{!form.departmentId ? 'Select a Department first' : user.designationId ? 'Select a Designation' : 'None'}</option>
+                    )}
                     {getDesignationOptions(opts.designations, form.designationId, form.departmentId).map((d: any) => <option key={d.id} value={d.id}>{d.title}</option>)}
                   </select>
                 </div>
@@ -335,6 +339,7 @@ export function EditModal({ user, onClose, onUpdated, token, opts, setOpts }: {
                   onChange={id => setForm(f => ({ ...f, shiftId: id }))}
                   onCreated={sh => setOpts(o => ({ ...o, shifts: [...o.shifts, sh] }))}
                   token={token}
+                  allowNone={!user.shiftId}
                 />
               </div>
               {shiftChanged && form.shiftId && (
@@ -372,7 +377,7 @@ export function EditModal({ user, onClose, onUpdated, token, opts, setOpts }: {
 
           <div className="nf-ee-foot">
             <button type="button" className="nf-ee-cancel" onClick={onClose}>Cancel</button>
-            <button type="submit" className="nf-ee-save" disabled={!canSave}>{submitting ? 'Saving…' : 'Save Changes'}</button>
+            <button type="submit" className="nf-ee-save" disabled={submitting}>{submitting ? 'Saving…' : 'Save Changes'}</button>
           </div>
         </form>
       </div>
@@ -381,12 +386,8 @@ export function EditModal({ user, onClose, onUpdated, token, opts, setOpts }: {
   );
 }
 
-// Date-of-joining update now lives inline in EditModal above (see its joiningDate/joiningDateNote
-// state) instead of this separate modal — same usersApi.updateJoiningDate call, just reached from
-// the "Edit" action instead of its own 3-dot menu entry.
-
 // ─── Reset Password Modal ─────────────────────────────────────────────────────
-function ResetPasswordModal({ user, onClose, token }: { user: EmployeeRecord; onClose: () => void; token: string }) {
+function ResetPasswordModal({ user, onClose, onReset, token }: { user: EmployeeRecord; onClose: () => void; onReset: () => void; token: string }) {
   const { showToast } = useToast();
   const [state, setState] = useState<'confirm' | 'loading' | 'done' | 'error'>('confirm');
   const [result, setResult] = useState<ResetPasswordResult | null>(null);
@@ -398,6 +399,7 @@ function ResetPasswordModal({ user, onClose, token }: { user: EmployeeRecord; on
       const r = await usersApi.resetPassword(user.userId, token);
       setResult(r);
       setState('done');
+      onReset();
       showToast('success', `Password reset for ${user.fullName}`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Reset failed';
@@ -415,7 +417,7 @@ function ResetPasswordModal({ user, onClose, token }: { user: EmployeeRecord; on
           {state === 'confirm' && (
             <>
               <p style={{ fontSize: 13, color: 'var(--txt-mut)', marginBottom: 20 }}>
-                Reset password for <b style={{ color: 'var(--txt)' }}>{user.fullName}</b>? A new temporary password will be generated. The user must change it on next login.
+                Reset password for <b style={{ color: 'var(--txt)' }}>{user.fullName}</b>? A new temporary password will be generated and emailed to the user, who must change it on next login. This also unlocks the account if it is locked.
               </p>
               <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
                 <button onClick={onClose} style={{ background: 'var(--raised2)', color: 'var(--txt-mut)', border: '1px solid var(--line2)', borderRadius: 7, padding: '9px 18px', fontSize: 13, cursor: 'pointer' }}>Cancel</button>
@@ -436,6 +438,11 @@ function ResetPasswordModal({ user, onClose, token }: { user: EmployeeRecord; on
                 <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--risk)', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '.06em' }}>New temp password - share once, store nowhere</div>
                 <code style={{ fontSize: 15, color: 'var(--txt)', fontFamily: 'Inter, sans-serif', userSelect: 'all' }}>{result.tempPassword}</code>
               </div>
+              <p style={{ fontSize: 12.5, color: 'var(--txt-mut)', margin: '0 0 20px' }}>
+                {result.emailedTo
+                  ? <>Also being emailed to <b style={{ color: 'var(--txt)' }}>{result.emailedTo}</b>.</>
+                  : 'No email was sent (the account is inactive, or has no address that can be used), so pass it on yourself.'}
+              </p>
               <button onClick={onClose} style={{ width: '100%', background: 'var(--brand)', color: '#fff', border: 'none', borderRadius: 7, padding: '10px 16px', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Done</button>
             </>
           )}
@@ -525,7 +532,7 @@ function DeleteModal({ user, onClose, onDeleted, token }: { user: EmployeeRecord
     try {
       await usersApi.softDelete(user.userId, token);
       onDeleted(user.userId);
-      showToast('success', `${user.fullName} permanently deleted`);
+      showToast('success', `${user.fullName} deleted`);
       onClose();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Delete failed';
@@ -541,9 +548,9 @@ function DeleteModal({ user, onClose, onDeleted, token }: { user: EmployeeRecord
         <ModalHeader title="Delete User" onClose={onClose} />
         <div style={{ padding: 24 }}>
           <div style={{ background: 'rgba(228,55,61,.08)', border: '1px solid rgba(228,55,61,.25)', borderRadius: 8, padding: 14, marginBottom: 20 }}>
-            <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--risk)', marginBottom: 8 }}>This action is permanent</div>
+            <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--risk)', marginBottom: 8 }}>They lose access at once</div>
             <div style={{ fontSize: 13, color: 'var(--txt-mut)', lineHeight: 1.7 }}>
-              Deleting <b style={{ color: 'var(--txt)' }}>{user.fullName}</b> ({user.email}) will immediately invalidate their session. This cannot be undone.
+              Deleting <b style={{ color: 'var(--txt)' }}>{user.fullName}</b> ({user.email}) signs them out and removes them from the user lists. If it was a mistake, someone with permission to revert employee changes can restore them from Recent changes in Employee Master.
             </div>
           </div>
           <label style={{ ...labelStyle, marginBottom: 6 }}>Type the user's email to confirm</label>
@@ -562,7 +569,7 @@ function DeleteModal({ user, onClose, onDeleted, token }: { user: EmployeeRecord
           <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
             <button onClick={onClose} style={{ background: 'var(--raised2)', color: 'var(--txt-mut)', border: '1px solid var(--line2)', borderRadius: 7, padding: '9px 18px', fontSize: 13, cursor: 'pointer' }}>Cancel</button>
             <button onClick={confirm} disabled={!match || loading} style={{ background: match ? '#C0392B' : 'var(--raised2)', color: match ? '#fff' : 'var(--txt-dim)', border: `1px solid ${match ? 'transparent' : 'var(--line2)'}`, borderRadius: 7, padding: '9px 20px', fontSize: 13, fontWeight: 600, cursor: !match || loading ? 'not-allowed' : 'pointer', opacity: loading ? 0.7 : 1 }}>
-              {loading ? 'Deleting…' : 'Delete Permanently'}
+              {loading ? 'Deleting…' : 'Delete User'}
             </button>
           </div>
         </div>
@@ -578,6 +585,7 @@ export default function UserManagementPage() {
   const currentUserEmail = useAuthStore(s => s.user?.email)?.toLowerCase();
   const permissions = useAuthStore(s => s.permissions);
   const can = useCan();
+  const { showToast } = useToast();
   // Manage Roles needs the user's role view (user_roles) and the role list (roles) — see RoleController.
   const canManageRoles = hasPermission(permissions, 'user_roles', 'VIEW', 'ALL') && hasPermission(permissions, 'roles', 'VIEW', 'ALL');
   const [managingRoles, setManagingRoles] = useState<EmployeeRecord | null>(null);
@@ -588,6 +596,18 @@ export default function UserManagementPage() {
   const [resetting, setResetting] = useState<EmployeeRecord | null>(null);
   const [toggling, setToggling] = useState<EmployeeRecord | null>(null);
   const [deleting, setDeleting] = useState<EmployeeRecord | null>(null);
+  async function unlock(u: EmployeeRecord) {
+    try {
+      await usersApi.unlock(u.userId, token);
+      markUnlocked(u.userId);
+      showToast('success', `${u.fullName}'s account is unlocked. Their password hasn't changed.`);
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'Could not unlock the account');
+    }
+  }
+  function markUnlocked(userId: string) {
+    setUsers(prev => prev.map(x => x.userId === userId ? { ...x, lockedUntil: null } : x));
+  }
   // Which row's RowActionsMenu is open (by userId) — a single value, so only one menu can be
   // open at a time. Purely UI state; has no effect on which actions a row offers.
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
@@ -793,7 +813,17 @@ export default function UserManagementPage() {
                       </td>
                       <td style={tdStyle}>{u.departmentName ?? <span style={{ color: 'var(--txt-dim)' }}>-</span>}</td>
                       <td style={tdStyle}>{u.currentManager ? u.currentManager.fullName : <span style={{ color: 'var(--txt-dim)' }}>-</span>}</td>
-                      <td style={tdStyle}><StatusBadge active={u.active} /></td>
+                      <td style={tdStyle}>
+                        <span style={{ display: 'inline-flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}>
+                          <StatusBadge active={u.active} />
+                          {isLockedOut(u, Date.now()) && (
+                            <span title={`Too many wrong passwords. Unlocks by itself at ${new Date(u.lockedUntil!).toLocaleString()}.`}
+                              style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, fontWeight: 600, color: '#E0A93B', background: 'rgba(224,169,59,.16)', borderRadius: 20, padding: '3px 9px', whiteSpace: 'nowrap' }}>
+                              <Lock size={11} aria-hidden /> Locked
+                            </span>
+                          )}
+                        </span>
+                      </td>
                       <td style={{ ...tdStyle, padding: '8px 12px', width: 44 }}>
                         <RowActionsMenu
                           open={openMenuId === u.userId}
@@ -803,6 +833,7 @@ export default function UserManagementPage() {
                           ...(can('user_management', 'EDIT') ? [{ label: 'Edit', onClick: () => setEditing(u) }] : []),
                           ...(canManageRoles ? [{ label: 'Manage Roles', onClick: () => setManagingRoles(u) }] : []),
                           ...(can('user_management', 'EDIT') ? [{ label: 'Reset Password', onClick: () => setResetting(u) }] : []),
+                          ...(can('user_management', 'EDIT') && isLockedOut(u, Date.now()) ? [{ label: 'Unlock Account', onClick: () => { void unlock(u); } }] : []),
                           // Deactivate is hidden outright for the logged-in Super Admin's own row
                           // and for the last remaining active Super Admin — both are unrecoverable
                           // in-app once a session ends, so there's no "disabled with tooltip"
@@ -871,7 +902,7 @@ export default function UserManagementPage() {
           onClose={() => setManagingRoles(null)}
           onSaved={() => { usersApi.list(token).then(setUsers).catch(() => {}); }} />
       )}
-      {resetting && <ResetPasswordModal user={resetting} token={token} onClose={() => setResetting(null)} />}
+      {resetting && <ResetPasswordModal user={resetting} token={token} onClose={() => setResetting(null)} onReset={() => markUnlocked(resetting.userId)} />}
       {toggling && (
         <StatusModal
           user={toggling}

@@ -22,15 +22,17 @@ public class MyPermissionsResponse {
     List<String> fencedPermissions;
     /** Fenced "module:ACTION" -> the widest scope this user may assign to others (delegation grants). */
     Map<String, String> delegablePermissions;
+    /** Their custom role is a stage of the expense approval flow: opens the Approval Center for those claims only. */
+    boolean expenseStageApprover;
 
     public MyPermissionsResponse(String primaryRole, List<String> roles, Map<String, Map<String, Set<String>>> permissions,
                                  Map<String, Map<String, Set<String>>> customRolePermissions) {
-        this(primaryRole, roles, permissions, customRolePermissions, false, List.of(), Map.of());
+        this(primaryRole, roles, permissions, customRolePermissions, false, List.of(), Map.of(), false);
     }
 
     public MyPermissionsResponse(String primaryRole, List<String> roles, Map<String, Map<String, Set<String>>> permissions,
                                  Map<String, Map<String, Set<String>>> customRolePermissions, boolean accountOwner,
-                                 List<String> fencedPermissions, Map<String, String> delegablePermissions) {
+                                 List<String> fencedPermissions, Map<String, String> delegablePermissions, boolean expenseStageApprover) {
         this.primaryRole = primaryRole;
         this.roles = roles;
         this.permissions = permissions;
@@ -38,5 +40,6 @@ public class MyPermissionsResponse {
         this.accountOwner = accountOwner;
         this.fencedPermissions = fencedPermissions;
         this.delegablePermissions = delegablePermissions;
+        this.expenseStageApprover = expenseStageApprover;
     }
 }

@@ -19,6 +19,11 @@ public interface PayslipRepository extends JpaRepository<Payslip, UUID> {
     @Query("SELECT p FROM Payslip p WHERE p.payrollRun.id = :runId ORDER BY p.employeeId")
     List<Payslip> findByPayrollRunId(@Param("runId") UUID runId);
 
+    /** Payslips of other locked payrolls whose cycle shares at least one day with [start, end]. */
+    @Query("SELECT p FROM Payslip p JOIN FETCH p.payrollRun r WHERE r.id <> :runId AND r.status = 'LOCKED' "
+         + "AND r.cycleStart <= :end AND r.cycleEnd >= :start")
+    List<Payslip> findInOtherLockedRuns(@Param("runId") UUID runId, @Param("start") LocalDate start, @Param("end") LocalDate end);
+
     Optional<Payslip> findByPayrollRunIdAndEmployeeId(UUID payrollRunId, UUID employeeId);
 
     // LOP reversal: every payslip with LOP days in a processed (LOCKED) cycle, newest first.
@@ -97,21 +102,12 @@ public interface PayslipRepository extends JpaRepository<Payslip, UUID> {
     @Query("UPDATE Payslip p SET p.released = true, p.releasedAt = CURRENT_TIMESTAMP WHERE p.payrollRun.id = :runId AND p.employeeId IN :employeeIds")
     void releaseByPayrollRunIdAndEmployeeIdIn(@Param("runId") UUID runId, @Param("employeeIds") Collection<UUID> employeeIds);
 
-    // Explicit bulk @Modifying delete, not a derived deleteBy... method — a derived delete loads
-    // entities and defers their removal to Hibernate's next flush, and Hibernate's action queue
-    // always runs pending INSERTs before pending DELETEs in the same flush. That ordering made
-    // PayrollRunService's regenerate-while-DRAFT path (delete old payslips, then insert new ones
-    // for the same employee) hit uq_payslips_run_employee on the still-undeleted old row — caught
-    // live, not hypothetical. This bulk query executes immediately instead.
+    /**
+     * Payslips of people no longer in the run. Everyone else's row is updated in place by a new calculation, so its
+     * released / paid / payment mode state and anything pointing at it (LOP reversal requests) survive. A bulk
+     * query because a derived delete is deferred to Hibernate's flush, after the pending inserts.
+     */
     @Modifying
-    @Query("DELETE FROM Payslip p WHERE p.payrollRun.id = :runId")
-    void deleteByPayrollRunId(@Param("runId") UUID runId);
-
-    // US-C27 — same bulk-delete reasoning as deleteByPayrollRunId above, scoped to one employee:
-    // PayrollRunService#rollbackEmployeePayslip deletes this employee's old payslip and inserts a
-    // freshly recomputed one in the same transaction, so a derived delete's deferred-to-flush
-    // removal would hit the exact same uq_payslips_run_employee ordering bug.
-    @Modifying
-    @Query("DELETE FROM Payslip p WHERE p.payrollRun.id = :runId AND p.employeeId = :employeeId")
-    void deleteByPayrollRunIdAndEmployeeId(@Param("runId") UUID runId, @Param("employeeId") UUID employeeId);
+    @Query("DELETE FROM Payslip p WHERE p.id IN :ids")
+    void deleteByIds(@Param("ids") Collection<UUID> ids);
 }

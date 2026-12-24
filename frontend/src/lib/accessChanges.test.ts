@@ -30,6 +30,11 @@ describe('access changes helpers', () => {
       .toBe('Fields: bankAccountNumber, nationalId');
   });
 
+  it('names the screen a sensitive view came from when the entry records it', () => {
+    expect(summarizeChange('USER_SENSITIVE_DATA_VIEWED', null, JSON.stringify({ fields: ['panNumber'], source: 'Employee Finances' })))
+      .toBe('Fields: panNumber (on Employee Finances)');
+  });
+
   it('survives missing or malformed snapshots', () => {
     expect(summarizeChange('USER_CREATED', null, null)).toBe('');
     expect(summarizeChange('ROLE_CHANGED', 'not json', '{"roles":')).toBe('');

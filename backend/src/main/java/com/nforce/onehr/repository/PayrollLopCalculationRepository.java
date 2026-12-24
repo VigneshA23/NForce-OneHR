@@ -17,4 +17,7 @@ public interface PayrollLopCalculationRepository extends JpaRepository<PayrollLo
 
     /** LV-03 accrual pause: the employee's LOP calculations of cycles ending in [from, to] ({@code employeeId} = user id). */
     List<PayrollLopCalculation> findByEmployeeIdAndCycleEndBetween(UUID employeeId, LocalDate from, LocalDate to);
+
+    List<PayrollLopCalculation> findByCycleStartAndCycleEndAndEmployeeIdIn(LocalDate cycleStart, LocalDate cycleEnd,
+            java.util.Collection<UUID> employeeIds);
 }

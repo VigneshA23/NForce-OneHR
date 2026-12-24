@@ -45,6 +45,8 @@ class SkillServiceTest {
     @Mock private EmployeeRepository employeeRepository;
     @Mock private UserRepository userRepository;
     @Mock private DirectReportScopeService directReportScopeService;
+    @Mock private com.nforce.onehr.repository.SkillMasterRepository skillMasterRepository;
+    @Mock private com.nforce.onehr.repository.SkillAliasRepository skillAliasRepository;
 
     // Real seed matrix (V241: skill_ratings:EDIT is MANAGER TEAM, HR_ADMIN/SUPER_ADMIN ALL) plus two custom roles.
     private final EffectivePermissionService effectivePermissionService = SeedMatrix.permissionService(Map.of(
@@ -59,7 +61,7 @@ class SkillServiceTest {
     @BeforeEach
     void setUp() {
         service = new SkillService(taxonomyRepository, ratingRepository, employeeRepository, userRepository,
-                directReportScopeService, effectivePermissionService);
+                directReportScopeService, effectivePermissionService, skillMasterRepository, skillAliasRepository);
         lenient().when(directReportScopeService.resolveActor("me@test.com"))
                 .thenReturn(Employee.builder().userId(me).fullName("Me").build());
         lenient().when(ratingRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
@@ -205,5 +207,23 @@ class SkillServiceTest {
         when(ratingRepository.findByEmployeeUserIdAndSkillId(report, skillId)).thenReturn(Optional.empty());
 
         assertThrows(NoSuchElementException.class, () -> service.rateAsManager("hr@test.com", report, skillId, 3));
+    }
+
+    @Test
+    void addSkill_linksToTheMasterSkillByNameThenByAlternateSpelling() {
+        UUID java = UUID.randomUUID();
+        UUID js = UUID.randomUUID();
+        when(taxonomyRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        lenient().when(skillMasterRepository.findFirstByNameIgnoreCase("Java"))
+                .thenReturn(Optional.of(com.nforce.onehr.entity.SkillMaster.builder().id(java).name("Java").build()));
+        lenient().when(skillAliasRepository.findByNormalizedAlias("js"))
+                .thenReturn(Optional.of(com.nforce.onehr.entity.SkillAlias.builder().skillId(js).alias("JS").build()));
+        for (String name : List.of("Java", "JS", "Cobol")) service.addSkill(new SkillRequest(name, "Eng"));
+
+        ArgumentCaptor<SkillTaxonomy> saved = ArgumentCaptor.forClass(SkillTaxonomy.class);
+        verify(taxonomyRepository, times(3)).save(saved.capture());
+        assertEquals(java, saved.getAllValues().get(0).getSkillMasterId());
+        assertEquals(js, saved.getAllValues().get(1).getSkillMasterId());
+        assertNull(saved.getAllValues().get(2).getSkillMasterId(), "no counterpart: matching stays by name");
     }
 }

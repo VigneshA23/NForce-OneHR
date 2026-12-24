@@ -61,6 +61,18 @@ class LeaveJobMonitorTest {
         verify(notificationService).send(eq(admin1.getId()), eq(LeaveJobMonitor.FAILURE_NOTIFICATION), anyString(), message.capture(), anyString());
         verify(notificationService).send(eq(admin2.getId()), eq(LeaveJobMonitor.FAILURE_NOTIFICATION), anyString(), anyString(), anyString());
         assertTrue(message.getValue().contains("2 employees: EMP001, EMP002"), message.getValue());
+        assertTrue(message.getValue().endsWith("Balances and click Run crediting now."), message.getValue());
+    }
+
+    @Test
+    void theAlertNamesTheButtonOfTheJobThatFailed() {
+        when(employeeRepository.findCodesByUserIds(any())).thenReturn(List.<Object[]>of(new Object[]{failedA, "EMP001"}));
+        User admin = User.builder().id(UUID.randomUUID()).build();
+        when(userRepository.findActiveSuperAdmins()).thenReturn(List.of(admin));
+
+        monitor.recordRun(LeaveJobMonitor.YEAR_END, "Leave carry-forward expiry", null, Map.of(), List.of(failedA));
+
+        verify(notificationService).send(eq(admin.getId()), any(), any(), endsWith("Year-End and click Apply expiries now."), any());
     }
 
     @Test
