@@ -359,6 +359,8 @@ export interface RegularizationBalance {
   limitCount: number;
   remainingCount: number;
   unlimited: boolean;
+  /** How many days back a request may go, today included. Does not apply when `unlimited`. */
+  lookbackDays?: number;
 }
 
 export interface ApproverOption {

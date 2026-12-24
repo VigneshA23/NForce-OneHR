@@ -183,7 +183,7 @@ app:
       # alongside monthly-limit and other regularization-specific configuration.
       employee-lookback-days: 7
       # Max regularization requests a non-Super-Admin employee may submit per calendar month
-      # (counts every submission regardless of eventual status). Super Admin is exempt. Same
+      # (counts every request except rejected ones, which free their slot). Super Admin is exempt. Same
       # future-Regularization-Policy note as employee-lookback-days above.
       monthly-limit: 3
   ai:
