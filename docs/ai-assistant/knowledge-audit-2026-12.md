@@ -24,6 +24,26 @@ knowledge base from it. Nothing old was assumed correct.
   refused to open eight pages that Super Admins have, and used a page name ("Organization Masters") that is not in any menu.
 - **Payroll** was described with submit, approve and disburse stages that no longer exist, and as available to HR Admins.
 
+## Follow-up: the app bugs were fixed
+
+The bugs listed per area below were fixed on `aanuj` on 24 December 2026 and the knowledge was updated to the
+new behaviour. The tables below describe the app as it was at commit 312d7e85. One is fixed only in part: a
+payroll rule in Workflow Studio can now be created and activated, but payroll runs have no approval step, so
+it does not hold up locking.
+
+Problems noticed while fixing, still open:
+
+- **Payroll:** a salary revision entered between processing and locking is not noticed at lock. Arrears of
+  someone who leaves before the next payroll are never paid. PF and ESI are not calculated on arrears. Arrears from
+  an override or a cancelled leave include pay components that loss of pay does not reduce.
+- **Privacy and approvals:** a colleague's profile response carries probation and exit dates. "Forgot password?"
+  replaces the password of any email entered. An approver can approve bank or ID details added after they opened the
+  request. An Employee Finances holder can approve their own previous income, a Super Admin can adjust their own
+  Comp-Off, and HR with view rights can open their own exit settlement.
+- **Exit:** an approved exit with an empty clearance checklist never completes. The calculated last working day is the
+  notice period plus one day. A project owner can edit an allocation outside their team by calling the server directly.
+- **Overtime:** an unrecorded lunch break counts as extra time, and a day with only web clock-ins gets no calculated overtime.
+
 ## How to read the evidence
 
 Everything below comes from reading code. No screen, server or database was used. "By default" means the
@@ -62,7 +82,7 @@ Path shorthand: `J/` = `backend/src/main/java/com/nforce/onehr/`, `F/` = `fronte
 | registry `employees` (K/pages/registry.yaml:348) | Create and edit employees, assignments, shifts, managers | wrong | as module.people | |
 | registry `onboarding` (K/pages/registry.yaml:357) | Checklists tracking pre-boarding and setup | outdated | as module.onboarding | Missing documents, the completion step and Probation. |
 
-### App bugs found (not fixed)
+### App bugs found (since fixed, see Follow-up)
 
 1. Create Employee step 3: Weekly-Off and Attendance Policy "Effective From" display today but the form value is empty, so saving fails until the date is picked again. F/pages/user-management/steps/WorkPolicyStep.tsx:87, :109 with wizardLogic.ts:101-105. The shift date is seeded at CreateEmployeeWizard.tsx:43 and is not affected.
 2. Role and Reporting Manager are on step 2 but are only validated on step 3's save. wizardLogic.ts:96-97.
@@ -145,7 +165,7 @@ Paths: `BE/` = backend/src/main/java/com/nforce/onehr/, `FE/` = frontend/src/, `
 | registry my-team-efforts | label "Efforts" | outdated label | FE/pages/MyTeamPage.tsx:3549 | "Efforts / Punctuality" |
 | registry my-team-reports* | direct reports only | partly wrong | BE/service/ReportsService.java:66-84; BE/service/AttendanceService.java:1034 | Request reports are org-wide for HR/Super Admin; attendance, punctuality and negligence reports are own direct reports |
 
-### App bugs found (not fixed)
+### App bugs found (since fixed, see Follow-up)
 
 1. Privacy: a colleague's gender is sent to every signed-in user. BE/service/ProfileService.java:122-147 clears date of birth, marital status and the rest but not gender, while the screen treats gender as restricted (FE/pages/EmployeeProfileViewPage.tsx:120). The same response also carries last-4 masks of passport, bank account and national ID that the screen hides.
 2. A second bank/ID submission replaces the waiting one entirely, so earlier unapproved changes are lost without a warning (ProfileChangeRequestService.java:66-73).
@@ -217,7 +237,7 @@ Paths: S = backend/src/main/java/com/nforce/onehr/service, F = frontend/src.
 | registry my-team-penalties / my-team-assignments labels | "Penalties", "Time Assignments" | wrong | F/pages/MyTeamPage.tsx:3548-3557 | "Regularize & Cancel Penalties", "Employee Assignments" |
 | registry overtime-management | Description | correct | F/pages/OvertimeManagementPage.tsx | Same |
 
-### App bugs found (not fixed)
+### App bugs found (since fixed, see Follow-up)
 
 1. Attendance Policy window, Time Tracking Policy tab is hard-coded text (F/components/AttendancePolicyModal.tsx:145-170). It contradicts the real regularization window, WFH rules and web check-in (no approval).
 2. HR Admin sees Work From Home policies but every endpoint needs Shifts & Weekly Offs Configure, seeded to Super Admin only (controller/WfhPolicyController.java:36-66; V225:186-189). The UI says "Only HR can change it" (WfhPolicySection.tsx:363).
@@ -289,7 +309,7 @@ Path shorthand: `svc/` = `backend/src/main/java/com/nforce/onehr/service/`, `ctl
 | registry workflows | "Currently Expense-only; Leave ... not yet supported" | wrong | fe/pages/WorkflowStudioPage.tsx:145,176-182; svc/LeaveApprovalChainService.java:95 | Leave rules with multiple levels and time limits exist |
 | registry approvals | Queue list | outdated | fe/pages/ApprovalsPage.tsx:849 | Add Comp-Off, profile changes, leave cancellations |
 
-### App bugs found (not fixed)
+### App bugs found (since fixed, see Follow-up)
 
 1. **Comp-Off "Both (employee chooses)" cannot be completed.** `compOffApi.choose` and `requestForDate` (fe/api/compOff.ts:78) are called from no screen. The "Choose OT or Comp-Off" notification (svc/CompOffService.java:219) opens /leave, which has no choice.
 2. **Comp-Off credit approval reaches people who cannot act.** The reporting manager is notified (svc/CompOffService.java:341-352) and the setting reads "manager / HR approval" (fe/pages/CompOffManagementPage.tsx, `requireCreditApproval`), but only a Super Admin can list or decide credits (ctl/CompOffController.java:33-40).
@@ -353,7 +373,7 @@ Paths are shortened. `svc/` = `backend/src/main/java/com/nforce/onehr/service/`,
 | registry masters (L437) | Same list plus attendance rules | incomplete | same | Same omission. It is also not in anyone's sidebar. |
 | registry workflows (L473) | "Currently Expense-only; Leave ... not yet supported" | wrong | svc/ApprovalRuleService L69, L480-540; ui/pages/WorkflowStudioPage.tsx; mig V332 | LEAVE rules with up to 5 levels and SLAs are supported. |
 
-### App bugs found (not fixed)
+### App bugs found (since fixed, see Follow-up)
 
 2. The optional holiday allowance is described as "per calendar year" on screen but is counted per leave year (HolidaysPage.tsx L422; OptionalHolidayService L159, L213).
 3. The plan message "Rules can't take effect before 1 Jan ..." assumes a January leave year (LeavePlanService L528).
@@ -405,7 +425,7 @@ mig/V275 removed both payroll permissions from HR Admin and no later migration g
 
 The other actions files are being written by other auditors. Only the payroll statements quoted above were checked, not their other content.
 
-### App bugs found (not fixed)
+### App bugs found (since fixed, see Follow-up)
 
 Pay can be wrong:
 1. **Arrears are lost when a month is processed twice.** The first processing marks arrears APPLIED (svc/PayrollRunService.java:1210). Payslips are rebuilt on the next processing, or on Recalculate for one person, but only PENDING arrears are read (svc/ArrearsService.java:62-64) and nothing sets them back to PENDING.
@@ -484,7 +504,7 @@ KB = `backend/src/main/resources/ai-knowledge`. Method: static code reading only
 
 There was no existing unit about pay, payslips, tax, bank details or the finance console.
 
-### App bugs found (not fixed)
+### App bugs found (since fixed, see Follow-up)
 
 1. **Managers, HR Admins and Super Admins cannot submit or see their own expense claims, request or acknowledge an asset, or withdraw a request.** One view per person (permissions.ts:153-158); the Submit Expense and Request Asset forms are used only in the employee view. The backend allows it. Super Admins are also excluded from the asset assignee list (AssetsExpensesPage.tsx:1090).
 2. Expense category "Set to 0 to never require a receipt." and the table text "Not required" are the opposite of the behaviour: the check is amount > threshold, so 0 means always (AssetsExpensesPage.tsx:936, 1269; ExpenseService.java:98-103).
@@ -541,7 +561,7 @@ C = backend/src/main/resources/permission-catalogue.yml, K = backend/src/main/re
 | eval emp.nav.performance why | "performance is visible in the sidebar but is a placeholder" | outdated | as above | expectation (navigation none) still right; the reason text is wrong |
 | roles/role-definitions, foundations, workflows, actions/* | (no statement about exit, allocations, bench or skills) | nothing to correct | grep | Workflows file does not mention exit or skill requests; both now have their own units |
 
-### App bugs found (not fixed)
+### App bugs found (since fixed, see Follow-up)
 
 Data loss or wrong result
 1. Talent Search returns only the first 20 matches: TalentSearchRequest.java:39-40 defaults page 0/size 20, F SearchTab.tsx sends neither and shows "N matching employees" from that page.
@@ -622,7 +642,7 @@ Paths: BE = backend/src/main/java/com/nforce/onehr, FE = frontend/src, RES = bac
 | data.org.structure | Super Admins use Organization Masters | wrong | access.ts | Organization Structure |
 | data.shared.announcements, data.self.tickets, data.org.ai-usage, data.org.documents, data.org.helpdesk | - | correct | BE/ai/data providers | Access is by permission |
 
-### App bugs found (not fixed)
+### App bugs found (since fixed, see Follow-up)
 
 1. Payroll-run rules cannot be created or previewed in Workflow Studio: the form always starts with a manager stage, which the server refuses (WorkflowStudioPage 69-72, 227, 250; ApprovalRuleService 93-103, 414-427).
 2. My Team "Needs your attention" sends a leave cancellation to the ordinary leave approve/reject call (MyTeamPage 188-206; the filter at 3415 does not exclude cancellations; ApprovalsPage 126/146 handles them).
