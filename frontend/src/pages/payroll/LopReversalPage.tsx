@@ -281,7 +281,7 @@ function DetailModal({ id, canManage, onClose, onChanged }: { id: string; canMan
     try {
       const next = await lopReversalApi[kind](token, id, comments.trim());
       setD(next); setComments(''); onChanged();
-      showToast('success', kind === 'approve' ? 'Reversal approved' : kind === 'reject' ? 'Reversal rejected' : 'Reversal marked as processed');
+      showToast('success', kind === 'approve' ? (next.arrearsStatus ? 'Reversal approved. It will be paid as arrears in the next payroll' : 'Reversal approved') : kind === 'reject' ? 'Reversal rejected' : 'Reversal marked as processed');
     } catch (e) {
       showToast('error', (e as Error).message);
     } finally {
@@ -290,7 +290,7 @@ function DetailModal({ id, canManage, onClose, onChanged }: { id: string; canMan
   }
 
   const s = d?.summary;
-  const actionable = useMemo(() => canManage && !!s && (s.status === 'PENDING' || s.status === 'APPROVED'), [canManage, s]);
+  const actionable = useMemo(() => canManage && !!s && (s.status === 'PENDING' || (s.status === 'APPROVED' && !d?.arrearsStatus)), [canManage, s, d]);
 
   return (
     <Modal title="LOP reversal" subtitle={s ? `${s.employeeName ?? ''} · ${monthLabel(s.payrollMonth)}` : undefined} onClose={onClose} wide>
@@ -328,6 +328,14 @@ function DetailModal({ id, canManage, onClose, onChanged }: { id: string; canMan
               </li>
             ))}
           </ol>
+
+          {s.status === 'APPROVED' && (
+            <p style={{ fontSize: 13, color: 'var(--txt-mut)', margin: '16px 0 0' }}>
+              {d.arrearsStatus === 'APPLIED' ? 'Included as arrears in the current payroll. It is marked processed when that payroll is locked.'
+                : d.arrearsStatus === 'PENDING' ? 'Paid as arrears in the employee\u2019s next payroll, and marked processed when that payroll is locked.'
+                : 'Payroll does not pay this one by itself, for example because the employee left. Pay it another way, then mark it as processed.'}
+            </p>
+          )}
 
           {actionable && (
             <div style={{ marginTop: 16 }}>

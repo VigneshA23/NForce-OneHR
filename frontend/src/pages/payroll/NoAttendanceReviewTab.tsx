@@ -153,7 +153,10 @@ export function NoAttendanceReviewTab({ runId, canConfigure }: { runId: string; 
                 )}
                 <td style={tdStyle}><PersonCellById userId={item.employeeId} name={item.employeeName} /></td>
                 <td style={tdStyle}>{fmtDate(item.itemDate)}</td>
-                <td style={tdStyle}><StatusBadge status={item.decision} /></td>
+                <td style={tdStyle}>
+                  <StatusBadge status={item.decision} />
+                  {item.notInPayslip && <div style={{ fontSize: 12, color: 'var(--warn)', marginTop: 4 }}>Not in the payslip yet - process payroll again</div>}
+                </td>
                 {canConfigure && (
                   <td style={tdStyle}>
                     <BtnGhost onClick={() => setDeciding(item)}>{item.decision === 'PENDING' ? 'Decide' : 'Change'}</BtnGhost>

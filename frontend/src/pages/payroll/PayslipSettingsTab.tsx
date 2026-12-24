@@ -10,7 +10,7 @@ import {
 } from './payrollShared';
 
 const FAQ_ITEMS: FaqItem[] = [
-  { q: 'How do I password-protect payslips?', a: 'Turn on "Enable password protection for payslips" under General Settings. Each employee\'s own payslip is then encrypted with their PAN number in uppercase as the password - no separate password to set or share.' },
+  { q: 'How do I password-protect payslips?', a: 'Turn on "Enable password protection for payslips" under General Settings. Each employee\'s own payslip is then encrypted with their PAN number in uppercase as the password - no separate password to set or share. While protection is on, no PDF is produced for an employee without a PAN on file: it can\'t be downloaded or emailed until the PAN is added.' },
   { q: 'How do I change the title, footer, or section headings on payslips?', a: 'Document Header and Footer Text set the title prefix and footer note. Section Headings (in Body Customisation) rename "Earnings"/"Deductions" to whatever your company calls them - e.g. "Income"/"Outgoings".' },
   { q: "How do I add my company's logo, and which side does it print on?", a: 'Use the Company Logo panel - upload a PNG or JPG under 500 KB, then choose Left or Right alignment, Square or Circle shape, and a size from 30 to 200pt. It prints next to the title on every generated payslip PDF for this pay group. Circle shows the whole logo, letterboxed inside the circle - it never crops part of it off.' },
   { q: 'What do the Payslip Fields and "Exclude N/A" options do?', a: 'Payslip Fields lets you choose which of Date of Joining, Department, Designation, UAN, ESI Number, PAN Number and Payment Mode print, and in what order - toggle one off or drag it with the arrows. "Exclude N/A Payslip Fields" drops a field entirely when it\'s blank, instead of printing a dash.' },
@@ -301,6 +301,7 @@ export function PayslipSettingsTab({ payGroups }: { payGroups: PayGroupResponse[
               {passwordProtected && (
                 <div style={{ marginTop: 12, background: 'var(--raised)', borderRadius: 8, padding: '10px 14px', fontSize: 12, color: 'var(--txt-mut)' }}>
                   The password to open a payslip will be the employee's own PAN number (in uppercase). For example, if the PAN on file is "abcde1234f", the password is "ABCDE1234F".
+                  Employees without a PAN on file get no PDF until it is added; they can still view the payslip in the app.
                 </div>
               )}
             </div>

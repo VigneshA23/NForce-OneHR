@@ -67,7 +67,7 @@ export function RollbackPayslipModal({ onClose, onConfirm }: { onClose: () => vo
     try { await onConfirm(reason.trim()); onClose(); } finally { setSubmitting(false); }
   }
   return (
-    <Modal title="Recalculate This Payslip" subtitle="Recalculates just this employee's payslip, leaving the rest of the run untouched." onClose={onClose}>
+    <Modal title="Recalculate This Payslip" subtitle="Recalculates just this employee's payslip, leaving the rest of the run untouched. The reason is kept in the run's activity." onClose={onClose}>
       <FormRow>
         <label style={labelStyle}>Reason</label>
         <textarea value={reason} onChange={e => setReason(e.target.value)} style={{ ...inputStyle, minHeight: 70, resize: 'vertical' }} />

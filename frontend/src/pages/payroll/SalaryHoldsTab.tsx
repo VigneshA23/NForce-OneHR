@@ -11,6 +11,14 @@ import {
   FilterBar,
 } from './payrollShared';
 
+/** What releasing does, which depends on the type of hold and on whether the run is locked. */
+function releaseEffect(type: SalaryHoldType, locked: boolean): string {
+  if (type === 'PAYOUT') return 'Their payment for this month is no longer withheld.';
+  return locked
+    ? 'This month is locked without a payslip for them, so its pay is added as arrears in their next payroll.'
+    : 'They are included again at the next Process Payroll.';
+}
+
 function CreateHoldModal({ runId, fixedType, onClose, onCreated }: {
   runId: string; fixedType?: SalaryHoldType; onClose: () => void; onCreated: (h: SalaryHoldResponse) => void;
 }) {
@@ -73,7 +81,9 @@ function CreateHoldModal({ runId, fixedType, onClose, onCreated }: {
 /** `holdType` scopes this to one of Keka's two separate steps (Salary Processing on Hold / Salary
  * Payout on Hold) - same underlying SalaryHold data, just filtered and pre-typed per step, instead
  * of a combined type column. Omit it to show both (used nowhere currently, kept for flexibility). */
-export function SalaryHoldsTab({ runId, holdType, canConfigure }: { runId: string; holdType?: SalaryHoldType; canConfigure: boolean }) {
+export function SalaryHoldsTab({ runId, holdType, canConfigure, canRelease = canConfigure, locked = false }: {
+  runId: string; holdType?: SalaryHoldType; canConfigure: boolean; canRelease?: boolean; locked?: boolean;
+}) {
   const token = useAuthStore(s => s.token)!;
   const { showToast } = useToast();
   const { nameFor } = useEmployeeDirectory();
@@ -89,9 +99,10 @@ export function SalaryHoldsTab({ runId, holdType, canConfigure }: { runId: strin
   useEffect(reload, [runId, token]);
 
   async function release(holdId: string) {
+    const owedAsArrears = locked && holds.find(h => h.id === holdId)?.holdType === 'PROCESSING';
     try {
       await payrollApi.releaseSalaryHold(runId, holdId, token);
-      showToast('success', 'Hold released');
+      showToast('success', owedAsArrears ? 'Hold released. The pay was added as arrears for the next payroll' : 'Hold released');
       reload();
     } catch (e) {
       showToast('error', e instanceof Error ? e.message : 'Failed to release hold');
@@ -126,7 +137,7 @@ export function SalaryHoldsTab({ runId, holdType, canConfigure }: { runId: strin
                 <td style={tdStyle}>{h.createdByName} · {fmtDateTime(h.createdAt)}</td>
                 <td style={tdStyle}>{h.releasedByName ? `${h.releasedByName} · ${fmtDateTime(h.releasedAt)}` : '-'}</td>
                 <td style={tdStyle}>
-                  {canConfigure && h.status === 'ACTIVE' && (
+                  {canRelease && h.status === 'ACTIVE' && (
                     <ActionDock items={[{ label: 'Release', icon: Unlock, onClick: () => setReleasing(h) }]} />
                   )}
                 </td>
@@ -142,7 +153,7 @@ export function SalaryHoldsTab({ runId, holdType, canConfigure }: { runId: strin
       {releasing && (
         <ConfirmDialog
           title="Release Hold"
-          message={`Release the ${releasing.holdType.toLowerCase()} hold for ${nameFor(releasing.employeeId)}? They'll be included again the next time this payroll is processed.`}
+          message={`Release the ${releasing.holdType.toLowerCase()} hold for ${nameFor(releasing.employeeId)}? ${releaseEffect(releasing.holdType, locked)}`}
           confirmLabel="Release"
           onClose={() => setReleasing(null)}
           onConfirm={() => release(releasing.id)}

@@ -119,7 +119,7 @@ export interface PayrollRunResponse {
 
 export interface PayrollRunEventResponse {
   id: string;
-  eventType: 'OPENED' | 'PROCESSED' | 'STEP_COMPLETED' | 'LOCKED' | 'UNLOCKED';
+  eventType: 'OPENED' | 'PROCESSED' | 'STEP_COMPLETED' | 'LOCKED' | 'UNLOCKED' | 'PAYSLIP_RECALCULATED';
   actorId: string | null;
   actorName: string | null;
   note: string | null;
@@ -132,6 +132,10 @@ export interface PayrollRunSummaryResponse {
   exits: number;
   calendarDays: number;
   processedCount: number;
+  /** Employed in the cycle but not paid by this run, with the reason. */
+  notCovered: { employeeId: string; employeeName: string; employeeCode: string | null; reason: string }[];
+  /** Other pay groups with people employed in the cycle; each needs its own run. */
+  otherPayGroups: { payGroupId: string; name: string; employees: number; runStatus: PayrollRunStatus | null }[];
   employeeDeposit: number;
   totalDeductions: number;
   totalContributions: number;
@@ -241,6 +245,8 @@ export interface PayrollRunReviewItemResponse {
   decidedAt: string | null;
   /** PN-02: set on a PENALTY item whose penalty the employee disputed. */
   disputeStatus?: "PENDING_MANAGER" | "PENDING_HR" | "UPHELD" | "REVERSED" | null;
+  /** The decision changes loss of pay, but the payslip was calculated without it: process the payroll again. */
+  notInPayslip: boolean;
 }
 
 export interface BulkDecideLeaveReviewResult {
@@ -348,7 +354,10 @@ export type PaymentMode = 'BANK_TRANSFER' | 'CHEQUE' | 'CASH';
 export interface PaymentRow {
   employeeId: string; employeeCode: string | null; employeeName: string; netPay: number; mode: PaymentMode; modeFromBankDetails: boolean;
   bankName: string | null; accountLast4: string | null; paid: boolean; paidAt: string | null;
+  /** What was paid, when known; differs from netPay if the payroll was recalculated afterwards. */
+  paidAmount: number | null;
 }
+export interface BankTransferLeftOut { employeeId: string; employeeName: string; employeeCode: string | null; netPay: number; reason: string }
 export interface OutcomePayments { rows: PaymentRow[]; onHold: number }
 export interface OutcomeActionResult { done: number; skipped: number; message: string }
 
@@ -804,8 +813,8 @@ export const payrollApi = {
     window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
   },
 
-  /** Bank-details ticket — the bank bulk-upload sheet: bank details + net pay only, excluding
-   *  Payout Hold and anyone missing bank details. */
+  /** Bank-details ticket — the bank bulk-upload sheet: bank details + net pay only.
+   *  Everyone left out is on its second sheet with the reason (also listed by {@link bankTransferLeftOut}). */
   downloadBankTransfer: async (runId: string, token: string) => {
     const res = await fetch(`${BASE}/runs/${runId}/bank-transfer`, { headers: bearerOnly(token) });
     if (!res.ok) throw new Error(`Failed to download bank transfer file (${res.status})`);
@@ -819,6 +828,9 @@ export const payrollApi = {
     a.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
   },
+
+  bankTransferLeftOut: (runId: string, token: string) =>
+    fetch(`${BASE}/runs/${runId}/bank-transfer/left-out`, { headers: bearerOnly(token) }).then(handle<BankTransferLeftOut[]>),
 
   // LOP
   recomputeLop: (payload: { employeeId: string; payGroupId: string; referenceDate?: string; runId?: string }, token: string) =>

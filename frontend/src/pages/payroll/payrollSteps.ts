@@ -10,10 +10,10 @@ export const STEP_DEFS: StepDef[] = [
     caption: 'Decide leave-applied, no-attendance and leave-debt cases; review payable units.',
     subSteps: [
       { key: 'leave-applied', label: 'Leave Applied', info: 'Every leave in this cycle: paid and unpaid, approved, pending and partially approved. Approve or reject pending leave here; it updates the leave request itself.' },
-      { key: 'no-attendance', label: 'No Attendance', info: 'Days with no attendance and no leave. Deduct them from a leave balance (taken when the payroll is locked), mark them as LOP, or take no action with a comment.' },
+      { key: 'no-attendance', label: 'No Attendance', info: 'Days with no attendance and no leave. Deduct them from a leave balance (taken when the payroll is locked), mark them as LOP, or take no action with a comment. A decision made after processing reaches the payslip when you process payroll again; decisions are kept.' },
       { key: 'leave-debts', label: 'Leave Debts', info: 'Paid leave taken in advance whose credits will never arrive (a credit was paused, the leave plan changed, or the leave type no longer applies). Mark the days as LOP in this run or waive them with a reason. Locking the run gives the balance the days back.' },
-      { key: 'lop-summary', label: 'LOP Summary', info: 'Loss-of-pay days per employee: from unpaid leave, from attendance penalties and from no attendance, with any override and who made it.' },
-      { key: 'lop-reversal', label: 'LOP Reversal', info: 'Reverse LOP charged in an earlier month for the employees in this run. Reversing LOP from a locked month creates arrears.' },
+      { key: 'lop-summary', label: 'LOP Summary', info: 'Loss-of-pay days per employee: from unpaid leave (only the days inside this cycle), from attendance penalties and from no attendance, with any override and who made it.' },
+      { key: 'lop-reversal', label: 'LOP Reversal', info: 'Reverse LOP charged in an earlier month for the employees in this run. An approved reversal is paid as arrears in the employee\'s next payroll.' },
       { key: 'payable-units', label: 'Payable Units', info: 'Review each employee\'s payable days for the cycle before you process payroll.' },
     ],
   },
@@ -31,7 +31,7 @@ export const STEP_DEFS: StepDef[] = [
     caption: 'Bonuses, mid-cycle salary revisions and overtime.',
     subSteps: [
       { key: 'bonus', label: 'Bonus', info: 'One-off bonuses paid in this cycle, added one by one, to everyone, or imported from a file with payout dates. Never prorated.' },
-      { key: 'salary-revision', label: 'Salary Revision', info: 'Revise an employee\'s compensation. A revision backdated into a closed month creates arrears.' },
+      { key: 'salary-revision', label: 'Salary Revision', info: 'Revise an employee\'s compensation. A revision taking effect inside this cycle splits the month: the old salary for the days before it, the new salary from it. One backdated into a closed month creates arrears.' },
       { key: 'overtime', label: 'Overtime', info: 'Approved overtime for the cycle, with any difference between approved overtime and what is on the payslip flagged.' },
     ],
   },
@@ -48,9 +48,9 @@ export const STEP_DEFS: StepDef[] = [
     key: 'HOLDS_ARREARS', slug: 'holds-arrears', label: 'Salaries on Hold & Arrears',
     caption: 'Employees excluded from processing or payout, and pending arrears.',
     subSteps: [
-      { key: 'processing-hold', label: 'Processing Hold', info: 'Employees held back from this run entirely: no payslip is calculated for them.' },
+      { key: 'processing-hold', label: 'Processing Hold', info: 'Employees held back from this run entirely: no payslip is calculated for them. Releasing a hold before the lock brings them back at the next Process Payroll; after it, the pay becomes arrears in their next payroll.' },
       { key: 'payout-hold', label: 'Payout Hold', info: 'Employees whose payslip is calculated normally but whose payment is withheld.' },
-      { key: 'arrears', label: 'Arrears', info: 'Arrears created by backdated revisions, LOP reversals and released holds that the next processing picks up.' },
+      { key: 'arrears', label: 'Arrears', info: 'Arrears created by backdated revisions, LOP reversals, cancelled unpaid leave and released holds. Each is paid once, in the next payroll processed for the employee.' },
     ],
   },
   {

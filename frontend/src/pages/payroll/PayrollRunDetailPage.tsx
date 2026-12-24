@@ -154,7 +154,34 @@ function LockModal({ preApproval, steps, onClose, onConfirm }: { preApproval: Pr
 
 const EVENT_LABEL: Record<PayrollRunEventResponse['eventType'], string> = {
   OPENED: 'Month opened', PROCESSED: 'Payroll processed', STEP_COMPLETED: 'Step completed', LOCKED: 'Payroll locked', UNLOCKED: 'Payroll unlocked',
+  PAYSLIP_RECALCULATED: 'Payslip recalculated',
 };
+
+const OTHER_RUN_LABEL = (status: PayrollRunStatus | null) => (status ? `run is ${status.toLowerCase()}` : 'no run opened for this month');
+
+/** A run pays only its own pay group, so everyone employed in the cycle that it does not pay is named here. */
+function NotInThisPayroll({ summary }: { summary: PayrollRunSummaryResponse }) {
+  const { notCovered, otherPayGroups } = summary;
+  if (!notCovered?.length && !otherPayGroups?.length) return null;
+  return (
+    <div className={`nf-pr-infobanner${notCovered.length ? ' is-warn' : ''}`} role="note" style={{ marginBottom: 18 }}>
+      <AlertTriangle size={16} />
+      <div>
+        {notCovered.length > 0 && (
+          <details>
+            <summary style={{ cursor: 'pointer' }}>{notCovered.length} employee{notCovered.length === 1 ? ' is' : 's are'} not paid by this payroll</summary>
+            <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+              {notCovered.map(n => <li key={n.employeeId}>{n.employeeName}{n.employeeCode ? ` (${n.employeeCode})` : ''}: {n.reason}</li>)}
+            </ul>
+          </details>
+        )}
+        {otherPayGroups.length > 0 && (
+          <div>Paid by their own payroll run: {otherPayGroups.map(g => `${g.name} - ${g.employees} employee${g.employees === 1 ? '' : 's'}, ${OTHER_RUN_LABEL(g.runStatus)}`).join('; ')}</div>
+        )}
+      </div>
+    </div>
+  );
+}
 
 function costTile(label: string, value: number, prev: number | null | undefined, tone: string, sign: string | null) {
   const delta = prev != null ? value - prev : null;
@@ -174,11 +201,11 @@ function costTile(label: string, value: number, prev: number | null | undefined,
  * once its backend exists.
  */
 const FAQ_ITEMS: FaqItem[] = [
-  { q: 'What does Process Payroll do?', a: 'Calculates a payslip for everyone except employees on a processing hold, using current LOP, ad-hoc payments, statutory rules, holds and arrears, and moves the run to Processed. Opening a month calculates nothing. You can run it again as often as you like before locking - each pass replaces the previous payslips.' },
+  { q: 'What does Process Payroll do?', a: 'Calculates a payslip for everyone in this run\u2019s pay group except employees on a processing hold, using current LOP, ad-hoc payments, statutory rules, holds and arrears, and moves the run to Processed. Opening a month calculates nothing. You can run it again as often as you like before locking - each pass recalculates the payslips and keeps your review decisions and any payslip already released or paid. Each pay group has its own run, and anyone not paid by this one is listed under the totals.' },
   { q: 'Do I have to finish every step before processing?', a: 'No. The six input steps guide you through what to check, and "Mark as Complete" only helps you keep track. Process Payroll and Lock are never blocked by incomplete steps; the Lock confirmation just lists the ones you haven\u2019t completed. Changing anything in a completed step puts it back in progress.' },
-  { q: 'When can I lock the payroll?', a: 'Once the run is Processed and the Leave Applied, No Attendance and Leave Debts reviews are fully decided. The confirmation shows who still needs attention and how net pay changed since last month. A locked run is final: every input step is read-only.' },
+  { q: 'When can I lock the payroll?', a: 'Once the run is Processed and the Leave Applied, No Attendance and Leave Debts reviews are fully decided. If loss of pay or arrears changed after the last processing, you are asked to process again first. The confirmation shows who still needs attention and how net pay changed since last month. A locked run is final: every input step is read-only.' },
   { q: 'How do I change a locked month?', a: 'Use Unlock (needs a reason). It moves the run back to Processed so you can edit inputs and process again. It is blocked while a later month is already locked. Every unlock is kept in the Activity panel.' },
-  { q: 'Where do Arrears come from?', a: 'They’re never entered directly - a backdated salary revision, an LOP reversal, or releasing a salary hold automatically creates an arrears row, which the next Process Payroll picks up as a line item. The Arrears tab (under Holds & Arrears) is read-only.' },
+  { q: 'Where do Arrears come from?', a: 'They’re never entered directly - a backdated salary revision, an approved LOP reversal, unpaid leave cancelled after its month was locked, or releasing a processing hold after the lock automatically creates an arrears row, which the next payroll pays once as a line item. The Arrears tab (under Holds & Arrears) is read-only.' },
   { q: 'What’s the difference between a Processing Hold and a Payout Hold?', a: 'A Processing Hold excludes someone from this run entirely - Process Payroll skips them. A Payout Hold still includes them in the run’s numbers but holds back the actual payment for that person.' },
   { q: 'Why can’t I edit a statutory deduction amount directly on a payslip?', a: 'Payslip line items are rebuilt on every Process Payroll, so a direct edit would be silently lost. Use Statutory Override instead - it persists independently of any one run and survives reprocessing.' },
 ];
@@ -291,6 +318,8 @@ export default function PayrollRunDetailPage() {
           {costTile('Total Payroll Cost', summary.totalPayrollCost, summary.previousTotalPayrollCost, 'var(--brand)', '=')}
         </div>
       )}
+
+      {summary && <NotInThisPayroll summary={summary} />}
 
       <section className="nf-pr-runpanel" aria-label="Run Payroll">
         <SectionHead title="Run Payroll" />
