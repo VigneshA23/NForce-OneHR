@@ -34,7 +34,8 @@ import {
   type SubmitAttendanceRequestPayload,
 } from '../api/attendanceRequests';
 import { wfhBlackoutApi, type WfhBlackoutWindow } from '../api/wfhBlackout';
-import { overtimeRequestApi, type OvertimeRequestRecord } from '../api/overtimeRequests';
+import { overtimeRequestApi, type OvertimeRequestRecord, type OvertimeWindow } from '../api/overtimeRequests';
+import { overtimeNotOpenReason } from '../lib/overtimeWindow';
 import { compOffApi } from '../api/compOff';
 import { usePreviewMode } from '../lib/previewMode';
 import { webClockInApi, type WebClockInRecord } from '../api/webClockIn';
@@ -7158,7 +7159,7 @@ function OvertimeRequestModal({ onClose, onSaved, token, existingRequests }: {
   existingRequests: OvertimeRequestRecord[];
 }) {
   const { showToast } = useToast();
-  const { formatDuration } = useTimeFormat();
+  const { formatDuration, formatTime } = useTimeFormat();
   const [fromDate, setFromDate] = useState(todayIsoDate());
   const [toDate, setToDate] = useState(todayIsoDate());
   const [mode, setMode] = useState<OvertimeHoursMode>('FIXED');
@@ -7200,6 +7201,22 @@ function OvertimeRequestModal({ onClose, onSaved, token, existingRequests }: {
     [dateList, pendingDatesByWorkDate],
   );
   const hasPendingConflict = conflictingDates.length > 0;
+
+  // A day opens for overtime once its shift has ended (OvertimeWindowService decides). Checked again
+  // every minute while a day is waiting, so the form opens up by itself when the shift ends.
+  const [otWindow, setOtWindow] = useState<OvertimeWindow | null>(null);
+  const isWaiting = (otWindow?.waiting.length ?? 0) > 0;
+  useEffect(() => {
+    let cancelled = false;
+    const load = () => overtimeRequestApi.window(token)
+      .then((w) => { if (!cancelled) setOtWindow(w); })
+      .catch(() => { /* the server still refuses a day that isn't open */ });
+    if (!isWaiting) load();
+    const timer = isWaiting ? window.setInterval(load, 60_000) : undefined;
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [token, isWaiting]);
+  const notOpenReason = overtimeNotOpenReason(dateList, otWindow, formatTime, formatDay);
+  const blocked = hasPendingConflict || notOpenReason != null;
 
   // Fetched purely to seed a starting suggestion and for the "fetched from attendance logs"
   // readout - never used to block submission (a day with no attendance record is fine; it just
@@ -7252,7 +7269,7 @@ function OvertimeRequestModal({ onClose, onSaved, token, existingRequests }: {
 
   async function handleSubmit() {
     if (toDate < fromDate) { setError('To date must be on or after From date'); return; }
-    // Past dates are allowed - only the joining-date boundary blocks a request, not "today".
+    // Past dates are allowed, back to the joining date.
     if (joiningDate && fromDate < joiningDate) {
       setError('Overtime requests cannot be made prior to your joining date.');
       return;
@@ -7261,6 +7278,7 @@ function OvertimeRequestModal({ onClose, onSaved, token, existingRequests }: {
       setError('Previous Overtime request is in pending / approved for the selected dates.');
       return;
     }
+    if (notOpenReason) { setError(notOpenReason); return; }
     if (!reason.trim()) { setError('Reason is required'); return; }
 
     const entries: { date: string; minutes: number }[] = [];
@@ -7315,7 +7333,7 @@ function OvertimeRequestModal({ onClose, onSaved, token, existingRequests }: {
           <div style={{ display: 'flex', gap: 12, alignItems: 'flex-end' }}>
             <div style={{ flex: 1 }}>
               <Field label="From">
-                <input type="date" onClick={openPicker} value={fromDate} onChange={(e) => setFromDate(e.target.value)} style={inputStyle} />
+                <input type="date" onClick={openPicker} value={fromDate} max={otWindow?.today} onChange={(e) => setFromDate(e.target.value)} style={inputStyle} />
               </Field>
             </div>
             <div style={{ fontSize: 11, color: 'var(--txt-dim)', paddingBottom: 10, whiteSpace: 'nowrap' }}>
@@ -7323,7 +7341,7 @@ function OvertimeRequestModal({ onClose, onSaved, token, existingRequests }: {
             </div>
             <div style={{ flex: 1 }}>
               <Field label="To">
-                <input type="date" onClick={openPicker} value={toDate} min={fromDate} onChange={(e) => setToDate(e.target.value)} style={inputStyle} />
+                <input type="date" onClick={openPicker} value={toDate} min={fromDate} max={otWindow?.today} onChange={(e) => setToDate(e.target.value)} style={inputStyle} />
               </Field>
             </div>
           </div>
@@ -7336,6 +7354,11 @@ function OvertimeRequestModal({ onClose, onSaved, token, existingRequests }: {
             <div style={{ background: 'rgba(228,55,61,.1)', border: '1px solid rgba(228,55,61,.3)', borderRadius: 7, padding: '8px 10px', fontSize: 11.5, color: 'var(--risk)', fontWeight: 600 }}>
               Previous Overtime request is in pending / approved for the selected dates.
               {conflictingDates.length > 0 && ` (${conflictingDates.map((d) => formatDay(d)).join(', ')})`}
+            </div>
+          )}
+          {notOpenReason && (
+            <div role="status" style={{ background: 'rgba(228,55,61,.1)', border: '1px solid rgba(228,55,61,.3)', borderRadius: 7, padding: '8px 10px', fontSize: 11.5, color: 'var(--risk)', fontWeight: 600 }}>
+              {notOpenReason}
             </div>
           )}
           <FilterTabs
@@ -7386,11 +7409,11 @@ function OvertimeRequestModal({ onClose, onSaved, token, existingRequests }: {
             <button onClick={onClose} style={{ background: 'var(--raised2)', color: 'var(--txt-mut)', border: '1px solid var(--line2)', borderRadius: 7, padding: '9px 16px', fontSize: 12.5, cursor: 'pointer' }}>Cancel</button>
             <button
               onClick={handleSubmit}
-              disabled={submitting || hasPendingConflict}
+              disabled={submitting || blocked}
               style={{
                 background: 'var(--brand)', color: '#fff', border: 'none', borderRadius: 7, padding: '9px 18px', fontSize: 12.5, fontWeight: 600,
-                cursor: (submitting || hasPendingConflict) ? 'not-allowed' : 'pointer',
-                opacity: (submitting || hasPendingConflict) ? 0.6 : 1,
+                cursor: (submitting || blocked) ? 'not-allowed' : 'pointer',
+                opacity: (submitting || blocked) ? 0.6 : 1,
               }}
             >
               {submitting ? 'Submitting…' : 'Submit for Approval'}

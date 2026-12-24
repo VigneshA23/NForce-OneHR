@@ -116,6 +116,14 @@ public class WorkingDayService {
         return candidate;
     }
 
+    /** Whether {@code date} is neither a weekly off nor a holiday for this employee. Approved leave is not consulted. */
+    public boolean isWorkingDay(Employee employee, LocalDate date) {
+        if (weeklyOffDaysResolver(List.of(employee.getUserId())).offDaysOn(employee.getUserId(), date)
+                .contains(date.getDayOfWeek())) return false;
+        return employee.getLocation() == null || !loadHolidaysByLocation(List.of(employee))
+                .getOrDefault(employee.getLocation().getId(), Set.of()).contains(date);
+    }
+
     public Map<UUID, WorkingDaySchedule> computeExpectedWorkingDaysBulk(List<Employee> employees, LocalDate from, LocalDate to) {
         if (employees.isEmpty() || from.isAfter(to)) {
             return Map.of();

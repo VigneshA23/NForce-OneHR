@@ -2,6 +2,7 @@ package com.nforce.onehr.service;
 
 import com.nforce.onehr.dto.attendance.CreateOvertimeRequest;
 import com.nforce.onehr.dto.attendance.OvertimeRequestResponse;
+import com.nforce.onehr.dto.attendance.OvertimeWindowResponse;
 import com.nforce.onehr.entity.CompOffClaim;
 import com.nforce.onehr.entity.Employee;
 import com.nforce.onehr.entity.EmployeeManagerHistory;
@@ -71,6 +72,7 @@ public class OvertimeRequestService {
     private final OtConfigService otConfigService;
     private final CompOffPolicyService compOffPolicyService;
     private final CompOffClaimRepository compOffClaimRepository;
+    private final OvertimeWindowService overtimeWindowService;
 
     @Transactional
     public OvertimeRequestResponse submit(CreateOvertimeRequest req, String actorEmail) {
@@ -85,6 +87,7 @@ public class OvertimeRequestService {
         }
         assertNotBeforeJoiningDate(actor.getId(), req.getWorkDate());
         assertPolicyAllowsOvertime(actor.getId(), req.getWorkDate());
+        overtimeWindowService.assertOpen(actor.getId(), req.getWorkDate());
         assertValidDurationAndNoDuplicate(actor.getId(), req);
         UUID notifyUserId = resolveNotifyUser(req.getNotifyUserId());
 
@@ -188,6 +191,12 @@ public class OvertimeRequestService {
                         + req.getWorkDate().format(NOTIFICATION_DATE_FMT));
             }
         }
+    }
+
+    /** Which days the caller can request overtime for right now, so the form can say so before submitting. */
+    @Transactional(readOnly = true)
+    public OvertimeWindowResponse window(String actorEmail) {
+        return overtimeWindowService.window(requireActor(actorEmail).getId());
     }
 
     /** Every request (any status) from the approver's reporting employees; APPROVE_ALL holders see everyone. */

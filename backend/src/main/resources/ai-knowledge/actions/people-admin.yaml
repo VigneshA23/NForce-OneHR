@@ -558,7 +558,7 @@ knowledge:
     module: users
     pageId: access
     actionId: users.edit
-    version: 2
+    version: 3
     audience: [ADMIN]
     title: Editing a user in User Management
     synonyms:
@@ -590,7 +590,9 @@ knowledge:
       - Any change except the joining date signs the person out at once. They sign in again with the
         same password.
       - A new company email becomes the sign-in name immediately. A notice goes to the new address.
-      - A role or manager change sends the person an in-app notification.
+      - The person gets one "Your profile was updated" notification that lists every change with its new
+        value, for example role, designation, department, reporting manager or shift. Editing your own
+        account sends none.
       - Granting high-sensitivity access asks you to confirm and give a reason.
 
       Rules for the manager: a person cannot be their own manager, and a choice that would create a
@@ -614,7 +616,7 @@ knowledge:
     module: users
     pageId: access
     actionId: users.joining-date
-    version: 1
+    version: 2
     audience: [HR, ADMIN]
     title: Correcting a joining date
     synonyms:
@@ -640,7 +642,8 @@ knowledge:
         the shift afterwards.
       - Leave cannot be taken for days before the joining date.
 
-      The person is not signed out and is not notified, so tell them yourself.
+      The person is not signed out. They get a "Your profile was updated" notification with the new
+      joining date.
 
       Check afterwards: if onboarding was already started, its due dates were set from the joining date
       at that time and may need to be read with the change in mind.
@@ -653,7 +656,7 @@ knowledge:
     module: users
     pageId: access
     actionId: users.assign-role
-    version: 1
+    version: 2
     audience: [ADMIN]
     title: Changing a user's role
     synonyms:
@@ -675,7 +678,8 @@ knowledge:
       this when someone needs an extra role on top of their main one.
 
       What happens on saving:
-      - From Edit, the person is signed out and gets a "Role Updated" notification.
+      - From Edit, the person is signed out and gets a "Your profile was updated"
+        notification naming the new role. From Manage Roles, the notification is "Roles Updated".
       - Their pages and buttons follow the new role.
       - A role with high-sensitivity access, such as HR Admin or Super Admin, opens "Confirm a high-risk
         change". Give a reason of 10 to 500 characters. Cancelling saves nothing.
@@ -826,7 +830,7 @@ knowledge:
     module: people
     pageId: employees
     actionId: employees.edit
-    version: 2
+    version: 3
     audience: [HR, ADMIN]
     title: Editing a record in Employee Master
     synonyms:
@@ -848,7 +852,8 @@ knowledge:
       2. Change full name, business unit, department, designation, employment type or work mode.
       3. Save.
 
-      The person is not signed out and is not notified.
+      The person is not signed out. They get one "Your profile was updated" notification that lists every
+      change with its new value. Saving without a change, or editing your own record, sends none.
 
       What you cannot do here:
       - Add an employee. New hires are created in User Management, by default by a Super Admin.

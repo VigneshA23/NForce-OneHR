@@ -557,7 +557,7 @@ knowledge:
     module: attendance
     pageId: attendance
     actionId: attendance.overtime
-    version: 3
+    version: 4
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: How overtime works, and raising an overtime request
     synonyms:
@@ -572,6 +572,9 @@ knowledge:
       - I worked on a holiday
       - I worked on Sunday
       - can I withdraw an overtime request
+      - when can I request overtime for today
+      - you can request overtime for today after your shift ends
+      - overtime cannot be requested for a future date
     body: |
       Steps:
       1. Open the Attendance page and choose the Overtime Requests tab.
@@ -591,7 +594,10 @@ knowledge:
       - The hours are more than the limit for one request, set by your organisation (12 hours by
         default).
       - You already have an overtime request for that date.
-      - The date is before your joining date, or the end is not after the start.
+      - Your shift for that day has not ended yet: "You can request overtime for today after your shift
+        ends at ...". Submit opens by itself once the shift ends. For a night shift that is the next
+        morning. On a weekly off or holiday, or if you have no shift, you can ask at any time that day.
+      - The date is in the future, or before your joining date.
 
       You cannot edit or withdraw an overtime request after sending it. If it is wrong, ask your approver
       to reject it, then raise a new one.

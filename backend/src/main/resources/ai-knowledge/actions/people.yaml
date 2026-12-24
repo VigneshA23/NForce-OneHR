@@ -666,7 +666,7 @@ knowledge:
     type: FAQ
     module: notifications
     pageId: notifications
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: What OneHR notifies you about
     synonyms:
@@ -678,6 +678,8 @@ knowledge:
       - what do high priority notifications mean
       - types of alerts
       - will I be reminded about expiring documents
+      - your profile was updated notification
+      - will I be told if my designation or department changes
     body: |
       Everyone is notified about:
       - Decisions on what you submitted: leave, regularization, work from home, partial day, overtime, expenses, assets,
@@ -685,7 +687,9 @@ knowledge:
       - New replies and status changes on your support tickets.
       - New policies to acknowledge, policy reminders, and document reminders and expiry.
       - Kudos, your birthday, and birthday wishes from colleagues.
-      - Changes HR made to your profile, and account changes.
+      - Changes an administrator or HR made to your record: role, designation, department, business unit, reporting manager,
+        employment type, work mode, shift, joining date, name or work email. One "Your profile was updated" notification lists
+        everything changed in that edit with the new values. Personal details, such as date of birth, are named without the value.
 
       Approvers are also told when something is submitted to them. HR Admins and Super Admins get a daily message on days when
       colleagues have a birthday.

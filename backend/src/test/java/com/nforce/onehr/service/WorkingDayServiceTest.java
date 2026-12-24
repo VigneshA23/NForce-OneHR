@@ -323,6 +323,18 @@ class WorkingDayServiceTest {
         assertTrue(schedule.getWorkingDates().contains(sunday));
     }
 
+    @Test
+    void isWorkingDay_isFalseOnAWeeklyOffAndOnTheEmployeesHoliday() {
+        when(holidayRepository.findByLocation_IdInAndActiveTrue(Set.of(locationA.getId())))
+                .thenReturn(List.of(Holiday.builder().holidayDate(monday.plusDays(1)).location(locationA).active(true).build()));
+        Employee employee = employee(locationA, null, null);
+
+        assertEquals(List.of(true, false, false), List.of(
+                service.isWorkingDay(employee, monday),                 // an ordinary Monday
+                service.isWorkingDay(employee, monday.plusDays(1)),     // the holiday
+                service.isWorkingDay(employee, monday.plusDays(5))));   // Saturday
+    }
+
     // ── nextWorkingDay (not currently called by production code — see its own Javadoc; covered
     //    here as a small, independently correct utility in its own right) ─────────────────────────
 
