@@ -55,8 +55,8 @@ export function groupRequestsByType(requests: ApprovalItem[]): Array<{ type: Req
   return orderedKeys.map(type => ({ type, count: counts.get(type)! }));
 }
 
-export function TypeBadge({ type, count }: { type: RequestType; count?: number }) {
-  const label = TYPE_LABELS[type] ?? type;
+export function TypeBadge({ type, count, cancellation }: { type: RequestType; count?: number; cancellation?: boolean }) {
+  const label = cancellation ? 'Leave Cancellation' : TYPE_LABELS[type] ?? type;
   const suffix = count && count > 1 ? ` +${count - 1}` : '';
   return (
     <span
@@ -66,8 +66,8 @@ export function TypeBadge({ type, count }: { type: RequestType; count?: number }
         fontWeight: 700,
         padding: '3px 8px',
         borderRadius: 20,
-        background: TYPE_COLORS[type] ?? 'rgba(99,102,241,.18)',
-        color: TYPE_TEXT[type] ?? '#818CF8',
+        background: cancellation ? 'rgba(239,68,68,.15)' : TYPE_COLORS[type] ?? 'rgba(99,102,241,.18)',
+        color: cancellation ? '#EF4444' : TYPE_TEXT[type] ?? '#818CF8',
         whiteSpace: 'nowrap',
       }}
     >
