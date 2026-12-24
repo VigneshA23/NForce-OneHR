@@ -85,6 +85,33 @@ class ProfileServiceUpdateSensitiveTest {
     }
 
     @Test
+    void panAndAccountHolderName_waitForApproval_evenWhenEnteredForTheFirstTime() {
+        UpdateProfileRequest req = new UpdateProfileRequest();
+        req.setPanNumber(" fghij5678k ");
+        req.setAccountHolderName("Pat Q Employee");
+
+        profileService.updateProfile("emp@test.com", req);
+
+        assertNull(emp.getPanNumber());
+        assertNull(emp.getAccountHolderName());
+        verify(profileChangeRequestService).submit(eq(userId), any(),
+                eq(Map.of("panNumber", "FGHIJ5678K", "accountHolderName", "Pat Q Employee")));
+    }
+
+    @Test
+    void resendingTheStoredPanAndHolderName_createsNoRequest() {
+        emp.setPanNumber("FGHIJ5678K");
+        emp.setAccountHolderName("Pat Employee");
+        UpdateProfileRequest req = new UpdateProfileRequest();
+        req.setPanNumber("fghij5678k");
+        req.setAccountHolderName("Pat Employee");
+
+        profileService.updateProfile("emp@test.com", req);
+
+        verify(profileChangeRequestService, never()).submit(any(), any(), any());
+    }
+
+    @Test
     void resendingTheCurrentValues_createsNoRequest() {
         // the edit form resends passport/bank name/IFSC as they are; that must not look like a change
         UpdateProfileRequest req = new UpdateProfileRequest();

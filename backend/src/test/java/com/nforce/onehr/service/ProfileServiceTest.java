@@ -71,7 +71,7 @@ class ProfileServiceTest {
     }
 
     @Test
-    void updateProfile_panIsTrimmedAndUppercased() {
+    void updateProfile_panIsTrimmedAndUppercased_andWaitsForApproval() {
         Employee emp = employee();
         when(employeeRepository.findById(userId)).thenReturn(Optional.of(emp));
         UpdateProfileRequest req = new UpdateProfileRequest();
@@ -79,7 +79,9 @@ class ProfileServiceTest {
 
         service.updateProfile(email, req);
 
-        assertEquals("FGHIJ5678K", emp.getPanNumber());
+        assertEquals("ABCDE1234F", emp.getPanNumber()); // unchanged until HR approves
+        verify(profileChangeRequestService).submit(userId, java.util.Collections.singletonMap("panNumber", "ABCDE1234F"),
+                java.util.Map.of("panNumber", "FGHIJ5678K"));
     }
 
     @Test

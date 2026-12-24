@@ -47,12 +47,14 @@ public class ProfileChangeRequestService {
         FIELD_LABELS.put("bankAccountNumber", "Bank account number");
         FIELD_LABELS.put("bankName", "Bank name");
         FIELD_LABELS.put("bankIfsc", "IFSC code");
+        FIELD_LABELS.put("accountHolderName", "Account holder name");
+        FIELD_LABELS.put("panNumber", "PAN");
         FIELD_LABELS.put("nationalId", "National ID");
         FIELD_LABELS.put("passportNumber", "Passport number");
         FIELD_LABELS.put("passportExpiry", "Passport expiry");
     }
     /** Identifier-like values: masked as XXXX-1234 everywhere except the audited detail view. */
-    private static final Set<String> ID_FIELDS = Set.of("bankAccountNumber", "nationalId", "passportNumber");
+    private static final Set<String> ID_FIELDS = Set.of("bankAccountNumber", "panNumber", "nationalId", "passportNumber");
 
     private final ProfileChangeRequestRepository requestRepository;
     private final EmployeeRepository employeeRepository;
@@ -193,6 +195,8 @@ public class ProfileChangeRequestService {
             case "bankAccountNumber" -> emp.getBankAccountNumber();
             case "bankName" -> emp.getBankName();
             case "bankIfsc" -> emp.getBankIfsc();
+            case "accountHolderName" -> emp.getAccountHolderName();
+            case "panNumber" -> emp.getPanNumber();
             case "nationalId" -> emp.getNationalId();
             case "passportNumber" -> emp.getPassportNumber();
             case "passportExpiry" -> emp.getPassportExpiry() == null ? null : emp.getPassportExpiry().toString();
@@ -235,6 +239,8 @@ public class ProfileChangeRequestService {
             case "bankAccountNumber" -> emp.setBankAccountNumber(value);
             case "bankName" -> emp.setBankName(value);
             case "bankIfsc" -> emp.setBankIfsc(value);
+            case "accountHolderName" -> emp.setAccountHolderName(value);
+            case "panNumber" -> emp.setPanNumber(value);
             case "nationalId" -> emp.setNationalId(value);
             case "passportNumber" -> emp.setPassportNumber(value);
             case "passportExpiry" -> emp.setPassportExpiry(value == null || value.isBlank() ? null : LocalDate.parse(value));

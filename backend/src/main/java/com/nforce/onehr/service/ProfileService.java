@@ -276,9 +276,9 @@ public class ProfileService {
         queueIfChanged(sensitiveOld, sensitiveNew, "bankName", emp.getBankName(), req.getBankName());
         queueIfChanged(sensitiveOld, sensitiveNew, "bankIfsc", emp.getBankIfsc(), req.getBankIfsc());
         queueIfChanged(sensitiveOld, sensitiveNew, "nationalId", emp.getNationalId(), req.getNationalId());
-        // PAN isn't wired into ProfileChangeRequestService's approval-apply switch, so it stays direct-write.
-        if (req.getPanNumber() != null)        emp.setPanNumber(req.getPanNumber().trim().toUpperCase());
-        if (req.getAccountHolderName() != null) emp.setAccountHolderName(req.getAccountHolderName().trim());
+        queueIfChanged(sensitiveOld, sensitiveNew, "accountHolderName", emp.getAccountHolderName(), req.getAccountHolderName());
+        queueIfChanged(sensitiveOld, sensitiveNew, "panNumber", emp.getPanNumber(),
+                req.getPanNumber() == null ? null : req.getPanNumber().toUpperCase());
         // Statutory details (UAN, PF, ESI, PT and their enablement flags) are view-only for the employee: any such
         // value in a self-service request is ignored. They are maintained by an admin through
         // EmployeeFinancialDetailsService, never from My Profile.

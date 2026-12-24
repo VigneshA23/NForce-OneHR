@@ -147,6 +147,21 @@ class ProfileChangeRequestServiceTest {
     }
 
     @Test
+    void approve_writesPanAndAccountHolderName_andTheListMasksThePan() {
+        ProfileChangeRequest r = pending(map("panNumber", "ABCDE1234F", "accountHolderName", null),
+                map("panNumber", "FGHIJ5678K", "accountHolderName", "Pat Q Employee"));
+
+        ProfileChangeRequestResponse res = service.approve(r.getId(), null, "hr@test.com");
+
+        assertEquals("FGHIJ5678K", emp.getPanNumber());
+        assertEquals("Pat Q Employee", emp.getAccountHolderName());
+        assertEquals(List.of("Account holder name", "PAN"), res.getFields().stream().map(f -> f.getLabel()).toList());
+        assertEquals("Pat Q Employee", res.getFields().get(0).getNewValue());
+        assertEquals("XXXX-678K", res.getFields().get(1).getNewValue());
+        assertEquals("XXXX-234F", res.getFields().get(1).getOldValue());
+    }
+
+    @Test
     void reject_leavesTheEmployeeUntouched_andTellsTheRequesterWhy() {
         ProfileChangeRequest r = pending(map("bankAccountNumber", "111122223333"), map("bankAccountNumber", "999988887777"));
 
