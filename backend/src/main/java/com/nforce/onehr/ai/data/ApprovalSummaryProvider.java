@@ -40,11 +40,12 @@ public class ApprovalSummaryProvider implements AssistantDataProvider {
 
     /**
      * Any approver queue the caller can act on - exactly the Approval Center page's own requirement
-     * (frontend permissions.ts NAV_ITEM_REQUIREMENTS.approvals), seeded for Manager, HR Admin and
-     * Super Admin.
+     * ({@code /approvals} in permission-catalogue.yml), so someone who approves only asset requests,
+     * help content or bank and ID changes gets their count too.
      */
     static final Set<String> APPROVERS = Set.of("regularization:APPROVE:TEAM", "attendance_requests:APPROVE:TEAM",
-            "overtime:APPROVE:TEAM", "leave:APPROVE:TEAM", "expenses:APPROVE:TEAM");
+            "overtime:APPROVE:TEAM", "leave:APPROVE:TEAM", "expenses:APPROVE:TEAM", "assets:APPROVE:TEAM",
+            "hr_help_content:APPROVE:TEAM", "employee_sensitive:APPROVE:ALL");
 
     private final ApprovalCenterService approvalCenterService;
 

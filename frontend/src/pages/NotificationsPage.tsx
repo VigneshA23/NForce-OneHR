@@ -56,6 +56,7 @@ const META_BY_TYPE: Record<string, NotifMeta> = {
   DOCUMENT_EXPIRY:                   { icon: <AlertCircle size={15} />,   color: 'var(--risk)',   bg: 'rgba(228,55,61,.12)'  },
   POLICY_PUBLISHED:                  { icon: <FileText size={15} />,      color: 'var(--info)',   bg: 'rgba(76,141,214,.12)' },
   POLICY_REMINDER:                   { icon: <Clock size={15} />,         color: 'var(--warn)',   bg: 'rgba(224,169,59,.12)' },
+  ANNOUNCEMENT:                      { icon: <Bell size={15} />,          color: 'var(--info)',   bg: 'rgba(76,141,214,.12)' },
   HELP_CONTENT_SUBMITTED:            { icon: <FileText size={15} />,      color: 'var(--warn)',   bg: 'rgba(224,169,59,.12)' },
   HELP_CONTENT_APPROVED:             { icon: <FileText size={15} />,      color: 'var(--ok)',     bg: 'rgba(47,182,124,.12)' },
   HELP_CONTENT_REJECTED:             { icon: <XCircle size={15} />,       color: 'var(--risk)',   bg: 'rgba(228,55,61,.12)'  },

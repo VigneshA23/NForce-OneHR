@@ -570,4 +570,13 @@ class LiveDataProvidersTest {
     private static com.nforce.onehr.dto.BirthdayEntryDto birthday(String name, int daysUntil) {
         return com.nforce.onehr.dto.BirthdayEntryDto.builder().fullName(name).birthdayMonth(12).birthdayDay(10 + daysUntil).daysUntil(daysUntil).build();
     }
+
+    @Test
+    @DisplayName("anyone who can open the Approval Center gets the approval total")
+    void approvalSummaryIsForEveryApproverThePageIsFor() {
+        java.util.Set<String> page = java.util.Set.copyOf(com.nforce.onehr.security.PermissionCatalogue.loaded().routes().stream()
+                .filter(r -> r.path().equals("/approvals")).findFirst().orElseThrow().requires());
+
+        assertThat(new ApprovalSummaryProvider(approvalCenterService).authorities()).isEqualTo(page);
+    }
 }

@@ -13,6 +13,7 @@ import './policyAck.css';
 import './policyForms.css';
 import { ActionDock } from '../components/ActionDock';
 import { useAuthStore } from '../store/authStore';
+import { announcementState, scheduleChange, toLocalInput, type AnnouncementState } from '../lib/announcementSchedule';
 import { useCan } from '../lib/access';
 import { useToast } from '../context/ToastContext';
 import { TabBar } from '../components/TabBar';
@@ -420,8 +421,10 @@ function AnnounceModal({ initial, onClose, onSaved }: {
   const [body, setBody] = useState(initial?.body ?? '');
   const [audience, setAudience] = useState<string[]>(parseAudienceToArr(initial?.audience ?? 'ALL'));
   const [publishNow, setPublishNow] = useState(true);
+  const [schedule, setSchedule] = useState(toLocalInput(initial?.scheduledFor));
   const [loading, setLoading] = useState(false);
   const isEdit = !!initial;
+  const canSchedule = isEdit ? !initial.published : !publishNow;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -431,12 +434,17 @@ function AnnounceModal({ initial, onClose, onSaved }: {
       const audienceStr = audience.length === 4 ? 'ALL' : audience.join(',');
       let a: Announcement;
       if (isEdit) {
-        a = await updateAnnouncement(token, initial.id, { title, body, audience: audienceStr });
+        a = await updateAnnouncement(token, initial.id, {
+          title, body, audience: audienceStr, ...(canSchedule ? scheduleChange(initial.scheduledFor, schedule) : {}),
+        });
       } else {
-        a = await createAnnouncement(token, { title, body, audience: audienceStr, publishNow });
+        a = await createAnnouncement(token, {
+          title, body, audience: audienceStr, publishNow,
+          scheduledFor: canSchedule && schedule ? new Date(schedule).toISOString() : null,
+        });
       }
       onSaved(a);
-      showToast('success', isEdit ? 'Announcement updated' : (publishNow ? 'Announcement published' : 'Saved as draft'));
+      showToast('success', isEdit ? 'Announcement updated' : (publishNow ? 'Announcement published' : schedule ? 'Announcement scheduled' : 'Saved as draft'));
       onClose();
     } catch (e) {
       showToast('error', e instanceof Error ? e.message : 'Failed');
@@ -448,7 +456,7 @@ function AnnounceModal({ initial, onClose, onSaved }: {
   return (
     <PolicyFormModal
       title={isEdit ? 'Edit Announcement' : 'Create Announcement'}
-      submitLabel={isEdit ? 'Save Changes' : (publishNow ? 'Publish' : 'Save Draft')}
+      submitLabel={isEdit ? 'Save Changes' : (publishNow ? 'Publish' : schedule ? 'Schedule' : 'Save Draft')}
       loadingLabel="Saving…"
       loading={loading}
       onSubmit={submit}
@@ -466,6 +474,14 @@ function AnnounceModal({ initial, onClose, onSaved }: {
           <input type="checkbox" id="now" checked={publishNow} onChange={e => setPublishNow(e.target.checked)} style={{ width: 16, height: 16, cursor: 'pointer' }} />
           <label htmlFor="now" style={{ fontSize: 13, color: 'var(--txt)', cursor: 'pointer' }}>Publish immediately</label>
         </div>
+      )}
+      {canSchedule && (
+        <FormField label="Publish on (optional)">
+          <input type="datetime-local" style={inputS} value={schedule} onChange={e => setSchedule(e.target.value)} aria-label="Publish on" />
+          <p style={{ fontSize: 12, color: 'var(--txt-dim)', margin: '6px 0 0' }}>
+            It is published at this time and the chosen audience is notified. Leave it empty to keep a draft.
+          </p>
+        </FormField>
       )}
     </PolicyFormModal>
   );
@@ -642,7 +658,7 @@ export default function PoliciesPage() {
   const [policyFilter, setPolicyFilter] = useState<'all' | 'required' | 'optional'>('all');
   const [policyAudienceFilter, setPolicyAudienceFilter] = useState('');
   const [annSearch, setAnnSearch] = useState('');
-  const [annStatusFilter, setAnnStatusFilter] = useState<'all' | 'published' | 'draft'>('all');
+  const [annStatusFilter, setAnnStatusFilter] = useState<'all' | AnnouncementState>('all');
   const [annAudienceFilter, setAnnAudienceFilter] = useState('');
   // D7: delete archives. "Deleted" lists archived policies (read-only; HR Revert can restore them).
   const [policyView, setPolicyView] = useState<'current' | 'archived'>('current');
@@ -765,8 +781,7 @@ export default function PoliciesPage() {
 
   const aq = annSearch.trim().toLowerCase();
   const filteredAnn = announcements.filter(a => {
-    if (annStatusFilter === 'published' && !a.published) return false;
-    if (annStatusFilter === 'draft' && a.published) return false;
+    if (annStatusFilter !== 'all' && announcementState(a) !== annStatusFilter) return false;
     if (annAudienceFilter && !parseAudienceToArr(a.audience).includes(annAudienceFilter)) return false;
     if (aq && !a.title.toLowerCase().includes(aq)) return false;
     return true;
@@ -917,6 +932,7 @@ export default function PoliciesPage() {
             <select className="nf-filter-select" value={annStatusFilter} onChange={e => setAnnStatusFilter(e.target.value as any)}>
               <option value="all">All statuses</option>
               <option value="published">Published</option>
+              <option value="scheduled">Scheduled</option>
               <option value="draft">Draft</option>
             </select>
             {uniqueAudiences.length > 1 && (
@@ -954,7 +970,9 @@ export default function PoliciesPage() {
                       <td style={tdS}>
                         {a.publishedAt
                           ? <span className="nf-rep-pill">{new Date(a.publishedAt).toLocaleDateString()}</span>
-                          : <span className="nf-rep-pill is-warn">Draft</span>}
+                          : announcementState(a) === 'scheduled'
+                            ? <span className="nf-rep-pill is-warn">Scheduled for {new Date(a.scheduledFor!).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</span>
+                            : <span className="nf-rep-pill is-warn">Draft</span>}
                       </td>
                       <td style={tdS}>
                         <span className={`nf-rep-pill${a.active ? '' : ' is-off'}`}>{a.active ? 'Visible' : 'Hidden'}</span>

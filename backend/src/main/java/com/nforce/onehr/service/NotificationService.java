@@ -85,6 +85,7 @@ public class NotificationService {
         m.put("REGULARIZATION_PARTIALLY_APPROVED","MEDIUM");
         m.put("POLICY_PUBLISHED",                 "MEDIUM");
         m.put("POLICY_REMINDER",                  "MEDIUM");
+        m.put("ANNOUNCEMENT",                     "MEDIUM");
         m.put("HELP_CONTENT_APPROVED",            "MEDIUM");
         m.put("HELPDESK_TICKET_REPLIED",          "MEDIUM");
         m.put("HELPDESK_TICKET_STATUS_CHANGED",   "MEDIUM");
@@ -124,7 +125,7 @@ public class NotificationService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ExitNotificationHook exitHook;
 
-    /** Only {@link #sendToAll} needs it; a field for the same reason. */
+    /** Only {@link #sendToAll} needs it; a field for the same reason. Null in unit tests, where it saves row by row. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private JdbcTemplate jdbcTemplate;
 
@@ -136,9 +137,14 @@ public class NotificationService {
      * change it is about has been committed. Not for the exit types, which {@link #send} screens per person.
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW, noRollbackFor = Exception.class)
-    public void sendToAll(List<UUID> userIds, String type, String title, String message, String linkPath) {
-        List<UUID> recipients = userIds.stream().filter(id -> wanted(id, type, linkPath)).toList();
+    public void sendToAll(java.util.Collection<UUID> userIds, String type, String title, String message, String linkPath) {
+        if (userIds == null) return;
+        List<UUID> recipients = userIds.stream().distinct().filter(id -> wanted(id, type, linkPath)).toList();
         if (recipients.isEmpty()) return;
+        if (jdbcTemplate == null) { // unit tests without a database
+            recipients.forEach(id -> send(id, type, title, message, linkPath));
+            return;
+        }
         try {
             String priority = PRIORITY_BY_TYPE.getOrDefault(type, "MEDIUM");
             jdbcTemplate.batchUpdate(

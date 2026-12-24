@@ -210,7 +210,7 @@ export async function publishAnnouncement(token: string, id: number): Promise<An
 }
 
 export async function updateAnnouncement(token: string, id: number, body: {
-  title?: string; body?: string; audience?: string;
+  title?: string; body?: string; audience?: string; scheduledFor?: string; clearSchedule?: boolean;
 }): Promise<Announcement> {
   return handle(await fetch(`${BASE_ANNOUN}/${id}`, { method: 'PATCH', headers: authHeaders(token), body: JSON.stringify(body) }));
 }

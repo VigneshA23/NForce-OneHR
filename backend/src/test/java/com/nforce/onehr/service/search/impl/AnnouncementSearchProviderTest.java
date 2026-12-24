@@ -21,9 +21,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.lenient;
 
 /**
- * Announcements search provider — reuses {@link AnnouncementService#listPublished()}, the same
- * unscoped published/active list every authenticated user already sees, so there's no
- * authorization branching to test here (unlike Documents/Helpdesk); focus is relevance + paging.
+ * Announcements search provider — reuses {@link AnnouncementService#listPublished(String)}, the list
+ * this person reads (already narrowed to their audience); focus is relevance + paging.
  */
 @ExtendWith(MockitoExtension.class)
 class AnnouncementSearchProviderTest {
@@ -43,7 +42,7 @@ class AnnouncementSearchProviderTest {
 
     @BeforeEach
     void setUp() {
-        lenient().when(announcementService.listPublished()).thenReturn(List.of(
+        lenient().when(announcementService.listPublished("someone@test.com")).thenReturn(List.of(
                 announcement("Diwali Holiday", "Office closed for Diwali."),
                 announcement("Holiday Calendar 2026", "Full year holiday calendar attached."),
                 announcement("Town Hall Recap", "No mention here.")
