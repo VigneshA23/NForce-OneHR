@@ -28,9 +28,8 @@ public interface EmployeeSkillRepository extends JpaRepository<EmployeeSkill, UU
     // Backs the one-time migration scan: every row not yet matched to the master list.
     List<EmployeeSkill> findBySkillIdIsNull();
 
-    // My Skills duplicate guard: one row per employee and skill, whatever the proficiency level. Adding a skill the
-    // employee already has updates that row's level instead of creating a second entry.
-    java.util.Optional<EmployeeSkill> findFirstByEmployeeUserIdAndSkillIdOrderByCreatedAtAsc(UUID employeeUserId, UUID skillId);
+    // My Skills duplicate guard: one row per employee and skill, whatever the proficiency level.
+    boolean existsByEmployeeUserIdAndSkillId(UUID employeeUserId, UUID skillId);
 
     boolean existsByEmployeeUserIdAndSkillIdAndIdNot(UUID employeeUserId, UUID skillId, UUID id);
 }
