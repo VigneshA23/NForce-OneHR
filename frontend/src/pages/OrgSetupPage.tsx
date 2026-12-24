@@ -1848,7 +1848,10 @@ export default function OrgSetupPage() {
         ) : activeTab === 'attendance' ? (
           <>
             <AttendanceRulesSection token={token} />
-            <div style={{ borderTop: '1px solid var(--line)' }}><WfhPoliciesArea token={token} canConfigure={hasPermission(permissions, 'organization_shifts', 'CONFIGURE', 'ALL')} /></div>
+            {/* The server refuses even the list of policies without this permission, so there is nothing to show read-only. */}
+            {hasPermission(permissions, 'organization_shifts', 'CONFIGURE', 'ALL') && (
+              <div style={{ borderTop: '1px solid var(--line)' }}><WfhPoliciesArea token={token} /></div>
+            )}
           </>
         ) : activeTab === 'ai-assistant' ? (
           <AiRateLimitSettingsSection token={token} />
@@ -2307,7 +2310,7 @@ function ShiftWeeklyOffRulesSection({ token }: { token: string }) {
         )}
       </div>
       {error && <div role="alert" style={{ color: 'var(--risk)', fontSize: 12, marginTop: 12 }}>{error}</div>}
-      {!canManage && <p style={{ fontSize: 11.5, color: 'var(--txt-dim)', marginTop: 14 }}>Only a Super Admin can change this setting.</p>}
+      {!canManage && <p style={{ fontSize: 11.5, color: 'var(--txt-dim)', marginTop: 14 }}>Changing this setting needs the Configure permission for shifts and weekly offs.</p>}
     </div>
   );
 }
@@ -2420,7 +2423,7 @@ function AttendanceRulesSection({ token }: { token: string }) {
         )}
       </div>
       {error && <div role="alert" style={{ color: 'var(--risk)', fontSize: 12, marginTop: 12 }}>{error}</div>}
-      {!canManage && <p style={{ fontSize: 11.5, color: 'var(--txt-dim)', marginTop: 14 }}>Only a Super Admin can change this setting.</p>}
+      {!canManage && <p style={{ fontSize: 11.5, color: 'var(--txt-dim)', marginTop: 14 }}>Changing this setting needs the Configure permission for shifts and weekly offs.</p>}
 
       <h2 style={{ margin: '28px 0 4px', fontSize: 15, fontWeight: 700 }}>Default Timezone</h2>
       <p style={{ margin: '0 0 18px', fontSize: 12.5, color: 'var(--txt-mut)', lineHeight: 1.55 }}>
@@ -2533,7 +2536,7 @@ function AiRateLimitSettingsSection({ token }: { token: string }) {
     // navigation rather than the normal flow.
     return (
       <div style={{ padding: 18, maxWidth: 560 }}>
-        <p style={{ fontSize: 12.5, color: 'var(--txt-dim)' }}>Only a Super Admin can view or change this setting.</p>
+        <p style={{ fontSize: 12.5, color: 'var(--txt-dim)' }}>Viewing or changing this setting needs the Configure permission for the AI assistant.</p>
       </div>
     );
   }

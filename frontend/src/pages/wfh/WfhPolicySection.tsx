@@ -360,7 +360,7 @@ export default function WfhPolicyEditor({ token, policy, template, forceEditable
       {saveError && <div role="alert" style={{ color: 'var(--risk)', fontSize: 12.5 }}>{saveError}</div>}
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, justifyContent: 'flex-end', flexWrap: 'wrap', borderTop: '1px solid var(--line)', paddingTop: 14 }}>
-        {!canEdit && <span style={{ marginRight: 'auto', fontSize: 12, color: 'var(--txt-dim)' }}>You can view this policy. Only HR can change it.</span>}
+        {!canEdit && <span style={{ marginRight: 'auto', fontSize: 12, color: 'var(--txt-dim)' }}>You can view this policy. Changing it needs the Configure permission for shifts and weekly offs.</span>}
         {canEdit && dirty && <span style={{ marginRight: 'auto', fontSize: 12, color: 'var(--txt-dim)' }}>{saved ? 'Unsaved changes' : 'Not created yet'}</span>}
         {canEdit && (
           <>
