@@ -1,0 +1,489 @@
+# Work From Home and Partial Day: requesting, limits, withdrawing, approving, the hybrid roster, blackout
+# dates and the policies behind them.
+#
+# Authored from AttendanceRequestService, WfhRequestRules, WfhPolicyService, WfhPolicyAssignmentService,
+# WfhAnchorService, WfhBlackoutService, and the Attendance, My Requests, Approval Center, My Team (Hybrid
+# Roster) and Organization Structure (Attendance Rules) screens.
+
+knowledge:
+
+  - knowledgeId: action.attendance.wfh
+    type: ACTION
+    module: attendance
+    pageId: attendance
+    actionId: attendance.wfh
+    version: 2
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Requesting Work From Home
+    synonyms:
+      - work from home
+      - wfh request
+      - apply for wfh
+      - remote work
+      - work remotely
+      - work from home for a week
+      - half day work from home
+      - how do I request to work from home
+      - wfh for several days
+      - home office day
+    body: |
+      Steps:
+      1. Open the Attendance page and choose Work From Home in Quick Actions. You can also use New
+         Request on My Requests.
+      2. Choose From and To. Use the same date twice for a single day.
+      3. For one day choose Full Day, First Half or Second Half. For several days choose Full Days, or
+         Custom to set each day separately.
+      4. Check your Remaining balance. View Details shows what you have used this week, month and year.
+      5. If you like, pick someone under Notify.
+      6. Write a Reason. It is required.
+      7. Choose Submit for Approval.
+
+      Holidays, weekly offs and leave days inside the range are left out for you, and the window lists
+      them. One request can cover up to 92 days.
+
+      Who is told and who decides: the request goes to your current reporting manager, and HR Admins are
+      notified as well. Your organisation's policy can also approve requests automatically, always or only
+      while you are within your limits. You are notified of the decision. Your approver may approve some
+      days of a range and reject others, with a reason.
+
+      Statuses: Pending, Approved, Rejected, Withdrawn (you took it back before a decision) and Cancelled
+      (an approved day was called off).
+
+      Follow the request in My Requests, or on the Attendance page under Attendance Requests, WFH &
+      Partial Day.
+
+      On the day itself you still have to check in, or the day has no attendance. If the office network
+      check applies to you, use Check in as WFH and add a reason.
+
+      You cannot edit a request after sending it. Withdraw it and raise a new one.
+
+      How many days you get, how much notice is needed and whether past dates are allowed all depend on
+      the policy your organisation has given you.
+
+  - knowledgeId: faq.wfh.limits-and-refusals
+    type: ERROR
+    module: attendance
+    pageId: attendance
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Why a Work From Home request is refused - limits, notice, office days and blackout dates
+    synonyms:
+      - wfh limit
+      - how many wfh days can I take
+      - wfh balance finished
+      - WFH request requires prior notice
+      - work from home is not allowed on
+      - everyone is expected in the office then
+      - can't apply for wfh
+      - you already have a work from home request for this date
+      - wfh for yesterday
+      - wfh office day reason
+      - how many wfh days do I have left
+    body: |
+      The rules come from the Work From Home policy that applies to you on the day you ask for. Your
+      organisation sets every number. In the Work From Home window, Remaining balance and View Details
+      show yours.
+
+      Reasons a request is refused:
+      - Not enough notice: "WFH request requires N day(s) of prior notice". The notice may be counted in
+        calendar days or working days (2 calendar days in the standard policy).
+      - The date is in the past, or further back than your policy allows. The standard policy allows no
+        past dates.
+      - You already have a pending or approved Work From Home request for the date.
+      - The length is not allowed, for example half days are switched off.
+      - The weekday is restricted, or it is the day before or after a holiday and your policy blocks
+        those. The window shows these under "Work From Home is not available on".
+      - Blackout date: "Work From Home is not allowed on ... Everyone is expected in the office then."
+        Nobody can approve it. HR can change or remove the blackout.
+      - None of the days in the range is a working day.
+
+      Limits can apply per week, per month and per year (2 days a month in the standard policy). Pending
+      and approved days both count, and a half day counts as 0.5. When you go over a limit, your policy
+      either blocks the request or lets you send it with a justification. In the second case HR is told,
+      and your approver sees that it is over the limit. Withdrawing or cancelling a day gives the quota
+      back.
+
+      Office days: if your team, department or location has fixed office days, you can still ask to work
+      from home on one, but you must fill in "Reason for an office day". It always needs a person to
+      approve it, even if your policy approves requests automatically. People whose work mode is Remote
+      are not affected by office days.
+
+      If you believe the policy is wrong for you, speak to HR. A manager cannot change it.
+
+  - knowledgeId: action.wfh.partial-day
+    type: ACTION
+    module: requests
+    pageId: attendance
+    actionId: attendance.partial-day
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Requesting a Partial Day - come late, step out or leave early
+    synonyms:
+      - partial day
+      - come in late
+      - leave early
+      - step out during the day
+      - late arrival permission
+      - permission to leave early
+      - short leave
+      - intervening time off
+      - doctor appointment for an hour
+      - how many partial day minutes do I have
+    body: |
+      A Partial Day is permission to miss part of a normal working day without taking leave.
+
+      Steps:
+      1. Open the Attendance page and choose Partial Day Request in Quick Actions. You can also use New
+         Request on My Requests, or Apply Partial Day in a day's details.
+      2. Choose the date in Request Partial Day.
+      3. Choose one of:
+         - Late Arrival: you will start late.
+         - Intervening Time-off: you will step out during the day. Enter "Will leave at" and how long,
+           from 15 minutes to 2 hours.
+         - Leaving Early: you will finish early.
+      4. Enter the time and a reason, then submit.
+
+      Rules:
+      - You cannot pick a past date.
+      - Your policy decides which of the three kinds you may use, and how many days' notice is needed.
+      - There is a monthly allowance in minutes, set by your organisation (120 minutes in the standard
+        policy). It may also be unlimited. Pending and approved requests use it up.
+
+      Your reporting manager decides, or an HR Admin or Super Admin. HR Admins are notified when you
+      submit. A Partial Day is never approved automatically. You are notified of the decision.
+
+      Effect on penalties: an approved Leaving Early request protects you from an Early Going penalty for
+      that day, and reverses one that was already applied. A Partial Day does not change your check-in
+      time, so a late arrival is still recorded as late.
+
+      You can withdraw a pending request, or cancel an approved one for today or later, in My Requests.
+
+      If you will be away for half the day or more, apply for leave instead.
+
+  - knowledgeId: action.wfh.withdraw
+    type: ACTION
+    module: requests
+    pageId: requests
+    actionId: attendance.wfh.withdraw
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Withdrawing or cancelling a Work From Home or Partial Day request
+    synonyms:
+      - cancel wfh
+      - withdraw work from home
+      - cancel partial day
+      - I no longer need to work from home
+      - change my wfh date
+      - cancel approved wfh
+      - only HR can cancel
+      - undo wfh request
+      - take back my wfh request
+    body: |
+      Steps:
+      1. Open Requests from the sidebar. For employees and managers it is titled My Requests.
+      2. Find the request with the Work From Home or Partial Day tab, or the search.
+      3. Choose Withdraw if it is still pending, or Cancel if it is approved.
+      4. Add a reason if you like, and confirm. Choose Keep request to leave it as it is.
+
+      What happens:
+      - A pending request becomes Withdrawn and your approver is told.
+      - An approved request becomes Cancelled and your manager is told.
+      - The day goes back to your Work From Home or Partial Day allowance.
+
+      What you can and cannot do:
+      - You can do this for your own pending requests, and for approved ones dated today or later.
+      - An approved day in the past shows "Only HR can cancel". Ask HR, who must give a reason.
+      - Each day of a range is a separate entry, so you can cancel one day and keep the others.
+      - You cannot edit a request. To change the date, withdraw it and raise a new one. The new one must
+        meet the notice period again.
+      - You can ask for the same date again after withdrawing or cancelling.
+
+      Regularization and overtime requests have no withdraw button. Leave and Comp-Off have their own
+      rules.
+
+      For HR Admins and Super Admins, Requests in the sidebar opens the HR ticket queue instead of their
+      own requests, so the Withdraw and Cancel buttons are not in their menu.
+
+  - knowledgeId: action.wfh.approve
+    type: ACTION
+    module: approvals
+    pageId: approvals
+    actionId: attendance.wfh.approve
+    version: 1
+    audience: [MANAGER, HR, ADMIN]
+    title: Approving Work From Home and Partial Day requests
+    synonyms:
+      - approve wfh
+      - reject work from home
+      - approve partial day
+      - approve only some days of a wfh request
+      - pending wfh requests
+      - wfh over the limit approval
+      - bulk approve wfh
+      - who approves work from home
+      - reason for the days not approved
+    body: |
+      Requests waiting on you are in the Approval Center, and under Pending Approvals on the Attendance
+      page.
+
+      Steps in the Approval Center:
+      1. Open the request. You see the dates, the reason, whether it falls on an office day and whether
+         it goes over the employee's limit.
+      2. For a request covering several days, every day has a tick box. Untick the days you do not want to
+         approve and write "Reason for the days not approved". The button then reads, for example,
+         "Approve 3 of 5 days".
+      3. Choose Approve, or Reject with a reason. Reject applies to the whole request.
+      4. To handle many requests, tick them and approve or reject them together.
+
+      Who can decide: the employee's reporting manager, and any HR Admin or Super Admin. You can never
+      decide your own request. A decided request cannot be decided again.
+
+      The employee is told the result, with your reason for any day you did not approve.
+
+      Good to know:
+      - Some requests never reach you, because the policy approves them automatically.
+      - A request on an office day always comes to a person.
+      - Requests on a blackout date are refused before they reach you.
+      - An approved Leaving Early request removes an Early Going penalty for that day.
+      - "Withdrawn and cancelled (last 60 days)" in the Approval Center shows what employees took back, and
+        their reasons.
+
+      A manager cannot call off a Work From Home day after approving it. The employee can cancel it for
+      today or later, and HR can cancel it for past days. HR can also recall a decision so that the
+      request is decided again.
+
+  - knowledgeId: action.wfh.hr-cancel
+    type: ACTION
+    module: wfh
+    pageId: approvals
+    actionId: attendance.wfh.hr-cancel
+    version: 1
+    audience: [HR, ADMIN]
+    title: Cancelling an employee's approved Work From Home or Partial Day as HR
+    synonyms:
+      - HR cancel wfh
+      - cancel an employee's work from home
+      - cancel a past wfh day
+      - remove approved wfh
+      - approved requests HR can cancel
+      - cancel partial day for an employee
+      - who withdrew their wfh
+      - wfh on blackout dates list
+    body: |
+      Employees can call off their own days for today or later. For days in the past only HR can do it,
+      and HR can also cancel upcoming ones.
+
+      Steps:
+      1. Open the Approval Center.
+      2. Find the card "Approved requests HR can cancel". It lists approved Work From Home and Partial
+         Day requests from the last 60 days, and upcoming ones.
+      3. Choose Cancel on the request.
+      4. Write a Reason. It is required.
+      5. Choose Cancel request.
+
+      The request becomes Cancelled, the day goes back to the employee's allowance, and the employee and
+      their manager are told.
+
+      Related cards on the same page:
+      - "Withdrawn and cancelled (last 60 days)": who withdrew or cancelled, when, whether it was before or
+        after approval, and the reason.
+      - "Approved Work From Home on blackout dates": days that were approved before a blackout was added.
+        They are not cancelled automatically. Decide each one and cancel it if the person must come in.
+
+      Who can do it: HR Admins and Super Admins, or a custom role with organisation-wide Approve on the
+      Work From Home & Partial Day permission. Managers can see withdrawn and cancelled requests of their
+      own team, but cannot cancel past days.
+
+  # ── Hybrid roster ─────────────────────────────────────────────────────────
+
+  - knowledgeId: page.wfh.hybrid-roster
+    type: PAGE
+    module: wfh
+    pageId: my-team
+    version: 1
+    audience: [MANAGER, HR, ADMIN]
+    title: Hybrid Roster - who is in the office and setting office days
+    synonyms:
+      - hybrid roster
+      - office days
+      - who is in the office this week
+      - who is working from home this week
+      - set team office days
+      - anchor days
+      - planned headcount
+      - make tuesday an office day
+      - mandatory office days
+    body: |
+      The Hybrid Roster shows where people plan to work each day of a week. Open My Team and choose the
+      Hybrid Roster tab.
+
+      To read it:
+      1. Move between weeks with Previous week, This week and Next week.
+      2. Look at Planned headcount for the number in the office and at home each day.
+      3. Read each person's days: Office, WFH, WFH pending, Leave, Off or Remote. A pending request still
+         counts as in the office until it is approved.
+
+      Managers see their own team. HR can use Show to pick Everyone, a team, a department or a location.
+
+      To set office days:
+      1. Choose who they are for.
+      2. Under Office days, select the weekdays when people are expected in.
+      3. Choose Save office days. Remove deletes a rule. Current rules are listed under "Office day rules".
+
+      Who can set what: a manager can set office days for their own team. "Only HR can set office days for
+      a department or a location."
+
+      If more than one rule covers a person, only the most specific is used: team first, then department,
+      then location.
+
+      What an office day does: it does not block Work From Home. The employee must give a reason, the
+      request always needs a person to approve it, and it is marked for the approver. People whose work
+      mode is Remote are exempt and appear as Remote. To forbid Work From Home completely on certain
+      dates, HR uses a blackout.
+
+      Employees cannot open this tab. They see the office-day message when they request Work From Home.
+      A custom role needs Approve on the Work From Home & Partial Day permission.
+
+  - knowledgeId: action.wfh.blackout
+    type: ACTION
+    module: wfh
+    pageId: my-team
+    actionId: wfh.blackout
+    version: 1
+    audience: [HR, ADMIN]
+    title: Adding a Work From Home blackout
+    synonyms:
+      - wfh blackout
+      - block work from home for a date
+      - everyone must be in the office
+      - no wfh during the event
+      - blackout dates
+      - stop work from home for a week
+      - town hall day no wfh
+      - remove a wfh blackout
+    body: |
+      A blackout is a period when nobody it covers may work from home, for example for a company event.
+
+      Steps:
+      1. Open My Team and choose the Hybrid Roster tab.
+      2. Choose Add blackout.
+      3. Set From and To.
+      4. Under Applies to, choose Whole organisation, a Location or a Department.
+      5. Write a Reason. It is required.
+      6. Choose Save blackout.
+
+      You can edit or remove a blackout later from the same place.
+
+      What it does:
+      - New Work From Home requests for those dates are refused with "Work From Home is not allowed on ...
+        Everyone is expected in the office then." No approver can override it.
+      - Work From Home already approved for those dates is not cancelled. The days are flagged and the
+        managers are told. They are listed in the Approval Center under "Approved Work From Home on
+        blackout dates".
+      - Partial Day requests are not affected.
+
+      Who can do it: HR Admins and Super Admins. Managers do not see the blackout controls. If a manager
+      wants people in on regular weekdays, they can set office days for their team instead.
+
+  # ── Policies ──────────────────────────────────────────────────────────────
+
+  - knowledgeId: action.wfh.policy-setup
+    type: ACTION
+    module: wfh
+    pageId: organization
+    actionId: wfh.policy
+    version: 1
+    audience: [HR, ADMIN]
+    title: Setting up a Work From Home policy
+    synonyms:
+      - create wfh policy
+      - work from home policy
+      - change wfh limit
+      - wfh days per month setting
+      - auto approve wfh
+      - wfh notice period setting
+      - partial day minutes per month
+      - allow backdated wfh
+      - wfh policies not loading
+      - restrict wfh on mondays
+      - make a wfh policy the default
+    body: |
+      Work From Home policies are in Organization Structure, Attendance Rules tab, on the Policies view.
+
+      Who can do it: people with Configure on the Shifts & Weekly Offs permission. By default that is only
+      Super Admins. An HR Admin sees the section, but the policies do not load without that permission.
+
+      To add one:
+      1. Choose New policy, or Duplicate from the "..." menu of an existing one.
+      2. Give it a Policy name and fill in the cards:
+         - Limits: Per week, Per month and Per year. Leave one blank for unlimited. Half days are allowed.
+         - Notice and back-dating: Minimum notice (days), counted in calendar or working days, and the
+           Back-dated window (days).
+         - Allowed durations: Full day, First half, Second half.
+         - Partial Day: Minutes per month (blank for unlimited), Minimum notice, and which of late arrival,
+           time off in the day and leaving early are allowed.
+         - Approval: Manager approves, Auto approve, or Auto approve within limits.
+         - Restricted days: weekdays that are never allowed, and the day before or after a holiday.
+         - When a limit is exceeded: Block the request, or Allow with a justification.
+      3. Choose Create policy, or Save policy when editing.
+
+      Saved changes apply to new requests straight away. Requests already sent are not touched.
+
+      The default policy covers everyone who has no other policy. Change it with Make default in the "..."
+      menu. The standard one starts with 2 days a month, 2 calendar days of notice, no past dates and
+      manager approval.
+
+      You cannot delete the default policy, a policy that has ever been assigned to someone, or one used by
+      an assignment rule.
+
+      Auto approve never applies to a Partial Day or to Work From Home on an office day.
+
+  - knowledgeId: action.wfh.policy-assign
+    type: ACTION
+    module: wfh
+    pageId: organization
+    actionId: wfh.policy-assign
+    version: 1
+    audience: [HR, ADMIN]
+    title: Giving employees a Work From Home policy, one by one or by rule
+    synonyms:
+      - assign wfh policy
+      - which wfh policy does an employee have
+      - wfh assignment rules
+      - give an employee more wfh days
+      - different wfh policy for a department
+      - bulk assign wfh policy
+      - end a wfh policy assignment
+      - wfh policy history
+      - wfh policy by location
+    body: |
+      This is in Organization Structure, Attendance Rules tab, under Work From Home policies. It needs
+      Configure on the Shifts & Weekly Offs permission, which only Super Admins have by default.
+
+      Which policy a person gets, in this order:
+      1. A policy assigned to them directly.
+      2. The first assignment rule that matches them.
+      3. The default policy.
+      The policy in effect on the day being requested is the one that counts.
+
+      To assign directly:
+      1. Open the Employees view. Filter by Policy, or by How: Assigned, By rule or Default.
+      2. Choose Assign for one person, or tick several and choose Assign policy.
+      3. Choose the Policy and the From date. Until is optional.
+      4. Save.
+      End current assignment returns people to a rule or the default. History shows a person's past and
+      future assignments, lets you check the policy in effect on any date, and lets you edit, end or
+      remove an entry.
+
+      To assign by rule:
+      1. Open Assignment rules and choose Add rule.
+      2. Name it, choose the policy, and set at least one condition: Department, Location, Shift,
+         Employment type or Grade. All conditions in a rule must match.
+      3. Put the rules in order with the up and down arrows. They are read from the top, and the first match
+         is used.
+
+      Rules are checked again when you change them, and when an employee's details change. A direct
+      assignment always wins over a rule.
+
+      Managers and employees cannot change which policy applies. Employees see the effect in the Work From
+      Home window, under Remaining balance and View Details.

@@ -1,7 +1,9 @@
 package com.nforce.onehr.ai.navigation;
 
+import com.nforce.onehr.ai.SeedAuthorities;
 import com.nforce.onehr.ai.contract.PageReference;
 import com.nforce.onehr.ai.contract.ShellRole;
+import com.nforce.onehr.security.PermissionCatalogue;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -11,7 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -22,20 +24,15 @@ import java.util.regex.Pattern;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Asserts the AI page registry still matches the real sidebar in
- * {@code frontend/src/lib/nav.config.ts}.
+ * Asserts the AI page registry still matches the real sidebar.
  *
- * <p>This is the drift guard the whole navigation story rests on. The registry is a hand
- * transcription of a frontend TypeScript file that no backend code imports, so nothing else would
- * ever notice the two diverging. The failure mode is quiet and bad: someone adds, renames or
- * re-scopes a nav item, the registry keeps describing the old world, and the assistant starts
- * confidently offering a page a role cannot reach or naming it something the sidebar does not.
- *
- * <p>So this test parses nav.config.ts as text and compares it to the loaded registry. Parsing
- * another language with a regex is normally a poor idea; here it is the cheapest way to make a
- * cross-stack invariant enforceable, and it is deliberately brittle in the safe direction - if the
- * shape of nav.config.ts changes enough to break the parse, the self-check below fails loudly
- * rather than silently matching nothing.
+ * <p>The sidebar is {@code frontend/src/lib/access.ts#visibleNavItems}: every page in
+ * {@code nav.config.ts}, minus roadmap items and {@code masters}, whose route requirement in
+ * permission-catalogue.yml the user's permissions meet. The per-role {@code NAV} lists are only a
+ * fallback before permissions load; comparing against them once hid eight pages from Super Admins.
+ * So this test takes the page keys from nav.config.ts, the requirements from the catalogue and each
+ * role's grants from the migrations. Labels follow permissions too ({@code navLabel}) and are
+ * checked where that function lives: {@code frontend/src/lib/ai/registryLabels.test.ts}.
  */
 class PageRegistryParityTest {
 
@@ -70,90 +67,70 @@ class PageRegistryParityTest {
     }
 
     @Test
-    void everyNavItemHasARegistryEntryForThatRole() {
+    void everyPageInARolesSidebarHasARegistryEntryForThatRole() {
         Map<ShellRole, Set<String>> missing = new EnumMap<>(ShellRole.class);
-
-        navByRole.forEach((role, items) -> {
-            Set<String> absent = new LinkedHashSet<>();
-            items.keySet().forEach(key -> {
-                if (registry.find(key, role).isEmpty()) absent.add(key);
-            });
+        for (ShellRole role : ShellRole.values()) {
+            Set<String> absent = new TreeSet<>(sidebar(role));
+            absent.removeIf(key -> registry.find(key, role).isPresent());
             if (!absent.isEmpty()) missing.put(role, absent);
-        });
-
+        }
         assertThat(missing)
-                .as("nav.config.ts has items the AI page registry does not describe for that role. "
-                        + "Add them to ai-knowledge/pages/registry.yaml.")
+                .as("These pages are in the role's sidebar but not in ai-knowledge/pages/registry.yaml for it.")
                 .isEmpty();
     }
 
     @Test
-    void everyRegistryEntryCorrespondsToARealNavItemForThatRole() {
+    void everyRegistryEntryIsInThatRolesSidebarOrBehindAPermission() {
         Map<ShellRole, Set<String>> phantom = new EnumMap<>(ShellRole.class);
-
         for (ShellRole role : ShellRole.values()) {
-            Set<String> extra = new LinkedHashSet<>();
+            Set<String> extra = new TreeSet<>();
             for (PageReference ref : registry.forRole(role)) {
-                // Pages explicitly flagged as non-nav (profile, notifications) are reached from the
-                // top bar rather than the sidebar, so their absence from NAV is expected.
-                if (isNonNavPage(ref.getPageId())) continue;
-                if (!navByRole.get(role).containsKey(ref.getPageId())) extra.add(ref.getPageId());
+                // Placeholders are described but never offered; a gated page (HR Admin and payroll) is
+                // withheld by PageRegistry#reachable until the permission is granted.
+                if (isNonNavPage(ref.getPageId()) || ref.isPlaceholder() || !ref.getPermissions().isEmpty()) continue;
+                if (!sidebar(role).contains(ref.getPageId())) extra.add(ref.getPageId());
             }
             if (!extra.isEmpty()) phantom.put(role, extra);
         }
-
-        assertThat(phantom)
-                .as("The AI page registry claims pages a role cannot actually see in nav.config.ts. "
-                        + "The assistant would offer navigation the sidebar cannot honour.")
-                .isEmpty();
-    }
-
-    @Test
-    void registryLabelsMatchTheSidebarExactly() {
-        Map<String, String> mismatches = new LinkedHashMap<>();
-
-        for (ShellRole role : ShellRole.values()) {
-            for (PageReference ref : registry.forRole(role)) {
-                if (isNonNavPage(ref.getPageId())) continue;
-                NavItem navItem = navByRole.get(role).get(ref.getPageId());
-                if (navItem == null) continue; // covered by the phantom-page test above
-                if (!navItem.label().equals(ref.getLabel())) {
-                    mismatches.put(role + "/" + ref.getPageId(),
-                            "registry=" + ref.getLabel() + " nav=" + navItem.label());
-                }
-            }
-        }
-
-        assertThat(mismatches)
-                .as("Registry labels must match the sidebar verbatim, or the assistant will tell "
-                        + "users to click something that is not called that. This matters most for "
-                        + "the role-polymorphic pages (requests, audit) where one route legitimately "
-                        + "has two different names.")
-                .isEmpty();
+        assertThat(phantom).as("The assistant would offer pages these roles do not have.").isEmpty();
     }
 
     @Test
     void placeholderFlagMatchesPhaseTwoInNavConfig() {
-        Map<String, String> wrong = new LinkedHashMap<>();
-
-        for (ShellRole role : ShellRole.values()) {
-            for (PageReference ref : registry.forRole(role)) {
-                if (isNonNavPage(ref.getPageId())) continue;
-                NavItem navItem = navByRole.get(role).get(ref.getPageId());
-                if (navItem == null) continue;
-                boolean navSaysPlaceholder = navItem.phase() > 1;
-                if (navSaysPlaceholder != ref.isPlaceholder()) {
-                    wrong.put(role + "/" + ref.getPageId(),
-                            "registry placeholder=" + ref.isPlaceholder() + " navPhase=" + navItem.phase());
-                }
+        Map<String, Integer> phases = allNavItems();
+        for (String pageId : registry.allPageIds()) {
+            if (isNonNavPage(pageId)) continue;
+            assertThat(phases).as("registry page that nav.config.ts does not have").containsKey(pageId);
+            for (ShellRole role : ShellRole.values()) {
+                registry.find(pageId, role).ifPresent(ref -> assertThat(ref.isPlaceholder())
+                        .as("placeholder flag of %s", pageId).isEqualTo(phases.get(pageId) > 1));
             }
         }
+    }
 
-        assertThat(wrong)
-                .as("A page shipped since the registry was written would still be refused as a "
-                        + "navigation target, and a page rolled back to Phase 2 would be offered "
-                        + "even though it renders a placeholder.")
-                .isEmpty();
+    /** What {@code visibleNavItems} shows a holder of this role's seeded permissions. */
+    private static Set<String> sidebar(ShellRole role) {
+        Set<String> authorities = SeedAuthorities.ofRoles(role.name());
+        Map<String, List<String>> requires = new TreeMap<>();
+        PermissionCatalogue.loaded().routes().forEach(r -> requires.put(r.path().substring(1), r.requires()));
+
+        Set<String> keys = new TreeSet<>();
+        allNavItems().forEach((key, phase) -> {
+            if (phase > 1 || key.equals("masters")) return;
+            if (key.equals("governance")) { // Account Owners only, who are Super Admins
+                if (role == ShellRole.SUPER_ADMIN) keys.add(key);
+                return;
+            }
+            List<String> any = requires.get(key);
+            if (any == null || any.stream().anyMatch(authorities::contains)) keys.add(key);
+        });
+        return keys;
+    }
+
+    private static Map<String, Integer> allNavItems() {
+        Map<String, Integer> phases = new TreeMap<>();
+        navByRole.values().forEach(items -> items.values().forEach(i -> phases.put(i.key(), i.phase())));
+        return phases;
     }
 
     @Test
@@ -178,9 +155,9 @@ class PageRegistryParityTest {
         // frontend sidebar and route guard now read (GET /api/me/access-catalogue); drift would offer a page
         // the sidebar hides, or hide one it shows. Only single-segment routes are sidebar pages.
         Map<String, Set<String>> frontend = new TreeMap<>();
-        for (var route : com.nforce.onehr.security.PermissionCatalogue.loaded().routes()) {
+        for (var route : PermissionCatalogue.loaded().routes()) {
             String key = route.path().substring(1);
-            if (!key.contains("/")) frontend.put(key, new TreeSet<>(route.requires()));
+            if (!key.contains("/") && !key.equals("masters")) frontend.put(key, new TreeSet<>(route.requires()));
         }
         assertThat(frontend).as("catalogue routes").containsKey("approvals").hasSizeGreaterThan(10);
         assertThat(frontend.get("approvals")).hasSize(8);

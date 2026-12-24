@@ -4,7 +4,7 @@ import java.util.Arrays;
 import java.util.Optional;
 
 /**
- * The four UI roles the OneHR sidebar is keyed by, mirroring the frontend union in
+ * The four standard UI roles, mirroring the frontend union in
  * {@code nav.config.ts} ({@code Employee | Manager | HR Admin | Super Admin}).
  *
  * <p><strong>Why this exists alongside {@link AudienceBucket}, which has the same four values:</strong>
@@ -15,19 +15,13 @@ import java.util.Optional;
  *       ({@code RoleUtils.audienceBuckets}). An HR Admin genuinely holds HR <em>and</em> EMPLOYEE,
  *       so their bucket set is {@code {HR, EMPLOYEE\}}. That is the right filter for knowledge
  *       retrieval, because it mirrors how Help and Guidance decides who may read an article.</li>
- *   <li>{@code ShellRole} is a <em>single</em> value chosen by priority. The frontend renders
- *       {@code NAV[toShellRole(user.role)]} and nothing else, so a page is reachable only if it is
- *       in that one role's nav list.</li>
+ *   <li>{@code ShellRole} is a <em>single</em> value chosen by priority. It picks which wording of a
+ *       page a user gets; the page itself opens on the user's permissions, as in the sidebar
+ *       ({@code access.ts#visibleNavItems}).</li>
  * </ul>
  *
- * <p>Using buckets to authorise navigation would be a real bug, not a nuance: an HR Admin carries
- * the EMPLOYEE bucket, so any page tagged EMPLOYEE would look reachable to them. A Super Admin
- * (buckets {@code {ADMIN, EMPLOYEE\}}) would be offered {@code my-team}, which is in the Employee,
- * Manager and HR Admin navs but <em>not</em> theirs. The assistant would emit a navigation action
- * the sidebar cannot honour, and because Shell falls back to the dashboard nav item for an unknown
- * path and still renders the outlet, the user would land on a page with no matching nav entry.
- *
- * <p>So: retrieval filters on buckets; navigation authorises on {@code ShellRole}.
+ * <p>So: retrieval filters on buckets; navigation uses {@code ShellRole} plus permissions - see
+ * {@code PageRegistry#reachable}.
  */
 public enum ShellRole {
     EMPLOYEE("Employee"),

@@ -1,0 +1,1596 @@
+# Payroll: Payroll Runs, Payroll Setup, Statutory Compliance, Payroll Reports and LOP Reversal.
+# Authored from PayrollRunService, PayrollRunReviewService, PayrollLopCalculationService, LeaveDebtService,
+# PayrollRunSettlementService, SalaryHoldService, ArrearsService, PayrollOutcomeService, PayrollRunPayRegisterService,
+# LopReversalService, StatutoryDeductionService, StatutoryRuleService, EmployeeCompensationService, SalaryStructureService,
+# SalaryComponentService, PayslipSettingsService and the screens under frontend/src/pages/payroll.
+# Payroll is a Super Admin module by default (HR Admin does not hold it), hence audience [ADMIN].
+# The employee's own My Finances and the Employee Finances console are covered elsewhere.
+knowledge:
+
+  - knowledgeId: faq.payroll.who-can
+    type: FAQ
+    module: payroll
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Who runs payroll and who can see salaries
+    synonyms:
+      - who runs payroll
+      - can HR see my salary
+      - can my manager see my payslip
+      - why can't I open Payroll Runs
+      - I don't see the payroll menu
+      - give HR access to payroll
+      - who can fix my salary
+      - my payslip is wrong who do I tell
+      - my loss of pay is wrong
+      - why is my payslip not visible yet
+    body: |
+      Payroll (Payroll Runs, Payroll Setup, Statutory Compliance, Payroll Reports and LOP Reversal)
+      is a Super Admin area by default.
+
+      - Employees and Managers do not have the Payroll menu. A Manager cannot see a team member's
+        salary or payslips.
+      - HR Admins do not have it by default either. If the Payroll menu is missing for an HR Admin,
+        that is the normal setup, not a fault.
+      - Access can be given to a role with the Payroll permission on Roles & Permissions. View lets
+        someone open runs and reports; Configure lets them make changes. By default payroll is a
+        protected permission: only an Account Owner, or a person an Account Owner has allowed to do
+        so, can add it to a role. An Account Owner can also limit it for Super Admins.
+
+      Your own pay is always in My Finances, whatever your role.
+
+      If your latest payslip is not there: it appears only after payroll for that month has been
+      locked and the payslip has been released to you. The app does not send a notification when a
+      payslip is released.
+
+      If your payslip or loss of pay looks wrong: you cannot change it yourself, and there is no
+      dispute button for payroll. Check your attendance and leave for the month first, then raise an
+      HR service request with the Payroll topic. The payroll team can correct a month that is not
+      locked yet, or put a correction into a later month.
+
+  - knowledgeId: workflow.payroll.run
+    type: WORKFLOW
+    module: payroll
+    pageId: payroll-runs
+    version: 1
+    audience: [ADMIN]
+    title: Running payroll for a month, from start to finish
+    synonyms:
+      - how do I run payroll
+      - payroll process steps
+      - monthly payroll checklist
+      - generate payroll
+      - payroll run statuses
+      - what does Open Processed Locked mean
+      - submit payroll for approval
+      - approve and disburse payroll
+      - do salaries for this month
+      - payroll cycle overview
+    body: |
+      A payroll run is one month (pay cycle) for one pay group. It has three statuses:
+      - OPEN: the month is open for input. Nothing has been calculated.
+      - PROCESSED: payslips have been calculated. You can still change inputs and process again.
+      - LOCKED: final. Every input is read-only, and payslips and payments become available.
+
+      There is no submit, approve or disburse stage, and no second person has to approve the run.
+      Locking is the final step.
+
+      The usual order:
+      1. Payroll Runs: choose the Pay Group and click the month to open it.
+      2. Work through the six cards in the Run Payroll panel:
+         1) Leave, Attendance & Payable Units
+         2) New Joinees & Exits
+         3) Bonus, Salary Revisions & Overtime
+         4) Reimbursement, Adhoc Payment, Deduction
+         5) Salaries on Hold & Arrears
+         6) Override (PT, ESI, PF, TDS, LWF)
+      3. Click Process Payroll.
+      4. Click Review all employees to check the Pay Register, and check the Pre-Approval Summary
+         (On Hold, Needs Attention, net pay changes since last month).
+      5. Decide again any No Attendance days and attendance penalties. Processing puts them back to
+         pending, and they must be decided before you can lock.
+      6. Click Lock Payroll, then Confirm & Lock.
+      7. In Payroll Outcome, release the payslips and manage the payments.
+
+      Finishing the six steps is optional. Mark as Complete is only a tracker: incomplete steps are
+      listed when you lock but do not stop you.
+
+      Who can do it: Super Admins by default, or a role with the Payroll permission. View is enough
+      to look; Configure is needed to change anything.
+
+  - knowledgeId: action.payroll.open-month
+    type: ACTION
+    module: payroll
+    pageId: payroll-runs
+    actionId: payroll.open
+    version: 1
+    audience: [ADMIN]
+    title: Opening a payroll month
+    synonyms:
+      - open a payroll month
+      - start a new payroll run
+      - create payroll run
+      - payroll for next month
+      - month says not yet due
+      - upcoming month greyed out
+      - find an old payroll run
+      - no payroll runs for this pay group yet
+      - previous financial year payroll
+    body: |
+      1. Go to Payroll > Payroll Runs.
+      2. Pick the Pay Group at the top right.
+      3. In the row of twelve months, click the month. Use the arrows to move to the previous or next
+         financial year (April to March).
+      4. The month opens and its run page appears. You see "Month opened".
+
+      What the month cards mean:
+      - Completed: that run is locked.
+      - Current: the month being worked on.
+      - Upcoming / "Not yet due": the cycle has not started, so it cannot be opened yet.
+
+      Opening a month calculates no pay. It sets the status to Open and prepares the Leave and
+      Attendance review lists so you can start on the steps. Clicking a month that is already open
+      just takes you back to the same run; a second run for the same month is never created.
+
+      The dates of the month come from the pay group's Cycle Start Day and Cycle End Day.
+
+      The All Runs table lists every run with its Cycle, Status, Employees, Gross, Deductions, Net
+      and Created date. Click a row to open it. The tiles show Total Runs, In Progress, Locked and
+      Latest Net Pay.
+
+      If you see "No pay groups configured yet.", add a pay group in Payroll Setup > Pay Groups first.
+
+      You need the Payroll permission with Configure to open a month. With View only you can look at
+      months that are already open. A run cannot be deleted.
+
+  - knowledgeId: action.payroll.process
+    type: ACTION
+    module: payroll
+    pageId: payroll-runs
+    actionId: payroll.process
+    version: 1
+    audience: [ADMIN]
+    title: Process Payroll, and processing again
+    synonyms:
+      - process payroll
+      - calculate payslips
+      - regenerate payroll
+      - recalculate everyone
+      - can I run payroll twice
+      - someone is missing from payroll
+      - employee has no payslip
+      - no employees have compensation effective
+      - bring changes into the payslips
+      - payroll calculated wrong amount
+    body: |
+      Open the run and click Process Payroll in the Run Payroll panel. It calculates a payslip for
+      everyone and moves the run to Processed.
+
+      You can process as many times as you like until the run is locked. Each pass replaces all the
+      payslips with a fresh calculation. Most changes you make in the steps reach the payslips only
+      when you process again (or use Recalculate payslip for one person).
+
+      Who is included: everyone who has compensation in force at the end of the cycle and was
+      employed during it. The run includes them whichever pay group their compensation was assigned
+      under, so if you keep more than one pay group, check the employee list before you lock.
+
+      Who is left out:
+      - No compensation assigned yet, or it starts after the cycle ends.
+      - Joining date after the cycle, or last working day before it.
+      - On a Processing Hold.
+      - A joiner or leaver set to "Pay as arrears next month".
+      If nobody at all has compensation, processing stops with "No employees have compensation
+      effective for cycle...".
+
+      How pay is worked out:
+      - Each component's yearly amount is divided by 12 and rounded to whole rupees.
+      - Components marked "Prorate on LOP" are reduced to (days employed minus loss of pay days)
+        divided by the days in the cycle.
+      - Bonuses, ad-hoc payments and deductions, overtime and arrears are added in full.
+      - PF, ESI and Professional Tax follow your organisation's statutory rules. TDS and Labour
+        Welfare Fund are only what you type in the Override step.
+      - Recurring payments and leave encashments waiting for payroll are added automatically.
+
+      After every processing, two things need another look:
+      - No Attendance decisions and attendance penalty acknowledgements go back to pending. The
+        payslips do use what you had decided before processing, but you must decide them again before
+        locking. If you then process once more, decide them first, or the loss of pay days you marked
+        are not counted.
+      - Arrears are added by the first processing after they were created. If you process again, check
+        in the Pay Register that the Arrears line is still there; if not, add the amount as an ad-hoc
+        payment.
+
+      A locked run cannot be processed: "Run is LOCKED — unlock it before processing again".
+
+  - knowledgeId: action.payroll.lock
+    type: ACTION
+    module: payroll
+    pageId: payroll-runs
+    actionId: payroll.lock
+    version: 1
+    audience: [ADMIN]
+    title: Locking payroll, and why it will not lock
+    synonyms:
+      - lock payroll
+      - finalise payroll
+      - cannot lock payroll
+      - review step still has pending items
+      - lock button is greyed out
+      - only a processed run can be locked
+      - approve payroll
+      - needs attention list
+      - reconciliation mismatch
+      - process the payroll again before locking
+    body: |
+      1. Open the run. It must be Processed.
+      2. Click Lock Payroll. A summary shows incomplete steps, draft Full & Final settlements, who
+         needs attention and how net pay changed since last month.
+      3. Click Confirm & Lock.
+
+      Locking makes every input read-only and opens Payroll Outcome (payslips, payments and
+      statutory totals). It does not send payslips or pay anyone by itself.
+
+      These stop you from locking:
+      - "Only a PROCESSED run can be locked": click Process Payroll first.
+      - "Cannot lock — the "Leave Applied" review step still has pending items": attendance
+        penalties in the Leave Applied tab still need approving or rejecting. Pending leave requests
+        do not block locking.
+      - "Cannot lock — the "No Attendance" review step still has pending items": decide each day.
+      - "Cannot lock — the "Leave Debts" review step still has pending items": mark each as LOP or
+        waive it.
+      - "Leave debt decisions changed after the payroll was processed" or "A leave debt changed since
+        the payroll was processed": process the payroll again.
+      - "Reconciliation mismatch": process the payroll again.
+
+      Tip: decide the leave debts, process, then decide the No Attendance days and penalties again
+      (processing puts those two back to pending), and lock without processing in between.
+
+      These are warnings only and do not stop you:
+      - Steps not marked complete.
+      - A Full & Final settlement that is still a draft (it will not be in this payroll).
+      - Needs Attention for a missing bank account number, IFSC code or PAN. Someone without an
+        account number or IFSC code is left out of the bank transfer file, so fix this before paying.
+
+      Nobody else has to approve, and employees are not notified when a run is locked.
+
+  - knowledgeId: action.payroll.unlock
+    type: ACTION
+    module: payroll
+    pageId: payroll-runs
+    actionId: payroll.unlock
+    version: 1
+    audience: [ADMIN]
+    title: Unlocking or correcting a locked month
+    synonyms:
+      - unlock payroll
+      - roll back payroll
+      - undo a payroll run
+      - fix a locked month
+      - change payroll after lock
+      - cannot unlock later month locked
+      - rollback whole run
+      - reopen last month's payroll
+      - correct a mistake in a past payslip
+    body: |
+      To change a locked month:
+      1. Open the run and click Unlock at the top.
+      2. Type the reason (required) and confirm.
+      3. The run goes back to Processed. Change what you need, click Process Payroll, decide the
+         pending reviews again and lock.
+
+      Unlock is blocked with "Cannot unlock: a later month for this pay group is already LOCKED".
+      Unlock the later month first, or leave the old month alone and correct it going forward.
+
+      What unlocking does:
+      - Every unlock, with its reason and who did it, stays in the Activity panel.
+      - Leave days that were given back when leave debts were settled are owed again until you lock.
+      - While the run is unlocked, employees cannot see that month's payslip.
+      - Processing again rebuilds every payslip, so release the payslips and mark the payments as
+        paid again after the new lock. Note who was already paid before you unlock.
+
+      Correcting without unlocking:
+      - Pay should have changed earlier: revise the salary with the earlier effective date. The
+        difference is added as arrears.
+      - Unpaid leave that should not have counted: cancelling that leave after the month is locked
+        creates arrears for the next payroll.
+      - Wrong loss of pay: record it on the LOP Reversal page, then pay the amount as an ad-hoc
+        payment in the next run.
+      - Any other amount: add an ad-hoc payment or an ad-hoc deduction in the next run.
+
+      There is no button that deletes a run or puts it back to Open. To redo only one person in a
+      Processed run, use Recalculate payslip in the Pay Register.
+
+  - knowledgeId: page.payroll.steps
+    type: PAGE
+    module: payroll
+    pageId: payroll-runs
+    version: 1
+    audience: [ADMIN]
+    title: The six payroll input steps and what each is for
+    synonyms:
+      - six payroll steps
+      - mark as complete payroll step
+      - what goes in which payroll step
+      - step went back to in progress
+      - payroll run page
+      - run payroll panel
+      - save and continue payroll
+      - where do I add a bonus in payroll
+      - payroll step is read only
+    body: |
+      Open a run and use the cards in the Run Payroll panel. Each card has its own sub-steps.
+
+      1. Leave, Attendance & Payable Units: Leave Applied, No Attendance, Leave Debts, LOP Summary,
+         LOP Reversal, Payable Units. Settles how many days each person is paid for.
+      2. New Joinees & Exits: New Joinees, Employee in Exit Process, Full & Final Settlement. Decides
+         how people who joined or left this cycle are paid.
+      3. Bonus, Salary Revisions & Overtime: Bonus, Salary Revision, Overtime.
+      4. Reimbursement, Adhoc Payment, Deduction: Claims / Expenses, Adhoc Payments, Adhoc Deductions.
+      5. Salaries on Hold & Arrears: Processing Hold, Payout Hold, Arrears.
+      6. Override (PT, ESI, PF, TDS, LWF): replace the calculated amount for one person. The PT tab is
+         hidden when Professional Tax is switched off for your organisation.
+
+      Moving around: Back and Save & Continue go between sub-steps, and Save & Close returns to the
+      run. Your changes are saved as you make them. On the last sub-step, Mark as Complete ticks the
+      step off.
+
+      The panel shows how many of the 6 steps are completed, and each card shows Not started, In
+      progress or Completed with the last person who changed it. Completing steps is optional.
+      Changing anything in a completed step puts it back to In progress.
+
+      Everything is read-only when the run is locked, or if you have only View on the Payroll
+      permission.
+
+      Also on the run page: Total Employees with joiners and exits, Calendar Days, the total payroll
+      cost compared with last month, the Pre-Approval Summary, and an Activity list of when the month
+      was opened, processed, locked and unlocked.
+
+  - knowledgeId: action.payroll.review-leave-attendance
+    type: ACTION
+    module: payroll
+    pageId: payroll-runs
+    actionId: payroll.review-attendance
+    version: 1
+    audience: [ADMIN]
+    title: Reviewing Leave Applied and No Attendance in payroll
+    synonyms:
+      - leave applied payroll review
+      - no attendance review
+      - mark LOP for absent day
+      - deduct from leave in payroll
+      - approve leave from payroll
+      - attendance penalty in payroll
+      - days with no attendance and no leave
+      - bulk decide absences
+      - my decisions disappeared after processing
+      - employee was absent without leave
+    body: |
+      Both lists are in step 1, Leave, Attendance & Payable Units.
+
+      Leave Applied shows the leave requests in the cycle, paid and unpaid, plus attendance penalties
+      (listed as "Attendance penalty").
+      1. Use the approve or reject icon on a row, or tick several and choose Approve Selected or
+         Reject Selected. Rejecting needs a reason.
+      2. Approving or rejecting leave here changes the real leave request, with the normal leave rules.
+      3. Approving a penalty confirms its loss of pay. Rejecting it cancels the penalty.
+      Penalties must be decided before you can lock. Pending leave requests do not block the lock.
+
+      No Attendance lists working days with neither attendance nor leave, for people who still have
+      paid leave available. Click Decide (or tick several and use Decide Selected):
+      - Mark LOP: the day is not paid.
+      - Deduct From Leave: choose the leave type. The day is paid, but this is only a note in payroll:
+        it does not reduce the employee's leave balance. If the balance should go down, the leave has
+        to be applied for or adjusted in Leave.
+      - No Action: the day is paid. A comment is required.
+
+      People with no paid leave left do not appear in this list: their absent days count as loss of
+      pay automatically. The LOP Summary shows them.
+
+      Your decisions reach the payslips at the next Process Payroll. Processing uses what you decided
+      and then puts the No Attendance days and penalties back to pending, so decide them the same way
+      once more before locking. If you decide Mark LOP only after processing, that day is not in the
+      payslip until you process again.
+
+      If the employee did work that day, a corrected attendance record is better than No Action: once
+      it is approved, the day drops off the list at the next processing.
+
+  - knowledgeId: action.payroll.leave-debts
+    type: ACTION
+    module: payroll
+    pageId: payroll-runs
+    actionId: payroll.leave-debts
+    version: 1
+    audience: [ADMIN]
+    title: Leave debts in payroll (leave taken in advance that will never be credited)
+    synonyms:
+      - leave debt
+      - negative leave balance payroll
+      - leave taken in advance not credited
+      - waive leave debt
+      - recover advance leave from salary
+      - decide leave debt
+      - leave no longer covered
+      - employee owes leave days
+    body: |
+      A leave debt is paid leave someone took in advance whose credits will never arrive, because a
+      credit was paused, their leave plan changed or the leave type no longer applies to them. A
+      balance that is below zero but will be covered by the credits still to come this year is not a
+      debt.
+
+      1. In the run, open step 1 and go to Leave Debts.
+      2. Open the action on the row and choose:
+         - Mark LOP: the days are deducted from this run's salary as loss of pay.
+         - Waive: no deduction. A reason is required.
+      3. Click Save Decision.
+      4. Click Process Payroll again. Decisions are included only from the next processing, and the run
+         cannot be locked until you have processed after deciding.
+
+      Every leave debt must be decided before the run can be locked.
+
+      What happens next:
+      - When the run is locked, the employee's leave balance gets those days back, whether the debt was
+        deducted or waived.
+      - If the run is unlocked, the days are owed again until it is locked once more.
+      - Your decision is kept when you process again, as long as the number of days has not changed. If
+        it has, the debt comes back as pending.
+
+      Employees who have a last working day are not listed here: their leave is settled in the Full &
+      Final settlement.
+
+      When approved future leave loses its cover, the employee and their manager get a notification
+      saying it may be reviewed in payroll. Cancelling that leave avoids the debt.
+
+  - knowledgeId: action.payroll.lop
+    type: ACTION
+    module: payroll
+    pageId: payroll-runs
+    actionId: payroll.override-lop
+    version: 1
+    audience: [ADMIN]
+    title: How loss of pay (LOP) is counted, and changing it for one person
+    synonyms:
+      - LOP calculation
+      - loss of pay days
+      - how is LOP worked out
+      - override LOP
+      - change loss of pay days
+      - LOP summary
+      - payable days
+      - recompute LOP
+      - why was salary cut
+      - proration factor
+    body: |
+      Loss of pay days for a cycle are the total of:
+      - approved unpaid leave that starts in the cycle,
+      - attendance penalties that carry loss of pay and have not been cancelled,
+      - absent days of people who have no paid leave left (automatic),
+      - days you marked as LOP in the No Attendance review,
+      - leave debts you marked as LOP.
+
+      Where to see it, in step 1 of the run:
+      - LOP Summary: Unpaid Leave, Penalties, No Attendance, Final LOP Days and any Override with who
+        made it.
+      - Payable Units: Cycle Days, Employed Days, LOP Days, Payable Days and Proration Factor. It fills
+        in after the first Process Payroll.
+      Payable days are the days employed in the cycle minus the loss of pay days.
+
+      To set the loss of pay days for one person (the run must be processed and not locked):
+      1. Click Review all employees to open the Pay Register.
+      2. Click View on the employee's row.
+      3. Click Override LOP, enter the days and a reason, and save. Leave the days blank to remove an
+         override and go back to the calculated figure.
+      4. Click Recalculate payslip, or process the payroll again, to bring it into the pay.
+
+      Recompute LOP refreshes the calculated figure from current leave and attendance. It also needs
+      Recalculate payslip or Process Payroll before the pay changes. An override wins over the
+      calculated figure and stays when you process again.
+
+      Good to know: unpaid leave that runs across two cycles is counted in the cycle where it starts.
+      Check those people and use an override if the split matters.
+
+      Only components marked "Prorate on LOP" are reduced. For a month that is already locked, see LOP
+      Reversal.
+
+  - knowledgeId: action.payroll.joiners-exits
+    type: ACTION
+    module: payroll
+    pageId: payroll-runs
+    actionId: payroll.joiners-exits
+    version: 1
+    audience: [ADMIN]
+    title: Paying joiners and leavers, and Full & Final in payroll
+    synonyms:
+      - new joiner salary
+      - joined mid month pay
+      - leaver final salary
+      - full and final settlement in payroll
+      - F&F payroll
+      - hold salary of exiting employee
+      - pay as arrears next month
+      - pay action
+      - settlement missing from payslip
+      - prorated salary for new employee
+    body: |
+      Step 2, New Joinees & Exits, lists people who joined during the cycle and people whose last
+      working day falls in it. Salary for the part of the month they were employed is worked out
+      automatically.
+
+      For each person choose a Pay Action, and add Comments if useful:
+      - Pay this month: paid normally.
+      - Hold salary: the payslip is calculated but the payment is withheld (a payout hold is placed).
+      - Pay as arrears next month: no payslip this month. What they would have earned becomes arrears
+        for the next payroll.
+      The choice applies at the next Process Payroll. Only people who joined or left within this cycle
+      are listed; for anyone else use step 5, Salaries on Hold & Arrears.
+
+      Employee in Exit Process also shows leave to encash or recover.
+
+      Full & Final Settlement is a read-only list of the exit cases in this cycle. Settlements are
+      prepared and finalised in the Exit module, not here:
+      - A finalised settlement is added at Process Payroll as separate payslip lines starting "F&F - ".
+        The final month's salary and statutory deductions are already in the payslip, so they are not
+        added twice.
+      - A draft settlement is left out. The lock summary warns you about it but does not stop you. To
+        include it, finalise it and process again.
+
+      If processing stops because the salary component "Full & Final Settlement" or "Full & Final
+      Recovery" is missing or inactive, activate it in Payroll Setup > Salary Components and process
+      again.
+
+      After the run is locked you can email the statements: Payroll Outcome > Manage Payslips > F&F
+      Statements > Send by email. They go to the leaver's personal email address, so it must be on file.
+
+  - knowledgeId: action.payroll.bonus
+    type: ACTION
+    module: payroll
+    pageId: payroll-runs
+    actionId: payroll.bonus
+    version: 1
+    audience: [ADMIN]
+    title: Paying a bonus, one by one or from a file
+    synonyms:
+      - add a bonus
+      - pay bonus with salary
+      - import bonuses
+      - bonus excel upload
+      - bonus to all employees
+      - bonus payout date
+      - diwali bonus
+      - bulk bonus
+      - bonus import error
+    body: |
+      Bonuses are in step 3 of the run, Bonus, Salary Revisions & Overtime > Bonus.
+
+      One person: click Add Bonus, choose the Employee and Component, enter the Amount and Reason, and
+      add it. All four are needed.
+
+      Everyone: click Add to All, choose the component, the amount per employee and a reason. Anyone who
+      already has that component in this run is skipped.
+
+      From a file (also under Payroll Setup > Employee Compensation > Import Bonuses):
+      1. Click Import Bonuses. Choose the pay group, the bonus component and a default reason, download
+         the template and upload your file.
+      2. Match Columns: Employee Code, Bonus Amount, Payout Date and Reason.
+      3. Preview Data shows which rows are ready and which will be skipped, with the reason. Confirm.
+      Each row goes into the month its payout date falls in. That month must already be open and not
+      locked. Common row errors: unknown employee code, invalid amount, invalid date (use yyyy-mm-dd or
+      dd-mm-yyyy), missing reason, or no open run covers the date.
+
+      Rules:
+      - The amount is paid in full. It is never reduced for loss of pay or for joining mid-month.
+      - Only active components of type Ad-hoc Earning can be chosen. Create one in Payroll Setup > Salary
+        Components if the list is empty.
+      - A bonus reaches the payslip at the next Process Payroll.
+      - Use Remove on the row to take it out, then process again.
+      - Nothing can be added or removed once the run is locked.
+
+      There is no bonus approval step, and employees are not notified when one is added.
+
+  - knowledgeId: action.payroll.adhoc-payments
+    type: ACTION
+    module: payroll
+    pageId: payroll-runs
+    actionId: payroll.adhoc-payment
+    version: 1
+    audience: [ADMIN]
+    title: One-off and recurring extra payments
+    synonyms:
+      - ad-hoc payment
+      - one time payment in payroll
+      - referral bonus payment
+      - relocation allowance
+      - recurring payment every month
+      - food allowance for everyone
+      - standing payment rule
+      - pay extra amount this month
+      - stop a recurring payment
+    body: |
+      One-off payment in one run:
+      1. Open the run, step 4, Reimbursement, Adhoc Payment, Deduction > Adhoc Payments.
+      2. Click Add Payment and choose the Employee, Component, Amount and Reason. Or use Add to All to
+         give everyone in the run the same amount; people who already have that component are skipped.
+      3. Click Process Payroll to bring it into the payslips.
+      The amount is paid in full, never reduced for loss of pay. Remove takes it out again while the run
+      is not locked.
+
+      The same payment for everyone, every month:
+      1. Go to Payroll Setup > Recurring Payments and click Add Rule.
+      2. Choose the Component, a Pay Group (or All Pay Groups), the Amount per employee and a Reason.
+      3. Click Add Rule.
+      From then on each Process Payroll adds it to every employee in the run who does not already have
+      that component. It also affects a month that is open now, as soon as you process it.
+
+      Recurring rules:
+      - A rule cannot be limited to chosen employees. For one person, add a payment in the run, or put a
+        component in their salary structure.
+      - A rule cannot be edited or deleted. Use Deactivate and add a new one. Reactivate brings it back.
+      - Deactivating does not remove what was already added to a run. Remove it there under Adhoc
+        Payments if you do not want it.
+      - If you remove a recurring payment from one person and process again while the rule is active, it
+        is added back. For an exception, deactivate the rule first.
+
+      Only active components of type Ad-hoc Earning can be used.
+
+  - knowledgeId: action.payroll.adhoc-deductions
+    type: ACTION
+    module: payroll
+    pageId: payroll-runs
+    actionId: payroll.adhoc-deduction
+    version: 1
+    audience: [ADMIN]
+    title: Recovering money from salary in installments
+    synonyms:
+      - ad-hoc deduction
+      - recover salary advance
+      - loan recovery from salary
+      - deduct in installments
+      - deduct laptop cost
+      - stop a deduction
+      - cancel recovery
+      - monthly deduction from employee
+      - overpaid employee recover
+    body: |
+      1. Open the run, step 4, Reimbursement, Adhoc Payment, Deduction > Adhoc Deductions.
+      2. Choose the employee and click Add Deduction.
+      3. Choose the Component, enter the Total Amount, the Installment Amount and the Reason, then click
+         Create Deduction.
+      4. Click Process Payroll.
+
+      One installment is taken in each payroll run until the total is recovered. The last installment is
+      only what is left. To take it all at once, make the installment the same as the total. Processing
+      the same month again does not take a second installment.
+
+      Statuses:
+      - ACTIVE: installments are still being taken.
+      - COMPLETED: fully recovered.
+      - CANCELLED: stopped.
+
+      Cancel stops future installments only. Amounts already taken are not given back; to return them,
+      add an ad-hoc payment.
+
+      Good to know:
+      - Only active components of type Ad-hoc Deduction can be chosen. Create one in Payroll Setup >
+        Salary Components if the list is empty.
+      - Installments are taken in full. They are not reduced when the employee has loss of pay, so check
+        that net pay is still sensible.
+      - This is a simple recovery plan. OneHR has no loans module, interest or repayment schedule, and
+        employees do not approve the deduction in the app.
+
+  - knowledgeId: faq.payroll.claims-overtime
+    type: FAQ
+    module: payroll
+    pageId: payroll-runs
+    version: 1
+    audience: [ADMIN]
+    title: Expense claims and overtime in a payroll run
+    synonyms:
+      - are expense claims paid with salary
+      - reimbursement in payslip
+      - claims cleared for payroll
+      - claim not on payslip
+      - overtime not in payslip
+      - overtime shows differs
+      - approved OT payroll
+      - pay overtime with salary
+      - expense paid through payroll
+    body: |
+      Expense claims are not added to payslips.
+      Step 4 > Claims / Expenses lists the claims of this run's employees that have been cleared for
+      payroll. It is for information only: processing does not add them to anyone's pay. The list fills
+      in after the first Process Payroll.
+      - To pay a claim with the salary, add the amount yourself as an ad-hoc payment, then process.
+      - After paying it either way, mark the claim as paid in Assets & Expenses. Locking payroll does not
+        do that for you.
+      - The exception is a leaver: cleared claims can be part of their Full & Final settlement.
+
+      Overtime is added automatically.
+      Approved overtime dated inside the cycle becomes one separate line, "Over Time (OT)", when you
+      process the payroll. It is never reduced for loss of pay.
+      Step 3 > Overtime compares Approved OT with On payslip for each person. Click a row to see the
+      days, hours, rate and multiplier. The check shows Matches or Differs.
+
+      If it shows Differs:
+      - Overtime was approved after you processed: process again.
+      - Someone added a manual "Over Time (OT)" ad-hoc payment for that person: the automatic line is
+        skipped so the same overtime is not paid twice. Remove the manual payment if you want the
+        calculated amount.
+      - The "Over Time (OT)" component is inactive: activate it in Payroll Setup > Salary Components.
+
+      Overtime cannot be approved or changed on this screen. That is done in Overtime Management.
+
+  - knowledgeId: action.payroll.holds
+    type: ACTION
+    module: payroll
+    pageId: payroll-runs
+    actionId: payroll.hold
+    version: 1
+    audience: [ADMIN]
+    title: Holding someone's salary and releasing it
+    synonyms:
+      - hold salary
+      - stop salary for an employee
+      - processing hold vs payout hold
+      - release salary hold
+      - withhold payment
+      - put salary on hold
+      - employee absconding stop pay
+      - pay a held salary
+      - don't pay this person this month
+    body: |
+      Holds are in step 5 of the run, Salaries on Hold & Arrears. There are two kinds:
+      - Processing Hold: the person is left out of the run completely. No payslip is calculated.
+      - Payout Hold: the payslip is calculated as normal, but the payment is withheld.
+
+      To add one:
+      1. Open the Processing Hold or Payout Hold tab and click Add Employee.
+      2. Choose the employee, enter a reason (required) and click Create Hold.
+      3. For a Processing Hold, click Process Payroll so the person is taken out.
+
+      Rules:
+      - A person can have only one active hold in a run.
+      - Both kinds must be placed before the run is locked.
+      - A hold belongs to that month's run only. Place it again next month if it should continue.
+
+      To release a hold, use Release on the row:
+      - Processing Hold: only while the run is not locked. Then process the payroll again to include the
+        person.
+      - Payout Hold: before or after the run is locked. After locking, the person appears straight away
+        in Payroll Outcome > Manage payments, ready to be paid.
+
+      Releasing a hold does not create arrears. If someone was on a Processing Hold when the month was
+      locked, that month's pay is not carried forward by itself. Unlock that month, release the hold and
+      process again, or pay the amount as an ad-hoc payment in a later run.
+
+      People on a payout hold are not listed in Manage payments and are not in the bank transfer file.
+      The employee is not notified of a hold.
+
+  - knowledgeId: faq.payroll.arrears
+    type: FAQ
+    module: payroll
+    pageId: payroll-runs
+    version: 1
+    audience: [ADMIN]
+    title: Arrears, where they come from and why one is missing
+    synonyms:
+      - what are arrears
+      - pay arrears
+      - arrears not showing
+      - backdated salary difference
+      - arrears recovery
+      - add arrears manually
+      - negative arrears
+      - salary revision arrears
+      - arrears pending or applied
+      - arrears disappeared after reprocessing
+    body: |
+      Arrears are corrections for an earlier month that are paid (or recovered) in the next payroll. You
+      see them in step 5 of the run > Arrears. The list is read-only: arrears cannot be typed in.
+
+      They are created automatically when:
+      - a salary revision is dated back into a month that is already locked. The difference for each such
+        month is added, and it is a recovery if the new pay is lower,
+      - unpaid leave in a locked month is cancelled,
+      - a joiner or leaver was set to "Pay as arrears next month".
+
+      They are not created by an approved request on the LOP Reversal page or by releasing a salary hold.
+      Pay those amounts as an ad-hoc payment.
+
+      Statuses:
+      - PENDING: waiting for the next payroll.
+      - APPLIED: added to a payslip.
+      A positive amount is paid on the "Arrears" line. A negative amount is taken back on the "Arrears
+      Recovery" line.
+
+      If pending arrears are not on the payslip:
+      - Process the payroll. Arrears are picked up at Process Payroll, not when they are created.
+      - Check that the salary components "Arrears" and "Arrears Recovery" exist and are active in Payroll
+        Setup > Salary Components. Without them the arrears stay pending until a later processing.
+      - Check that the person is included in the run (not on a processing hold).
+      - If the entry is already Applied but the line is gone, the month was processed again after the
+        arrears were added. Applied arrears are not added a second time. Add the amount as an ad-hoc
+        payment before you lock.
+
+  - knowledgeId: action.payroll.statutory-override
+    type: ACTION
+    module: payroll
+    pageId: payroll-runs
+    actionId: payroll.statutory-override
+    version: 1
+    audience: [ADMIN]
+    title: Changing PF, ESI, PT, TDS or LWF for one employee
+    synonyms:
+      - override PF
+      - change TDS amount
+      - enter TDS
+      - enter income tax for employee
+      - override professional tax
+      - ESI override
+      - labour welfare fund amount
+      - statutory override
+      - TDS not deducted
+      - employer PF amount change
+    body: |
+      1. Open the run, step 6, Override (PT, ESI, PF, TDS, LWF), and choose the tab.
+      2. Click Add Employee and choose the employee.
+      3. Enter the amount to deduct. For PF, ESI and LWF you can also enter the employer amount.
+      4. Enter a comment (required) and click Save.
+      5. Click Process Payroll (or Recalculate payslip for that person) to apply it.
+
+      Rules:
+      - The override is for that employee and that month only. It is kept when you process again, and it
+        is not carried to the next month.
+      - Use Edit to change it, or Clear to remove it. After clearing PF, ESI or PT the calculated amount
+        applies again; after clearing TDS or LWF nothing is deducted.
+      - Nothing can be changed once the run is locked.
+
+      TDS and LWF are always manual. OneHR does not calculate the monthly TDS into payroll: if you do not
+      enter an amount, none is deducted. Enter it again every month.
+
+      The PT tab is missing when Professional Tax is switched off for the organisation. That switch is
+      "Professional Tax applies" in Employee Finances > Configuration, and it needs the Employee Finances
+      permission.
+
+      If the employee has no location, or their location has no country, none of these deductions can be
+      calculated or applied. Set the location first.
+
+      To change the rate for everyone, revise the rule in Statutory Compliance instead of overriding
+      people one by one.
+
+  - knowledgeId: action.payroll.pay-register
+    type: ACTION
+    module: payroll
+    pageId: payroll-runs
+    actionId: payroll.review-register
+    version: 1
+    audience: [ADMIN]
+    title: Checking the Pay Register and recalculating one payslip
+    synonyms:
+      - pay register
+      - review all employees
+      - view calculation
+      - recalculate one payslip
+      - rollback employee payslip
+      - download payroll excel
+      - export payroll register
+      - how was this salary calculated
+      - needs attention employee
+      - fix one person's payslip
+    body: |
+      Click Review all employees on the run page. It is available once the run is processed.
+
+      The Pay Register shows a row per employee with payable days, LOP, gross, every earning and
+      deduction, and net pay, with totals at the top. You can:
+      - filter by Worker Type, Status, Business Unit, Department or Location. Choose the filters and
+        click Run; Reset clears them,
+      - click Columns to choose what is shown,
+      - click Download Excel to get the filtered list.
+
+      The Status filter:
+      - Processed: nothing outstanding.
+      - On hold: the payment is withheld.
+      - Needs attention: hover over the mark to see why. Reasons are a pending Leave Applied or No
+        Attendance review, or a missing bank account number, IFSC code or PAN. Adding the missing details
+        clears it without processing again.
+
+      Click View on a row for View Calculation: cycle, payable and LOP days, the monthly amount of each
+      component and what is actually paid, statutory deductions, ad-hoc items and arrears, down to net pay.
+      From here, while the run is not locked:
+      - Recompute LOP refreshes the loss of pay from current leave and attendance.
+      - Override LOP sets the days yourself, with a reason.
+      - Recalculate payslip rebuilds only this person's payslip from current data. Give a reason and
+        confirm. Everyone else stays as they are.
+
+      Recalculate payslip works only while the run is Processed. It also puts that person's No Attendance
+      days and penalties back to pending, so decide those before you lock. Check that any Arrears line is
+      still on the payslip afterwards.
+
+      Amounts cannot be typed straight into a payslip. Use an ad-hoc payment or deduction, an LOP override
+      or a statutory override.
+
+  - knowledgeId: action.payroll.release-payslips
+    type: ACTION
+    module: payroll
+    pageId: payroll-runs
+    actionId: payroll.release-payslips
+    version: 1
+    audience: [ADMIN]
+    title: Releasing, emailing and downloading payslips
+    synonyms:
+      - release payslips
+      - publish payslips
+      - employees can't see payslips
+      - send payslips by email
+      - hold back a payslip
+      - hide a payslip
+      - download all payslips
+      - payslip zip
+      - distribute payslips
+      - payroll outcome
+    body: |
+      Payslips can be shared only after the run is locked.
+
+      1. Open the locked run. In Payroll Outcome, open Manage Payslips.
+      2. On Payslip List, search or filter by Job Title, Worker Type, Business Unit, Department or
+         Location, and tick the employees.
+      3. Choose an action:
+         - Release Payslips: the payslip appears in each person's My Finances.
+         - Hold Back Payslips: hides it again, even if it was already released.
+         - Send Payslips by email: emails the payslip to each selected person.
+         - Download Payslips: a zip of the selected payslips.
+      Each row also has View payslip, and Release or Hold back.
+
+      Important:
+      - Locking does not release anything. Until you release them, employees see nothing for that month.
+      - Emailing and releasing are separate. Emailing a payslip does not make it appear in My Finances.
+      - Releasing sends no notification, so tell people or use the email option.
+      - After an email run you see how many were sent and how many could not be, for example because there
+        is no email address.
+      - Payslips cannot be released early while the run is Open or Processed.
+
+      Bulk Download History lists earlier zip downloads with who asked for them, and lets you download the
+      same set again. It is rebuilt from the payslips as they are now.
+
+      F&F Statements lists the settlements paid in this run, with Send by email to the leaver's personal
+      email address.
+
+      What the payslip looks like (logo, header, fields, password) is set in Payroll Setup > Payslip
+      Settings. If you unlock and process the month again, release the payslips again.
+
+  - knowledgeId: action.payroll.payments
+    type: ACTION
+    module: payroll
+    pageId: payroll-runs
+    actionId: payroll.payments
+    version: 1
+    audience: [ADMIN]
+    title: Paying salaries, the bank transfer file and marking as paid
+    synonyms:
+      - bank transfer file
+      - salary bank export
+      - pay salaries
+      - mark as paid
+      - disburse salaries
+      - change payment mode
+      - employee missing from bank file
+      - pay by cheque
+      - pay in cash
+      - employee payables
+    body: |
+      Payments are available after the run is locked: Payroll Outcome > Employee Payables.
+
+      The Manage payments page groups people under Bank transfer, Cheque and Cash. If you have not chosen a
+      mode, it is Bank transfer when the employee has a bank account number and IFSC code on file, and Cash
+      when they do not.
+
+      1. Tick people and use Change payment mode if someone should be paid differently.
+      2. Download the bank transfer file and upload it to your bank. OneHR does not move any money itself.
+      3. After the bank has paid, tick the people and click Mark as paid.
+
+      Rules:
+      - The payment mode cannot be changed after someone is marked as paid, and there is no button to undo
+        Mark as paid.
+      - People on a payout hold are not listed. Release the hold in step 5 of the run (you can do this after
+        locking) and they appear.
+      - People whose net pay is zero or less are not listed.
+
+      Someone is missing from the bank transfer file: the file leaves out anyone without a bank account number
+      or IFSC code, and anyone on a payout hold, and does not warn you. Compare the number of people in the file
+      with the Bank transfer group, add the missing bank details and download it again.
+
+      The other Payroll Outcome cards show the month's totals: Income Tax (TDS), Provident Fund and Professional
+      Tax, plus ESI and Labour Welfare Fund when there is an amount. These are totals for your own filing. OneHR
+      does not file returns or pay the authorities. View Pay Register opens the full list.
+
+  - knowledgeId: page.payroll.cost-report
+    type: PAGE
+    module: payroll
+    pageId: payroll-runs
+    version: 1
+    audience: [ADMIN]
+    title: Payroll cost by department and project
+    synonyms:
+      - payroll cost report
+      - salary cost by department
+      - project salary cost
+      - payroll expense per project
+      - what is unallocated cost
+      - total payroll cost
+      - cost report not available
+      - payroll cost compared to last month
+    body: |
+      Open a locked run and click Cost report at the top of the run page. The report is only available for
+      locked runs, because the numbers can still change before that.
+
+      It shows, on screen:
+      - Net pay by department and Net pay by project, as charts.
+      - By Department: Employees, Gross, Outside annual salary, Deductions and Net.
+      - By Project: Gross, Deductions and Net.
+
+      How the split works:
+      - Each person counts once, in the department they are in now. People with none are under Unassigned.
+      - Project cost uses the percentage in Project Allocations. Any allocation that overlaps the cycle counts
+        with its full percentage, even if it covered only part of the month.
+      - The part of someone's time with no project is under Unallocated.
+      - "Outside annual salary" is money paid from components marked as paid outside the annual salary, such as
+        bonuses.
+
+      The report cannot be downloaded. For a file, use Download Excel in the Pay Register, which you can filter by
+      department.
+
+      On the run page itself, Total Payroll Cost is Employee Deposit plus Total Deductions plus Total
+      Contributions, compared with last month. Total Contributions are the employer's amounts, such as employer PF.
+
+  - knowledgeId: page.payroll.setup
+    type: PAGE
+    module: payroll
+    pageId: payroll-setup
+    version: 1
+    audience: [ADMIN]
+    title: Payroll Setup, what to set up before the first payroll
+    synonyms:
+      - payroll setup
+      - set up payroll
+      - configure payroll
+      - payroll settings
+      - what do I need before running payroll
+      - payroll configuration order
+      - first time payroll
+      - where are payslip settings
+      - payroll prerequisites
+    body: |
+      Payroll Setup has seven tabs:
+      - Salary Components: every earning, deduction, reimbursement and contribution, and how each is taxed.
+      - Salary Structures: reusable pay templates built from the components.
+      - Pay Groups: the pay cycle dates and currency.
+      - Employee Compensation: each person's structure and yearly CTC, plus file imports.
+      - Recurring Payments: extra payments added to every run.
+      - Filing Details: the company's PAN, TAN, PF, ESI and Professional Tax registration details.
+      - Payslip Settings: how the payslip looks, and its password.
+
+      A good order for the first payroll:
+      1. Check Salary Components and add any that are missing.
+      2. Create at least one salary structure.
+      3. Check the pay group's cycle dates.
+      4. In Statutory Compliance, set the PF, ESI and Professional Tax rules for your country.
+      5. Make sure every employee has a location, and that the location's country matches those rules.
+      6. Assign compensation to every employee. Nobody is paid without it.
+      7. Import or enter bank account, IFSC and PAN details.
+      8. Set up Payslip Settings.
+      9. Open the month in Payroll Runs.
+
+      Statutory rules are on their own page, Statutory Compliance, not in Payroll Setup. The switch that turns
+      Professional Tax on or off is in Employee Finances > Configuration.
+
+      Payroll Setup needs the Payroll permission with Configure, which only Super Admins have by default. With View
+      only, the page is not in your menu. Most tabs have a help panel with common questions.
+
+  - knowledgeId: action.payroll.pay-groups
+    type: ACTION
+    module: payroll
+    pageId: payroll-setup
+    actionId: payroll.pay-group
+    version: 1
+    audience: [ADMIN]
+    title: Pay groups and pay cycle dates
+    synonyms:
+      - pay group
+      - change pay cycle dates
+      - payroll cut off date
+      - 26 to 25 cycle
+      - salary processing day
+      - add a pay group
+      - deactivate pay group
+      - change payroll currency
+      - company address on payslip
+    body: |
+      A pay group sets the pay cycle, currency and legal entity that people are paid under. Most companies need one.
+
+      To add one: Payroll Setup > Pay Groups > Add Pay Group. Fill in:
+      - Name (required).
+      - Address (optional): printed under the company name on the payslip.
+      - Legal Entity (optional) and Currency. These can be set only now; afterwards they are shown read-only.
+      - Cycle Start Day and Cycle End Day: for example 26 to 25 means the 26th of the previous month to the 25th of
+        this one.
+      - Processing Day: the day you plan to run payroll. It is a note for you; payroll is never run automatically.
+      Click Create.
+
+      To change one: use Edit on the row. You can change the name, address, days and whether it is active.
+      - Months that were already opened keep their dates. Months you open later use the new days.
+      - Change cycle days between payrolls, not while a month is open, and check that no days fall into a gap or
+        into two cycles.
+
+      Deactivate marks the group as Inactive. Existing people, runs and payslips stay as they are. Pay groups cannot be
+      deleted.
+
+      Each pay group has its own runs, Filing Details and Payslip Settings. Before you add a second pay group, note
+      that Process Payroll includes everyone with compensation in force, whichever pay group they were assigned to. With
+      two groups the same person can appear in both runs.
+
+  - knowledgeId: action.payroll.salary-components
+    type: ACTION
+    module: payroll
+    pageId: payroll-setup
+    actionId: payroll.salary-component
+    version: 1
+    audience: [ADMIN]
+    title: Salary components and how they are taxed
+    synonyms:
+      - add salary component
+      - create an allowance
+      - HRA component
+      - taxable or exempt component
+      - new regime exemption component
+      - paid outside the annual salary
+      - order of components on payslip
+      - hide a component from payslip
+      - accounting code for salary
+      - delete salary component
+    body: |
+      Payroll Setup > Salary Components has three views: Components, Order of Components and Accounting Code.
+
+      To add one, click Add Component:
+      1. Component Name, and Component Type: Earning, Ad-hoc Earning, Deduction, Ad-hoc Deduction, Reimbursement or
+         Contribution. The type cannot be changed later.
+      2. Tax Section (optional).
+      3. Tick what applies:
+         - This component is tax exempted (non-taxable): left out of taxable income under the old regime.
+         - This component is also exempted under New tax regime: only for an exempt Earning, Reimbursement or
+           Deduction. Check that the law allows it first.
+         - Paid outside the annual salary: for bonuses and one-time payouts. It is taxed in the month it is paid and
+           not projected over the year. Always on for Ad-hoc Earning.
+         - Include this component in tax computations: only for components paid outside the annual salary. Untick only if
+           the payment is not taxable by law.
+         - Included in CTC, Shown on payslip, and Prorate on LOP (reduced for loss of pay days).
+      4. Click Create.
+
+      Which type to use:
+      - Earning, Reimbursement, Deduction and Contribution go into salary structures.
+      - Ad-hoc Earning is for bonuses, one-off and recurring payments. Ad-hoc Deduction is for recoveries.
+      - Contribution is an employer cost inside CTC, such as employer PF. It is not part of the employee's gross pay.
+
+      Order of Components sets the order they are listed in: use the arrows and click Save Order. Accounting Code
+      stores a ledger code for your own reference; it is not sent anywhere.
+
+      Rules:
+      - Two components cannot have the same name.
+      - Components cannot be deleted, only deactivated. An inactive one cannot be used in a structure or added to a run.
+      - Some components are found by name, such as Basic, PF, ESI, Professional Tax, TDS, Arrears and Over Time (OT).
+        Renaming or deactivating one of these stops that amount from being calculated, so leave them as they are.
+
+  - knowledgeId: action.payroll.salary-structures
+    type: ACTION
+    module: payroll
+    pageId: payroll-setup
+    actionId: payroll.salary-structure
+    version: 1
+    audience: [ADMIN]
+    title: Creating and changing salary structures
+    synonyms:
+      - salary structure
+      - create salary structure
+      - CTC breakup template
+      - basic 50 percent of gross
+      - balancing remainder
+      - special allowance remainder
+      - edit salary structure
+      - who is affected if I change a structure
+      - percentage of basic
+      - structure deactivated component error
+    body: |
+      A salary structure is a template of components with how each is calculated. You assign one to an employee together
+      with a yearly CTC.
+
+      1. Go to Payroll Setup > Salary Structures and click Create Structure.
+      2. Enter the name. Grade and Financial year are optional labels.
+      3. Click Add for each component, choose it, and choose how it is calculated:
+         - Fixed amount: a yearly amount.
+         - % of Gross.
+         - % of a component: for example a percentage of Basic. That component must be in the same structure.
+         - Balancing remainder: whatever is left of gross after the other earnings. Only one per structure.
+      4. Click Create.
+
+      All amounts are yearly. Payroll divides them by 12 each month. Gross is the CTC minus the employer contributions in
+      the structure (such as employer PF or gratuity), so percentages of gross are based on that, not on the full CTC.
+
+      To change one, click the row, then Edit Structure. The change applies to everyone on that structure from the next
+      time payroll is processed. Payslips that already exist keep their amounts, but if you process a month again it uses
+      the new structure. To change one person only, create another structure and assign it to them.
+
+      What can stop you saving:
+      - The same component twice, or more than one balancing remainder.
+      - A percentage of a component that is not in the structure, or of itself.
+      - A component that has been deactivated. Activate it or remove it from the structure.
+
+      Check that a structure adds up: if fixed amounts and percentages come to more than gross, the balancing remainder goes
+      negative and nothing warns you.
+
+      Structures cannot be deleted. Deductions such as PF, ESI and Professional Tax are calculated from Statutory
+      Compliance, so do not add them to the structure as well.
+
+  - knowledgeId: action.payroll.assign-compensation
+    type: ACTION
+    module: payroll
+    pageId: payroll-setup
+    actionId: payroll.assign-compensation
+    version: 1
+    audience: [ADMIN]
+    title: Assigning a salary (CTC) or giving a raise
+    synonyms:
+      - assign CTC
+      - set salary for new employee
+      - give a raise
+      - salary increment
+      - revise salary
+      - change someone's salary
+      - backdated salary revision
+      - promotion pay change
+      - salary history of an employee
+      - who changed the salary
+    body: |
+      1. Go to Payroll Setup > Employee Compensation > By Employee and choose the employee.
+      2. Click Assign Compensation (first time) or Revise Compensation.
+      3. Choose the Pay group and Salary structure.
+      4. Enter the New annual CTC, or choose Change by a percentage.
+      5. Set Effective from and check the summary with the increase or decrease.
+      6. Click Assign or Revise.
+      You can also do this inside a run: step 3 > Salary Revision.
+
+      What happens:
+      - A new entry starts on that date and the previous one ends. Nothing is overwritten, and Compensation History shows
+        them all.
+      - A run uses the salary in force on the last day of its cycle for the whole month. A raise dated in the middle of the
+        cycle is paid for the full month, not split.
+      - If the run is already processed, process it again.
+      - If the date falls in or before a month that is already locked, that month's payslip does not change. The difference
+        is added as arrears to the next payroll, or as a recovery if the pay went down.
+
+      Rules:
+      - Effective from must be later than the start date of the current compensation. You cannot replace or delete an entry
+        with the same date. To correct one, add a new entry dated at least a day later.
+      - A structure without components cannot be assigned.
+      - There is no approval step: it takes effect as soon as you save. The employee is not notified, but the new CTC is
+        visible in their My Finances.
+
+      All Changes lists every assignment and revision for all employees, with who made it and when. "Changed By" can be
+      blank if you do not have access to other people's audit entries.
+
+      Many people at once: use Import Salaries on the same tab.
+
+  - knowledgeId: action.payroll.imports
+    type: ACTION
+    module: payroll
+    pageId: payroll-setup
+    actionId: payroll.import
+    version: 1
+    audience: [ADMIN]
+    title: Importing salaries and bank details from Excel
+    synonyms:
+      - import salaries
+      - bulk salary upload
+      - bulk increment excel
+      - import bank details
+      - import PAN and UAN
+      - upload financial information
+      - unknown employee code
+      - salary import failed rows
+      - excel template for salaries
+      - mass salary revision
+    body: |
+      The import buttons are on Payroll Setup > Employee Compensation: Import Financial Info, Import Bonuses and Import
+      Salaries. Each accepts .xlsx, .xls or .csv, reads the first sheet, and has three steps: Upload Template, Match
+      Columns and Preview Data. Nothing is saved until you click Confirm Import.
+
+      Import Salaries (new or revised CTC):
+      1. Choose one Pay Group and one Salary Structure for the whole file. People on different structures need separate files.
+      2. Download the template: Employee Code, New CTC (yearly) and Effective From.
+      3. Upload it, match the columns and check the preview.
+      4. Click Confirm Import.
+      Every row follows the same rules as Revise Compensation: the date must be later than the person's current start date,
+      and a date in a locked month creates arrears.
+
+      Import Financial Info (bank and statutory details):
+      - Employee Code is required. Bank Account Number, Bank Name, Bank IFSC, PAN Number, UAN Number and ESI Number are
+        optional.
+      - Blank cells and columns set to "Not in this file" leave the existing value alone. You cannot clear a value this way.
+      - The IFSC code must be 11 characters with 0 as the fifth character.
+
+      In the preview, rows with a problem are skipped and the others are imported. Common messages:
+      - Unknown employee code.
+      - Invalid CTC.
+      - Invalid date: use yyyy-mm-dd or dd-mm-yyyy. Month-first dates are not accepted.
+      - No mapped field has a value for this row.
+      After the import each row shows Imported or why it failed. Fix the failed rows and import only those. An import cannot
+      be undone as a whole; correct people one by one.
+
+      Format the account number column as text in Excel so long numbers are not shortened. For bonuses, see "Paying a
+      bonus, one by one or from a file".
+
+  - knowledgeId: action.payroll.filing-details
+    type: ACTION
+    module: payroll
+    pageId: payroll-setup
+    actionId: payroll.filing-details
+    version: 1
+    audience: [ADMIN]
+    title: Company filing details (PAN, TAN, PF, ESI and PT registrations)
+    synonyms:
+      - company PAN and TAN
+      - filing details
+      - PF establishment id
+      - ESI establishment id
+      - professional tax registration
+      - add PT state
+      - PT location
+      - form 130 signatory
+      - TDS circle number
+    body: |
+      Payroll Setup > Filing Details keeps the company's registration details for each pay group. Choose the Pay Group at
+      the top, then a tab, and click Save on each tab:
+
+      - Income Tax: PAN, TAN, TAN Circle Number, CIT (TDS) Location, Form 130 Signatory, Signatory Designation and Signatory
+        Father's Name.
+      - Provident Fund (PF): PF Establishment ID.
+      - Employee State Insurance (ESI): ESI Establishment ID.
+      - Professional Tax (PT): the states and locations where you are registered.
+
+      To add a Professional Tax location:
+      1. Click Add New PT State, or choose a state and click Add Location to that state.
+      2. Enter the State and Location (both required). Establishment ID, Registration Date and signatory details are optional.
+      3. Click Create.
+      Use Edit or Remove on a location card. Removing one cannot be undone.
+
+      These details are for reference. They do not change any payroll calculation, and OneHR does not check them with a
+      government website or file anything for you.
+
+      Adding a state here does not set its Professional Tax amount. The amount comes from the Professional Tax rule in
+      Statutory Compliance, which is per country.
+
+      If you see "Create a pay group first", add one under Pay Groups.
+
+  - knowledgeId: action.payroll.payslip-settings
+    type: ACTION
+    module: payroll
+    pageId: payroll-setup
+    actionId: payroll.payslip-settings
+    version: 1
+    audience: [ADMIN]
+    title: Payslip design, fields and password
+    synonyms:
+      - payslip settings
+      - add company logo to payslip
+      - password protect payslips
+      - payslip password
+      - change payslip title
+      - payslip footer text
+      - show leave balance on payslip
+      - year to date on payslip
+      - show PAN on payslip
+      - employer PF on payslip
+    body: |
+      Payroll Setup > Payslip Settings. Choose the Pay Group; each one has its own settings. A sample payslip updates as you
+      edit. Click Save Changes when you finish. The logo is saved as soon as you upload it.
+
+      - Password: "Enable password protection for payslips". The password is each employee's own PAN in capital letters, so
+        make sure PANs are on file before you turn it on.
+      - Company Logo: an image under 500 KB (PNG or JPG). Set the side, shape and size, or Remove it.
+      - Document Header and Footer Text.
+      - Section Headings: rename "Earnings" and "Deductions".
+      - Exclude N/A Payslip Fields: leaves out fields that have no value.
+      - Include Leave Summary in payslip: the employee's leave balances for the year.
+      - Include Arrear Breakup in payslip: the reason and period of each arrears amount.
+      - Include YTD (Year to Date) column.
+      - Include employer contributions, for example employer PF. These are for information and are never taken from net pay.
+      - Payslip Fields: tick and reorder Date of Joining, Department, Designation, UAN, ESI Number, PAN Number and Payment
+        Mode. Employee Name, Employee Number and Pay Period always print.
+
+      The settings are applied when a payslip is opened, emailed or downloaded, so a change also affects payslips of earlier
+      months the next time they are opened.
+
+      Not set here:
+      - Which salary components print, and their order: Payroll Setup > Salary Components.
+      - The company address under the name: Edit the pay group.
+      - Payment Mode: shows Bank Transfer when the bank account number and IFSC code are on file, otherwise Cash.
+
+  - knowledgeId: action.payroll.statutory-rules
+    type: ACTION
+    module: payroll
+    pageId: statutory-compliance
+    actionId: payroll.statutory-rule
+    version: 1
+    audience: [ADMIN]
+    title: Setting PF, ESI and Professional Tax rules
+    synonyms:
+      - change PF rate
+      - PF wage ceiling
+      - ESI rate change
+      - professional tax amount
+      - statutory compliance
+      - add statutory rule
+      - revise statutory rule
+      - history of PF rule
+      - TDS slab rule
+      - statutory rule not set up
+    body: |
+      The Statutory Compliance page holds the rules payroll uses for Provident Fund, ESI and Professional Tax. The three cards
+      show Configured or Not Set Up for each.
+
+      To change a rule:
+      1. Click Revise on its row. For a new one click Add / Revise Rule and enter the Country and Rule Type.
+      2. Set Effective From.
+      3. Fill in the values your organisation follows:
+         - PF: employee rate, employer rate (optional) and the monthly wage ceiling.
+         - ESI: employee rate and the monthly gross pay limit for eligibility.
+         - Professional Tax: one amount per month.
+      4. Click Save.
+
+      Each save is a new version. The previous one ends on the new date and is kept. Click History to see all versions. A rule
+      cannot be edited in place or deleted, and the new date must be later than the current rule's start date.
+
+      A run uses the version in force on the last day of its cycle. Payslips already calculated change only if you process
+      that month again. Nobody has to approve a rule change.
+
+      How they are applied:
+      - PF is worked out on Basic, up to the ceiling. The employer amount also needs an active "Employer PF" component.
+      - ESI is all or nothing: someone at or above the limit has no ESI that month.
+      - Professional Tax is one flat amount for the country. It does not vary by state or salary; use an override in the run for
+        people who should pay a different amount.
+
+      Only these three types are calculated. A rule saved under another name, such as TDS or gratuity, is stored but never used.
+      Enter TDS and Labour Welfare Fund for each employee in step 6 of the run.
+
+      The table shows one row per rule type, the most recently saved one. If you keep the same type for two countries, only one is
+      shown, but payroll still uses each country's own rule.
+
+  - knowledgeId: error.payroll.statutory-missing
+    type: ERROR
+    module: payroll
+    pageId: statutory-compliance
+    version: 1
+    audience: [ADMIN]
+    title: PF, ESI or Professional Tax is not being deducted
+    synonyms:
+      - PF not deducted
+      - ESI missing on payslip
+      - professional tax not showing
+      - PF will be silently skipped
+      - location country mismatch warning
+      - statutory warning banner
+      - no deductions for some employees
+      - country does not match any rule
+      - employer PF missing
+    body: |
+      Payroll does not stop when a statutory deduction cannot be calculated. It leaves it out. Check these in order.
+
+      1. The warning at the top of Statutory Compliance: "PF/ESI/Professional Tax will be silently skipped for ... employee(s)".
+         It lists active locations whose Country is not set or does not match any rule. The match must be exact, including
+         capitals: "India" and "IN" are different. Correct the country under Organization Structure > Locations.
+      2. The employee has no location. The warning does not cover this, so check the person's profile.
+      3. The card shows Not Set Up: add the rule.
+      4. The rule starts after the end of the cycle. A run uses the version in force on the cycle's last day.
+      5. The salary component is missing or inactive. PF, ESI and Professional Tax need active components named exactly "PF",
+         "ESI" and "Professional Tax" in Payroll Setup > Salary Components.
+      6. ESI only: the person's gross pay for the month is at or above the limit, so ESI does not apply. A bonus can push someone
+         over it for that month.
+      7. Professional Tax only: it is switched off for the organisation. The switch is "Professional Tax applies" in Employee
+         Finances > Configuration.
+      8. PF only: it is worked out on the component named "Basic". A structure without a component with that name gives no PF.
+      9. Someone entered an override for that person in step 6 of the run.
+
+      For employer PF to appear, the PF rule needs an employer rate and there must be an active "Employer PF" component. To print it on
+      the payslip, also turn on "Include employer contributions" in Payslip Settings.
+
+      After fixing it, click Process Payroll again. A locked month must be unlocked first, or correct the difference in the next run.
+
+      TDS and Labour Welfare Fund are never calculated. If they are missing, nobody entered them in step 6.
+
+  - knowledgeId: page.payroll.reports
+    type: PAGE
+    module: payroll
+    pageId: payroll-reports
+    version: 1
+    audience: [ADMIN]
+    title: Payroll Reports
+    synonyms:
+      - payroll reports
+      - CTC report
+      - list of all salaries
+      - salary revision report
+      - current salary structure report
+      - employee bank details report
+      - financial information report
+      - export payroll report
+      - year to date payroll report
+      - PF ECR report
+    body: |
+      Payroll Reports has five on-screen reports:
+      - Current CTC Report: every employee's current structure, CTC and start date.
+      - Current Salary Structure: the same, with the yearly amount of each component.
+      - Salary Revision Report: every compensation assignment or revision ever made.
+      - Employee CTC Report: compensation for a date range. Choose From and To, then click Apply.
+      - Financial Information: every employee's bank name, account number, IFSC, PAN, UAN and ESI number, in full. Opening it is
+        recorded in the audit trail for each employee listed.
+
+      Use the categories on the left (Reports Home, Compensation Reports, Financial Reports), or search by name. Inside a report you can
+      search by employee. The star adds a report to Favourites, and Recently Used shows the last ones you opened. Both are remembered
+      only in the browser you are using.
+
+      These reports cannot be downloaded. For files use:
+      - Download Excel in a run's Pay Register: the full month, person by person.
+      - The bank transfer file and payslips in Payroll Outcome of a locked run.
+
+      Payroll cost by department and project is not here: open a locked run and click Cost report.
+
+      There is no report for year-to-date totals, loans, statutory return files (such as a PF return file) or full and final settlements.
+      The payslip can show year-to-date figures if that is turned on in Payslip Settings.
+
+      Who can open it: Super Admins by default, or a role with View on the Payroll permission. The page is not in the menu for anyone
+      else, including HR Admins without that permission.
+
+  - knowledgeId: action.payroll.lop-reversal
+    type: ACTION
+    module: payroll
+    pageId: payroll-lop-reversal
+    actionId: payroll.lop-reversal
+    version: 1
+    audience: [ADMIN]
+    title: Reversing loss of pay from a locked month
+    synonyms:
+      - LOP reversal
+      - reverse loss of pay
+      - give back LOP
+      - refund wrongly deducted day
+      - LOP deducted by mistake
+      - approve LOP reversal
+      - mark reversal as processed
+      - cannot decide a reversal you requested yourself
+      - LOP reversal not paid
+      - historical LOP
+    body: |
+      Use Payroll > LOP Reversal when loss of pay was wrongly deducted in a month that is already locked. If the month is not
+      locked, correct the attendance or leave, or use Override LOP in the Pay Register.
+
+      Raise a request:
+      1. On Historical LOP, search by employee ID or name, or choose the month.
+      2. Click Reverse LOP on the row.
+      3. Enter the LOP days to reverse (half days are allowed) and a Reason. The amount is worked out for you.
+      4. Attach supporting documents if you have them: up to 5 files, 5 MB each (PDF, Word, Excel, PNG or JPG).
+      5. Click Submit for approval.
+      You cannot reverse more days than are left. Pending, approved and processed requests all count; rejected ones do not.
+
+      Decide:
+      1. A different person opens Pending Approvals and clicks the request.
+      2. They click Approve, or Reject with comments (required).
+      The person who raised it cannot decide it: "You cannot decide a reversal you requested yourself". So you need two people with
+      Configure on the Payroll permission. The requester is notified of the decision; the employee is not.
+
+      Pay it:
+      Approving does not pay the employee. No arrears are created and nothing is added to a payslip.
+      1. In the next open run, add the reversal amount as an ad-hoc payment (step 4 > Adhoc Payments) and process the payroll.
+      2. Open the request under Reversal Requests & Audit and click Mark as processed, to record that it has been paid.
+
+      Statuses: PENDING (waiting for a decision), APPROVED (to be paid), REJECTED (closed; you can raise a new one), PROCESSED (paid and
+      closed).
+
+      Every step is kept in the request's Audit history. Requests cannot be edited, withdrawn or deleted. Employees and managers cannot
+      raise one; they should send an HR service request. With only View on the Payroll permission you can look but not raise or decide. The
+      same screen is in step 1 of a run, limited to that run's employees.

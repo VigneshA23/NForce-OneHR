@@ -1,0 +1,256 @@
+# Comp-Off: earning it, using it, expiry, and the Comp-Off Management page.
+#
+# Authored from CompOffService, CompOffPolicyService, CompOffScheduler, CompOffController, the Comp-Off
+# branches of LeaveService, and the Comp-Off Management and Request Leave screens.
+
+knowledge:
+
+  - knowledgeId: action.comp-off.earn
+    type: FAQ
+    module: comp-off
+    pageId: leave
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: How Comp-Off is earned
+    synonyms:
+      - how do I earn comp off
+      - comp off for working on weekend
+      - worked on a holiday
+      - compensatory off
+      - request comp off for a day I worked
+      - why did I not get comp off
+      - how many hours for comp off
+      - overtime or comp off
+      - choose ot or comp-off
+      - extra hours worked
+      - comp off credit not showing
+    body: |
+      Comp-Off is time off you earn by working on a day off or, if your organisation allows it, by working
+      extra hours. It works only if your organisation has switched Comp-Off on. By default it is off and
+      extra work is handled as overtime.
+
+      How it is earned
+      OneHR finds eligible days from your attendance every night. You do not apply for the credit. A day
+      counts when:
+      - You worked on your weekly off or on a holiday at your location. Each can be switched off by your
+        organisation. An optional holiday does not count as a holiday here.
+      - Or you worked beyond your shift on a working day, if your organisation counts weekday extra hours.
+        By default it does not.
+      - Your attendance for the day is complete, with a check-in and a check-out. Fix a missing punch with
+        a regularization first.
+      - You worked at least the minimum time.
+
+      How much you get
+      The minimums are set by your organisation. The defaults are 4 hours for half a day and 8 hours for a
+      full day. Longer work earns more in the same steps: with the defaults, 12 hours give 1.5 days. On a
+      working day only the hours beyond your shift count.
+
+      Overtime or Comp-Off
+      The organisation chooses one of three policies:
+      - Overtime only: no Comp-Off is earned.
+      - Comp-Off only: the credit is added for you. It may need approval first, if your organisation has
+        set that.
+      - Both: the day is held until it is settled as overtime or Comp-Off. You get a "Choose OT or
+        Comp-Off" notification, but there is currently no button in OneHR to make the choice. Tell HR which
+        one you want. The same day can never give both.
+
+      If a day is missing
+      Check that your attendance for it is complete and that it was your weekly off or a holiday at your
+      location. A nightly check looks only at the last few days, so for older days raise a ticket with HR
+      from Help & Guidance. A Super Admin can run the check for earlier dates or correct your balance.
+
+      Employees and managers cannot add Comp-Off credits themselves.
+
+  - knowledgeId: action.comp-off.use
+    type: ACTION
+    module: comp-off
+    pageId: leave
+    actionId: comp-off.use
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Taking a Comp-Off day and checking your Comp-Off balance
+    synonyms:
+      - apply for comp off
+      - use my comp off
+      - take a comp off
+      - comp off balance
+      - how many comp offs do I have
+      - avail compensatory off
+      - half day comp off
+      - comp off leave type missing
+      - exceeds your available comp-off balance
+      - where do I see my comp off
+      - cancel comp off leave
+    body: |
+      You use Comp-Off by applying for leave with the leave type Comp-Off.
+
+      Steps:
+      1. Open Leave & Holidays, Leave tab, and click Request Leave. The Comp-Off Request link on My Requests
+         opens the same page.
+      2. Choose Comp-Off as the Leave Type. The form shows your Comp-Off balance.
+      3. Choose the dates, enter a reason and submit.
+      Your approver decides it in the Approval Center like any other leave. You can edit, withdraw or cancel
+      it the same way as other leave.
+
+      Your balance
+      Comp-Off has no balance card on the Leave page and is not in your leave ledger. The figure in the
+      Request Leave form is the only place you see it on screen. You can also ask the assistant for your
+      Comp-Off balance, your credits and their expiry dates.
+
+      Rules
+      - You need enough credit that is still valid on the first day of the leave. Otherwise you see "Leave
+        request exceeds your available Comp-Off balance".
+      - Credits that are waiting for approval cannot be used yet.
+      - Days in a pending Comp-Off request are already set aside.
+      - Half-day Comp-Off is allowed by default, but your organisation can switch it off. Then only full days
+        can be taken.
+      - Other rules of your leave plan, such as notice, also apply.
+      - Comp-Off cannot go below zero, and unpaid leave is not blocked by unused Comp-Off.
+      - The credit that expires first is used first.
+
+      If you cancel approved Comp-Off leave, the days go back to the credits they came from. Days from a
+      credit that has expired in the meantime are lost.
+
+      Comp-Off not in the list?
+      - Your organisation has not switched Comp-Off on, or
+      - it is not part of your leave plan. Ask HR.
+
+  - knowledgeId: action.comp-off.expiry
+    type: FAQ
+    module: comp-off
+    pageId: leave
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: When Comp-Off expires
+    synonyms:
+      - comp off expiry
+      - how long is comp off valid
+      - my comp off expired
+      - comp off expiring soon
+      - does comp off lapse
+      - extend comp off validity
+      - carry forward comp off
+      - comp off valid until
+    body: |
+      Each Comp-Off credit has its own expiry date. Days you have not used by then are lost.
+
+      - The validity is set by your organisation. The default is 90 days.
+      - It is counted from the day the credit was added, not from the day you worked. The credit is usually
+        added the night after the work day.
+      - If credits need approval, waiting for approval does not extend the date.
+      - Comp-Off does not carry forward with your yearly leave. Only its own expiry date matters, so it can
+        be used in the next leave year if it is still valid.
+
+      What you have to do before it expires
+      The credit must still be valid on the first day of your Comp-Off leave. Applying before the expiry for a
+      later date does not work.
+
+      Reminders
+      You get a "Comp-Off expiring soon" notification some days before; the default is 7 days. When it runs
+      out you get "Comp-Off expired".
+
+      Finding your dates
+      There is no list of your credits on the Leave page. Ask the assistant for your Comp-Off credits, or ask
+      your manager or HR, who can see the "Valid until" date.
+
+      Using it in time
+      The credit that expires first is used first automatically, so you do not need to choose.
+
+      An expired credit cannot be extended. If you could not use it for a good reason, ask HR. A Super Admin
+      can add days back as an adjustment, with a reason, and you are notified.
+
+      If you cancel approved Comp-Off leave after the credit has expired, those days do not come back.
+
+  - knowledgeId: action.comp-off.view
+    type: PAGE
+    module: comp-off
+    pageId: comp-off-management
+    version: 1
+    audience: [MANAGER, HR, ADMIN]
+    title: Comp-Off Management - viewing Comp-Off for your team or the organisation
+    synonyms:
+      - comp off management
+      - comp off report
+      - my team's comp off
+      - who has comp off balance
+      - export comp off
+      - comp off by department
+      - why can't I approve comp off credit
+      - why can't I adjust comp off
+      - comp off credits of an employee
+      - comp off audit history
+    body: |
+      Comp-Off Management shows who has earned, used and lost Comp-Off. Managers see their direct reports. HR
+      Admins and Super Admins see everyone. Employees do not have this page.
+
+      Tabs
+      - Summary & reports: earned, available, utilized, pending, expired and deducted days by department and by
+        employee. Filter by employee, department, manager and earned dates. Clear resets the filters. Export to
+        Excel downloads the report.
+      - Credits: each credit with the day worked, when it was earned, "Valid until", days used, days remaining
+        and status. Choose the dates at the top. Audit shows the history for an employee.
+      - Rules: the current policy and limits, for viewing.
+
+      Who can change things
+      For Managers and HR Admins the page is view only. Only a Super Admin can:
+      - approve or reject credits,
+      - add or deduct days,
+      - run the check for eligible days,
+      - change the policy or the rules.
+      That is why you do not see those buttons. If something needs changing, ask a Super Admin.
+
+      A manager can receive a "Comp-Off awaiting approval" notification for a report's credit. The decision is
+      still made by a Super Admin, so pass it on.
+
+      Do not confuse two approvals
+      - Approving a credit makes earned Comp-Off usable. Super Admin only.
+      - Approving Comp-Off leave, when somebody wants to take the day, is a normal leave approval. The reporting
+        manager or HR does it in the Approval Center, under the Comp-Off filter.
+
+  - knowledgeId: action.comp-off.administer
+    type: ACTION
+    module: comp-off
+    pageId: comp-off-management
+    actionId: comp-off.administer
+    version: 1
+    audience: [ADMIN]
+    title: Comp-Off policy, credit approvals and adjustments (Super Admin)
+    synonyms:
+      - enable comp off
+      - switch on comp off
+      - overtime only or comp-off only
+      - change comp off validity
+      - approve comp off credit
+      - adjust comp off balance
+      - add comp off days for an employee
+      - detect eligible days
+      - comp off minimum hours setting
+      - comp off rules
+    body: |
+      A Super Admin sets the Comp-Off policy and corrects balances in Comp-Off Management.
+
+      Policy & rules tab
+      - Company policy for extra working hours: choose Overtime only, Comp-Off only, or Both (employee
+        chooses). It is saved as soon as you click it. At least one must be on. Overtime only is the default.
+      - Comp-Off eligibility and validity: whether work on a weekly off, on a holiday, or beyond the shift
+        counts; whether new credits need approval; whether half-day Comp-Off leave is allowed; the minimum
+        minutes for half a day and a full day; the credit validity; and the expiry reminder. Click Save rules.
+      - Defaults: 240 minutes for half a day, 480 for a full day, 90 days' validity, reminder 7 days before, no
+        approval needed. The full-day minimum cannot be lower than the half-day one.
+
+      With Both on, employees are asked to choose, but there is currently no screen where they can do it. Days
+      stay unsettled, so agree how they tell you their choice, or use a single policy.
+
+      Credit approvals tab
+      Lists earned credits waiting for approval. Approve makes them usable. Reject asks for a reason. The
+      employee is notified. You cannot decide your own credit. Approval does not extend the expiry date.
+
+      Credits & adjustments tab
+      - Adjust a balance: choose the Employee, enter the Days (plus to add, minus to deduct) and a Reason, then
+        click Apply adjustment. At most 30 days at a time. The employee is notified and it is kept in the audit
+        history. Only employees who already have a Comp-Off credit are listed.
+      - Detect eligible days from attendance: checks the dates shown for days that were missed. Choose a
+        range of at most 62 days, with no future dates; the dates first shown can be longer than that. Days with incomplete attendance or no shift are listed as excluded until corrected.
+        Running it again does not create duplicates.
+
+      Employees can take Comp-Off only if the Comp-Off leave type is also included in their leave plan.

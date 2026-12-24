@@ -10,168 +10,173 @@ knowledge:
     type: MODULE
     module: dashboard
     pageId: dashboard
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Home (dashboard)
     synonyms: [home page, dashboard, landing page, main screen]
     body: |
-      Home is where you land after signing in. It brings together your current attendance state,
-      items needing your attention, quick actions, and announcements relevant to your role.
+      Home is where you land after signing in. Everyone sees the attendance banner, quick actions, birthdays and recent
+      notifications.
 
-      What appears varies by role: a Manager sees team-level information their reports generate,
-      and an HR Admin or Super Admin sees organisation-level figures.
+      The rest depends on what you can do. An employee sees their own attendance figures and calendar, leave balance, upcoming
+      holidays and their recent and rejected requests. A manager sees figures for their direct reports. An HR Admin sees the whole
+      organisation, and a Super Admin sees accounts, pending approvals, assets and audit activity.
 
-      Kudos, for recognising a colleague, is reached from Home rather than from the sidebar.
+      Company announcements are not on Home; they are in the Announcements tab of My Documents & Policies. Kudos are sent from My
+      Team.
 
   - knowledgeId: module.assets-expenses
     type: MODULE
     module: assets
     pageId: assets
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Assets and Expenses
     synonyms: [my laptop, company assets, expense claim, claim expenses, reimbursement, asset request]
     body: |
-      Assets and Expenses covers two things on one page: company assets assigned to you, and
-      expense claims you have submitted.
+      Assets & Expenses is in the sidebar under Employee Services. What it shows depends on your role.
 
-      For assets you can see what is assigned to you and raise a request for something new. An
-      asset request moves from PENDING to APPROVED and then to FULFILLED once it is actually handed
-      over, or to REJECTED.
+      Employees see their own items in three tabs: My Assets, My Asset Requests and My Expense Claims. This is where you request
+      an asset, acknowledge receipt and submit an expense claim.
 
-      Expense claims go through two approval stages rather than one: your manager approves first,
-      then a final approver clears it for payroll, after which it is marked paid. A claim can be
-      rejected at either stage.
+      Managers see Team Assets & Expenses: a read-only view of their direct reports' assets, asset requests and expense claims.
+      They decide in the Approval Center.
 
-      Asset requests and expense claims are tracked here, not in Requests.
+      HR Admins and Super Admins see the administration view: Asset Inventory, Asset Requests, Expense Categories and
+      Payroll-Ready Claims.
 
-      Managers additionally see their direct reports' asset requests and expense claims awaiting
-      their decision.
+      Managers, HR Admins and Super Admins do not see their own assets or claims on this page and cannot submit a claim or
+      request an asset for themselves from it.
+
+      An asset request moves from PENDING to APPROVED and then FULFILLED once HR hands over an asset. It can also be REJECTED, or
+      WITHDRAWN by the employee while it is pending.
+
+      An expense claim normally needs two approvals: the reporting manager, then an HR Admin or Super Admin. An amount rule set by
+      your organisation can change that. It is then cleared for payroll and, as a separate manual step, marked as paid. It can be
+      rejected at any approval stage.
+
+      Asset requests and expense claims are not listed on My Requests.
 
   - knowledgeId: module.documents-policies
     type: MODULE
     module: documents
     pageId: my-documents
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: My Documents and Policies
-    synonyms: [upload document, my documents, company policies, acknowledge policy, id proof, certificates]
+    synonyms: [upload document, my documents, company policies, acknowledge policy, id proof]
     body: |
-      My Documents and Policies holds the documents on your employee record and the company
-      policies you are expected to read.
+      My Documents & Policies has three tabs. My Documents lists the documents you need to provide and their status. Policies lists
+      company policies, some of which you must read and acknowledge. Announcements shows company news.
 
-      A document you upload is not immediately accepted: it goes to HR for verification and moves
-      from pending verification to verified or rejected. Documents can carry an expiry date, and
-      OneHR sends a reminder as that date approaches.
+      Some documents are checked by HR and stay in Pending Review until they are verified or rejected. Others are accepted at once.
+      If a document is rejected, the reason is shown and you upload a corrected one.
 
-      Policies are listed with whether you have acknowledged them. Acknowledging is a one-time
-      action and cannot be undone.
+      You cannot undo an acknowledgment yourself. You are asked again when a new version is published or HR resets it.
 
-      HR Admins have a separate Documents and Compliance page for verifying documents and chasing
-      missing or expiring ones organisation-wide.
+      People with access to Documents & Compliance, by default HR Admins and Super Admins, verify documents and send reminders for
+      missing ones.
 
   - knowledgeId: module.people
     type: MODULE
     module: people
     pageId: directory
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: People Directory, Org Hierarchy and My Team
     synonyms: [find a colleague, who is my manager, org chart, reporting line, team members, employee search, phone number]
     body: |
       Three related pages cover people.
 
-      People Directory is a searchable list of everyone in the organisation with their contact and
-      reporting details. The top-bar search box also searches it.
+      People Directory lists everyone with work email, department, designation, location and reporting manager. The mobile number
+      is on the person's full profile, opened with View Full Profile.
 
-      Org Hierarchy shows the reporting structure as a tree you can navigate, which is where to
-      look for who reports to whom or who someone's manager is.
+      Org Hierarchy shows who reports to whom as a chart you can move around in and export.
 
-      My Team is your immediate working group: your peers and, if you are a manager, your reports,
-      with their attendance and leave at a glance. Kudos are visible here too.
+      My Team shows your project team: the people who have the same reporting manager as you. If people report to you, you can
+      switch to Direct Reports, with their attendance, leave and waiting requests. Appreciate, on each person's card, sends kudos.
 
-      HR Admins additionally have Employee Master, the authoritative record set where employees are
-      created and their department, designation, location, shift and manager are maintained.
+      HR Admins and Super Admins also have Employee Master, the list of every employee record, where name, business unit,
+      department, designation, employment type and work mode are edited. New employees are not created there: that is done in User
+      Management, by default by a Super Admin, who also changes roles, reporting managers and joining dates.
 
   - knowledgeId: module.administration
     type: MODULE
     module: administration
-    version: 1
+    version: 3
     audience: [HR, ADMIN]
-    title: "Administration: User Management, Organization Structure and Masters"
+    title: "Administration: User Management and Organization Structure"
     synonyms: [user management, add a user, reset password, deactivate account, departments, designations, locations, shifts, master data]
     body: |
-      Administration is split between two roles.
+      What you see here depends on your permissions, and a custom role can give any of it to other people. By default:
 
-      Super Admins have User Management, which is about accounts rather than people records:
-      inviting users, assigning roles, resetting passwords, and deactivating or restoring accounts.
-      They also have Organization Masters, the master data the rest of OneHR depends on -
-      business units, departments, designations, locations, shifts, weekly-off policies and
-      attendance rules.
+      Super Admins have User Management. It is where employees are created, with a four-step Create Employee wizard, and where
+      accounts are edited, roles and reporting managers changed, passwords reset, and accounts deactivated, reactivated or deleted.
+      They also have Roles & Permissions (what each role may do) and Workflow Studio (approval rules for leave and expenses).
+      Account Governance is only for Account Owners.
 
-      HR Admins have Organization Structure, which is the same master data surface under a
-      different name, alongside Employee Master, Onboarding, Documents and Compliance, and Policies
-      and Announcements.
+      HR Admins and Super Admins both have Organization Structure: business units, departments, designations, locations, shifts,
+      weekly offs, attendance rules, penalization policy and document types. Its Leave tab holds leave types, plans, balances,
+      year-end and exits. Only Super Admins can change shifts, weekly offs, attendance rules and Work From Home policies there.
+      Holidays are kept separately, on the Holidays tab of Leave Administration.
 
-      Master data is referenced by employee records, so entries are generally deactivated rather
-      than deleted, and an inactive entry cannot be assigned to anyone new.
+      An entry that is in use is deactivated rather than deleted. An inactive entry cannot be chosen for anyone new.
 
   - knowledgeId: module.audit
     type: MODULE
     module: audit
     pageId: audit
-    version: 1
+    version: 2
     audience: [MANAGER, HR, ADMIN]
     title: Audit History
     synonyms: [audit trail, who changed this, history of changes, audit log, security log]
     body: |
-      Audit History records what changed, who changed it and when, with before and after snapshots.
+      Audit History lists the actions you carried out yourself, with who was affected, when, and the values before and after. It
+      does not show what other people did. By default managers and HR Admins have it.
 
-      Managers and HR Admins see Audit History scoped to what they are permitted to see, which the
-      server enforces rather than the page.
+      Super Admins see Audit & Security instead. It shows every role, permission, account and governance change by anyone, their own
+      audit activity, and all reversals of completed actions.
 
-      Super Admins see a fuller Audit and Security view that additionally includes access-control
-      events such as role changes and account deactivations.
-
-      Records are grouped by area - employee, attendance, leave, expense, asset and access - so a
-      particular kind of change can be found without reading everything.
+      No page lists every HR action by every user. To see who decided a request, open the request.
 
   - knowledgeId: module.onboarding
     type: MODULE
     module: onboarding
     pageId: onboarding
-    version: 1
-    audience: [HR]
+    version: 2
+    audience: [HR, ADMIN]
     title: Onboarding
     synonyms: [new joiner, onboarding checklist, new starter, induction]
     body: |
-      Onboarding, available to HR Admins, tracks new joiners through a checklist.
+      Onboarding, available to HR Admins and Super Admins, has two views: Onboarding and Probation.
 
-      A checklist is started for an employee and runs until every item is done, at which point it
-      is complete. Items are grouped into pre-boarding and setup.
+      Onboarding tracks each new joiner through nine tasks in three groups: pre-boarding, document collection and setup. It usually
+      starts when the employee is created, or with "Start Onboarding" on the Pending Onboarding tab. When every task is done,
+      someone has to choose "Complete onboarding"; it does not complete by itself. It can be started only once per employee, and a
+      completed onboarding is kept as a read-only record.
 
-      Onboarding can only be started once per employee, and a completed flow is archived rather
-      than restarted.
+      Probation lists who is on probation, whose probation ends soon and who is waiting for confirmation, and holds the probation
+      policy.
 
   - knowledgeId: module.profile-notifications
     type: MODULE
     module: profile
     pageId: profile
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: My Profile and Notifications
     synonyms: [change my photo, update my details, my profile, notifications, alerts, change password, my phone number]
     body: |
-      My Profile holds your personal details, contact information and profile photo. It is reached
-      from your avatar in the top right, not from the sidebar.
+      My Profile is opened from your picture at the top right, not from the sidebar. You can change your personal and contact
+      details, addresses, emergency contact, education, bio, photo and cover yourself, and they are saved at once.
 
-      Some fields you can maintain yourself. Details that belong to your employment record - your
-      department, designation, manager, shift or employee code - are maintained by HR, so changing
-      one means asking HR rather than editing it.
+      Changes to your bank account, IFSC, national ID or passport are sent to HR for approval first. Your department, designation,
+      manager, shift, employee code and work email are maintained by HR, so ask HR to correct them.
 
-      Notifications, reached from the bell icon, lists what OneHR has told you: decisions on your
-      requests, items awaiting your approval, document expiry reminders and announcements. The
-      badge on the bell counts unread items.
+      Notifications, opened from the bell, lists decisions on your requests, items waiting for your approval, ticket replies, policy
+      and document reminders, kudos and birthday wishes. The number on the bell counts unread ones. New company announcements do not
+      create a notification.
 
-      Changing your password signs you out of other sessions, and an administrator changing your
-      account details will also sign you out, so you sign back in with the current information.
+      Change password is in the same avatar menu. Changing your password signs you out of other sessions. An administrator changing
+      your account in User Management also signs you out, so you sign back in with the current information.
+

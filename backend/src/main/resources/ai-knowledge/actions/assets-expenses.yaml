@@ -1,0 +1,663 @@
+# Assets & Expenses: company assets, asset requests, expense claims and their HR administration.
+#
+# Written from the screens AssetsExpensesPage, the My Profile > Assets tab and the Approval Center, and from
+# AssetService, AssetBulkImportService, ExpenseService, ApprovalRuleEvaluationService and
+# PayrollClaimService. The page shows ONE view per person (employee, manager or HR), decided by their
+# permissions, and only the employee view has the self-service buttons.
+
+knowledge:
+
+  # ---------------------------------------------------------------- Assets, employee
+
+  - knowledgeId: action.asset.request
+    type: ACTION
+    module: assets
+    pageId: assets
+    actionId: asset.request
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Requesting a company asset
+    synonyms:
+      - I need a new laptop
+      - request a monitor
+      - ask for equipment
+      - replace my laptop
+      - my laptop is broken
+      - request a mobile phone
+      - asset request
+      - get a replacement device
+    body: |
+      1. Open Assets & Expenses in the sidebar, under Employee Services.
+      2. Open the My Asset Requests tab and choose Request Asset.
+      3. Pick the Category, such as laptop or monitor. The list is set by your organisation.
+      4. Enter the Reason. Required By is optional.
+      5. Choose Submit Request.
+
+      You can do the same from My Profile > Assets with + New Asset Request.
+
+      To replace something you already have, go to My Profile > Assets > My Assets, open the row's menu
+      and choose Request Replacement. It opens the same form with the category and reason filled in. It
+      is an ordinary request: your current asset stays assigned to you until HR marks it returned.
+
+      Your reporting manager is notified and decides. HR Admins and Super Admins can decide too. If you
+      have no reporting manager, nobody is notified, so tell HR that you have raised it.
+
+      You cannot edit a request after sending it. While it is still pending you can withdraw it and send
+      a new one.
+
+      Managers, HR Admins and Super Admins see a team or administration view of this page instead, and it
+      has no Request Asset button. If you have one of those roles and need something for yourself, ask HR
+      to assign it to you directly.
+
+  - knowledgeId: action.asset.track-request
+    type: FAQ
+    module: assets
+    pageId: assets
+    actionId: asset.track-request
+    version: 1
+    audience: [EMPLOYEE]
+    title: Tracking or withdrawing an asset request
+    synonyms:
+      - status of my asset request
+      - cancel my asset request
+      - withdraw laptop request
+      - my request is approved but I have no laptop
+      - asset request rejected
+      - track fulfillment
+      - who approves my asset request
+    body: |
+      Your asset requests are on Assets & Expenses > My Asset Requests, and on My Profile > Assets. They do
+      not appear on the My Requests page.
+
+      Statuses:
+      - PENDING: waiting for your manager or HR.
+      - APPROVED: agreed, but not handed over yet. HR still has to pick an available asset for you.
+      - FULFILLED: HR has assigned an asset to you. It is now listed under My Assets.
+      - REJECTED: refused. The reason is shown if one was given.
+      - WITHDRAWN: you took it back.
+
+      You are notified when the request is approved, rejected and fulfilled.
+
+      Approved but nothing received? Approval does not reserve an item. HR needs a free asset in the category
+      you asked for. If it is taking long, contact HR.
+
+      To withdraw a request:
+      1. Go to My Profile > Assets > My Asset Requests.
+      2. Open the menu on the row and choose Withdraw.
+      Withdraw is offered only there, not on the Assets & Expenses page, and only while the request is PENDING.
+      Once it is approved you cannot withdraw it yourself, so tell HR you no longer need it.
+
+      A rejected request cannot be reopened. Send a new one with a clearer reason.
+
+  - knowledgeId: action.asset.my-assets
+    type: ACTION
+    module: my-assets
+    pageId: assets
+    actionId: asset.acknowledge
+    version: 1
+    audience: [EMPLOYEE]
+    title: Assets assigned to you and acknowledging receipt
+    synonyms:
+      - acknowledge receipt of laptop
+      - confirm I received my asset
+      - what assets do I have
+      - my asset tag
+      - return my laptop
+      - undo acknowledgement
+      - asset in my name is not mine
+    body: |
+      Assets & Expenses > My Assets lists the company assets recorded against you, with the asset tag, type,
+      make and model, date, condition and status. Returned items stay in the list as history.
+
+      To confirm you have received an asset:
+      1. Find it under My Assets.
+      2. Choose Acknowledge Receipt, then Confirm Receipt.
+      This cannot be undone, so check the asset tag against the item first. The button is on the Assets &
+      Expenses page, not on My Profile.
+
+      You are notified when HR assigns an asset to you from stock or fulfils your request. If HR moves an item
+      to you from somebody else you are not notified, so look at the list from time to time.
+
+      Returning an asset. There is no return button for employees. Hand the item to HR, who mark it returned
+      and record its condition. It leaves your current assets once they do.
+
+      If something in the list is not yours, or its details are wrong, contact HR. You cannot change it
+      yourself.
+
+  # ---------------------------------------------------------------- Expenses, employee
+
+  - knowledgeId: action.expense.submit
+    type: ACTION
+    module: assets
+    pageId: assets
+    actionId: expense.submit
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Submitting an expense claim
+    synonyms:
+      - claim an expense
+      - how do I get reimbursed
+      - submit travel bill
+      - reimbursement
+      - claim cab fare
+      - upload a receipt
+      - receipt required
+      - how old can an expense be
+      - expense limit
+    body: |
+      1. Open Assets & Expenses in the sidebar, under Employee Services.
+      2. Open the My Expense Claims tab and choose Submit Expense.
+      3. Fill in the Category, Amount, Expense Date and Business Purpose.
+      4. Attach the receipt, one image or PDF file.
+      5. Submit.
+
+      You can also do this from My Profile > Assets > My Expense Claims.
+
+      Rules:
+      - The amount must be above zero, in rupees.
+      - The date cannot be in the future, and the form does not accept dates more than a year ago.
+      - A receipt is needed when the amount is above the limit set for that category. The form tells you when
+        it is. Below that it is optional, but it helps the approver.
+      - One claim holds one expense and one file. Submit separate claims for separate bills, or combine the
+        pages into one PDF.
+      - A daily limit may be shown next to a category. It is guidance: the form does not stop you going above
+        it, but an approver may refuse the claim.
+
+      The categories are set by your organisation.
+
+      Check everything before you submit. A claim cannot be edited, withdrawn or deleted afterwards.
+
+      Your reporting manager is notified and approves first. Most claims then need a final approval before
+      they are paid.
+
+      Managers, HR Admins and Super Admins see a team or administration view of this page instead, and it has
+      no Submit Expense button. They currently cannot submit their own claim in OneHR and should agree another
+      way with HR.
+
+  - knowledgeId: action.expense.stages
+    type: WORKFLOW
+    module: assets
+    pageId: assets
+    workflowId: expense.lifecycle
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: What happens to an expense claim after you submit it
+    synonyms:
+      - status of my expense claim
+      - when will I be reimbursed
+      - cleared for payroll meaning
+      - manager approved but not paid
+      - who approves expenses
+      - how long does reimbursement take
+      - expense approval stages
+      - claim approved but no money
+    body: |
+      1. SUBMITTED. Waiting for the employee's reporting manager. An HR Admin or Super Admin can also decide
+         this stage on the manager's behalf.
+      2. MANAGER APPROVED. Waiting for the final approval, by default from an HR Admin or Super Admin.
+      3. CLEARED FOR PAYROLL. All approvals are done. The money has not been paid yet.
+      4. PAID. HR has marked the claim as paid.
+
+      If it is refused, the status is MANAGER REJECTED or FINAL REJECTED, with the reason next to it.
+
+      How many approvals. By default every claim needs the manager and then a final approver. Your organisation
+      can set a rule by amount. Claims the rule covers then follow the approvers named in it, which can be more
+      than two people, and all other claims are cleared by the manager alone. The route is fixed when the claim
+      is submitted, so a later rule change does not affect it.
+
+      The final approver has to be a different person from the one who decided the manager stage. Nobody can
+      decide their own claim.
+
+      Notifications. The manager is notified of a new claim. The employee is notified at each approval, on
+      rejection with the reason, and when it is paid. Final approvers are not notified, so a claim can wait in
+      their Approval Center.
+
+      How long it takes. OneHR sets no deadline for approvals or payment. Paying is a manual step: a cleared
+      claim is not added to a payslip automatically. If yours has been CLEARED FOR PAYROLL for a while, ask HR.
+
+      Employees see their claims under Assets & Expenses > My Expense Claims, not on My Requests. If the
+      employee has no reporting manager, nobody is notified at the first stage and HR has to pick it up.
+
+  - knowledgeId: action.expense.fix-or-cancel
+    type: FAQ
+    module: assets
+    pageId: assets
+    version: 1
+    audience: [EMPLOYEE]
+    title: Correcting, cancelling or resubmitting an expense claim
+    synonyms:
+      - edit my expense claim
+      - cancel expense claim
+      - withdraw a reimbursement request
+      - delete a claim
+      - my expense was rejected
+      - wrong amount on my claim
+      - resubmit a rejected claim
+      - forgot to attach the receipt
+    body: |
+      A claim cannot be edited, withdrawn or deleted once it is submitted, and a receipt cannot be added
+      later.
+
+      If you made a mistake and the claim is still SUBMITTED:
+      1. Ask your manager to reject it and tell them why.
+      2. Submit a new claim with the right details.
+
+      If your manager has already approved it, tell HR before the final approval, so that they can reject it.
+
+      If it was rejected, the reason is shown next to the status under My Expense Claims, and in your
+      notification. A rejected claim cannot be reopened or resubmitted. Fix the problem and submit a new claim.
+      The new one starts again with your manager.
+
+      Common reasons a new claim is refused by the form:
+      - The amount is above the category's limit for claims without a receipt, and no receipt is attached.
+      - The expense date is in the future or more than a year old.
+      - A required field is empty.
+
+      Do not submit the same bill twice while the first claim is open. OneHR does not detect duplicates.
+
+      To see the file you attached, choose View Receipt on the claim. "No receipt attached to this claim" means
+      it was sent without one.
+
+  # ---------------------------------------------------------------- Own items for managers and admins
+
+  - knowledgeId: action.assets.own-items-for-managers
+    type: FAQ
+    module: assets
+    pageId: assets
+    version: 1
+    audience: [MANAGER, HR, ADMIN]
+    title: Your own assets and claims when you are a manager or administrator
+    synonyms:
+      - I am a manager how do I claim my own expense
+      - no submit expense button
+      - where are my own claims
+      - manager request asset for myself
+      - HR admin submit expense
+      - cannot see my own assets
+      - request asset button missing
+    body: |
+      Assets & Expenses shows one view per person, chosen from their permissions:
+      - Employees see My Assets, My Asset Requests and My Expense Claims.
+      - Managers see their team: Team Assets, Team Asset Requests and Team Expense Claims.
+      - HR Admins and Super Admins see the administration view: Asset Inventory, Asset Requests, Expense
+        Categories and Payroll-Ready Claims.
+
+      There is no switch between them, and the Assets tab on My Profile follows the same rule. So if you are a
+      manager, HR Admin or Super Admin, OneHR currently has no button for you to submit your own expense claim,
+      request an asset for yourself, acknowledge receipt of an asset, or withdraw an earlier request.
+
+      What you can do instead:
+      - For equipment, ask an HR Admin to assign an available asset to you from the inventory. Super Admins are not
+        offered in that list, so an asset cannot be recorded against a Super Admin this way.
+      - For an expense, agree with HR or payroll how to be reimbursed outside the claim form.
+      - Ask the assistant which assets are assigned to you, or about claims you raised earlier. It can read your
+        own records even though the page does not list them.
+
+      Claims you submitted before you became a manager are still decided and paid as normal, and you still get
+      the notifications.
+
+  # ---------------------------------------------------------------- Deciding
+
+  - knowledgeId: action.asset.approve-request
+    type: ACTION
+    module: assets
+    pageId: approvals
+    actionId: asset.approve
+    version: 1
+    audience: [MANAGER, HR, ADMIN]
+    title: Approving or rejecting asset requests
+    synonyms:
+      - approve asset request
+      - team member wants a laptop
+      - reject asset request
+      - asset requests waiting for me
+      - who can approve asset requests
+      - approve equipment request
+    body: |
+      1. Open the Approval Center and choose the asset request.
+      2. Check the category and the reason.
+      3. Choose Approve, or Reject with a reason. The reason is required in the Approval Center.
+
+      Managers can also decide from the requests shown on My Team.
+
+      Who can decide:
+      - A manager, for people who report to them now. If the reporting line changes, the new manager decides.
+      - HR Admins and Super Admins, for anyone.
+      - Nobody can decide their own request.
+
+      There is one approval stage. Approving does not hand anything over. The request moves to APPROVED and HR
+      then fulfils it from the inventory. The employee is notified of your decision, and again when it is
+      fulfilled.
+
+      You cannot change your decision afterwards. If you approved by mistake, tell HR before they fulfil it. If
+      you rejected by mistake, ask the employee to send a new request.
+
+      The Assets & Expenses page shows managers their team's requests for reading only. HR sees them under Asset
+      Requests, where approved ones have a Fulfill button.
+
+  - knowledgeId: action.expense.approve
+    type: ACTION
+    module: assets
+    pageId: approvals
+    actionId: expense.approve
+    version: 1
+    audience: [MANAGER, HR, ADMIN]
+    title: Approving or rejecting expense claims
+    synonyms:
+      - approve expense claim
+      - reject expense claim
+      - final approval for expenses
+      - why can't I approve this claim
+      - a different approver is required
+      - view receipt before approving
+      - expense claims waiting for me
+      - this claim is awaiting approval
+    body: |
+      1. Open the Approval Center and choose the expense claim. It shows the stage, category, amount, date,
+         business purpose and View Receipt.
+      2. Choose Approve, or Reject with a reason. The reason is required and the employee sees it.
+
+      Stages:
+      - Manager stage: the employee's current reporting manager. HR Admins and Super Admins can act here for
+        anyone, and the claim then shows that it was approved on behalf of the manager.
+      - Final stage: by default an HR Admin or Super Admin. An expense rule can name other approvers, one after
+        another. Managers do not see claims at this stage.
+
+      Once the last approver approves, the claim is cleared for payroll. If a rule does not require a second
+      approval for that amount, the manager's approval clears it straight away.
+
+      If you cannot decide a claim:
+      - "You cannot decide on your own expense claim." Someone else has to.
+      - "You already decided this claim at the Manager stage" means a different person must give the final
+        approval. If you are HR and step in for a manager, a colleague has to finish it.
+      - "This claim is awaiting ... approval" means it is now with another approver named in the message.
+      - "You are not the current manager of this employee" means their reporting line has changed.
+
+      Final approvers are not notified when a claim reaches them, so check the Approval Center regularly.
+
+      Managers can also decide from the requests shown on My Team. You can select several requests in the
+      Approval Center and decide them together, but you then do not see each receipt.
+
+      A decision cannot be changed by the approver. A cleared claim can be reverted only by someone with the
+      Expense Claims revert permission.
+
+  - knowledgeId: action.assets.team-view
+    type: PAGE
+    module: team-expenses
+    pageId: assets
+    version: 1
+    audience: [MANAGER]
+    title: Team Assets & Expenses for managers
+    synonyms:
+      - my team's assets
+      - team expense claims
+      - what equipment does my team have
+      - who in my team claimed expenses
+      - team assets and expenses page
+      - overdue returns in my team
+      - approve from assets page
+    body: |
+      For managers the sidebar entry is Team Assets & Expenses. It covers people who report directly to you and
+      has three tabs:
+      - Team Assets: what is assigned to each person.
+      - Team Asset Requests: every request, with its status.
+      - Team Expense Claims: every claim, at every stage.
+
+      The page is read-only. To approve or reject, or to open a receipt, choose the Approval Center button on it.
+
+      The tiles at the top show team assets assigned, pending expense claims, overdue returns, pending asset
+      requests and claims approved this month. Overdue returns counts assets still assigned to someone who is no
+      longer active. OneHR has no return-by date for assets.
+
+      You see direct reports only, not the people who report to them. Someone who moves to another manager leaves
+      your view, and their pending requests go with them.
+
+      The page does not show your own assets or claims, and there is no button to submit a claim or request an
+      asset for yourself. Assigning, returning or retiring an asset is done by HR, not by managers.
+
+  # ---------------------------------------------------------------- HR: inventory
+
+  - knowledgeId: action.asset.manage-inventory
+    type: ACTION
+    module: assets-admin
+    pageId: assets
+    actionId: asset.manage
+    version: 1
+    audience: [HR, ADMIN]
+    title: Adding, assigning, returning, retiring and deleting assets
+    synonyms:
+      - add a new asset
+      - assign laptop to employee
+      - mark asset returned
+      - reassign an asset
+      - retire an asset
+      - delete an asset
+      - edit asset details
+      - asset stuck in repair
+      - asset inventory
+    body: |
+      Open Assets & Expenses > Asset Inventory. The actions are in the menu on each row.
+
+      Add Asset. Asset Tag and Category are required. Brand, model, serial number, condition, purchase date and cost
+      are optional. The tag must be unique. An asset cannot be edited after it is saved, so check it first.
+
+      Assign, for an AVAILABLE asset. Pick the employee and save. They are notified. Super Admins and inactive people
+      are not in the list.
+
+      Reassign, for an ASSIGNED asset. It closes the current assignment and opens one for the new person. Neither
+      person is notified.
+
+      Mark Returned, for an ASSIGNED asset. Record the condition. Good or Fair makes it AVAILABLE. Damaged moves it to
+      In Repair. Nobody is notified.
+
+      Retire takes an asset out of use for good, and ends its assignment if it has one. It happens at once, with no
+      confirmation, and there is no way to bring it back.
+
+      Delete is only for an asset that was never assigned, such as one added by mistake. Otherwise you see "This asset
+      has assignment history and can't be deleted. Retire it instead."
+
+      Current limits:
+      - An asset In Repair cannot be made available again from the screen. It can only be retired, or deleted if it was
+        never assigned.
+      - Asset categories cannot be added from the screen.
+      - There is no return-by date. The Overdue Returns tile counts assets still assigned to people who are no longer
+        active, so use it when someone leaves.
+
+      By default HR Admins and Super Admins can do this. It needs the Assets permissions. Managers and employees cannot
+      change the inventory.
+
+  - knowledgeId: action.asset.bulk-add
+    type: ACTION
+    module: assets-admin
+    pageId: assets
+    actionId: asset.bulk-add
+    version: 1
+    audience: [HR, ADMIN]
+    title: Adding many assets from an Excel file
+    synonyms:
+      - bulk upload assets
+      - import assets from excel
+      - asset template
+      - add multiple laptops at once
+      - bulk add assets error
+      - upload asset list
+    body: |
+      1. Open Assets & Expenses > Asset Inventory and choose Bulk Add.
+      2. Choose Download Excel Template.
+      3. Fill in one row per asset on the Assets sheet. The Instructions sheet explains each column. Keep the headings
+         as they are.
+      4. Choose the file. A preview shows each row and any errors.
+      5. Choose Import, then Confirm Import.
+
+      Columns: Asset Tag and Category are required. Brand, Model, Serial Number, Purchase Date, Purchase Cost, Warranty
+      Expiry, Condition and Location are optional.
+
+      Rules:
+      - Only .xlsx files, up to 5 MB and 500 assets. Split a longer list into several files.
+      - The asset tag can have up to 30 characters and must be unique, in the file and in the inventory. Capital and
+        small letters are treated as the same.
+      - The category must already exist, and the location must be an active one.
+      - The warranty date cannot be before the purchase date, and the cost cannot be negative.
+      - Condition is GOOD, FAIR, DAMAGED or REPAIR. Leave it empty for GOOD.
+
+      It is all or nothing. If any row has an error, nothing is imported. Fix the file and choose it again.
+
+      Imported assets are AVAILABLE and not assigned to anyone. You cannot assign people through the file. Do that from
+      the inventory afterwards.
+
+      By default HR Admins and Super Admins can do this.
+
+  - knowledgeId: action.asset.fulfil-request
+    type: ACTION
+    module: assets-admin
+    pageId: assets
+    actionId: asset.fulfil
+    version: 1
+    audience: [HR, ADMIN]
+    title: Fulfilling an approved asset request
+    synonyms:
+      - fulfill asset request
+      - hand over approved laptop
+      - approved requests awaiting fulfilment
+      - no available asset in category
+      - give an employee the asset they requested
+      - pending asset fulfillment
+    body: |
+      1. Open Assets & Expenses > Asset Requests.
+      2. Find a request that is APPROVED and choose Fulfill.
+      3. Pick an asset. Only AVAILABLE assets in the requested category are offered.
+      4. Choose Fulfill & Assign.
+
+      The asset is assigned to the employee, the request becomes FULFILLED, and the employee is notified. They can then
+      acknowledge receipt on their own page.
+
+      If no asset is offered, there is none free in that category. Add one, or mark one returned in good or fair condition,
+      then come back.
+
+      Pending requests cannot be fulfilled. They have to be approved first, in the Approval Center, by the employee's
+      manager or by HR.
+
+      Assigning an asset from the Asset Inventory tab does not close the employee's request. If they asked for it, use
+      Fulfill, so that the request is completed too.
+
+      An approved request cannot be rejected or cancelled from the screen. If it is no longer needed, it stays APPROVED.
+
+      The Pending Asset Fulfillment tile counts approved requests waiting for this step.
+
+  # ---------------------------------------------------------------- HR: expenses
+
+  - knowledgeId: action.expense.categories
+    type: ACTION
+    module: assets-admin
+    pageId: assets
+    actionId: expense.manage-categories
+    version: 1
+    audience: [HR, ADMIN]
+    title: Setting up expense categories and receipt limits
+    synonyms:
+      - add expense category
+      - change receipt limit
+      - daily expense limit
+      - second approval above
+      - edit expense category
+      - delete expense category
+      - set expense policy
+    body: |
+      1. Open Assets & Expenses > Expense Categories.
+      2. Choose Add Category, or edit an existing one.
+      3. Fill in the fields and save.
+
+      Fields:
+      - Name: what employees pick on the claim form. It must contain letters and cannot contain numbers.
+      - Receipt Required Above: claims above this amount must have a receipt. This is enforced. With 0, every claim needs
+        a receipt, although the hint on the form says the opposite. To make receipts optional, enter an amount higher than
+        any claim you expect.
+      - Daily Limit: shown to employees next to the category. It is information only. Claims above it are still accepted.
+      - Second Approval Above: stored and shown in the table, but it does not change who approves a claim.
+
+      Who approves by amount is decided by the expense rule in Workflow Studio, not here. By default Super Admins manage
+      that.
+
+      A category cannot be deleted or switched off from the screen. Changes apply to new claims only.
+
+      By default HR Admins and Super Admins can do this. It needs the Expense Claims configure permission.
+
+  - knowledgeId: action.expense.pay-and-revert
+    type: ACTION
+    module: assets-admin
+    pageId: assets
+    actionId: expense.mark-paid
+    version: 1
+    audience: [HR, ADMIN]
+    title: Paying cleared expense claims and reverting a decision
+    synonyms:
+      - mark expense as paid
+      - payroll ready claims
+      - reimburse employee
+      - undo expense approval
+      - revert a cleared claim
+      - are expenses added to payslip
+      - pay approved expenses
+    body: |
+      1. Open Assets & Expenses > Payroll-Ready Claims. It lists claims with every approval done.
+      2. Pay the employee through your usual payroll or bank process.
+      3. Choose Mark as Paid. The claim becomes PAID and the employee is notified.
+
+      Mark as Paid only records the payment. It does not move money, and there is no confirmation step. A cleared claim is
+      not added to a payslip by itself. The payroll run shows cleared claims for information, so the amount has to be added
+      or paid separately. The exception is a leaver: cleared claims are proposed as a line in their full and final settlement.
+
+      The tab shows who gave the last approval. If HR decided the manager stage, it says on behalf of the manager.
+
+      Claims still waiting for a decision are not on this tab. Use the link to the Approval Center.
+
+      Undoing a decision. People with the Expense Claims revert permission see Revert on a cleared claim. It sends the claim
+      back to the stage before the last decision, so that it can be decided again. A PAID claim cannot be reverted. By default
+      nobody can use this: HR Admins do not hold the permission, and for Super Admins it is blocked until an Account Owner
+      allows it.
+
+      Marking claims as paid needs organisation-wide approval rights for Expense Claims. By default HR Admins and Super
+      Admins have them.
+
+  - knowledgeId: action.expense.amount-rules
+    type: WORKFLOW
+    module: workflows
+    pageId: workflows
+    workflowId: expense.approval-rules
+    version: 1
+    audience: [ADMIN]
+    title: How amount rules decide who approves an expense
+    synonyms:
+      - expense approval threshold
+      - second approval for large expenses
+      - expense rule in workflow studio
+      - who approves claims above an amount
+      - skip HR approval for small claims
+      - no expense rule active
+      - change expense approvers
+    body: |
+      The approvers of an expense claim come from the active expense rule in Workflow Studio.
+
+      No active rule: every claim needs the reporting manager and then an HR Admin or Super Admin, whatever the amount.
+
+      One active rule, for example claims above a certain amount:
+      - Claims that match the rule follow the stages you set. The manager comes first. After that you can add HR Admin,
+        Super Admin or a custom role, one after another.
+      - Claims that do not match are cleared for payroll by the manager's approval alone. This is easy to miss: switching on
+        a rule for large claims also removes the second approval from small ones.
+
+      Only one expense rule can be active at a time.
+
+      A claim keeps the route it had when it was submitted. Changing, switching off or deleting a rule affects new claims
+      only.
+
+      Extra points:
+      - When a stage is complete, the claim moves to the next approver and stays MANAGER APPROVED until the last one.
+      - A Super Admin who approves at the HR Admin stage also completes a Super Admin stage directly after it.
+      - Whoever decided the manager stage cannot give the final approval on the same claim, so have at least two people who
+        can approve.
+      - Final approvers are not notified when a claim reaches them.
+
+      The Second Approval Above and Daily Limit amounts on expense categories do not affect this.
+
+      By default only Super Admins can manage rules. An Account Owner can restrict that.

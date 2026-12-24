@@ -1,0 +1,933 @@
+# Projects and allocations, bench, internal opportunities, skills, certificates, learning and the talent Performance page.
+#
+# Authored from the Project Allocations, Bench, Internal Opportunities, My Skills, Profile (Job and Skills tabs), My Team
+# (Capacity and Performance tabs) and Performance pages, and from ProjectService, ProjectAllocationService,
+# MyAllocationService, the bench and opportunity services, SkillService, the employee skill / certificate / learning
+# services and the talent services.
+# Three traps this file states plainly:
+#   1. An allocation cannot be edited, released or deleted on any screen.
+#   2. There are two separate skill lists: "Skills & Expertise" (levels) and "Skill ratings" (1 to 5).
+#   3. "Performance" is about skills and certificates. Performance reviews and goals do not exist yet.
+
+knowledge:
+
+  # ---------------------------------------------------------------- allocations
+
+  - knowledgeId: action.allocations.view-mine
+    type: ACTION
+    module: allocations
+    pageId: profile
+    actionId: allocations.view-mine
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Seeing which projects you are allocated to
+    synonyms:
+      - which project am I on
+      - my projects
+      - my allocations
+      - my project allocation
+      - what am I assigned to
+      - my allocation percentage
+      - when does my project end
+      - my client
+      - upcoming project
+    body: |
+      Your own project allocations are on your profile, not on the Project Allocations page.
+
+      Steps:
+      1. Click your picture at the top right and choose My Profile.
+      2. Go to the Job tab.
+      3. Look at the "My Project Allocations" card.
+
+      It lists your Current, Upcoming and Closed projects with the project name, client, your percentage of time and the start and
+      end dates. A project that is paused shows "Project on hold" and a finished one "Project closed". If there is nothing you see
+      "You have no current or upcoming project allocations."
+
+      The card is read-only. You cannot add yourself to a project, change your percentage or leave a project there. Your manager, if
+      they own the project, or HR does the allocating. If something is wrong, tell them.
+
+      You are not sent a notification when you are allocated to a project, so check the card.
+
+  - knowledgeId: action.allocations.allocate
+    type: ACTION
+    module: allocations
+    pageId: allocations
+    actionId: allocations.allocate
+    version: 1
+    audience: [MANAGER, HR, ADMIN]
+    title: Allocating one or more employees to a project
+    synonyms:
+      - allocate an employee to a project
+      - assign people to a project
+      - bulk allocation
+      - put someone on a project
+      - add a team member to a project
+      - resource allocation
+      - staff a project
+      - allocate several employees at once
+      - capacity percent
+      - why can't I see a project to allocate
+    body: |
+      Open Project Allocations in the sidebar (under Employee Services) and stay on the Allocate tab. The same form is used for one
+      person or many.
+
+      Steps:
+      1. Under Select Employees, search by name or employee code and tick everyone who should join. Managers see only their direct
+         reports; HR sees everyone.
+      2. Choose the Project. Only Active projects are listed.
+      3. Enter Capacity %, a whole number from 1 to 100. It starts at 100 and applies to everyone selected.
+      4. Enter the Start Date and End Date. Both are needed.
+      5. Click the Allocate button, which shows how many employees will be allocated.
+
+      The result lists each person as a success, over capacity, or failed with the reason. One person failing does not stop the
+      others.
+
+      What can stop it:
+      - Project "..." is not active: it is on hold, closed or past its end date.
+      - "End date cannot be before start date".
+      - "Only the project owner or HR can allocate resources to ...": a manager can allocate only to a project they own. Ask HR to
+        make you the project owner.
+      - "You can only allocate employees within your permitted scope": the person is not your direct report.
+      - The person would go above 100%: see the over-capacity warning and choose Allocate anyway if that is right.
+
+      Good to know:
+      - The employee is not notified. Tell them yourself; they can see it on their profile, Job tab.
+      - Allocating someone here does not end their bench status. HR ends that on the Bench page.
+      - Check the details before you click. An allocation cannot be changed or removed on screen afterwards.
+
+  - knowledgeId: error.allocations.over-capacity
+    type: ERROR
+    module: allocations
+    pageId: allocations
+    version: 1
+    audience: [MANAGER, HR, ADMIN]
+    title: The "over 100%" warning when allocating
+    synonyms:
+      - employee would be allocated over 100%
+      - over capacity
+      - overallocated
+      - allocate anyway
+      - over allocation warning
+      - more than 100 percent
+      - allocation was not saved
+    body: |
+      "Employee would be allocated ...% for this date range (over 100%)" means that the new percentage plus the person's other
+      allocations in the same dates is more than 100.
+
+      The allocation has not been saved yet. In the results you can:
+      - Click Allocate anyway to save it above 100%, or
+      - go back and use a lower percentage or different dates.
+
+      How it is counted: every allocation that overlaps any part of your dates is added up. Two earlier allocations that both touch
+      your range are both counted even if they do not overlap each other, so a long date range can show a higher total than the
+      person has on any single day. In that case split your allocation into shorter ranges or use Allocate anyway.
+
+      To see what the person is already on, a manager or HR can open My Team, then the Capacity tab.
+
+  - knowledgeId: faq.allocations.change-or-release
+    type: FAQ
+    module: allocations
+    pageId: allocations
+    version: 1
+    audience: [MANAGER, HR, ADMIN]
+    title: Changing, ending or deleting an allocation
+    synonyms:
+      - release an employee from a project
+      - remove someone from a project
+      - edit an allocation
+      - change allocation percentage
+      - extend an allocation
+      - end an allocation early
+      - delete an allocation
+      - undo an allocation
+      - roll off a project
+    body: |
+      This is not possible on any OneHR screen today. There is no button to edit, extend, shorten, release or delete an allocation
+      once it is saved, for managers or for HR.
+
+      What you can do:
+      - Let it run out. An allocation ends by itself on its end date.
+      - To extend it, add another allocation for the same person and project that starts the day after the first one ends.
+      - Closing or pausing a project stops new allocations to it but keeps the existing ones.
+      - If a wrong allocation must be corrected, ask your OneHR administrator, because it cannot be done from the page.
+
+      To avoid the problem, check the project, percentage and dates before you click Allocate.
+
+      If an employee has come off a project and has no work, HR can mark them on bench on the Bench Management page. That is a separate
+      step and does not change the allocation.
+
+  - knowledgeId: action.projects.manage
+    type: ACTION
+    module: allocations
+    pageId: allocations
+    actionId: projects.manage
+    version: 1
+    audience: [MANAGER, HR, ADMIN]
+    title: Creating and editing projects, clients and project owners
+    synonyms:
+      - create a project
+      - add a new project
+      - new client
+      - add client
+      - cost center
+      - change project owner
+      - close a project
+      - put a project on hold
+      - project code already in use
+      - project closed automatically
+    body: |
+      Projects are on the Projects tab of the Project Allocations page. Only HR and Super Admin can create or edit them by default.
+      Managers can open the tab and see the projects they own, without the edit buttons.
+
+      Create a project:
+      1. Click New Project.
+      2. Enter Project Code, Project Name and Start Date. These are required, and the code and the name must not be used by another
+         project.
+      3. Optional: End Date, Owning Department, Client and Project Owner (Manager). The owner must be an active Manager. The owner can
+         allocate their own direct reports to the project. Leave it as "Unassigned (HR allocates)" if HR should do it.
+      4. Set the Status and click Save.
+
+      Edit a project: click the pencil on its row, change the details and Save.
+
+      Add a client: in the same form, type the name in "New client / cost center" and click Add. A name may use letters, spaces and the
+      characters . ' & - only, and it must be new. Clients cannot be renamed or deleted here.
+
+      Statuses:
+      - Active: accepts new allocations.
+      - On Hold: no new allocations; existing ones stay.
+      - Closed: no new allocations; existing ones stay.
+
+      Automatic closing: an Active project whose end date has passed is closed by the system. To reopen it, set a later End Date and
+      change the Status back to Active.
+
+      Messages: "Project code ... is already in use", "Project name ... is already in use", "End date cannot be before start date",
+      "Project owner must be an active Manager".
+
+      Projects cannot be deleted. Close them instead.
+
+  - knowledgeId: page.my-team.capacity
+    type: PAGE
+    module: allocations
+    pageId: my-team
+    version: 1
+    audience: [MANAGER, HR, ADMIN]
+    title: Team capacity - who is allocated and how much
+    synonyms:
+      - team capacity
+      - who is free
+      - who is available
+      - team utilisation
+      - how busy is my team
+      - who is on which project
+      - capacity view
+      - utilization report
+    body: |
+      Open My Team and choose the Capacity tab. It lists people with their project allocations, percentages, dates and a total.
+
+      - Managers see their direct reports.
+      - HR and Super Admin see everyone.
+      - Narrow the list by Department or Project.
+
+      Read the total with care: it adds up every allocation listed for the person, including ones that have already ended or have not
+      started. Look at the dates on each allocation to judge how busy someone is today.
+
+      The view is read-only. To allocate someone, use the Project Allocations page. People with nothing to do are tracked separately on
+      the Bench page.
+
+  # ---------------------------------------------------------------- bench
+
+  - knowledgeId: faq.bench.what-is-bench
+    type: FAQ
+    module: bench
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: What "on bench" means and how you come off it
+    synonyms:
+      - what is bench
+      - am I on bench
+      - on the bench
+      - benched
+      - I have no project
+      - between projects
+      - how do I get off the bench
+      - who puts employees on bench
+    body: |
+      "On bench" means an employee is employed but not currently working on a project, for example because their project or role ended,
+      they are a new joiner who has no project yet, or they are waiting for client onboarding.
+
+      HR decides this. HR marks a person on bench and ends it; nothing puts you on bench automatically when a project finishes. Being on
+      bench does not change your leave, attendance or pay in OneHR.
+
+      If you are on bench:
+      - You are not sent a notification about it, and there is no bench page for employees. Ask your manager or HR if you are unsure.
+      - The Internal Opportunities page shows you open short-term roles while you are on bench. Open it and click "I'm interested".
+        Someone who is not on bench sees an empty list there.
+      - Keep your skills up to date under My Skills so HR can match you.
+
+      You come off the bench when HR assigns you to an opportunity or ends it because you have a project or returned to active work.
+
+      Managers can see which of their direct reports are on bench, and are told when someone stays there for a long time.
+
+  - knowledgeId: page.bench.team
+    type: PAGE
+    module: bench
+    pageId: bench
+    version: 1
+    audience: [MANAGER]
+    title: Seeing which of your direct reports are on bench
+    synonyms:
+      - team bench
+      - who in my team is on bench
+      - my benched reports
+      - days on bench
+      - team member on bench notification
+      - can I put my report on bench
+    body: |
+      Open Team Bench in the sidebar, under Employee Services. It lists your direct reports who are on bench, with the reason, how many
+      days they have been there and their last project.
+
+      It is a read-only list. As a manager you cannot mark someone on bench, change the reason or end it. Ask HR.
+
+      You get a notification when one of your reports has been on bench for a number of days set by your organisation (30 by default). It
+      is sent once for each time on bench.
+
+      To help someone off the bench:
+      - Post a role on Internal Opportunities. Benched employees can express interest, and HR then assigns someone.
+      - Allocate them to a project you own on Project Allocations, then ask HR to end the bench status, because allocating does not end
+        it.
+
+  - knowledgeId: action.bench.mark
+    type: ACTION
+    module: bench
+    pageId: bench
+    actionId: bench.mark
+    version: 1
+    audience: [HR, ADMIN]
+    title: Marking an employee on bench
+    synonyms:
+      - put someone on bench
+      - mark on bench
+      - add to bench
+      - bench an employee
+      - bench reasons
+      - employee is already on bench
+      - back-date bench start
+    body: |
+      Marking needs the Create right of the Bench Management permission. HR Admin and Super Admin have it by default.
+
+      Steps:
+      1. Open Bench Management in the sidebar and choose "Mark on bench".
+      2. Pick the Employee. Only active employees who are not already on bench can be chosen.
+      3. Choose the Reason: Role ended, Project ended, New joiner unallocated, or Awaiting onboarding.
+      4. Set the Start date. It starts at today and can be earlier.
+      5. Click Mark On Bench.
+
+      "Employee is already on bench" means the current period must be ended before a new one can start.
+
+      The employee is not notified. Their manager is notified only once they have been on bench for the number of days in Settings (30
+      by default), or straight away if you back-date the start past that number.
+
+      The reasons are a fixed list and cannot be edited.
+
+  - knowledgeId: action.bench.end
+    type: ACTION
+    module: bench
+    pageId: bench
+    actionId: bench.end
+    version: 1
+    audience: [HR, ADMIN]
+    title: Ending an employee's time on bench
+    synonyms:
+      - end bench
+      - take someone off bench
+      - remove from bench
+      - close bench status
+      - employee got a project
+      - close-out reason is required
+      - bench still showing after allocation
+    body: |
+      Bench does not end by itself when you allocate someone on Project Allocations. End it here. The only exception is assigning a person
+      through Internal Opportunities, which ends it for you.
+
+      Steps:
+      1. Open Bench Management and choose "Bench list".
+      2. Click End bench on the person's row.
+      3. Either use "Link an allocation" to pick one of their allocations, or use "close without an allocation" and choose Returned to
+         active work, Resigned or Other.
+      4. Add a note. It is optional, but required when you choose Other.
+      5. Click End bench.
+
+      The end date is today; the screen has no field for another date.
+
+      Messages:
+      - "A close-out reason is required when ending bench without an allocation".
+      - "A note is required when the close reason is Other".
+      - "Bench status has already ended": someone else closed it; refresh the page.
+
+      The finished period stays in the History tab. Nothing is deleted, and it cannot be edited or reopened. To put the person back on
+      bench, mark them again.
+
+  - knowledgeId: page.bench.list-and-overview
+    type: PAGE
+    module: bench
+    pageId: bench
+    version: 1
+    audience: [HR, ADMIN]
+    title: Bench list, aging, history, overview and cost
+    synonyms:
+      - bench report
+      - bench aging
+      - how long have people been on bench
+      - export bench list
+      - bench cost
+      - bench percentage
+      - find benched people with a skill
+      - bench history
+      - bench trend
+    body: |
+      Bench Management has these tabs for HR and Super Admin: Overview, Bench list, Mark on bench, History, My team and Settings.
+
+      Overview:
+      - How many people are on bench, total headcount and Bench % (benched divided by headcount).
+      - Bench aging by bucket, and the trend over the last 90 days. The trend fills in one point each night.
+      - Aggregate bench cost: for each compensation band, the number of benched people times the band's average CTC. It never shows an
+        individual salary. People without a band are counted separately and are not in the total.
+
+      Bench list:
+      - Everyone on bench now, with days on bench.
+      - Filter by Aging bucket and by Skills. With several skills choose to match any or all of them.
+      - Export Excel downloads exactly the rows you have filtered.
+      - End bench closes a person's time on bench.
+
+      Aging buckets are 0-15, 16-30, 31-60 and 60+ days by default and can be changed in Settings.
+
+      History lists finished and current bench periods. They are never deleted.
+
+      My team shows only your own direct reports on bench, the same list managers see on their Team Bench page.
+
+  - knowledgeId: action.bench.settings
+    type: ACTION
+    module: bench
+    pageId: bench
+    actionId: bench.settings
+    version: 1
+    audience: [HR, ADMIN]
+    title: Bench settings - aging buckets, skill taxonomy and compensation bands
+    synonyms:
+      - compensation bands
+      - salary bands
+      - add a compensation band
+      - assign employee to a band
+      - where are compensation bands
+      - change bench aging buckets
+      - bench notification days
+      - skill taxonomy
+      - add a skill for ratings
+    body: |
+      Open Bench Management and choose Settings. There are three cards.
+
+      Aging buckets & notification:
+      - Edit each bucket's label and From day / To day, add or remove buckets, and click Save. The first must start at day 0, there can be
+        no gaps or overlaps, labels must differ, and only the last one can be open-ended.
+      - Set after how many days on bench the manager is notified (30 by default).
+
+      Skill taxonomy:
+      - Add a skill with a category. This list is used for 1 to 5 skill ratings on My Skills and for the required skills of an internal
+        opportunity.
+      - It is not the same list as the Skills master list on the Performance page, which feeds "Skills & Expertise". If you need a skill in
+        both places, add it in both.
+      - Skills cannot be renamed or removed here.
+
+      Compensation bands (for the bench cost view):
+      1. Type a Band label and an Average CTC, then click Add band. A label can be used only once.
+      2. Pick an employee and a band, then click Assign. Choose "No band (clear)" to remove it.
+      Bands are used only for the total bench cost. They do not set anyone's salary. An existing band cannot be edited or deleted here.
+
+      Who can use them: the Compensation Bands permission controls the bands. In Roles & Permissions it now sits under Talent & Performance, not
+      under payroll. Changing the aging buckets needs the Configure right of Bench Management, and adding a skill needs the Configure right of
+      Talent Management.
+
+  # ---------------------------------------------------------------- internal opportunities
+
+  - knowledgeId: action.opportunities.express-interest
+    type: ACTION
+    module: bench
+    pageId: bench-opportunities
+    actionId: opportunities.express-interest
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Finding an internal opportunity and expressing interest
+    synonyms:
+      - internal opportunities
+      - internal job posting
+      - apply for an internal role
+      - find a new project
+      - express interest
+      - no open opportunities
+      - why are there no opportunities for me
+      - internal transfer
+      - short-term role
+    body: |
+      Internal Opportunities are short-term internal roles for employees who are on bench.
+
+      Steps:
+      1. Open Internal Opportunities in the sidebar, under Employee Services.
+      2. Read the role, its duration in weeks, the skills it needs and who posted it.
+      3. Click "I'm interested". The button changes to "Interest sent" and the person who posted the role is notified.
+
+      Why the list may be empty: opportunities are shown only while HR has you marked as on bench. If you are working on a project you see
+      "There are no open opportunities for you right now", even when roles are posted. Closed roles are not shown to employees either.
+
+      Messages you may meet:
+      - "Only employees currently on bench can express interest".
+      - "This opportunity is closed".
+      - "You have already expressed interest in this opportunity".
+
+      Expressing interest is not an application with documents, and it is not a promise of the role. HR chooses who is assigned. When that
+      happens you are allocated to a project and your time on bench ends. You are not notified automatically, so check My Project
+      Allocations on the Job tab of your profile.
+
+      You cannot withdraw your interest on screen. Tell the person who posted the role.
+
+  - knowledgeId: action.opportunities.post
+    type: ACTION
+    module: bench
+    pageId: bench-opportunities
+    actionId: opportunities.post
+    version: 1
+    audience: [MANAGER, HR, ADMIN]
+    title: Posting an internal opportunity and seeing who is interested
+    synonyms:
+      - post an internal opportunity
+      - create an opportunity
+      - advertise an internal role
+      - find someone from the bench
+      - who is interested in my opportunity
+      - need a developer for a few weeks
+      - edit an opportunity
+      - delete an opportunity
+    body: |
+      Managers, HR and Super Admin can post by default.
+
+      Steps:
+      1. Open Internal Opportunities. The "Post an internal opportunity" form is at the top.
+      2. Role needed: a short title.
+      3. Duration (weeks): at least 1.
+      4. Required skills: pick one or more. If the list has no skills, HR adds them in Bench Management under Settings.
+      5. Click Post opportunity.
+
+      It is open at once and visible to employees who are on bench. You are notified each time one of them expresses interest.
+
+      Click the "interested" count on the card to see their names. Only the person who posted it, HR and Super Admin can see the names; for
+      someone else's post a manager sees an empty list.
+
+      What happens next: HR assigns one of the interested employees, which closes the opportunity. As a manager you cannot assign or close it
+      yourself, so tell HR whom you prefer.
+
+      You cannot edit, delete or withdraw an opportunity after posting it. Check the title and skills first. If a role is no longer needed,
+      ask HR; the page offers no close button without an assignment.
+
+  - knowledgeId: action.opportunities.assign
+    type: ACTION
+    module: bench
+    pageId: bench-opportunities
+    actionId: opportunities.assign
+    version: 1
+    audience: [HR, ADMIN]
+    title: Assigning someone to an internal opportunity (HR)
+    synonyms:
+      - assign an opportunity
+      - close an opportunity
+      - assign and close
+      - fill an internal role
+      - choose a benched employee for a role
+      - employee is not on bench
+      - assigning an opportunity fails
+    body: |
+      This needs the Approve right of the Internal Opportunities permission. HR Admin and Super Admin have it by default.
+
+      Steps:
+      1. Open Internal Opportunities and click Assign… on an open role.
+      2. Employee (interested): only people who expressed interest are listed.
+      3. Project: choose an active project.
+      4. Enter Capacity %, Start and End. An end date is required.
+      5. Click Assign & close.
+
+      Three things happen together: the employee is allocated to the project, their time on bench ends and the opportunity closes. If one of
+      them fails, none is saved.
+
+      If it fails:
+      - "Employee is not on bench": their bench period ended in the meantime.
+      - "This opportunity is already closed".
+      - The project is not active, or the end date is before the start date.
+      - "A close-out reason is required when ending bench without an allocation": you will see this if the person would go above 100% in those
+        dates. This screen has no "Allocate anyway". Lower the capacity or change the dates. Otherwise allocate them on Project Allocations and
+        end their bench separately.
+
+      Neither the employee nor the person who posted the role is notified. Tell them yourself.
+
+      An assignment cannot be undone and a closed opportunity cannot be reopened. Post a new one if needed.
+
+  # ---------------------------------------------------------------- skills
+
+  - knowledgeId: action.skills.add
+    type: ACTION
+    module: skills
+    pageId: my-skills
+    actionId: skills.add
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Adding and updating your skills
+    synonyms:
+      - add a skill
+      - update my skills
+      - my skills
+      - skill profile
+      - change my proficiency level
+      - remove a skill
+      - where do I list my skills
+      - beginner intermediate advanced expert
+      - skills and expertise
+    body: |
+      Open My Skills in the sidebar, under Employee Services. Employees and managers also have the same card on their profile, in the Skills
+      tab.
+
+      Steps:
+      1. In "Skills & Expertise" click Add Skill.
+      2. Search and pick the Skill. You choose from the company list; you cannot type a new name here.
+      3. Choose a Proficiency Level. By default the levels are Beginner, Intermediate, Advanced and Expert; your organisation can change them.
+      4. Save.
+
+      To change a level or remove a skill, use the actions on the skill and choose Edit or Delete. Adding a skill you already have updates its level
+      instead of adding it twice.
+
+      If the skill is not in the list, use "Can't find your skill? Request it" in the same window.
+
+      My Skills has two separate parts:
+      - Skills & Expertise: skill plus level, as above. HR searches this list on the Performance page, and your manager sees it.
+      - Skill ratings: a rating from 1 to 5 that your manager can endorse. It uses a different company list, so a skill added to one does not
+        appear in the other.
+
+      The page reminds you if your skills have not been updated for 90 days or more. It also tells you when an open internal opportunity needs a
+      skill you have.
+
+      Who can see your skills: you, your manager and HR. Nobody else can edit them, including HR.
+
+  - knowledgeId: action.skills.request-new
+    type: ACTION
+    module: skills
+    pageId: my-skills
+    actionId: skills.request-new
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Requesting a skill that is not in the list
+    synonyms:
+      - request a new skill
+      - skill not in the list
+      - can't find my skill
+      - add a missing skill
+      - my skill request
+      - skill request pending
+      - skill request rejected
+      - what does mapped mean
+    body: |
+      Steps:
+      1. Open My Skills and click Add Skill.
+      2. Search for the skill. When nothing matches, click "Can't find your skill? Request it".
+      3. In "Request a New Skill" enter the Skill Name (up to 100 characters). Category and Note are optional; the note is a good place to say why you
+         need it.
+      4. Save. HR Admins are notified.
+
+      Follow it under "My Skill Requests" on the same card:
+      - Pending: HR has not decided.
+      - Approved: the skill was added to the company list and to your own skills.
+      - Mapped: HR matched it to a skill that already exists, and that one was added to your skills. The name is shown next to your request.
+      - Rejected: it was not added. No reason is shown, so ask HR if you want to know.
+
+      When a request is approved or mapped, the skill is added at the lowest proficiency level. Edit it to set your real level.
+
+      You are not notified about the decision, so check the list. You cannot edit or cancel a request.
+
+      This covers the "Skills & Expertise" list. To get a skill added to the 1 to 5 "Skill ratings" list, ask HR.
+
+  - knowledgeId: action.skills.self-rating
+    type: ACTION
+    module: skills
+    pageId: my-skills
+    actionId: skills.self-rating
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Rating your own skills from 1 to 5 and seeing your manager's rating
+    synonyms:
+      - self rating
+      - rate my skills
+      - skill rating 1 to 5
+      - manager rating
+      - not yet endorsed
+      - my manager's rating of my skill
+      - change my skill rating
+      - remove a skill rating
+    body: |
+      Open My Skills and go to the "Skill ratings" card, below Skills & Expertise.
+
+      Steps:
+      1. Choose a skill under "Add a skill". The list is maintained by HR.
+      2. Pick Your rating from 1 (beginner) to 5 (expert).
+      3. Click Add.
+
+      In the table you can click another number to change your rating at any time, or Remove to delete it.
+
+      The Manager rating column shows the rating your manager gave, or "Not yet endorsed". Your manager's rating is kept next to yours and does not
+      replace it. You cannot change it. If you remove a skill, the manager's rating for it is removed too.
+
+      You are not notified when your manager rates you, and your manager is not notified when you add a rating.
+
+      If the list is empty or a skill is missing, ask HR to add it. The "Request it" option in Add Skill is for the other list, Skills & Expertise.
+
+  - knowledgeId: action.skills.endorse-team
+    type: ACTION
+    module: skills
+    pageId: my-skills
+    actionId: skills.endorse-team
+    version: 1
+    audience: [MANAGER, HR, ADMIN]
+    title: Rating the skills of your direct reports
+    synonyms:
+      - rate my team's skills
+      - endorse skills
+      - manager skill rating
+      - team skill endorsements
+      - confirm an employee's rating
+      - why can't I rate an employee's skill
+    body: |
+      Steps:
+      1. Open My Skills and scroll to "Team skill endorsements".
+      2. Each row is one skill that a direct report has rated, with their self rating.
+      3. Click a number from 1 to 5 under Your rating. It is saved at once.
+
+      You can change it later in the same way. The employee keeps their own rating and sees yours beside it.
+
+      Rules:
+      - The card lists only your own direct reports, also for HR.
+      - You can only rate a skill the employee has rated first. If the card says "No skill ratings from your direct reports yet", ask them to fill in Skill
+        ratings on their My Skills page.
+      - You cannot remove a rating once given, only change it.
+      - The employee is not notified.
+
+      Levels in "Skills & Expertise" (Beginner to Expert) belong to the employee. You can see them under My Team, Performance tab, but not change them.
+
+  - knowledgeId: page.my-team.growth
+    type: PAGE
+    module: skills
+    pageId: my-team
+    version: 1
+    audience: [MANAGER, HR, ADMIN]
+    title: Seeing your team's skills, certificates and learning
+    synonyms:
+      - my team's skills
+      - team certificates
+      - what courses is my team doing
+      - team performance tab
+      - team growth
+      - who in my team knows Java
+      - team learning
+    body: |
+      Open My Team and choose the Performance tab. Despite the name it is not about reviews or goals. It shows, for each of your direct reports:
+      - Skills with their level.
+      - Certificates. Click one for the issuer, dates and link.
+      - Learning entries, planned, in progress or completed. Click one for details.
+
+      Totals for the team are at the top, and you can search by name or code. The tab is read-only: employees keep their own entries up to date.
+
+      It covers your direct reports only. HR can search the whole company on the Performance page, under Organization.
+
+  # ---------------------------------------------------------------- certificates and learning
+
+  - knowledgeId: action.certificates.manage
+    type: ACTION
+    module: skills
+    pageId: profile
+    actionId: certificates.manage
+    version: 1
+    audience: [EMPLOYEE, MANAGER]
+    title: Adding a professional certificate to your profile
+    synonyms:
+      - add a certificate
+      - upload my certification
+      - certifications
+      - AWS certificate
+      - certificate expiry
+      - certificate expiring soon
+      - edit a certificate
+      - credential URL
+      - where do my certificates go
+    body: |
+      Steps:
+      1. Click your picture at the top right, choose My Profile and go to the Skills tab.
+      2. In the Certificates card click Add Certificate.
+      3. Enter the Certificate Name. It is the only required field.
+      4. Optional: Category, Issuing Organization, Credential ID, Credential URL, Issue Date and Expiry Date.
+      5. Save.
+
+      Use Edit or Delete on a certificate to change or remove it.
+
+      You cannot attach a file here. Paste a link in Credential URL so others can open the certificate. For a file that HR needs, such as an ID proof or a
+      degree, use the Documents tab of your profile.
+
+      Labels, when an expiry date is set: Active, Expiring Soon (60 days or less) and Expired. No reminder is sent before a certificate expires.
+
+      Your manager and HR can see your certificates. Nobody approves them and only you can edit them.
+
+      HR Admin and Super Admin accounts do not have a Skills tab on their own profile, so they cannot add certificates or learning for themselves.
+
+  - knowledgeId: action.learning.manage
+    type: ACTION
+    module: skills
+    pageId: profile
+    actionId: learning.manage
+    version: 1
+    audience: [EMPLOYEE, MANAGER]
+    title: Recording courses and other learning on your profile
+    synonyms:
+      - add a course
+      - learning and development
+      - training I completed
+      - record a workshop
+      - courses in progress
+      - learning history
+      - enrol in a course
+      - planned learning
+      - mark a course as completed
+    body: |
+      OneHR keeps your own record of learning. It does not offer courses, enrolment or training approval.
+
+      Steps:
+      1. Click your picture at the top right, choose My Profile and go to the Skills tab.
+      2. In "Learning & Development" choose the tab that fits: In Progress for something planned or running, or Recent Learning for something finished.
+      3. Click Add Learning.
+      4. Enter the Learning Title and choose the Learning Type: Course, Certification, Self Learning, Workshop, Training, Conference, Internal Training or
+         Other.
+      5. Choose the Status. A new entry can be Planned or In Progress from the In Progress tab, and Completed from the other tabs.
+      6. Optional: provider, dates, description, notes and certificate details. A Completed entry needs a Completed On date.
+      7. Save.
+
+      When you finish something, click Continue or Edit on it, set the status to Completed and add the date.
+
+      Where entries appear:
+      - Recent Learning: completed in the last 12 months.
+      - In Progress: planned and running.
+      - Learning History: older ones, grouped by year.
+
+      Your manager and HR can see your entries. Nobody approves or verifies them, and only you can edit or delete them. A certificate typed into a learning
+      entry is not copied to the Certificates card.
+
+  # ---------------------------------------------------------------- talent performance page
+
+  - knowledgeId: page.talent.performance
+    type: PAGE
+    module: skills
+    pageId: talent-performance
+    version: 1
+    audience: [HR, ADMIN]
+    title: The Performance page - skills dashboard, talent search and directory (HR)
+    synonyms:
+      - who knows Java
+      - find employees by skill
+      - talent search
+      - skills dashboard
+      - certificates expiring
+      - skills by department
+      - export skills
+      - talent and skills
+      - saved talent search
+      - company skill matrix
+    body: |
+      Open Performance in the sidebar, under People, Organization. It needs the Talent Management permission, which HR Admin and Super Admin have by default.
+      It covers skills, certificates and learning. It has no reviews, goals or ratings cycles.
+
+      Dashboard: number of employees, with skills logged, with certificates, and certificates expiring in 30, 60 and 90 days; charts of top skills, proficiency,
+      skills by department and certificates by category; learning status. Click a tile, bar or slice to list the employees behind it, then a name for details.
+
+      Talent Search:
+      1. Add one or more skills. With several, choose "Any of these" or "All of these".
+      2. Optionally set a minimum proficiency, certified yes or no, department, location, manager name or learning status.
+      3. Click Search. The best matches come first.
+      4. To reuse it, type a name and click Save. Saved searches are yours only.
+      Limits: a search shows the best 20 matches at most, so narrow it if you expect more. Choosing the learning status "Not Started" currently finds nobody; use
+      the Dashboard's learning tiles for that.
+
+      Employee Directory: search by name or code, filter by department, click a person for their skills, certificates and learning. Export CSV downloads the
+      directory and needs the Export right.
+
+      Settings: the skill lists and skill requests. It needs the Configure right.
+
+      Individual entries are read-only for HR. Only the employee can change their own skills, certificates and learning. The 1 to 5 skill ratings are not on this page.
+
+  - knowledgeId: action.talent.settings
+    type: ACTION
+    module: skills
+    pageId: talent-performance
+    actionId: talent.settings
+    version: 1
+    audience: [HR, ADMIN]
+    title: Approving skill requests and maintaining the skill lists (HR)
+    synonyms:
+      - approve a skill request
+      - skill request queue
+      - add a skill to the master list
+      - map a skill request
+      - reject a skill request
+      - proficiency levels setup
+      - certificate categories
+      - deactivate a skill
+      - merge duplicate skills
+    body: |
+      Open Performance, then Settings. It has four parts.
+
+      Skill Requests:
+      1. Each pending request shows who asked, the name, category and note.
+      2. Choose one:
+         - Approve new: adds the skill to the master list and to the requester's skills.
+         - Map: first choose an existing skill, then Map. Use it when the skill is already there under another name.
+         - Reject: closes the request. There is no field for a reason.
+      The requester is not notified; they see the result on My Skills. You cannot decide your own request. If approving fails because the name exists already, use Map.
+      HR Admins are notified of each new request.
+
+      Skills: add a skill with an optional category, or Deactivate and Reactivate it. A deactivated skill can no longer be picked but stays on people who already have
+      it. There is no rename, delete or merge button.
+
+      Proficiency Levels: add, deactivate or reactivate levels. A level that employees use cannot be deactivated; they must be moved to another level first. The order cannot
+      be changed on screen.
+
+      Certificate Categories: add, edit, deactivate or reactivate. Employees choose from these when they add a certificate.
+
+      This master list is separate from the skill taxonomy in Bench Management, Settings, which is used for 1 to 5 ratings and internal opportunities.
+
+  - knowledgeId: faq.performance.reviews-not-available
+    type: FAQ
+    module: performance
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Performance reviews, appraisals and goals are not available yet
+    synonyms:
+      - performance review
+      - appraisal
+      - my goals
+      - KPIs
+      - OKRs
+      - performance rating
+      - self appraisal
+      - 360 feedback
+      - promotion review
+      - performance and growth
+      - team performance
+      - probation review form
+    body: |
+      OneHR does not have performance reviews, appraisals, goals, OKRs or 360 feedback today. "Performance & Growth" and "Team Performance" are planned for a later phase and
+      are not in the menu yet. Ask your manager or HR how reviews are done in your organisation.
+
+      What exists today and may be what you are looking for:
+      - My Skills: list your skills with a level, rate yourself from 1 to 5 and see your manager's rating.
+      - Your profile, Skills tab: certificates and learning.
+      - My Team, Performance tab (managers): the skills, certificates and learning of direct reports. It is read-only and has no reviews.
+      - Performance, under Organization (HR): a company-wide view of skills, certificates and learning.

@@ -1,138 +1,214 @@
-# Application foundations: what OneHR is, how it is organised, and the rules that hold everywhere.
+# Foundations: what OneHR is, finding your way around, rules that apply everywhere, and access errors.
 #
-# Authored from the behaviour of the code, not from how HR systems usually work. Where OneHR
-# differs from the obvious expectation that difference is stated explicitly, because the obvious
-# expectation is exactly what the model would otherwise fall back on.
+# Authored from the current code of: access.ts (visibleNavItems and navLabel), nav.config.ts grouping,
+# Shell.tsx, AccessDenied.tsx, GlobalExceptionHandler, permission-catalogue.yml, ApprovalGuards and the
+# AI assistant's rate limit and exception handling.
 
 knowledge:
 
   - knowledgeId: foundation.onehr.what-it-is
     type: FOUNDATION
     module: foundation
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
-    title: What OneHR is
+    title: What OneHR is and what you can do in it
     synonyms:
-      - what is onehr
-      - what does this app do
-      - what is this system
-      - about onehr
+      - what is OneHR
+      - what is this application
+      - what can I do here
+      - overview of OneHR
+      - what is NForce OneHR
+      - what features are there
+      - is there a payslip in OneHR
+      - getting started
+      - which modules are available
     body: |
-      NForce OneHR is NForce's internal HR management platform. Employees use it to manage their
-      own attendance, leave, documents, assets and expense claims, and to raise requests. Managers
-      use it to see and approve what their direct reports submit. HR Admins administer the
-      organisation-wide records, and Super Admins manage user accounts and the master data the rest
-      of the application is built on.
+      OneHR is your organisation's HR system. You use it for everyday HR tasks, and managers, HR and administrators run HR from it.
 
-      Everything in OneHR is scoped by who you are. Employees see their own records. Managers see
-      their own records plus their direct reports. HR Admins and Super Admins see organisation-wide
-      data. This scoping is enforced by the server on every request, so what you can see in the
-      interface is what you are actually permitted to see.
+      What everyone can do
+      - Attendance: clock in and out, correct a day, and ask for Work From Home, partial day or overtime.
+      - Leave & Holidays: apply for leave, see your balances and the holiday calendar.
+      - My Requests: follow your leave and attendance requests.
+      - Assets & Expenses: ask for equipment and claim expenses.
+      - My Finances: payslips, salary, bank details and tax.
+      - My Documents & Policies: upload documents, read policies and announcements.
+      - My Skills and Internal Opportunities.
+      - People Directory and Org Hierarchy: find colleagues.
+      - Exit: resign and follow the steps.
+      - Help & Guidance: FAQs, guides and tickets to HR.
+      - My Profile, notifications and preferences, from the top bar.
 
-      OneHR is organised into modules, each reached from the sidebar: Home (dashboard), People
-      (My Team, People Directory, Org Hierarchy, Employee Master), Time and Leave (Attendance,
-      Leave and Holidays, Exception Dashboard), Requests and Approvals (Approval Center, Requests),
-      Employee Services (Onboarding, Assets and Expenses, Documents, Policies), Insights (Audit
-      History), Administration (User Management, Organization Masters) and Help and Guidance.
+      What some people also have, depending on their role
+      - Managers: My Team, the Approval Center, attendance exceptions, project allocations, the team bench and reports.
+      - HR and administrators: employee records, onboarding, documents, policies, organization structure, payroll, user accounts,
+        roles, approval rules and audit.
 
-      Which modules appear depends on your role. Some sidebar entries are roadmap placeholders that
-      are visible but not yet built; opening one shows a "ships in a future phase" message rather
-      than a working page.
+      You only see the pages you have access to, so your sidebar can differ from a colleague's.
+
+      Not part of OneHR today: performance reviews, appraisals and goals.
+
+      NORA, the assistant, explains how to do things and can show some of your own information. It cannot submit, approve or change anything
+      for you.
 
   - knowledgeId: foundation.onehr.navigation
     type: FOUNDATION
     module: foundation
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Finding your way around OneHR
     synonyms:
-      - where is the menu
       - how do I navigate
-      - where do I find things
-      - how is the app laid out
+      - where is the menu
+      - find a page
+      - search for something
+      - sidebar
+      - where is my profile
+      - how do I sign out
+      - dark mode
+      - I cannot find a page
+      - menu on my phone
+      - where is the notification bell
     body: |
-      The sidebar on the left lists the modules available to your role, grouped into categories
-      such as People, Time and Leave, and Requests and Approvals. Categories expand when you click
-      them, and the module you are currently on is highlighted.
+      The sidebar on the left lists your pages in groups. Click a group to open it. On a phone, open the sidebar with the menu button.
 
-      The bar across the top shows the name of the page you are on, a search box, a light and dark
-      mode toggle, a notifications bell, and your profile avatar. The search box searches two
-      things: the names of pages you can reach, and people in the directory. Your profile menu,
-      opened from the avatar, is where My Profile and Sign out live.
+      Groups you may see
+      - Home
+      - People: My Team, Org Hierarchy, People Directory
+      - Time & Leave: attendance and leave
+      - Requests & Approvals: My Requests, Approval Center
+      - Employee Services: Assets & Expenses, My Documents & Policies, My Skills, Internal Opportunities, Exit
+      - Finance: My Finances
+      - Administration, Insights and Payroll, for people with those permissions
+      - Help & Guidance
+      If a group would have only one page, the page is shown by itself.
 
-      On a phone the sidebar is hidden behind the menu button in the top left, and the search box
-      collapses to a magnifying glass icon.
+      Page names can differ with your access. My Attendance is Team Attendance for a manager and Attendance Administration for HR. Leave &
+      Holidays is Team Leave & Holidays or Leave Administration.
 
-      Some pages are reached from the top bar rather than the sidebar: My Profile from the avatar
-      menu, and Notifications from the bell.
+      The top bar
+      - "Search this workspace" finds pages, people, your documents and tickets, help articles and announcements. Type at least two
+        characters. On a phone, tap the magnifying glass.
+      - The bell shows your notifications.
+      - You can switch between light and dark.
+      - Your picture opens My Profile, User preferences, Change password and Sign out.
+
+      If you cannot find a page, search for its name. If it does not appear, you probably do not have access to it. People who have left the
+      organisation see only My Finances and Exit.
 
   - knowledgeId: foundation.onehr.global-rules
     type: FOUNDATION
     module: foundation
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
-    title: Rules that apply across OneHR
+    title: Rules that apply everywhere in OneHR
     synonyms:
       - general rules
-      - how do approvals work in general
-      - who approves things
-      - what happens when I submit something
+      - can I approve my own request
+      - can I change a request after approval
+      - who can see my data
+      - why can I not see another team
+      - is everything recorded
+      - can a decision be reversed
+      - no employee record
     body: |
-      Requests you raise go to an approver and wait. Nothing you submit takes effect immediately;
-      it sits in a pending state until someone with authority decides on it. You can track what you
-      have raised, and its current status, from Requests.
+      Requests
+      - Most requests need someone else to approve them. They start as pending and count only once approved. A few things work at once, such as
+        clocking in or changing your phone number.
+      - Nobody can approve their own request, whatever their role.
+      - A rejection comes with a reason. Read it, correct the problem and submit a new request.
+      - While something is pending you can usually withdraw it yourself. Once approved, cancelling may need approval or may be up to HR.
+      - Decisions are normally final. Only a few authorised people can reverse a completed decision, and the reason is recorded.
 
-      Approvers see everything waiting for their decision in one place: the Approval Center. This
-      is the only place approval decisions are made, for every kind of request.
+      Who sees what
+      - Employees see their own records and basic details of colleagues in the directory.
+      - Managers see the people who report directly to them, not other teams. This is why a manager cannot open the attendance of someone in
+        another team.
+      - HR and administrators see the whole organisation in the areas they have access to.
+      - Bank and ID numbers are hidden in part, and viewing them in full is recorded.
 
-      Most requests move through PENDING to either APPROVED or REJECTED. Once a request is decided
-      it is final and cannot be re-decided.
+      Records
+      - Approvals and administrative changes are recorded with who made them and when. This history cannot be edited.
+      - Your organisation sets most rules: leave types, shifts, notice periods, limits. If a limit looks wrong, ask HR.
 
-      Being an HR Admin or Super Admin generally gives organisation-wide visibility and the ability
-      to approve regardless of reporting line, but there are deliberate exceptions where holding a
-      senior role does not grant an approval — most notably a Super Admin's own leave.
-
-      When something is rejected, the approver normally records a reason, and you can see it
-      against the request.
-
-      OneHR keeps an audit trail of changes. Managers and HR Admins can see audit history within
-      their scope, and Super Admins can see the full organisation-wide trail including
-      access-control events.
+      Your account and your employee record are two things. Attendance, leave and other personal pages need an employee record linked to your
+      account. If OneHR says there is no employee record, only HR can correct that, so contact HR.
 
   - knowledgeId: foundation.onehr.access-denied
     type: FOUNDATION
     module: foundation
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
-    title: Why you might see Access denied
+    title: Access denied, No access and missing buttons
     synonyms:
       - access denied
-      - why cant I do this
+      - no access
+      - you don't have permission to view this page
       - permission error
-      - I am not authorised
+      - why can I not open this page
+      - unauthorised
+      - not allowed
+      - button is missing
+      - "403 error"
       - forbidden
+      - contact your super admin
     body: |
-      OneHR shows the same short message, "Access denied", for every authorisation failure. The
-      message does not say which rule stopped you, so the cause has to be worked out from what you
-      were trying to do.
+      What you see
+      - "No access. You don't have permission to view this page." You opened a page your role does not include, for example from an old link or
+        a bookmark.
+      - "Access denied" after clicking something. The page is yours, but not this action or this record.
+      - A page or button is simply missing. OneHR hides what you cannot use.
 
-      The usual causes are:
+      Usual causes
+      1. Your role does not include it. Payroll, user accounts, roles and organization structure, for example, are for administrators.
+      2. The record belongs to someone outside your team. Managers can open only the people who report directly to them.
+      3. It is your own request or record. Nobody can approve or verify their own.
+      4. Your role was changed recently. Sign out and sign in again.
+      5. Only for Super Admins: an Account Owner has limited that area. Account Governance itself opens only for Account Owners.
 
-      You are not the assigned approver. Many approvals are restricted to the person the request
-      was routed to. Being senior to them does not automatically let you decide it.
+      What to do
+      1. Check that you opened the right person or request.
+      2. Go back to the sidebar and open the page from there.
+      3. Sign out and in again.
+      4. If you need it for your job, ask your manager or a Super Admin. You cannot give yourself access.
 
-      The person is not your direct report. Managers can act on their own reports only. Someone
-      else's report is out of scope even if you can see them in the directory.
+      Other messages usually say exactly what is wrong, such as a missing balance, dates that overlap or a request that was already decided. They
+      are about the request, not your access.
 
-      Your role does not include the action. Administration pages such as User Management and
-      Organization Masters are Super Admin only; Employee Master, Documents and Compliance,
-      Policies and Onboarding are HR Admin.
+      "No employee record" means your account is not linked to an employee. Contact HR.
 
-      You are acting on your own submission. You cannot approve or reject something you submitted
-      yourself, whatever your role.
+      If a notification about your documents leads to No access, open My Documents & Policies from the sidebar instead.
 
-      The record has already been decided. A request that is already approved or rejected cannot
-      be decided again, and the failure can read as a permission problem.
+  - knowledgeId: faq.assistant.what-can-nora-do
+    type: FAQ
+    module: help
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: What the AI assistant can and cannot do
+    synonyms:
+      - what can NORA do
+      - who are you
+      - can the chatbot apply leave for me
+      - can you approve requests for me
+      - assistant usage limit reached
+      - the assistant is temporarily unavailable
+      - chatbot not working
+      - can the assistant see my data
+      - are you a real person
+    body: |
+      NORA is the AI assistant in OneHR. It explains how to do things and takes you to the right page. It can also answer from live records you
+      are allowed to see, such as your leave balance or the status of a request.
 
-      If none of these explain it, raise a ticket with HR from Help and Guidance, and say what you
-      were trying to do and on which record.
+      It cannot
+      - Submit, approve, reject, change or delete anything. You do that on the page itself.
+      - Show you records you could not open yourself.
+      - Replace HR for decisions, exceptions or personal advice.
+
+      Messages you may see
+      - "You have reached the AI Assistant usage limit. Please try again shortly." There is a limit on questions per person, set by your
+        organisation. Wait a little and try again.
+      - "The assistant is temporarily unavailable. Please try again shortly." This is a temporary fault. The rest of OneHR still works.
+      - A question can have at most 1000 characters. Shorten it or ask it in parts.
+
+      For a better answer, ask one thing at a time and name the page or request, for example "How do I cancel approved leave?".
+
+      Answers can be wrong. For anything important, check the page itself, or ask HR with Contact HR Support in Help & Guidance.

@@ -1,8 +1,8 @@
-# The Approval Center, the My Requests tracker, and the HR Help Desk.
+# The Approval Center, the My Requests tracker, the HR Help Desk ticket and the Help & Guidance page.
 #
-# Authored from ApprovalCenterController, MyRequestsController, HelpdeskService and TicketStatus.
-# Note the asymmetry between the two queues: Asset and Expense appear in the Approval Center but
-# NOT in My Requests, which is a common source of "where did my request go".
+# Authored from the current code of: ApprovalCenterService, ApprovalGuards, ApprovalsPage,
+# MyRequestsController, MyRequestsPage, HelpdeskService, TicketStatus, AttachmentValidator,
+# HelpContentService and HelpDeskPage.
 
 knowledge:
 
@@ -11,7 +11,7 @@ knowledge:
     module: approvals
     pageId: approvals
     workflowId: approvals.queue
-    version: 1
+    version: 2
     audience: [MANAGER, HR, ADMIN]
     title: The Approval Center
     synonyms:
@@ -21,39 +21,87 @@ knowledge:
       - pending approvals
       - my approval queue
       - things waiting on me
+      - approve a request
+      - reject a request
+      - why can I not see a request to approve
+      - where do I approve requests
     body: |
-      The Approval Center is the single queue for everything awaiting your decision. Approval
-      decisions for every request type are made here; no other page issues them.
+      The Approval Center, under Requests & Approvals in the sidebar, collects the requests waiting for your
+      decision.
 
-      Eight kinds of request flow through it:
-      - Leave
-      - Regularization
-      - Expense claims
-      - Asset requests
-      - Work From Home
-      - Partial Day
-      - Overtime
-      - Help content awaiting publication approval
+      It has a tab for each type you may approve: Comp-Off, Leave, Attendance Reg., Expense, Asset Request, Work From
+      Home, Partial Day, Overtime, FAQs & Guides, and Profile Change (bank and ID details). Requests to cancel approved
+      leave are on the leave tabs. Overtime or Comp-Off is missing if your organisation does not use it.
 
-      What you see depends on your role. A Manager sees items raised by their own direct reports.
-      An HR Admin or Super Admin sees them organisation-wide.
+      To decide
+      1. Open Approval Center and choose a tab, or search for the employee.
+      2. Open the request to check it.
+      3. Click Approve or Reject. A reason is required to reject, and the employee sees it.
 
-      Expense claims are the one type with two stages. Managers see claims at the manager stage
-      only. HR Admins and Super Admins see both stages, and each item is tagged with which stage it
-      is at so the right decision is applied.
+      What you see depends on your permissions. With approval rights for your team you see requests from your direct
+      reports. With approval rights for the organisation you see everyone's. HR Admins see only the FAQs & Guides assigned to
+      them. You never decide your own request.
 
-      Help content approvals behave differently from the rest: a plain HR Admin sees only the
-      approvals actually assigned to them, while a Super Admin sees every pending one.
+      Good to know
+      - Leave can have several levels, shown as "Level 1 of 2". It is approved only after the last one.
+      - An expense shows whether it is waiting for the manager or for final approval.
+      - Bank and ID values are partly hidden. "Show full values" reveals them, and this is recorded.
+      - Under the title you can hand your leave approvals to someone else while you are away.
 
-      If you hold two roles, for example Manager and HR Admin, the queue removes duplicates so an
-      item appears once.
+      Some approvals are on other pages
+      - Resignations and last working days: Exit.
+      - Comp-Off credits: Comp-Off Management, under Credit approvals.
+      - Employee documents: Documents & Compliance.
+      - New skills: the Performance page.
+
+      My Team shows leave, regularization, expense and asset requests that need your attention, and you can decide some of
+      them there too.
+
+      If a request is missing, someone else may already have decided it, it may be waiting for another approver first, or the
+      employee may report to someone else now.
+
+  - knowledgeId: action.approvals.bulk
+    type: ACTION
+    module: approvals
+    pageId: approvals
+    actionId: approvals.bulk-decide
+    version: 1
+    audience: [MANAGER, HR, ADMIN]
+    title: Approving or rejecting several requests at once
+    synonyms:
+      - approve all
+      - bulk approve
+      - approve multiple requests
+      - select all approvals
+      - reject several requests
+      - bulk approval failed for some
+      - clear my approval queue
+    body: |
+      1. Open Approval Center and choose the tab.
+      2. Tick the requests you want to decide.
+      3. Click Approve Selected or Reject Selected. For a rejection enter one reason. It is used for every selected
+         request.
+
+      Clear removes the ticks without deciding anything.
+
+      Each request is decided on its own. If some cannot be decided, the others still go through and you are told how many
+      failed. The failed ones are still pending. Common reasons are that someone else decided first, the employee withdrew the
+      request, or it needs a different approver.
+
+      Work From Home for several days: open the request on its own if you want to approve only some of the days. Untick the
+      days you do not agree to and give a reason.
+
+      The assistant cannot approve or reject for you.
+
+      A decision takes effect as soon as you confirm it. If you made a mistake, only someone with the Revert permission can
+      recall it, and by default nobody has it. Contact your Super Admin.
 
   - knowledgeId: workflow.my-requests
     type: WORKFLOW
     module: requests
     pageId: requests
     workflowId: requests.tracker
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER]
     title: Tracking the requests you have raised
     synonyms:
@@ -64,30 +112,50 @@ knowledge:
       - track my request
       - pending requests
       - what did I submit
+      - what happens after I submit a request
+      - why was my request rejected
+      - my expense claim is not in my requests
     body: |
-      Requests, in the sidebar, is a read-only tracker for what you have raised. It shows the type,
-      the dates, the current status and when it was last updated, newest first.
+      My Requests, under Requests & Approvals in the sidebar, lists your leave and attendance requests in one place: Leave,
+      Comp-Off, Attendance Reg. (regularization), Work From Home, Partial Day and Overtime.
 
-      It covers Leave, Regularization, Work From Home, Partial Day and Overtime.
+      Find a request
+      1. Open My Requests.
+      2. Choose a type tab, or click a tile: Total Requests, Pending, Approved or Needs Action (rejected requests).
+      3. Search if needed, and sort by latest or oldest.
+      4. Click View Details to see the reason, the progress and the decision. For leave with several approval levels it
+         shows which level the request has reached.
 
-      Two things deliberately do not appear here:
-      - Web clock-ins, because they no longer need approval and so have nothing to track.
-      - Asset requests and expense claims, which are tracked on the Assets and Expenses page
-        instead. They still go through the Approval Center for the approver, which is why an
-        approver can see them but you cannot find them in Requests.
+      What happens after you submit
+      - The request is PENDING and goes to its approver, usually your reporting manager.
+      - It becomes APPROVED or REJECTED and you are notified. The approver's reason is in the details.
+      - PARTIALLY APPROVED means the manager has approved and a final approval is still needed.
+      - CANCEL REQUESTED means you asked to cancel approved leave and that is waiting for a decision.
+      - WITHDRAWN and CANCELLED mean it no longer applies.
 
-      You cannot act on a request from this page. It is a tracker, not a queue: to change a pending
-      request you generally have to ask the approver to reject it and submit a new one.
+      Changing your mind
+      - Work From Home and Partial Day: use Withdraw while pending, or Cancel once approved, on this page. If you see
+        "Only HR can cancel", contact HR.
+      - Leave: withdraw or cancel it from the Leave page.
 
-      For HR Admins and Super Admins this same sidebar entry opens the HR Help Desk ticket queue
-      instead, under the name HR Service Requests.
+      New Request takes you to the form for leave, Comp-Off, Work From Home, partial day or overtime. To correct attendance,
+      use My Attendance.
+
+      Not listed here
+      - Expense claims and asset requests: Assets & Expenses.
+      - Bank and ID changes: My Profile.
+      - Resignation: Exit.
+      - Tickets to HR: Help & Guidance.
+
+      People who handle HR tickets see HR Service Requests in the sidebar instead of My Requests. They can follow their own leave
+      on the Leave page and their attendance requests on the Attendance page.
 
   - knowledgeId: workflow.helpdesk-ticket
     type: WORKFLOW
     module: help
     pageId: help
     workflowId: helpdesk.ticket
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Raising a ticket with HR
     synonyms:
@@ -99,33 +167,79 @@ knowledge:
       - report a problem
       - I need help from HR
       - open a support ticket
+      - attach a file to my ticket
+      - status of my hr ticket
+      - talk to a human
     body: |
-      When you cannot find an answer yourself, raise a ticket with HR from Help and Guidance.
-
-      Steps:
-      1. Open Help and Guidance.
+      1. Open Help & Guidance at the bottom of the sidebar.
       2. Click Contact HR Support.
-      3. Choose the topic that fits, for example Attendance, Leave, Payroll, Benefits, Employee
-         Documents, Policies, Profile or Training.
-      4. Describe the problem. You can attach a file.
-      5. Submit. The ticket gets a reference number in the form HR-YYYY-NNNNNN.
+      3. Choose the Topic, for example Attendance, Leave, Payroll, Benefits, Employee Documents, Policies, Profile, Training or
+         Others.
+      4. Describe the problem in Description. Topic and Description are both required.
+      5. Click Submit Request. The ticket gets a number such as HR-2026-000123, and HR is notified.
 
-      Your tickets are listed on the same page, with their status, and you can open one to read
-      HR's replies and reply yourself.
+      You cannot attach a file while raising the ticket. Open the ticket afterwards, write a reply and use "Attach a file". Files can
+      be up to 10 MB: PDF, Word, Excel, PowerPoint, image, text or CSV.
 
-      Tickets move in one direction only: OPEN, then IN_PROGRESS, then RESOLVED, then CLOSED. A
-      ticket cannot go backwards and cannot be reopened once closed. A closed ticket also stops
-      accepting replies, so if a problem comes back after closure you raise a new ticket rather
-      than reviving the old one.
+      Follow your tickets
+      - The My Requests section of the same page lists them. View all requests lets you search and filter by status.
+      - Open a ticket to read the conversation and reply. You can reply until it is closed.
+      - You are notified when HR replies or changes the status.
+
+      Statuses
+      - OPEN: HR has not started yet.
+      - IN PROGRESS: someone in HR is working on it.
+      - RESOLVED: HR considers it solved. Reply if it is not, or click Close Ticket if you agree.
+      - CLOSED: finished. You can rate it, or reopen it within 7 days.
+
+      You cannot edit, cancel or delete a ticket, or change its topic or priority. If you raised one by mistake, reply to say so and HR
+      can close it.
+
+      Use a ticket for questions and problems. Leave, attendance corrections, expenses and assets have their own request forms.
+
+  - knowledgeId: action.helpdesk.reopen-rate
+    type: ACTION
+    module: help
+    pageId: help
+    actionId: helpdesk.reopen
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Reopening, closing or rating your HR ticket
+    synonyms:
+      - reopen my ticket
+      - ticket closed but not solved
+      - my issue is not fixed
+      - rate hr support
+      - give feedback on a ticket
+      - close my ticket
+      - ticket can no longer be reopened
+      - cannot reply to closed ticket
+    body: |
+      Open Help & Guidance and click the ticket under My Requests.
+
+      If the ticket is RESOLVED
+      - The problem is solved: click Close Ticket. Tickets do not close by themselves.
+      - It is not solved: reply in the conversation. The ticket is still active.
+
+      If the ticket is CLOSED but the problem is not fixed
+      1. Click "Not fixed? Reopen this ticket".
+      2. Add a reason if you like, and confirm.
+      The ticket goes back to OPEN with its whole conversation, and HR is notified. You can do this within 7 days of closing. After
+      that you see "This ticket is closed and can no longer be reopened." Raise a new ticket then and mention the old number.
+
+      Only the person who raised a ticket can reopen it.
+
+      Rate a closed ticket: choose 1 to 5 stars, add a comment if you like and click Submit Rating. You can rate it once. Reopening the
+      ticket clears the rating, so you can rate it again when it is next closed.
 
   - knowledgeId: workflow.help-guidance
     type: WORKFLOW
     module: help
     pageId: help
     workflowId: help.content
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
-    title: Help and Guidance content
+    title: Finding FAQs and guides in Help & Guidance
     synonyms:
       - help and guidance
       - faqs
@@ -133,24 +247,23 @@ knowledge:
       - where is the documentation
       - how do I find help
       - self service help
+      - hr guides
+      - search help articles
+      - why can I not see a guide
     body: |
-      Help and Guidance holds published FAQs and guides written by HR, with a search box across
-      them, and it is also where you raise a ticket with HR.
+      Help & Guidance, at the bottom of the sidebar, holds the FAQs and guides your organisation has published. You also contact HR
+      from there.
 
-      What you can see is filtered by audience. An article can be published to any combination of
-      Employee, Manager, HR and Admin, and you only see the ones that include you. An article
-      published with no audience chosen is visible to everyone.
+      1. Open Help & Guidance.
+      2. Type in the search box, or browse the FAQs and guides. View all shows the full list.
+      3. Click an FAQ to read the answer, or open a guide. Some have files you can open.
 
-      For HR Admins and Super Admins the same page is also the authoring surface, with Add FAQ and
-      Add Guide, and per-article controls for the publication lifecycle.
+      Published articles also appear in the search box at the top of every page.
 
-      An article moves through DRAFT, then PENDING_APPROVAL, then APPROVED, then PUBLISHED. It can
-      later be UNPUBLISHED (hidden but re-publishable without a fresh approval) or ARCHIVED.
-      Restoring an archived article always returns it to DRAFT and requires a fresh approval.
+      Each article is published to chosen groups: employees, managers, HR or administrators. If a colleague can see one and you cannot, it
+      was not published to your group.
 
-      Editing a published article does not change what employees are reading: it creates a separate
-      draft revision, and the published version stays live until the new one is approved and
-      published in its place.
+      If you do not find an answer, click Contact HR Support on the same page to raise a ticket.
 
-      Only FAQs and Guides can be created. Two older types, Quick Help and Document, were retired
-      and their content removed.
+      Articles are written by people with permission to manage help content, by default HR Admins and Super Admins. Each one is approved by
+      someone else before it is published. If something in an article is wrong or missing, tell HR with a ticket.

@@ -1,0 +1,552 @@
+# Attendance penalties: how they arise, the employee's view and disputes, the manager and HR screens that
+# review them, and the Penalization Policy that sets the rules.
+#
+# Authored from ExceptionService, AttendancePenaltyService, MyPenaltyService, PenaltyDisputeService,
+# EarlyWarningService, LatePenaltyService, PenaltyAnalyticsService, the penalization policy services, and
+# the Attendance (My Penalties), My Team and Organization Structure (Penalization Policy) screens.
+
+knowledge:
+
+  # ── For everyone ──────────────────────────────────────────────────────────
+
+  - knowledgeId: action.attendance.penalty
+    type: ACTION
+    module: penalties
+    pageId: attendance
+    actionId: attendance.penalty
+    version: 2
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Attendance penalties - why you got one and how to clear it
+    synonyms:
+      - attendance penalty
+      - why was I penalized
+      - on which day was I penalized
+      - penalized badge
+      - PENALIZED tag
+      - penalty deduction
+      - late penalty
+      - did I get penalized
+      - leave deducted for attendance
+      - why did my leave balance go down
+      - remove my penalty
+      - loss of pay for attendance
+    body: |
+      A penalty is a deduction of leave or pay that OneHR applies automatically when a day breaks a rule in
+      your organisation's penalization policy. Which rules exist, how many are forgiven and how much is
+      deducted are all set by your organisation.
+
+      The rules a policy can have:
+      - Late Arrival: checking in after your grace period, usually after a number of free late marks.
+      - No Attendance: a working day with no check-in and no approved leave.
+      - Shortage: too few hours worked in a day, week or month.
+      - Missing Logs: a check-in without a check-out.
+      - Early Going: leaving before your shift ends.
+      - Excess Break: more break time than allowed.
+
+      The deduction is taken from your leave in the order your organisation chose, and anything not covered
+      becomes Loss of Pay. Some policies go straight to Loss of Pay, always or during your notice period.
+
+      Where to see it: Attendance page, My Penalties tab. The day also shows PENALIZED in the Attendance
+      Log. You and your manager are notified when a penalty is applied. You can also ask this assistant
+      which of your days are penalized.
+
+      How to clear one:
+      1. If a punch was missing or wrong, raise a regularization request. When it is approved, the penalty
+         is reversed if it no longer holds, and leave is given back.
+      2. If you were on leave, apply for the leave. Once approved, it reduces or removes No Attendance and
+         Shortage penalties for that day.
+      3. If the penalty is simply wrong, choose Dispute in My Penalties.
+      4. Your manager or HR can also cancel it.
+
+      A penalty does not expire or clear itself, and you cannot cancel your own.
+
+      A pending regularization, or an approved one, for the day stops a penalty from being applied to it.
+
+      If your policy has no Late Arrival rule, a basic one applies: every third late mark in a calendar
+      month takes half a day from Paid Leave. That deduction shows in your leave balance and not in My
+      Penalties.
+
+  - knowledgeId: page.penalties.my-penalties
+    type: PAGE
+    module: penalties
+    pageId: attendance
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: The My Penalties tab - what it shows
+    synonyms:
+      - my penalties
+      - where can I see my penalties
+      - how many late marks do I have
+      - penalty days this month
+      - how much leave was deducted for penalties
+      - loss of pay days this month
+      - in buffer meaning
+      - penalty status meaning
+      - fix by date on my penalties
+    body: |
+      Open the Attendance page and choose the My Penalties tab. Use the arrows to move between months. You
+      cannot go past the current month.
+
+      The tiles:
+      - Late marks: late arrivals so far, against the number your policy forgives. "No rule" means your
+        policy has no late arrival rule.
+      - Penalty days (this month): days deducted in total.
+      - Deducted from leave: the part taken from your leave balance.
+      - Loss of pay: the part taken from your pay.
+
+      The table shows Date, Rule, Details, Deduction, Leave split (which leave it came from), LOP, Status
+      and Action.
+
+      Statuses:
+      - In buffer: found but not deducted yet. "Fix by" shows the last day to act.
+      - Applied: the deduction is in force.
+      - Cancelled: a manager or HR removed it.
+      - Reversed: it no longer held, for example after a regularization, or after HR agreed with your
+        dispute.
+      A dispute adds its own label: with manager, with HR, penalty upheld, or reversed.
+
+      What you can do from a row:
+      - In buffer: Regularize or Apply Leave.
+      - Applied: Dispute.
+      - If a correction is already waiting, it says "Regularization already requested".
+
+      A day with no attendance that is still in its buffer period may not be listed here yet. If you
+      missed a day, do not wait for it to show. Regularize it or apply for leave.
+
+      Only you see this tab for yourself. Managers and HR review penalties in My Team.
+
+  - knowledgeId: faq.penalties.buffer-and-warnings
+    type: FAQ
+    module: penalties
+    pageId: attendance
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Buffer period and early warnings before a penalty
+    synonyms:
+      - penalty buffer
+      - penalty warning email
+      - a penalty will apply on
+      - attendance penalty ahead
+      - how long do I have before a penalty
+      - avoid a penalty
+      - can I stop a penalty
+      - heads-up attendance penalty
+      - when is the penalty applied
+      - one late mark left
+    body: |
+      Your policy can have a buffer period: a number of days after the incident before anything is
+      deducted. It gives you time to put the day right. If there is no buffer, the penalty is applied when
+      the day is checked, which happens overnight.
+
+      During the buffer you can:
+      1. Raise a regularization request, if a punch was missing or wrong.
+      2. Apply for leave, if you were away.
+      3. Do nothing, and the penalty is applied automatically when the buffer ends.
+
+      When the buffer ends, OneHR checks the day again. If it is now covered by leave or a regularization,
+      nothing is deducted. Remember that regularization is only open for the last 7 days, counting today,
+      so act early.
+
+      Warnings: if your organisation has switched on early-warning notifications, you may get:
+      - A message for each day in its buffer: "A penalty for ... on ... will apply on .... Regularize that
+        day or apply for leave before then to avoid it."
+      - "Heads-up: attendance penalty ahead", in the app and by email, when you are close to a limit. For
+        example, when you have one free late mark left, or your hours are close to the shortage level.
+
+      Each warning is sent once for the same limit in the same week or month. Warnings are off unless your
+      organisation turns them on, so not getting one does not mean there is no penalty.
+
+      To see where you stand, open My Penalties on the Attendance page and look at Late marks and at any
+      rows marked In buffer.
+
+  - knowledgeId: faq.penalties.leave-effect
+    type: FAQ
+    module: penalties
+    pageId: attendance
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: How leave and regularization change a penalty
+    synonyms:
+      - half day leave penalty
+      - penalty even though I was on leave
+      - I applied leave after the penalty
+      - does leave remove the penalty
+      - attendance penalty reduced
+      - attendance penalty reversed
+      - attendance penalty restored
+      - penalty came back after cancelling leave
+      - half day penalty for half day leave
+      - penalty after regularization
+    body: |
+      Leave:
+      - Full-day approved leave: no No Attendance penalty for that day.
+      - Half-day approved leave with no attendance for the other half: only the part not covered by leave is
+        penalized. If a full day without attendance costs one day, half a day of leave leaves half a day to
+        deduct. Leave taken in hours works the same way.
+      - Leave approved after the penalty: OneHR looks at No Attendance and Shortage penalties for that day
+        again. A penalty that is no longer due is reversed. One that is only partly due is reduced. Leave
+        that had been deducted for it is given back.
+      - Leave cancelled later: the penalty comes back for the part the leave had covered.
+
+      You are notified each time: Attendance Penalty Reduced, Attendance Penalty Reversed or Attendance
+      Penalty Restored. Leave that is still pending does not remove a penalty that has been applied. It has
+      to be approved.
+
+      Regularization:
+      - While a request for the day is pending, no new penalty is applied to that day.
+      - When it is approved, the day is worked out again. Late Arrival, Missing Logs, Shortage, No
+        Attendance, Early Going and Excess Break penalties that no longer hold are reversed.
+      - A penalty that still holds with the corrected times stays. For example, if the corrected check-in is
+        still late, the late mark remains.
+      - A rejected request does not remove a penalty that was already applied.
+
+      Partial Day: only an approved Leaving Early request affects penalties. It removes an Early Going
+      penalty for that day.
+
+      Work From Home does not replace checking in. If you had approved Work From Home but never checked in,
+      the day can still count as No Attendance. Raise a regularization for it.
+
+  - knowledgeId: action.penalties.dispute
+    type: ACTION
+    module: penalties
+    pageId: attendance
+    actionId: penalties.dispute
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Disputing a penalty you think is wrong
+    synonyms:
+      - dispute penalty
+      - challenge a penalty
+      - appeal attendance penalty
+      - penalty is wrong
+      - unfair penalty
+      - contest a deduction
+      - this penalty has already been disputed
+      - payroll for this period is already locked
+      - what happened to my dispute
+      - who decides my dispute
+    body: |
+      Dispute a penalty when your punches are right but the penalty should not apply. If a punch is missing
+      or wrong, raise a regularization instead. That fixes the cause.
+
+      Steps:
+      1. Open the Attendance page and choose My Penalties.
+      2. Find the penalty and choose Dispute.
+      3. Write the Reason. It is required.
+      4. Add Evidence if you have any. It is a text box, so files cannot be attached.
+      5. Choose Submit dispute.
+
+      What happens next:
+      1. Dispute · with manager: your reporting manager is notified and gives a recommendation.
+      2. Dispute · with HR: HR makes the final decision. You are notified when it reaches HR.
+      3. The result is either reversed, and the deduction is given back, or penalty upheld, and it stays.
+         You are notified, with HR's comment.
+      If you have no reporting manager, it goes straight to HR.
+
+      The deduction stays in place while the dispute is being looked at.
+
+      What can stop a dispute:
+      - Each penalty can be disputed only once: "This penalty has already been disputed".
+      - Only your own penalties that are in force can be disputed. One in buffer has not been deducted yet,
+        so use Regularize or Apply Leave.
+      - "Payroll for this period is already locked - raise this with HR directly". Contact HR through Help
+        and Guidance.
+
+      You cannot edit or withdraw a dispute after submitting it, so include everything that matters.
+
+  # ── Managers and HR ───────────────────────────────────────────────────────
+
+  - knowledgeId: action.penalties.cancel
+    type: ACTION
+    module: team-penalties
+    pageId: my-team-penalties
+    actionId: penalties.cancel
+    version: 1
+    audience: [MANAGER, HR, ADMIN]
+    title: Regularize & Cancel Penalties - removing an employee's penalty
+    synonyms:
+      - cancel penalty
+      - waive a penalty
+      - remove an employee's penalty
+      - regularize and cancel penalties
+      - team penalties
+      - a pending or approved regularization exists for this date
+      - only a pending-review penalty can be cancelled
+      - give back leave deducted as penalty
+      - penalty pending review meaning
+      - bulk cancel penalties
+    body: |
+      Steps:
+      1. Open My Team and choose Regularize & Cancel Penalties.
+      2. Set the date range. You can also filter by Status, Attendance discrepancy, Department and Location,
+         or search for a person.
+      3. Tick one or more penalties and choose Cancel Penalty.
+      4. Write a Reason. It is required.
+      5. Choose Confirm Cancel.
+
+      What happens: the deduction is removed, any leave taken is given back, and the employee and their
+      manager are notified.
+
+      Statuses here:
+      - Pending Review: the penalty is in force. The deduction has already been made. It is not waiting for
+        your approval, and it will stay unless someone removes it.
+      - Cancelled: removed by a manager or HR.
+      - Reversed: removed because the day changed, or because a dispute succeeded.
+      - Not penalized: an attendance problem that did not lead to a penalty.
+
+      What blocks it:
+      - "Only a pending-review penalty can be cancelled": it is already cancelled or reversed.
+      - "A pending or approved regularization exists for this date": decide the regularization instead.
+        Approving it reverses the penalty if it no longer holds.
+
+      Days with an active regularization, an approved Partial Day or full-day approved leave are left out of
+      the list.
+
+      Who can do it: managers for their direct reports, HR Admins and Super Admins for everyone. A custom
+      role needs Edit on the Team & Organization Attendance permission. Employees cannot cancel their own.
+
+      The "..." menu on a row has View Regularization History. HR users who are allowed to revert changes
+      also see Revert, and Recent penalty changes.
+
+  - knowledgeId: action.penalties.review-dispute
+    type: ACTION
+    module: team-penalties
+    pageId: my-team-penalties
+    actionId: penalties.review-dispute
+    version: 1
+    audience: [MANAGER, HR, ADMIN]
+    title: Reviewing an employee's penalty dispute
+    synonyms:
+      - penalty disputes to review
+      - review a dispute
+      - forward dispute to HR
+      - approve a penalty dispute
+      - decide a penalty dispute
+      - uphold the penalty
+      - reverse the penalty
+      - employee disputed a penalty
+      - you cannot decide your own dispute
+    body: |
+      Open My Team and choose Regularize & Cancel Penalties. Disputes waiting for you are in the panel
+      "Penalty disputes to review". They are not in the Approval Center.
+
+      As the manager:
+      1. Read the employee's reason and evidence.
+      2. Choose Recommend reversing or Recommend upholding, and add a Comment.
+      3. Choose Forward to HR.
+      This is a recommendation only. The penalty does not change yet.
+
+      As HR (HR Admins and Super Admins):
+      1. Read the employee's reason and the manager's recommendation.
+      2. Choose Reverse the penalty or Uphold the penalty, and add a Comment.
+      3. Choose Record decision.
+      The HR decision is final. HR may decide differently from the manager.
+
+      What happens:
+      - Reversed: the deduction is removed and any leave is given back.
+      - Upheld: the penalty stays. The employee cannot dispute it again.
+      - The employee is notified when the dispute is forwarded and when it is decided.
+
+      Limits:
+      - You cannot decide your own dispute.
+      - A Comment is always required.
+      - Managers only see disputes from their direct reports.
+      - Once payroll for that period is locked, the penalty can no longer be reversed here. It has to be
+        adjusted through payroll.
+
+      HR does not get a notification when a dispute arrives, so check this panel regularly.
+
+      If the cause was a wrong punch, ask the employee to raise a regularization. That corrects the
+      attendance as well as the penalty.
+
+  - knowledgeId: page.penalties.analytics
+    type: PAGE
+    module: team-penalties
+    pageId: my-team
+    version: 1
+    audience: [MANAGER, HR, ADMIN]
+    title: Penalty Analytics - trends across a team or the organisation
+    synonyms:
+      - penalty analytics
+      - penalty report
+      - penalties by department
+      - penalty trend
+      - who has the most penalties
+      - top offenders
+      - total deduction days
+      - penalties by rule
+      - export penalties
+      - how many penalties this month
+    body: |
+      Open My Team and choose Penalty Analytics.
+
+      Filters: From, To, Rule (No Attendance, Late Arrival, Early Going, Shortage, Missing Logs, Excess
+      Break), Department and Status (In force, Cancelled, Reversed).
+
+      What it shows:
+      - Penalties: how many match the filters.
+      - In force: how many are still deducting.
+      - Deduction days: counted for in-force penalties only.
+      - Cancelled / reversed: how many were removed.
+      - Employees affected.
+      - Monthly trend, By rule, and by department.
+      - Top offenders: the people with the most penalties.
+      The figures can be exported to Excel.
+
+      In force means the same as Pending Review on Regularize & Cancel Penalties, and Applied on the
+      employee's own My Penalties tab.
+
+      Who sees what: managers see their direct reports, HR Admins and Super Admins see the whole
+      organisation. It follows the Team & Organization Attendance permission. Employees cannot open it.
+
+      It is for reading only. To remove a penalty, use Regularize & Cancel Penalties.
+
+  # ── Policy setup ──────────────────────────────────────────────────────────
+
+  - knowledgeId: action.penalties.policy-setup
+    type: ACTION
+    module: organization
+    pageId: organization
+    actionId: penalties.policy
+    version: 1
+    audience: [HR, ADMIN]
+    title: Creating and managing penalization policies
+    synonyms:
+      - penalization policy
+      - penalisation policy
+      - create a penalty policy
+      - edit penalty policy
+      - clone penalization policy
+      - default penalization policy
+      - delete penalization policy
+      - penalty policy version history
+      - when does a policy change take effect
+      - deactivate penalty policy
+    body: |
+      Open Organization Structure and choose the Penalization Policy tab. HR Admins and Super Admins can use
+      it. A custom role needs the Penalization Policy permission.
+
+      To create one:
+      1. Choose New Policy and enter a name and description. The name must be unique.
+      2. Tick the penalization methods you want and choose Continue.
+      3. Fill in Basic Information and each method.
+      4. Set the Effective date. If you leave it blank, the policy starts on the 1st of next month. It cannot
+         be in the past.
+      5. Save.
+
+      Basic Information holds:
+      - Deduction method: Loss of Pay, or Paid Leave with the order in which leave types are used.
+      - Buffer period: days before a penalty is applied.
+      - Whether Loss of Pay is used during a notice period.
+      - Early-warning notifications.
+
+      To change one, choose Edit. Every save makes a new version. Earlier attendance keeps the version that
+      applied on that date, so a change never recalculates the past. Affected employees are notified.
+      Version History lists Current, Future, Historical and Replaced versions.
+
+      Other actions: Clone, Activate or Deactivate, Delete, and the star that marks the Org Default. The
+      default applies to people with no other policy.
+
+      What is not allowed:
+      - Deactivating or deleting the default policy. Make another active one the default first.
+      - Deleting a policy that has employees, allocations, past penalties or earlier versions, or the last
+        policy left. Deactivate it instead.
+      - Making an inactive policy the default.
+
+      A saved policy affects only the people it applies to. Use Penalization Policy Allocation or
+      Auto-assignment Rules to give it to them.
+
+  - knowledgeId: action.penalties.policy-methods
+    type: ACTION
+    module: organization
+    pageId: organization
+    actionId: penalties.policy-methods
+    version: 1
+    audience: [HR, ADMIN]
+    title: The rules inside a penalization policy
+    synonyms:
+      - late arrival penalty settings
+      - how many late marks are free
+      - early going penalty settings
+      - work hours shortage tiers
+      - missing logs penalty settings
+      - no attendance penalty settings
+      - excess break penalty
+      - sandwich penalty weekend
+      - add penalization method
+      - grace for late penalty
+    body: |
+      In Organization Structure, Penalization Policy, open a policy and choose Edit. Each method has an
+      Enabled tick. Use Add Penalization Method to add one.
+
+      - No Attendance: days deducted for a day with no attendance. You can set the hours below which a day
+        counts as a no-show, and whether weekly offs or holidays next to the absence are deducted too
+        (between absences, before, after or any), with an option to ignore half-day leave.
+      - Late Arrival: count by Number of Incidents or by Total Hours. For incidents, set how many are free in
+        a week or month, the deduction, and for how many late marks it is taken. For hours, set the allowed
+        total and deduction tiers. You can ignore a late mark when the full hours were worked anyway.
+      - Early Going: grace, how many are free, and the deduction. An approved Leaving Early request is
+        exempt.
+      - Work Hours Shortage: based on effective or gross hours, checked daily, weekly or monthly. Tiers
+        deduct more as the percentage of shift hours falls. You can choose what happens when another penalty
+        already covers the same day.
+      - Missing Logs: how many days are free, and the deduction, per shift or once.
+      - Excess Break: the break minutes allowed in a day, how many days are free, and the deduction.
+
+      Good to know:
+      - Only an enabled method with an effective version leads to penalties.
+      - If the policy has no Late Arrival method, a basic rule applies: every third late mark in a calendar
+        month takes half a day from Paid Leave.
+      - The grace period for being late belongs to the shift, not the policy.
+      - Approved leave and regularizations are taken into account automatically.
+      - Employees see the main rules under Attendance Policy on the Attendance page. That window does not
+        show Early Going or Excess Break, so tell employees about those yourself.
+
+  - knowledgeId: action.penalties.policy-allocate
+    type: ACTION
+    module: organization
+    pageId: organization
+    actionId: penalties.policy-allocate
+    version: 1
+    audience: [HR, ADMIN]
+    title: Giving employees a penalization policy - allocation and automatic rules
+    synonyms:
+      - assign penalization policy
+      - penalization policy allocation
+      - auto-assignment rules
+      - which penalty policy applies to an employee
+      - why does this employee have this policy
+      - bulk assign penalty policy
+      - remove policy allocation
+      - penalty policy by department
+      - penalty policy for interns
+      - overlapping policy allocation
+    body: |
+      Both screens are in Organization Structure, Penalization Policy tab. HR Admins and Super Admins can use
+      them.
+
+      Which policy a person gets, in this order:
+      1. A policy allocated to them directly for that date.
+      2. The first auto-assignment rule that matches them.
+      3. The Org Default policy, if your organisation uses it as the fallback.
+
+      To allocate directly:
+      1. Open Penalization Policy Allocation.
+      2. Search, or filter by Business Unit, Department, Location or Policy. Choose Add Employees to pick
+         people.
+      3. Choose the policy and Effective From, which is required. Effective Up To is optional.
+      4. Save. If the dates overlap another allocation, you are warned.
+      You can also assign or remove for several people together. Open a person to read "Why this policy:".
+
+      To assign automatically:
+      1. Open Auto-assignment Rules and choose Add rule.
+      2. Name it, choose the policy, and set at least one condition: Department, Location, Shift, Employment
+         type or Grade. All conditions in the rule must match.
+      3. Order the rules with the up and down arrows. They are read from the top, and the first match wins.
+      Rules are applied again when you change them and when an employee's details change.
+
+      A direct allocation always wins over a rule.
+
+      Managers can also change a policy for their direct reports in My Team, Employee Assignments, with
+      Update Penalization Policy. That starts today and fails for anyone who already has an allocation. Use
+      the allocation screen to set dates or change an existing allocation.

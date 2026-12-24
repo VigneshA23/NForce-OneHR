@@ -1,0 +1,1224 @@
+# Leave and holiday administration (HR Admin / Super Admin).
+# Authored from: OrgSetupPage (Leave tab), pages/leave-config/*, HolidaysPage, WorkflowStudioPage +
+# LeaveRuleFields, LeaveDebtReviewTab; LeaveTypeService, LeavePlanService, LeavePlanAllocationService,
+# AssignmentRuleService, LeaveAccrualService, LeaveJobMonitor, LeaveYearSettings/ChangeService,
+# LeaveYearEndWizard/End/NoticeService, LeaveEncashmentService, LeaveLedgerService,
+# LeaveOpeningBalanceService, LeaveDebtService, LeaveExitService, LeaveCancellationService,
+# LeaveApprovalChainService, HolidayService, OptionalHolidayService.
+# Applying for, cancelling and approving leave as an employee or manager is in leave.yaml.
+
+knowledge:
+
+  - knowledgeId: faq.leave.who-sets-rules
+    type: FAQ
+    module: leave
+    pageId: leave
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Who sets leave rules, balances and the holiday list
+    synonyms:
+      - who decides how many leaves i get
+      - can i change my leave balance
+      - can i change someone's leave balance
+      - my leave balance is wrong who fixes it
+      - who can add a holiday
+      - can my manager give me extra leave
+      - can i add a new leave type
+      - who can change the leave policy settings
+      - why cant i see leave configuration
+      - who sets up leave plans
+      - can i edit the holiday calendar
+    body: |
+      Leave settings are run by HR Admins and Super Admins (or someone whose custom role was given
+      the matching permission). Employees and managers cannot change them.
+
+      - Leave types, leave plans, yearly days, crediting and year-end: the Leave Configuration
+        permission. These are on Organization Structure, in the Leave tab, which other people do
+        not see.
+      - Adding or removing days on someone's balance by hand: the Leave Administration permission
+        with Adjust.
+      - The holiday list and optional-holiday allowance: the Holidays permission.
+
+      What you can do yourself: open Leave & Holidays to see your balances, your requests, your
+      leave ledger (every credit and deduction with its reason) and the holidays for your location.
+      How many days you get, when they are credited and what happens to unused days all come from
+      the leave plan HR has put you on.
+
+      A manager can approve or reject leave requests, but cannot add days to a balance, change a
+      leave plan or edit holidays.
+
+      If a balance, a plan or a holiday looks wrong, contact HR. When HR corrects a balance by hand
+      the reason they give appears in your leave ledger.
+
+  - knowledgeId: page.leave-admin.overview
+    type: PAGE
+    module: leave-types
+    pageId: organization
+    version: 1
+    audience: [HR, ADMIN]
+    title: Where leave is configured and who can change it
+    synonyms:
+      - where are leave settings
+      - leave configuration
+      - configure leave
+      - leave setup screen
+      - where do i manage leave policy
+      - what permission do i need for leave configuration
+      - leave tab in organization masters
+      - i can see leave settings but cant edit
+      - difference between leave configuration and leave administration
+      - run crediting button missing
+      - credit debit button missing
+    body: |
+      Open Organization Structure (sidebar: People > Organization) and choose the Leave tab. It
+      has six parts:
+
+      - Leave Types: the kinds of leave, Paid or Unpaid.
+      - Leave Plans: how many days each type gives, when they are credited, who they apply to,
+        request rules, carry-forward and encashment.
+      - Assignment: who is on which plan, by employee or by rule.
+      - Balances: crediting, one employee's balances and ledger, manual and bulk adjustments, the
+        ledger check and opening balances.
+      - Year-End: the month the leave year starts in, and closing a leave year.
+      - Exits: leave settlement for people who are leaving.
+
+      Holidays are elsewhere: Leave Administration > Holidays tab. Approval levels for leave are in
+      Workflow Studio. Leave debts are decided inside a payroll run.
+
+      Who can do what (names as on Roles & Permissions):
+      - Leave Configuration, View: see the Leave tab, balances, ledgers, crediting preview and
+        year-end results.
+      - Leave Configuration, Configure: change leave types, plans, assignments and rules, run
+        crediting, change the leave year, run year-end and recompute exits.
+      - Leave Configuration, Edit: upload opening balances.
+      - Leave Administration, Adjust: credit or debit a balance by hand and upload bulk
+        adjustments. This is separate from Leave Configuration.
+      - Leave Administration, Approve for everyone: cancel another employee's approved leave.
+      - Holidays, View / Create / Edit / Delete: the holiday list. Edit also covers the
+        optional-holiday allowance.
+
+      HR Admins and Super Admins have all of these by default. A custom role can be given only some
+      of them, so a button you cannot see usually means the permission is missing. Account Owners can
+      also limit what Super Admins may change here (see Account Governance). A manager or employee
+      cannot open these screens.
+
+      Changes to types, plans, assignments, balances, the leave year and year-end are recorded in
+      Audit History.
+
+  - knowledgeId: action.leave-admin.leave-types
+    type: ACTION
+    module: leave-types
+    pageId: organization
+    version: 1
+    audience: [HR, ADMIN]
+    title: Adding or editing a leave type
+    synonyms:
+      - add a leave type
+      - create new leave type
+      - set up maternity leave
+      - add sick leave
+      - rename a leave type
+      - paid or unpaid leave type
+      - change leave type from paid to unpaid
+      - what is entitlement basis
+      - per occurrence leave
+      - occurrence window
+      - new leave type not showing for employees
+      - built-in leave type
+    body: |
+      Go to Organization Structure > Leave > Leave Types. You need the Leave Configuration
+      permission with Configure.
+
+      1. Select Add Leave Type.
+      2. Enter the Leave Type Name (up to 50 characters) and Code. The code takes letters, digits
+         and underscores, up to 20 characters. It must be unique and cannot be changed later.
+      3. Choose the Classification: Paid, or Unpaid (unlimited, never uses paid balances).
+      4. For a Paid type choose the entitlement basis:
+         - Per leave year: its own yearly balance, which can carry forward.
+         - Per eligible occurrence (for example Maternity): a number of days for each occurrence.
+           Also set the Occurrence window in months (1 to 120, default 12). Requests starting within
+           that many months of the occurrence's first approved day share the same entitlement.
+      5. Save.
+
+      A new type is offered to nobody until it is part of a leave plan. The In plans column then
+      shows "Not in any plan". Open Leave Plans, edit the plan and tick the new type. The number of
+      days, crediting, carry-forward, request rules and who it applies to are all set there, per
+      plan, not on the leave type.
+
+      To edit a type, use its row menu > Edit. The name can be changed. Classification and
+      entitlement basis are locked once the type has been used by any record.
+
+      Built-in types, such as Paid Leave and Unpaid Leave, can only be renamed. They cannot be
+      reclassified, deactivated or deleted.
+
+  - knowledgeId: action.leave-admin.deactivate-delete-type
+    type: ACTION
+    module: leave-types
+    pageId: organization
+    version: 1
+    audience: [HR, ADMIN]
+    title: Deactivating or deleting a leave type
+    synonyms:
+      - remove a leave type
+      - delete leave type
+      - cannot delete leave type
+      - leave type is used by leave records
+      - stop using a leave type
+      - hide a leave type
+      - turn off a leave type
+      - reactivate leave type
+      - bring back an old leave type
+      - what happens to balances when leave type is deactivated
+    body: |
+      Go to Organization Structure > Leave > Leave Types and open the row menu of the type. You need
+      the Leave Configuration permission with Configure.
+
+      Deactivate
+      - The type is no longer offered for new requests and is no longer credited.
+      - Past requests and balances stay as they are. HR still sees the balance, marked Inactive.
+      - Reactivate brings it back.
+
+      Delete
+      - Only possible while the type has never been used (Usage is 0). Deleting it also takes it out
+        of every leave plan.
+      - If it has been used you see "Cannot delete ...: it is used by N leave record(s). Deactivate
+        it instead", and the dialog offers Deactivate.
+
+      Built-in types cannot be deactivated or deleted.
+
+      To stop a type for some people only, do not deactivate it. Edit their leave plan instead:
+      untick the type, or change who it applies to.
+
+  - knowledgeId: action.leave-admin.create-plan
+    type: ACTION
+    module: leave-types
+    pageId: organization
+    version: 1
+    audience: [HR, ADMIN]
+    title: Creating a leave plan and setting the days each type gives
+    synonyms:
+      - create a leave plan
+      - add leave plan
+      - set yearly leave quota
+      - change how many leaves employees get
+      - different leave for different employees
+      - set number of paid leave days
+      - unlimited leave
+      - earned only leave
+      - quarterly crediting
+      - credit leave at end of month
+      - proration for new joiners
+      - approve leave cancellations automatically
+    body: |
+      A leave plan is the set of rules an employee's leave follows. Everyone is on exactly one plan
+      at a time. Go to Organization Structure > Leave > Leave Plans (Leave Configuration permission
+      with Configure; with View you can only read).
+
+      1. Select Add Leave Plan. Enter a Plan name (unique, up to 100 characters) and, if you like, a
+         Description.
+      2. Under Joiners and leavers (proration), choose how the joining and exit month count:
+         - By whole months, with an optional Cut-off day. Someone who joins after that day gets
+           nothing for that month; someone who leaves before it gets nothing for the exit month.
+         - By the days served in it.
+         Then choose the Rounding: nearest half day (default), down, up, or none.
+      3. Optionally tick Approve leave cancellations automatically. Employees then get their days
+         back at once when they cancel approved leave that has not started.
+      4. Under Leave types in this plan, tick at least one type and set for each:
+         - The entitlement: a fixed number of days, Unlimited, or Earned only (days come only from HR
+           credits). Comp-Off is always earned only.
+         - Days per year, or per occurrence, in steps of 0.5.
+         - Crediting: Monthly, Quarterly, Half-yearly or All at once, at the start or the end of the
+           period.
+      5. Select More on a type for request rules, crediting pauses, carry-forward, encashment and
+         who it applies to.
+      6. Select Create Plan.
+
+      Good to know
+      - A new plan's first version starts on the first day of the current leave year.
+      - Creating a plan moves nobody. Put people on it in Assignment, or make it the organization
+        default.
+      - The leave year is company-wide and shown read-only here; it is set in the Year-End part.
+      - Optional Holiday is not part of a plan. Its allowance is set per location on the Holidays tab.
+      - Unpaid types have no number of days.
+
+  - knowledgeId: action.leave-admin.request-rules
+    type: ACTION
+    module: leave-types
+    pageId: organization
+    version: 1
+    audience: [HR, ADMIN]
+    title: Request rules in a leave plan (notice, limits, half day, hourly, attachments, sandwich)
+    synonyms:
+      - limit how many days leave at a time
+      - notice period for leave
+      - allow back dated leave
+      - allow half day leave
+      - leave by the hour
+      - require medical certificate
+      - attachment needed for leave
+      - sandwich leave rule
+      - count weekends as leave
+      - stop two leave types back to back
+      - max leave requests per month
+      - minimum hours required
+    body: |
+      Request rules are set per leave type inside a leave plan. Go to Organization Structure > Leave
+      > Leave Plans, open the plan with Edit rules, and select More on the leave type. Leave a box
+      empty for no limit.
+
+      - Min days / Max days per request, and Max days in a row. The minimum cannot be above the
+        maximum, and days in a row cannot be less than the maximum per request.
+      - Requests / month.
+      - Notice (days), and Notice only over (days) if notice should apply only to longer leave.
+      - Back-dated up to (days): 0 to 365. Empty means leave cannot be back-dated.
+      - Below zero up to (days): how much of this year's credits still to come may be taken early.
+        See "Letting employees take leave before it is credited".
+      - Half days allowed.
+      - By the hour. Min hours is then required, from 0.5 to 23.5 in half-hour steps.
+      - Attachment needed over (days), and the File types accepted: PDF, Word, Images, Excel. None
+        ticked means any type. The file size limit is 10 MB.
+      - Sandwich: count weekly offs and holidays that fall between leave days as leave. Choose weekly
+        offs, holidays or both, optionally only from a number of working days, and optionally across
+        separate requests too. Not available for per-occurrence leave such as Maternity.
+      - Can't be taken next to: other leave types this one may not touch.
+
+      There is no yearly limit on the number of requests.
+
+      How changes take effect
+      - Rules are saved in versions with a start date. Requests already approved or pending are not
+        recalculated when you change a rule.
+      - The notice period and back-dating limit used are the ones in force on the day the employee
+        applies. The other rules are the ones in force on the date the leave starts.
+
+  - knowledgeId: action.leave-admin.applies-to
+    type: ACTION
+    module: leave-types
+    pageId: organization
+    version: 1
+    audience: [HR, ADMIN]
+    title: Choosing who a leave type applies to, and exporting the list
+    synonyms:
+      - restrict leave type to women
+      - maternity leave only for female employees
+      - leave type eligibility
+      - who is covered by this leave
+      - export employees eligible for a leave type
+      - leave not allowed in probation
+      - minimum service for leave
+      - exclude an employee from a leave type
+      - give a leave type to one person
+      - employee cant see a leave type
+      - leave by location or department
+    body: |
+      Who can use a leave type is set per plan. Go to Organization Structure > Leave > Leave Plans,
+      open the plan, select More on the type and find Applies to.
+
+      Conditions: Gender, Employment type, Departments, Locations, Marital status, Grade, Minimum
+      service (months) and Allowed during probation.
+      - Nothing chosen means everyone on the plan.
+      - Within one condition any choice is enough. Across conditions the employee must match all.
+      - Someone with no gender on their profile does not match a gender condition. Complete the
+        profile, or add them to Always include.
+      - Always include gives the type to a person whatever the conditions say. Always exclude keeps
+        it from them.
+
+      Minimum service and probation
+      - They are checked on the first day of the leave being requested.
+      - Months before the minimum service is reached are not credited.
+      - If the type is not allowed during probation, nothing is credited until probation ends. The
+        probation months are then credited too.
+
+      See and export who is covered
+      1. Below the conditions you see "X of Y current employees". Select View list.
+      2. Search the list if needed.
+      3. Select Export to Excel for a file with code, name, department, location, gender, marital
+         status, grade, employment type, joining date and whether the person is always included.
+      People held back today only by minimum service or probation are not in the list. Viewing and
+      exporting need only the Leave Configuration permission with View.
+
+      Changing the conditions later does not by itself take back days already credited, but nothing
+      more is credited to someone who no longer matches. If an employee cannot see a leave type,
+      check which plan they are on in Assignment, then these conditions.
+
+  - knowledgeId: action.leave-admin.plan-versions
+    type: ACTION
+    module: leave-types
+    pageId: organization
+    version: 1
+    audience: [HR, ADMIN]
+    title: Changing a leave plan - update a version or start a new one
+    synonyms:
+      - edit leave plan rules
+      - change leave policy from next month
+      - leave plan version
+      - update vs new version
+      - schedule a leave policy change
+      - delete scheduled version
+      - version is in the past
+      - also update leave already credited
+      - who is affected by a leave plan change
+      - increase leave days mid year
+      - review the change dialog
+      - rules can't take effect before
+    body: |
+      Plan rules are kept in dated versions: Past, In effect and Scheduled. Go to Organization
+      Structure > Leave > Leave Plans, open the plan's row menu and choose Edit rules.
+
+      1. Open the version you want and change the rules.
+      2. Under Save these rules as, choose:
+         - Update vN: changes that version and keeps its dates. Use it for a correction. Past versions
+           cannot be updated.
+         - New version from: starts a new version on a date (the 1st of next month is suggested). Use
+           it for a policy change. The version covering that date ends the day before.
+      3. Select Review & save. The Review the change dialog shows before and after, whether later
+         versions get the change too, and how many employees and requests are concerned.
+      4. If the change starts today or earlier you can tick Also update leave already credited from
+         that date. Months already credited are then worked out again under the new rules, which can
+         take days back, even below zero. Unticked, those months keep what they have.
+      5. Select Save.
+
+      Rules that will stop you
+      - A new version cannot start before the current leave year.
+      - Two versions cannot start on the same day. Open the existing one and update it.
+      - "Nothing to save" means the rules are the same as before.
+
+      What does not change: requests already approved or pending are not recalculated. The plan's
+      name, description, proration and automatic cancellation belong to the plan, not to a version.
+      Changing proration credits this year's joining and exit months again.
+
+      Deleting a version: only a Scheduled version can be deleted, and never the plan's first one. The
+      version before it then continues in its place. A version already in effect cannot be deleted;
+      start a new version with the rules you want.
+
+  - knowledgeId: action.leave-admin.manage-plans
+    type: ACTION
+    module: leave-types
+    pageId: organization
+    version: 1
+    audience: [HR, ADMIN]
+    title: Cloning, deactivating or deleting a leave plan, and the organization default
+    synonyms:
+      - copy a leave plan
+      - clone leave plan
+      - default leave plan
+      - make organization default
+      - delete a leave plan
+      - cannot delete leave plan
+      - deactivate leave plan
+      - which plan do new employees get
+      - employees without a leave plan
+      - change the default plan
+    body: |
+      Go to Organization Structure > Leave > Leave Plans and use the plan's row menu. You need the
+      Leave Configuration permission with Configure.
+
+      Clone: makes a new plan with the rules in effect today, plus the proration and automatic
+      cancellation settings. Nobody is assigned to the copy.
+
+      Make organization default: the default plan covers everyone who has no plan of their own and
+      matches no assignment rule, including new joiners. Only an active plan can be the default.
+      Changing it moves all those people from today, and their credits are worked out again.
+
+      Deactivate: the plan can no longer be assigned. People on it move from today to the plan their
+      rule gives, or to the default, with their credits worked out again. Reactivate undoes the
+      deactivation. The default plan cannot be deactivated; make another plan the default first.
+
+      Delete: only a plan that was never assigned to anyone, directly or by a rule. Otherwise you see
+      that it "has been assigned to employees" and should deactivate it instead. The default plan
+      cannot be deleted.
+
+      How OneHR decides which plan someone is on:
+      1. The plan assigned to them directly for that date.
+      2. Otherwise the first matching assignment rule.
+      3. Otherwise the organization default.
+
+      The table shows how many employees are on each plan today and which version is in effect.
+
+  - knowledgeId: action.leave-admin.assign-plan
+    type: ACTION
+    module: leave-types
+    pageId: organization
+    version: 1
+    audience: [HR, ADMIN]
+    title: Assigning a leave plan to employees
+    synonyms:
+      - assign leave plan
+      - put employee on a different leave plan
+      - bulk assign leave plan
+      - change someone's leave plan
+      - end leave plan assignment
+      - from date is in the past
+      - employee already has an allocation
+      - leave plan history of an employee
+      - remove leave plan from employee
+      - temporary leave plan with end date
+      - which leave plan is an employee on
+    body: |
+      Go to Organization Structure > Leave > Assignment > Employees. You need the Leave Configuration
+      permission with Configure. The list shows each person's plan today, how they got it (Assigned,
+      By rule or Default) and any upcoming change. Filter by plan or by how.
+
+      One person
+      1. Select Assign on their row.
+      2. Choose the Leave plan (active plans only), From, and Until if it should end. Empty Until
+         means no end date.
+      3. Assign.
+
+      Many people: tick them, or use Select this page, then select Assign plan.
+
+      If the dates overlap a plan already assigned to that person, a single assignment is refused:
+      edit, end or remove the existing one first. In a bulk assignment only those people are skipped,
+      with the reason; the others are saved.
+
+      Starting today or in the past: you see a warning and a preview of the balances that will change.
+      Each month follows the plan in force on its 1st, so a start in the middle of a month leaves that
+      month on the old plan. Months already credited are worked out again when you assign, and a
+      balance can go below zero. The preview covers the first 25 people. If Until is also in the past
+      the assignment becomes history at once and cannot be edited or removed. Leave already taken or
+      requested is not changed.
+
+      Changing or ending it
+      - History on the row shows Current, Upcoming and Past assignments.
+      - End stops a current assignment as of yesterday. Remove deletes one that has not started.
+      - Past assignments cannot be changed.
+      - End current assignment does the same for everyone ticked.
+      Afterwards the person falls back to a matching rule or the default plan.
+
+      The employee is notified when a plan is assigned, changed or removed for them directly.
+
+  - knowledgeId: action.leave-admin.assignment-rules
+    type: ACTION
+    module: leave-types
+    pageId: organization
+    version: 1
+    audience: [HR, ADMIN]
+    title: Assigning leave plans automatically with rules
+    synonyms:
+      - automatic leave plan assignment
+      - leave plan by location
+      - leave plan by department
+      - leave plan by grade
+      - assign leave plan to interns automatically
+      - assignment rule order
+      - re-evaluate all
+      - new joiners get right leave plan
+      - rule not applying to employee
+      - leave plan rule priority
+    body: |
+      Rules put people on a leave plan by their details, so new joiners need no manual assignment. Go
+      to Organization Structure > Leave > Assignment > Rules (Leave Configuration permission with
+      Configure to change them).
+
+      1. Select Add rule.
+      2. Enter a Rule name and choose the leave plan it assigns (active plans only).
+      3. Set at least one condition: Department, Location, Shift, Employment type or Grade. An
+         employee must match every condition you set.
+      4. Check the summary sentence, keep Rule is active ticked, and select Save rule.
+
+      How rules work
+      - Rules are checked from top to bottom and the first match wins. Use the arrows to change the
+        order.
+      - A plan assigned directly to an employee always beats a rule.
+      - Someone no rule matches is on the organization default plan.
+      - Rules run again whenever a rule or an employee's department, location, shift, employment type
+        or grade changes. Re-evaluate all runs them again for everyone and tells you how many
+        assignments changed.
+      - Deleting or switching off a rule moves its people to the next matching rule, or to the
+        default.
+
+      Employees are not notified when a rule changes their plan. Rules cannot use gender, joining date
+      or individual names. Use the leave type's Applies to settings, or a direct assignment, for those.
+
+  - knowledgeId: action.leave-admin.crediting
+    type: ACTION
+    module: leave-types
+    pageId: organization
+    version: 1
+    audience: [HR, ADMIN]
+    title: How leave is credited, and running or previewing crediting
+    synonyms:
+      - when is leave credited
+      - run crediting now
+      - monthly leave not credited
+      - preview leave credits
+      - dry run leave accrual
+      - leave accrual job failed
+      - leave job needs attention
+      - employee did not get leave this month
+      - paused credit
+      - stop leave credit for loss of pay
+      - last run of leave crediting
+      - credit history of an employee
+    body: |
+      Crediting runs by itself every night. Whatever a leave plan says is due is credited once; a run
+      that was missed is caught up the next night, and running it again never credits twice.
+
+      When days arrive (set per leave type in the plan)
+      - Monthly, Quarterly, Half-yearly or All at once, at the start of the period or after its end.
+      - The yearly days are split evenly by month, so 15 days a year is 1.25 a month.
+      - Joining and exit months, and part-periods, follow the plan's proration and rounding.
+      - Nothing is credited after the last working day, for an inactive type, or for a type that no
+        longer applies to the person. A type not allowed in probation is credited, probation months
+        included, once probation ends.
+
+      Pausing: a plan can withhold a credit when loss of pay or approved unpaid leave is over a set
+      number of days. Credited at the end, the period itself is checked; credited at the start, the
+      period before it. Loss of pay is the figure from payroll, so a month payroll has not calculated
+      yet counts as 0. A paused month shows as Paused and is not given later.
+
+      Preview and run (Organization Structure > Leave > Balances > Crediting)
+      1. Pick a date and select Preview. You see the days, the balance now and after, credit dates and
+         Credit, Paused or Partly paused with the reason. Nothing is saved.
+      2. Select Run crediting now to credit what is due today. It always uses today, not the preview
+         date. It needs the Leave Configuration permission with Configure; previewing needs only View.
+
+      Last run shows when it ran, who ran it, how many balances were credited and which employees
+      failed. If anyone fails the others are still credited, every Super Admin gets the notification
+      "Leave job needs attention" with the employee codes, and it is tried again the next night.
+
+      If someone did not get a credit, look them up under Employee balances and select Credits on the
+      type. Then check their plan in Assignment, who the type applies to, probation, last working day
+      and pauses.
+
+  - knowledgeId: action.leave-admin.advance-and-debt
+    type: ACTION
+    module: leave-types
+    pageId: organization
+    version: 1
+    audience: [HR, ADMIN]
+    title: Letting employees take leave before it is credited, and settling leave debt
+    synonyms:
+      - negative leave balance
+      - below zero up to
+      - advance leave
+      - allow leave in advance
+      - leave debt
+      - leave taken beyond credits
+      - recover negative leave
+      - mark leave debt as loss of pay
+      - waive leave debt
+      - approved leave no longer fully covered
+      - why is below zero capped
+    body: |
+      Allowing it
+      In Organization Structure > Leave > Leave Plans, open the plan, select More on the type and set
+      Below zero up to (days). Empty means leave can only be taken from days already credited.
+      - It works in quarter-day steps, and only for regular paid leave with a fixed number of days.
+      - It is not available when the whole year is credited at the start, because nothing is still to
+        come. It also cannot be more than the credits still to come after the first one; the box shows
+        the maximum.
+      - An employee can use the smaller of this limit and the credits they still have to come this
+        leave year. Each new credit brings the balance back up.
+
+      When it becomes a debt
+      A debt appears only if the expected credits will not arrive, for example because a credit was
+      paused, the person moved to a smaller plan, or the type no longer applies to them.
+      - If the uncovered days are approved leave still ahead, the employee and their manager get a
+        notification that the leave is no longer fully covered. They can cancel or change it.
+      - Days already taken go to payroll. In the payroll run, open the Leave, Attendance & Payable Units
+        step and the Leave Debts part. Someone who can configure payroll chooses Mark LOP (deduct from this run's
+        salary) or Waive (no deduction; a reason is required). Then process the payroll again.
+      - When the run is locked the days go back to the balance, and the ledger shows Leave debt settled
+        in payroll. Unlocking the run undoes that.
+
+      Year-end and exits
+      - A debt is never moved into the next leave year. It stays in its own year for payroll.
+      - For someone with a last working day it is recovered in the full and final settlement instead.
+
+  - knowledgeId: action.leave-admin.leave-year
+    type: ACTION
+    module: leave-types
+    pageId: organization
+    version: 1
+    audience: [HR, ADMIN]
+    title: Setting or changing the month the leave year starts
+    synonyms:
+      - change leave year
+      - leave year april to march
+      - financial year leave cycle
+      - leave year start month
+      - switch from calendar year to financial year
+      - undo leave year change
+      - stretch leave year
+      - what happens to balances when leave year changes
+      - leave year is locked
+      - cant change leave year start month
+    body: |
+      The leave year is the same for the whole company. Go to Organization Structure > Leave >
+      Year-End, Leave year card (Leave Configuration permission with Configure).
+
+      Before any balance exists: choose the month in Leave year starts in and select Save.
+
+      Once balances exist, one leave year has to be made longer or shorter to meet the new month:
+      1. Select Change leave year.
+      2. Choose the new start month and when the first new leave year begins.
+      3. Select Preview the change. It shows how entitlements change, approved leave that moves to
+         another leave year, pending requests, anyone who would end up in leave debt, and anyone over
+         their optional-holiday allowance.
+      4. Enter a Reason (required) and select Apply the change.
+
+      What happens
+      - A longer year keeps crediting the monthly share for its extra months. A shorter year loses the
+        credits of the months it drops.
+      - Approved leave is counted in the leave year its dates now fall in. It is never cancelled by
+        the change. Pending requests are checked again when they are approved.
+      - Closed years, leave already taken, penalties and payroll runs are not changed.
+      - Every active employee is notified, including which of their approved leave now counts in another
+        year.
+
+      Limits
+      - Only one change can wait at a time. Undo it first to pick another month.
+      - Undo is in the Leave-year changes table, for the latest change only, and only until the first
+        date it moved arrives. Everyone is notified of the undo too.
+
+      Naming: a January to December leave year is shown as the year, such as 2026. Other leave years
+      are shown as FY 2026-27, and a stretched or shortened year by its months.
+
+  - knowledgeId: action.leave-admin.year-end
+    type: ACTION
+    module: leave-types
+    pageId: organization
+    version: 1
+    audience: [HR, ADMIN]
+    title: Closing a leave year (carry forward, encash, lapse)
+    synonyms:
+      - leave year end process
+      - close the leave year
+      - carry forward leave to next year
+      - run year end
+      - carry forward not showing in new year
+      - encash unused leave
+      - lapse unused leave
+      - adjust carry forward for an employee
+      - confirm year-end
+      - year end preview
+      - why were unused leaves not carried forward
+    body: |
+      A leave year is closed only when someone confirms it. Until then no unused days move to the new
+      year. Go to Organization Structure > Leave > Year-End (Leave Configuration permission with
+      Configure).
+
+      1. Choose the Leave year. It must have ended; the last three are offered.
+      2. Select Preview year-end. Nothing changes yet. For each employee and leave type you see Unused,
+         Carry, Encash, Lapse, Leave debt and when carried days expire.
+      3. Adjust: edit Carry or Encash on a line if needed. Together they cannot be more than the unused
+         days; the rest lapses. Changed lines are marked Adjusted. Preview again starts over and
+         discards those edits.
+      4. Select Confirm year-end.
+
+      How unused days are split: by the employee's plan on the last day of the leave year. First carry
+      forward up to the plan's limit, then encash up to its limit, and the rest lapses. Days held by
+      requests still pending stay in the old year; if such a request is later rejected, what the plan
+      allows is carried forward then.
+
+      What confirming does
+      - Creates the new year's balances with the carried days and their expiry date.
+      - Sends encashments to the next payroll draft as a Leave Encashment payment.
+      - Tells each employee their result, in the app and by email if emails are on.
+
+      Not included
+      - People whose last working day is on or before the year's last day. They are settled in Exits.
+      - Leave debt is only shown. Payroll settles it.
+
+      Encashment without an amount: if the employee had no salary structure with a Basic component on
+      the last day of the leave year, the days are recorded as encashed but nothing is paid. The line
+      shows a note.
+
+      If "hasn't ended yet" appears, the leave year is still running. If the year is "already closed",
+      roll it back before previewing again.
+
+  - knowledgeId: action.leave-admin.year-end-rollback
+    type: ACTION
+    module: leave-types
+    pageId: organization
+    version: 1
+    audience: [HR, ADMIN]
+    title: Rolling back a leave year-end, and expiring carried-forward days
+    synonyms:
+      - undo year end
+      - roll back year-end
+      - reverse carry forward
+      - year-end can't be rolled back
+      - rollback window has passed
+      - redo leave year end
+      - apply expiries now
+      - carried forward leave expired
+      - when do carried forward days expire
+      - encashment already in payroll run
+    body: |
+      Rolling back (Organization Structure > Leave > Year-End, Leave Configuration permission with
+      Configure)
+      1. Choose the closed leave year.
+      2. Select Roll back and confirm.
+
+      This takes the carried days out of the new year's balances and cancels the encashments, removing
+      them from draft payroll runs. You can then preview and confirm the year again. Employees are not
+      notified of a rollback, so tell them if they already saw their year-end result.
+
+      It is refused when
+      - The rollback window has passed. It is set by your organisation (7 days after confirming by
+        default); the page shows "can be rolled back until" with the date.
+      - Someone has already used carried-forward days, or some have expired.
+      - An encashment is in a payroll run that is no longer a draft.
+      The message names the first few people who block it.
+
+      After the window has passed, correct individual balances with Credit / debit in the Balances part.
+
+      Expiry of carried-forward days
+      Days with an expiry date lapse automatically in the nightly job after that date. Days claimed by
+      a request that is still pending are kept for it. Apply expiries now runs the same step at once.
+      Last run shows the last time it ran and any employee it failed for; Super Admins are also
+      notified of failures. This never closes a leave year.
+
+  - knowledgeId: action.leave-admin.carry-forward-settings
+    type: ACTION
+    module: leave-types
+    pageId: organization
+    version: 1
+    audience: [HR, ADMIN]
+    title: Setting carry-forward, expiry and encashment rules for unused leave
+    synonyms:
+      - allow carry forward
+      - maximum carry forward days
+      - carry forward percentage
+      - expiry of carried leave
+      - use carried forward leave first
+      - leave encashment settings
+      - encashment formula
+      - basic plus da encashment
+      - divide by 26 or 30
+      - what happens to unused leave by default
+      - leave reminder before year end
+    body: |
+      These are set per leave type in the leave plan. Go to Organization Structure > Leave > Leave
+      Plans, open the plan and select More on the type.
+
+      Carry-forward
+      - Tick Carry unused days into next year.
+      - Limit it with Maximum days, Maximum % of the unused days, or both. The lower result counts.
+      - Set an expiry: after a number of months (1 to 24), or use by a day and month next year. Choose
+        one, not both. With neither, carried days do not expire.
+      - Use first decides whether carried-forward days or the current year's days are used first.
+
+      Encashment at year-end
+      - Tick Encash unused days, with a Maximum days if you want one.
+      - Choose the Basis (Basic, or Basic + DA) and whether to divide by 30 or 26.
+      - Amount = days x monthly basis / 30 or 26. It is paid in the next payroll after HR confirms the
+        year-end.
+
+      If neither is ticked, unused days lapse. If both are, days carry forward first and only what is
+      left is encashed.
+
+      Not available for unlimited, unpaid or per-occurrence leave.
+
+      The rules in force on the last day of the leave year decide the result, and nothing moves until
+      the year-end is confirmed in the Year-End part.
+
+      Reminders, when switched on for your organisation: by default employees with unused paid leave
+      are reminded on the 1st and 15th of the leave year's last month, managers get a list of reports
+      with many unused days on the 1st of that month, and everyone gets their new balance on the first
+      day of the new leave year.
+
+  - knowledgeId: action.leave-admin.employee-balances
+    type: ACTION
+    module: leave-types
+    pageId: organization
+    version: 1
+    audience: [HR, ADMIN]
+    title: Checking an employee's leave balance and ledger
+    synonyms:
+      - see an employee's leave balance
+      - look up someone's leave
+      - leave ledger
+      - leave statement of an employee
+      - why did this employee's balance change
+      - balance does not match
+      - ledger check
+      - export leave ledger
+      - employee leave history
+      - can still apply meaning
+      - balances of last year
+    body: |
+      Go to Organization Structure > Leave > Balances > Employee balances. You need the Leave
+      Configuration permission with View.
+
+      1. Search the employee by name or code and pick them from the list.
+      2. Choose the Leave year: the last two, the current or the next.
+
+      For each leave type you see
+      - Credited: days given so far, the year's total, and the next credit.
+      - Carried forward: days brought from last year, how many are left and when they expire.
+      - Used and Pending. Pending requests hold their days until they are decided.
+      - Balance: "taken in advance" under it means it is below zero.
+      - Can still apply: the balance plus any days the plan lets them take in advance.
+      Used can include attendance penalties, not only leave.
+
+      Leave ledger lists every change with its date, type, days, running balance, note and who made it:
+      opening balance, credits, leave taken, cancellations, penalties, carry-forward, lapse,
+      encashment, manual adjustments and leave debt settled in payroll. It can be exported. Employees
+      can see their own ledger on Leave & Holidays.
+
+      Credits on a row lists the months credited or paused.
+
+      Below the balances you see the person's leave requests for that year.
+
+      Ledger check, further down, lists any balance in a year that does not equal the sum of its ledger
+      entries. Choose the year and select Check. An empty result means everything matches. It only
+      reports; it does not correct anything.
+
+  - knowledgeId: action.leave-admin.adjust-balance
+    type: ACTION
+    module: leave-types
+    pageId: organization
+    version: 1
+    audience: [HR, ADMIN]
+    title: Adding or removing leave days by hand
+    synonyms:
+      - credit leave to an employee
+      - add leave days manually
+      - deduct leave from employee
+      - debit leave balance
+      - correct a leave balance
+      - bulk leave adjustment
+      - upload leave adjustments
+      - give extra leave to everyone
+      - can't debit days only left
+      - no credit debit button
+      - adjust carried forward days
+    body: |
+      This needs the Leave Administration permission with Adjust, which is separate from Leave
+      Configuration. HR Admins and Super Admins have it by default. Managers cannot do this.
+
+      One employee
+      1. Go to Organization Structure > Leave > Balances > Employee balances and find the person.
+      2. Select Credit / debit on the leave type.
+      3. Choose Credit (add days) or Debit (remove days), and the Days in steps of 0.5.
+      4. Choose From / to: This year's credit or Carried forward.
+      5. Enter a Reason (required) and save.
+
+      Many employees
+      1. Under Bulk adjustments select Download template.
+      2. Fill one row per change: employee code, leave type, year, days, bucket (Current or Carried
+         forward) and reason. Positive days add, negative days remove.
+      3. Select Upload adjustments (.xlsx, at most 2000 rows). Every row is checked.
+      4. If all rows are clean select Apply. If any row has a problem nothing is saved; fix it and
+         upload again.
+      Uploading the same file again after applying it adds the days again.
+
+      Rules
+      - Only paid leave with a yearly balance can be adjusted, not unpaid, unlimited or per-occurrence
+        leave.
+      - You can go back five leave years and forward one.
+      - A debit cannot be more than the days left ("Can't debit ... only ... left"). You cannot push a
+        balance below zero this way.
+      - Changing a closed year may also raise what was carried forward from it.
+
+      The change is a Manual adjustment in the ledger with your name and reason, which the employee can
+      see, and it is in the audit log. The employee does not get a notification.
+
+  - knowledgeId: action.leave-admin.opening-balances
+    type: ACTION
+    module: leave-types
+    pageId: organization
+    version: 1
+    audience: [HR, ADMIN]
+    title: Uploading opening leave balances
+    synonyms:
+      - opening balance upload
+      - import leave balances
+      - migrate leave balances from old system
+      - set leave balances from excel
+      - bulk upload leave balance
+      - opening leave balance template
+      - rows have errors nothing saved
+      - new credited less than used
+      - load balances for new financial year
+      - difference between opening balance and adjustment
+    body: |
+      Use this to set balances to exact figures, for example when moving from another system. Go to
+      Organization Structure > Leave > Balances > Opening balances. You need the Leave Configuration
+      permission with Edit.
+
+      1. Choose the Leave year: only the current or the next one.
+      2. Select Download template. It lists every active employee with each paid leave type that applies
+         to them and today's figures.
+      3. Fill New Credited and / or New Carried Forward, and a Reason on every row you change. Leave a
+         cell blank to keep the figure as it is.
+      4. Select Upload filled template. You see every change, before and after.
+      5. Select Confirm. If any row has an error nothing is saved. Download error report gives the list
+         to fix.
+
+      What each row is checked for
+      - An active employee and an active paid leave type with a yearly balance that applies to them.
+      - Figures from 0 to 999 in steps of 0.5.
+      - New Credited not below the days already used; New Carried Forward not below the carried days
+        already used or expired.
+      - No duplicate employee and leave type, and a reason on every changed row.
+
+      The figures replace what is there, so uploading the same file twice gives the same result. This is
+      different from bulk adjustments, which add to or subtract from the balance.
+
+      If you set carried-forward days for next year and the plan also carries days forward, the days
+      from the year-end are added on top. The upload warns you about this.
+
+      Each change appears in the ledger as Opening and in the audit log.
+
+  - knowledgeId: action.leave-admin.cancel-for-employee
+    type: ACTION
+    module: leave-types
+    pageId: organization
+    version: 1
+    audience: [HR, ADMIN]
+    title: Cancelling an employee's approved leave as HR
+    synonyms:
+      - cancel leave for an employee
+      - cancel leave already taken
+      - employee came to work on leave day
+      - employee returned early from leave
+      - cancel past leave
+      - give leave days back
+      - leave already started cannot cancel
+      - revert approved leave
+      - recall leave approval
+      - cancel part of a leave
+    body: |
+      Once approved leave has started, the employee can no longer cancel it. HR can, for past, current
+      or future leave.
+
+      1. Go to Organization Structure > Leave > Balances > Employee balances.
+      2. Find the employee and the leave year. Their requests are listed below the balances.
+      3. Select Cancel leave on the approved request.
+      4. Choose All days, or Some days with From and To. Only days at the start or the end of the leave
+         can be cancelled; the rest stays approved.
+      5. Give a Reason and select Cancel leave.
+
+      It takes effect at once, without another approval. You need Leave Administration with Approve for
+      everyone. You cannot cancel your own leave this way, and a Super Admin's leave can only be
+      cancelled by the person who approves their leave.
+
+      What happens
+      - The days go back to the balance.
+      - Attendance penalties on those past days are checked again, so a day with no attendance may now
+        get one.
+      - If payroll for unpaid leave days is already processed, the loss of pay is returned as arrears in
+        the next payroll. Paid days do not change pay.
+      - The employee is notified with your reason.
+
+      Not possible here: a pending request cannot be cancelled. Reject it in the Approval Center, or ask
+      the employee to withdraw it. Leave with a cancellation already waiting for approval must be
+      decided first.
+
+      Some people also see Revert or Recall on a request. These undo an approval and need a separate
+      Revert permission that no role has by default.
+
+  - knowledgeId: action.leave-admin.exits
+    type: ACTION
+    module: leave-types
+    pageId: organization
+    version: 1
+    audience: [HR, ADMIN]
+    title: Leave settlement for employees who are leaving
+    synonyms:
+      - leave balance on exit
+      - leave settlement for resigned employee
+      - encash leave on resignation
+      - recover leave from leaver
+      - leave exits tab
+      - recompute exit leave
+      - leave full and final
+      - leaver leave balance
+      - prorate leave on last working day
+      - leaver not showing in exits
+    body: |
+      Go to Organization Structure > Leave > Exits. It lists people whose last working day is within 60
+      days before or after today. You need the Leave Configuration permission with View; Recompute needs
+      Configure.
+
+      For each paid leave type with a yearly balance you see
+      - Earned: days credited up to the last working day. The exit month follows the plan's proration,
+        and credits after that day are taken back.
+      - Carried and Used.
+      - Result: Encash N (days left that can be paid), Recover N (leave taken beyond what was earned) or
+        Settled.
+
+      The figures are refreshed every night. Select Recompute after a late change, such as leave that
+      was just approved or cancelled.
+
+      The money is handled in payroll. The payroll run's New Joinees & Exits step uses the same figures for
+      the final settlement. This tab does not pay or deduct anything.
+
+      If someone is missing, check that a last working day is set on their record and is within 60 days.
+      If the last working day is removed, the settlement disappears and the year's credits are restored.
+
+  - knowledgeId: action.leave-admin.approval-levels
+    type: ACTION
+    module: workflows
+    pageId: workflows
+    version: 1
+    audience: [ADMIN]
+    title: Setting up multi-level leave approval and time limits
+    synonyms:
+      - two level leave approval
+      - leave approval workflow
+      - hr approval for long leave
+      - skip level manager approval leave
+      - leave approval sla
+      - escalate leave request
+      - add approval level for leave
+      - leave approval rule
+      - leave request not approved in time
+      - auto escalate pending leave
+      - workflow studio leave rule
+    body: |
+      By default the reporting manager alone approves leave. To add levels, open Workflow Studio
+      (sidebar: Administration). By default only Super Admins have this permission.
+
+      1. Select Create Rule and enter a Rule Name.
+      2. Set the Request Type to LEAVE.
+      3. Choose a Leave Type or Any leave type, and a Priority from 1 to 999. When several active rules
+         match a request, the lowest number wins.
+      4. Set the condition on Days, for example more than 5.
+      5. Add up to 5 levels. Each is the Reporting manager, the Skip-level manager, HR or a Named user
+         who can approve leave. The same approver cannot appear twice. Add an SLA of 1 to 720 hours if
+         the level should not wait forever.
+      6. Try sample days with Preview Rule, then Save Draft.
+      7. Choose Activate in the rule's row menu. A draft has no effect.
+
+      How a request moves
+      - Levels act in order. The leave is approved only when the last level approves, and one rejection
+        ends it.
+      - A level nobody can take is skipped, for example when there is no skip-level manager, the approver
+        is the requester, or the approver is inactive. If every level is skipped, HR decides.
+      - Someone who already approved an earlier level is not asked twice.
+      - A level past its SLA is escalated to the next level, or to HR after the last one. Both the old
+        and the new approver are told. Checks run every 15 minutes. An overdue HR level stays with HR,
+        who are reminded. Escalation never approves leave by itself.
+      - Someone who can approve leave for everyone may act at any level.
+
+      Limits
+      - Changing or deactivating a rule does not affect requests already on their way. Editing a pending
+        request sends it through the levels again.
+      - An active rule cannot be deleted; deactivate it first.
+      - Two leave rules cannot have the same leave type, operator and days.
+      - A Super Admin's own leave does not use these rules.
+
+  - knowledgeId: action.leave-admin.org-leave-view
+    type: ACTION
+    module: org-leave
+    pageId: leave
+    version: 1
+    audience: [HR, ADMIN]
+    title: Seeing leave across the organisation
+    synonyms:
+      - see everyone's leave
+      - all leave requests in the company
+      - organisation leave report
+      - who is on leave company wide
+      - leave report for hr
+      - export approved leave
+      - pending leave requests of all employees
+      - where is the list of all leave
+      - leave administration page shows only my leave
+      - see another employee's leave requests
+    body: |
+      The Leave tab of the Leave Administration page shows your own balances and requests, even for HR.
+      There is no list of everybody's leave on it. Use these instead:
+
+      - Who is away today: Home, the On Leave tile. Select it for the list.
+      - Approved leave for a period: Reports & Analytics, with charts, tables and Export to Excel.
+      - Requests waiting for a decision: Approval Center, filtered to Leave.
+      - One employee: Organization Structure > Leave > Balances > Employee balances. Pick the person and
+        the leave year to see their balances, ledger and requests, and to cancel approved leave.
+      - Everyone a leave type covers: the leave plan's Applies to section, View list.
+
+      Seeing leave across the organisation needs the Leave Administration permission with View for
+      everyone, which HR Admins and Super Admins have by default. Reports & Analytics shows company-wide
+      figures only to people who can also view all employees and all attendance. Managers see their own
+      direct reports only.
+
+  - knowledgeId: action.leave-admin.holidays
+    type: ACTION
+    module: holidays
+    pageId: leave
+    version: 1
+    audience: [HR, ADMIN]
+    title: Adding, editing or deleting holidays
+    synonyms:
+      - add a holiday
+      - create holiday list for next year
+      - edit a holiday
+      - delete a holiday
+      - holiday for one location
+      - upload holiday calendar
+      - import holidays
+      - holiday date cannot be in the past
+      - holiday already exists
+      - same holiday for all locations
+      - publish holiday calendar
+    body: |
+      Open Leave Administration from the sidebar and choose the Holidays tab. HR Admins and Super Admins
+      can do this by default (the Holidays permission).
+
+      Add
+      1. Select Add Holiday.
+      2. Enter the Holiday Name (up to 100 characters: letters, digits, spaces, apostrophes and hyphens,
+         with at least one letter), the Date and the Location.
+      3. Tick Optional holiday if employees choose whether to take it.
+      4. Save.
+
+      Rules
+      - A holiday belongs to one location. For several locations add it once for each. There is no
+        "all locations" holiday and no file upload.
+      - A new holiday cannot have a past date. An existing one can still be corrected.
+      - The same name on the same date at the same location is refused.
+
+      Edit or Delete: use the buttons in the Holiday List. Filter by location at the top if needed.
+      Deleting removes the holiday from everyone's calendar.
+
+      Once employees have requested or taken an optional holiday, you cannot delete it or change its
+      date, location or type until those requests are withdrawn or cancelled.
+
+      What employees see: the holidays of their own location, plus optional ones they have taken. They
+      are not notified when a holiday is added, changed or deleted, so publish an announcement if they
+      need to know.
+
+  - knowledgeId: action.leave-admin.optional-holidays
+    type: ACTION
+    module: holidays
+    pageId: leave
+    version: 1
+    audience: [HR, ADMIN]
+    title: Setting up optional (floating) holidays
+    synonyms:
+      - optional holiday allowance
+      - floating holidays
+      - restricted holidays
+      - how many optional holidays can employees take
+      - optional holiday quota
+      - optional holiday needs approval
+      - employees cant take optional holiday
+      - location doesn't allow optional holidays
+      - per employee a year holidays
+      - turn on optional holidays
+    body: |
+      Optional holidays are days an employee may choose to take off, up to an allowance. Two things are
+      needed, both on Leave Administration > Holidays tab.
+
+      1. Add the days: select Add Holiday and tick Optional holiday, for each location.
+      2. Set the allowance: in the Optional holiday allowance panel, find the location and set
+         - Per employee a year: a whole number from 0 to 366. The default is 0, which means employees
+           there cannot take any.
+         - Manager approval: Needed (default) or Not needed. When it is not needed the holiday is
+           approved at once.
+         Then select Save on that row. This needs the Holidays permission with Edit.
+
+      How the allowance counts
+      - It is counted per leave year and per employee, using the employee's location.
+      - Requests waiting for approval count as well as approved ones.
+      - It is separate from paid leave and is not part of a leave plan.
+
+      Employees pick an optional holiday on their Holidays tab or by requesting the Optional Holiday
+      leave type. If they are told their location doesn't allow optional holidays, its allowance is 0. If
+      they have used their allowance, they must cancel one before taking another.
+
+      Changes to the allowance are recorded in the audit log.
