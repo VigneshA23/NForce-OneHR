@@ -46,6 +46,8 @@ class DataProviderSafetyTest {
             // Widens to the whole organisation for HR_ADMIN/SUPER_ADMIN - the My Team AI providers
             // must reach only its never-widening counterpart, getAttendanceRequestReportForDirectReports.
             "getattendancerequestreport",
+            // Organisation-wide exit cases, comp-off report and probation settings screens.
+            "orgcases", "orgcase", "report",
             // Every approved WFH request in the organisation - OrgAttendanceToday only.
             "listorgapprovedwfh");
 
@@ -68,7 +70,7 @@ class DataProviderSafetyTest {
      * whatever its scope, because the assistant is read-only and the name gives no warning:
      * {@code getExceptionsForCaller} runs exception detection and can apply penalties and deduct
      * leave; {@code getToday} and {@code isClockedIn} settle a stale open session; {@code getProfile}
-     * runs in a writable transaction for the same reason; {@code myDocuments} sends expiry reminders.
+     * runs in a writable transaction for the same reason; {@code myDocuments} used to send expiry reminders and stays barred.
      */
     private static final Set<String> WRITES_AS_IT_READS = Set.of(
             "exceptionservice.getexceptionsforcaller", "attendanceservice.gettoday",
@@ -78,6 +80,11 @@ class DataProviderSafetyTest {
     private static final Set<String> MUTATING_PREFIXES = Set.of(
             "submit", "create", "update", "delete", "approve", "reject", "cancel",
             "save", "initialize", "checkin", "checkout", "clear", "publish");
+
+    /** Record accessors on the exit DTOs whose names merely begin with "clear". Exact names, so nothing else is let through. */
+    private static final Set<String> READ_ONLY_ACCESSORS = Set.of(
+            "exitdtos$exitcasedto.clearancetotal", "exitdtos$exitcasedto.clearancecleared",
+            "exitdtos$exitcasedetail.clearance");
 
     private List<Class<?>> providerClasses() {
         var scanner = new ClassPathScanningCandidateComponentProvider(false);
@@ -122,6 +129,7 @@ class DataProviderSafetyTest {
                 "MyAssetRequests", "MyAssetAssignments",
                 "MyProfile", "UpcomingHolidays", "MyNotifications",
                 "MyDocumentCompliance", "MyPolicies", "MyTickets",
+                "MyExitStatus", "MyCompOffBalance", "MyProjectAllocations",
                 // shared - content every role's own sidebar already shows, unguarded
                 "DirectorySummary", "UpcomingBirthdays", "LatestAnnouncements", "NamedInQuestion",
                 // peers - the employee's own project team, as My Team shows it
@@ -137,10 +145,12 @@ class DataProviderSafetyTest {
                 // Reports, and the Overview gaps: same direct-report-only audience as "team" above
                 "MyTeamEffort", "MyTeamNegligence", "MyTeamAssignments", "MyTeamRequestReports", "MyTeamOverviewExtras",
                 "MyTeamAttendanceDiscrepancies",
+                // team - the Exit page's team view: status and dates only, never reasons or amounts
+                "TeamExits",
                 // organisation - HR/Admin only, audiences mirroring each screen's @PreAuthorize
                 "UserAccounts", "Headcount", "OrgAttendanceToday", "OrgLeave", "OrgPenalties",
                 "OrgStructure", "OrgDocumentCompliance", "HelpdeskQueue", "OnboardingSummary",
-                "OrgAssetSummary", "ApiUsage");
+                "OrgAssetSummary", "ApiUsage", "OrgExitSummary", "ProbationSummary");
     }
 
     @Test
@@ -211,7 +221,9 @@ class DataProviderSafetyTest {
     void providersCallNoMutation() throws Exception {
         List<String> problems = new java.util.ArrayList<>();
         for (Class<?> type : providerClasses()) {
-            for (String invoked : invokedMethodNames(type)) {
+            for (String qualified : invokedOwnerQualifiedNames(type)) {
+                if (READ_ONLY_ACCESSORS.contains(qualified)) continue;
+                String invoked = qualified.substring(qualified.indexOf('.') + 1);
                 if (MUTATING_PREFIXES.stream().anyMatch(invoked::startsWith)) {
                     problems.add(type.getSimpleName() + " -> " + invoked);
                 }
@@ -301,7 +313,9 @@ class DataProviderSafetyTest {
             Map.entry("UserAccounts", Set.of(AudienceBucket.ADMIN)),
             Map.entry("ApiUsage", Set.of(AudienceBucket.ADMIN)),
             Map.entry("Headcount", Set.of(AudienceBucket.HR)),
-            Map.entry("OnboardingSummary", Set.of(AudienceBucket.HR)),
+            Map.entry("OnboardingSummary", Set.of(AudienceBucket.HR, AudienceBucket.ADMIN)),
+            Map.entry("ProbationSummary", Set.of(AudienceBucket.HR, AudienceBucket.ADMIN)),
+            Map.entry("OrgExitSummary", Set.of(AudienceBucket.HR, AudienceBucket.ADMIN)),
             Map.entry("OrgAttendanceToday", Set.of(AudienceBucket.HR, AudienceBucket.ADMIN)),
             Map.entry("OrgLeave", Set.of(AudienceBucket.HR, AudienceBucket.ADMIN)),
             Map.entry("OrgPenalties", Set.of(AudienceBucket.HR, AudienceBucket.ADMIN)),

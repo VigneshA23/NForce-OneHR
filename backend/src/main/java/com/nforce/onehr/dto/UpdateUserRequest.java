@@ -38,6 +38,24 @@ public class UpdateUserRequest {
     private String workMode;
     private UUID managerId;
 
+    /** Names accepted in {@link #clear}. */
+    public static final String BUSINESS_UNIT = "BUSINESS_UNIT";
+    public static final String REPORTING_MANAGER = "REPORTING_MANAGER";
+
+    /**
+     * Fields to empty. A missing or null id above always means "leave unchanged", so emptying one is asked for by name.
+     * Only what an employee may be without: the business unit, and the reporting manager of a Super Admin.
+     */
+    private java.util.Set<@Pattern(regexp = "BUSINESS_UNIT|REPORTING_MANAGER", message = "This field can't be cleared") String> clear;
+
+    public boolean clears(String field) {
+        return clear != null && clear.contains(field);
+    }
+
+    // Saved in the same transaction as everything above; the reason goes to the JOINING_DATE_UPDATED audit entry.
+    private LocalDate joiningDate;
+    private String joiningDateNote;
+
     // Role/manager/department/designation/employment type imply active employment — changing
     // any of them for a deactivated user is blocked unless the caller explicitly confirms (see
     // UserManagementService#updateUser). Defaults to false so a stale/older client that never
@@ -45,4 +63,10 @@ public class UpdateUserRequest {
     private boolean confirmInactiveEdit;
 
     // Deliberately NO timezone field — see UpdateEmployeeRequest's identical comment.
+
+    // High-risk confirmation (V346): when the role picked here gains or removes Super Admin, or HIGH-sensitivity /
+    // Account-Owner-fenced permissions, the request must carry confirmHighRisk=true and a reason (else 428).
+    @jakarta.validation.constraints.Size(max = 500)
+    private String reason;
+    private Boolean confirmHighRisk;
 }

@@ -134,10 +134,38 @@ class AttendanceServiceOnLeaveRosterTest {
 
         List<AttendanceResponse> rows = attendanceService.getDayForAll(day);
 
-        // The blank is correct here. Turning every missing row into a status would replace one
-        // wrong answer with another, and ABSENT specifically is a judgement this method has never
-        // made - it does not know about holidays, weekends or shift patterns.
+        // The blank is correct here: the working-day service did not say this was a working day for
+        // them (a weekly off, a holiday), so nobody was expected.
         assertThat(rowFor(rows, absentId).getStatus()).isNull();
+    }
+
+    private void workingDayFor(UUID... employeeIds) {
+        when(workingDayService.computeExpectedWorkingDaysBulk(any(), any(), any())).thenReturn(
+                java.util.Arrays.stream(employeeIds).collect(java.util.stream.Collectors.toMap(id -> id,
+                        id -> com.nforce.onehr.dto.attendance.WorkingDaySchedule.builder().employeeUserId(id)
+                                .workingDates(java.util.Set.of(day, LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")))).build())));
+    }
+
+    @Test
+    @DisplayName("a past working day with no record and no leave shows ABSENT")
+    void pastWorkingDayWithNothingRecordedIsAbsent() {
+        rosterOf(List.of(onLeave, absent), List.of(), List.of(approvedLeave(onLeaveId)));
+        workingDayFor(onLeaveId, absentId);
+
+        List<AttendanceResponse> rows = attendanceService.getDayForAll(day);
+
+        assertThat(rowFor(rows, absentId).getStatus()).isEqualTo("ABSENT");
+        assertThat(rowFor(rows, onLeaveId).getStatus()).isEqualTo("ON_LEAVE");
+    }
+
+    @Test
+    @DisplayName("nobody is absent for a day that is not over yet")
+    void todayIsNeverAnAbsence() {
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
+        when(employeeRepository.findAllWithDetails()).thenReturn(List.of(absent));
+        workingDayFor(absentId);
+
+        assertThat(rowFor(attendanceService.getDayForAll(today), absentId).getStatus()).isNull();
     }
 
     @Test

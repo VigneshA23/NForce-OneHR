@@ -1,0 +1,762 @@
+# Exit: resigning, manager and HR decisions, notice, clearance, settlement, letters and life after leaving.
+#
+# Authored from the Exit page (My exit, Team, Clearance tasks, Org views and their settings) and the services behind
+# it: ExitService, ExitNoticeService, ExitClearanceService, ExitInterviewService, ExitFnfService, ExitDocumentService,
+# ExitAccessService, ExitReminderService, ExitReportService and ExitController.
+# Defaults quoted here are the seeded ones; HR can change them, so every body says "set by your organisation".
+
+knowledge:
+
+  # ---------------------------------------------------------------- the employee
+
+  - knowledgeId: action.exit.resign
+    type: ACTION
+    module: exit
+    pageId: exit
+    actionId: exit.resign
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Submitting your resignation
+    synonyms:
+      - how do I resign
+      - submit resignation
+      - I want to quit
+      - put in my papers
+      - leave the company
+      - give notice
+      - upload resignation letter
+      - quit my job
+      - start my exit
+      - request an earlier last working day
+    body: |
+      You resign yourself on the Exit page. Open Exit in the sidebar (under Employee Services) and stay on "Me → Exit".
+
+      Steps:
+      1. Click Resign. The "Submit resignation" form opens.
+      2. Check the three fields the system fills in for you. They cannot be edited: Resignation date (always today),
+         Notice period as per policy, and System-calculated last working day (today plus your notice period).
+      3. Requested last working day (optional): fill it only if you want to leave earlier. It must be between today
+         and the system-calculated date. It is a request; your manager and HR decide.
+      4. Choose a Reason category: Better opportunity, Higher studies, Relocation, Personal, Health or Other.
+      5. Write the Detailed reason (up to 4000 characters).
+      6. Enter a Personal email and a Phone number for contact after you leave. Both are required, and your exit
+         letters are sent to that personal email later, so check it carefully.
+      7. Resignation letter is optional: PDF, Word document or image, up to 5 MB.
+      8. Click Submit resignation.
+
+      What happens next: the resignation goes to your reporting manager as Pending Manager Approval, then to HR. If you
+      have no reporting manager it goes straight to HR. Your manager and the HR approvers are notified in the app and by
+      email. Your last working day is final only when HR approves.
+
+      What can stop you:
+      - "You already have an active exit request": you can have only one open exit at a time. After a resignation is
+        rejected or withdrawn you can submit a new one.
+      - The requested last working day is outside the allowed dates.
+      - The letter is larger than 5 MB or is not a PDF, Word document or image.
+
+      You cannot back-date a resignation, resign on behalf of someone else, or edit a resignation after submitting it. To
+      correct a mistake, withdraw it and submit again. Nobody can submit yours for you, but HR can start an exit of
+      another type, such as retirement or contract end.
+
+  - knowledgeId: faq.exit.notice-period
+    type: FAQ
+    module: exit
+    pageId: exit
+    version: 2
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Notice period, last working day and leaving early
+    synonyms:
+      - how long is my notice period
+      - notice period
+      - when is my last working day
+      - last day at work
+      - LWD
+      - can I leave early
+      - buy out my notice
+      - notice buyout
+      - notice period during probation
+      - notice shortfall
+      - reduce notice period
+    body: |
+      The length of notice is set by your organisation, with one figure for confirmed employees and another for employees on
+      probation. The defaults are 60 days once confirmed and 30 days on probation. The probation figure applies while you
+      are not yet confirmed and your probation end date has not passed. Your own figure is shown as "Notice period as per
+      policy" when you click Resign on the Exit page, before you submit anything.
+
+      Which last working day counts:
+      - Calculated: the resignation date plus the notice period.
+      - Requested: the earlier date you may ask for when you resign.
+      - Manager-approved: the date your manager agrees to.
+      - Last working day: the date HR confirms. Only this one is final. Until then the page shows "Not confirmed yet".
+
+      Leaving early: request an earlier last working day when you resign. If the agreed date leaves part of the notice
+      unserved, that gap is the notice shortfall. HR decides how it is handled:
+      - Waive: nothing is recovered. HR must give a reason.
+      - Recover from settlement: the unserved days are turned into an amount that is deducted in the full and final settlement.
+        This is what is often called a notice buyout.
+      Your organisation can also allow unused paid leave to cover part of the shortfall first; this is off by default.
+
+      There is no button for an employee to buy out notice or to pay a shortfall in OneHR. Ask for the earlier date, explain
+      why in the detailed reason, and talk to your manager or HR.
+
+      After HR approves, you cannot change your last working day yourself. You can only ask to withdraw the resignation.
+
+      Reminders go to you, your manager and HR seven days and one day before the last working day.
+
+  - knowledgeId: workflow.exit.statuses
+    type: WORKFLOW
+    module: exit
+    pageId: exit
+    version: 2
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Exit stages and what each status means
+    synonyms:
+      - resignation status
+      - where is my resignation
+      - pending manager approval
+      - pending HR approval
+      - under discussion
+      - serving notice
+      - clearance completed
+      - who approves my resignation
+      - exit process
+      - resignation approval flow
+      - my manager has not approved my resignation
+    body: |
+      A resignation goes to the reporting manager first and then to HR. Track it on the Exit page under "Me → Exit", where a
+      timeline shows each step.
+
+      Statuses:
+      - Pending Manager Approval: waiting for the reporting manager.
+      - Under Discussion: the manager has put it on hold for a retention discussion. The manager's note is sent to the
+        employee as a notification. The manager can still approve or reject it afterwards.
+      - Pending HR Approval: the manager has approved, or there is no reporting manager. HR takes the final decision.
+      - Approved – Serving Notice: HR has confirmed the last working day and clearance has started. It reads Approved –
+        Immediate when the last working day is the day of approval.
+      - Clearance Completed: every clearance task is done. The settlement and letters follow.
+      - Completed: the last working day has passed and clearance is done. It is set automatically.
+      - Rejected: the manager or HR turned it down, with a comment. A new resignation can be submitted.
+      - Withdrawn: the employee took it back.
+
+      If the manager does not act: after a number of days set by your organisation (3 by default) the resignation is
+      escalated. The manager's own manager and HR are notified, and HR can then decide without waiting for the manager.
+
+      Who is told: the manager and HR when a resignation is submitted; the employee when it is held, approved or rejected; the
+      manager again if HR changes the date the manager agreed. Exit notifications are sent by email as well.
+
+      Exits started by HR (termination, absconding, retirement, contract end, death) skip the manager step and start as
+      Approved.
+
+      If clearance finishes only after the last working day, the exit becomes Completed when the last task is cleared. Letters and
+      the settlement can still follow.
+
+  - knowledgeId: action.exit.withdraw
+    type: ACTION
+    module: exit
+    pageId: exit
+    actionId: exit.withdraw
+    version: 2
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Withdrawing a resignation
+    synonyms:
+      - cancel my resignation
+      - withdraw resignation
+      - take back my resignation
+      - I changed my mind about leaving
+      - revoke resignation
+      - undo resignation
+      - stay with the company
+      - withdrawal request pending
+      - approve a withdrawal request
+    body: |
+      You can take back your own resignation on the Exit page, under "Me → Exit".
+
+      Steps:
+      1. Click Withdraw.
+      2. Enter the Reason for withdrawal.
+      3. Click Withdraw resignation, or Request withdrawal if HR has already approved your exit.
+
+      Before HR has approved: the resignation becomes Withdrawn at once. Your manager and HR are told. You can resign again
+      later if you need to.
+
+      After HR has approved: it becomes a request that needs approval.
+      - It goes to your manager and then to HR.
+      - Your resignation keeps running while the request is waiting, so your last working day and clearance still stand.
+      - If both approve, the exit is cancelled: clearance tasks are cancelled, the last working day is removed and any leave
+        used against the notice is given back.
+      - If either rejects it, they must write a comment and your exit continues.
+
+      What can stop you:
+      - "A withdrawal request has already been raised for this exit": only one request is allowed per exit once it is
+        approved. If it was rejected you cannot raise another; speak to HR.
+      - "The last working day has passed; the resignation can no longer be withdrawn".
+      - "You have no active exit request to withdraw".
+
+      This stays the same once every clearance task is done: an approved exit always needs manager and HR approval to be withdrawn.
+
+      For managers and HR: a pending withdrawal shows Approve withdrawal and Reject withdrawal on the exit case. The reporting
+      manager acts first, then an HR approver. Rejecting needs a comment. Nobody can decide on their own request.
+
+  - knowledgeId: faq.exit.while-serving-notice
+    type: FAQ
+    module: exit
+    pageId: exit
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: What to do between approval and your last day
+    synonyms:
+      - my resignation was approved what now
+      - what happens during notice period
+      - my clearance status
+      - return my laptop before leaving
+      - handover before leaving
+      - exit checklist
+      - no dues
+      - what do I need to do before I leave
+      - who clears me
+    body: |
+      When HR approves your exit, OneHR creates a clearance checklist and shows it on the Exit page under "Me → Exit", with the
+      department responsible, the due date and the status of each task.
+
+      The checklist is set by your organisation. By default it covers: knowledge transfer and handover (your manager), laptop
+      and system access (IT), access card, ID card and other assets (Admin), advances, loans and reimbursements (Finance), and
+      the exit interview and exit documents (HR).
+
+      What you do:
+      1. Hand over your work and return company assets. Return them to the team in charge; there is no button for you to mark
+         an asset as returned from the exit checklist.
+      2. Settle or discuss any open advances, loans and reimbursements.
+      3. Fill in the exit interview once it opens, a few days before your last day.
+      4. Your exit letters go to the personal email you gave when you resigned. If it was wrong or has changed, tell HR and update the
+         Personal Email on your profile too.
+
+      Status of each task:
+      - Pending: not done yet.
+      - Cleared: done.
+      - Dues found: something is owed, for example a missing asset. The amount can be deducted in your final settlement.
+      - Cancelled: no longer needed, for example because the exit was withdrawn.
+
+      You cannot mark your own tasks as cleared. The person or department who owns the task does that, and HR can act on any of
+      them. If a task is stuck, contact that department or HR.
+
+      Your access ends at the end of your last working day. Until then OneHR works as usual.
+
+  - knowledgeId: action.exit.interview
+    type: ACTION
+    module: exit
+    pageId: exit
+    actionId: exit.interview
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Filling in the exit interview
+    synonyms:
+      - exit interview
+      - exit survey
+      - exit feedback form
+      - leaving questionnaire
+      - who sees my exit interview answers
+      - is the exit interview anonymous
+      - exit interview not open
+      - can I change my exit interview answers
+    body: |
+      The exit interview is a short form on the Exit page. It is for employees whose exit has been approved.
+
+      When: it opens a number of days before your last working day, set by your organisation (7 by default). Before that you see
+      the date it opens. Submit it before the end of your last working day, because the form is not available after your
+      normal access ends.
+
+      Steps:
+      1. Open Exit and stay on "Me → Exit".
+      2. Find the "Exit interview" card.
+      3. Answer the questions. Ratings run from 1 to 5; the others are written answers. The questions are chosen by HR. By default
+         they cover your manager, growth, compensation, culture and a few open questions.
+      4. Click Submit exit interview.
+
+      You can submit only once. After that your answers are locked: "You have already submitted your exit interview. Your answers
+      are locked." If a required question is empty you are told which one to answer.
+
+      Who sees it: HR can read your individual answers. They are never shown to your manager. HR also sees combined results
+      across leavers, which appear only when at least three people have responded and do not name anyone. So the interview is
+      confidential, but it is not anonymous to HR.
+
+      Submitting it also clears HR's "Exit interview" clearance task automatically.
+
+  - knowledgeId: faq.exit.settlement-and-documents
+    type: FAQ
+    module: exit
+    pageId: exit
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Your final settlement, relieving letter and experience letter
+    synonyms:
+      - full and final settlement
+      - F&F
+      - FnF
+      - when will I get my final settlement
+      - relieving letter
+      - experience letter
+      - service certificate
+      - exit documents
+      - final pay after leaving
+      - leave encashment when I leave
+      - gratuity when I resign
+      - download my experience letter
+    body: |
+      HR prepares the full and final settlement (F&F) and the exit letters after your exit is approved.
+
+      What the settlement can include: your final month's salary, encashment of unused leave, gratuity if you qualify, approved
+      reimbursements not yet paid, and any bonus or incentive HR adds. It can also deduct statutory contributions, tax, unserved
+      notice, leave taken beyond your entitlement, outstanding advances or loans, and the cost of missing or damaged assets. The
+      rules for encashment and gratuity are set by your organisation.
+
+      When: HR can finalise it only after every clearance task is complete. The settlement then carries a payment date, by
+      default two days after your last working day. You are notified when it is finalised. OneHR does not promise a bank credit
+      date, so ask HR or Finance about the payment itself.
+
+      Letters: once clearance is complete and the settlement is finalised, HR generates a Relieving letter and an Experience
+      letter. They are emailed to the personal email you gave when you resigned.
+
+      Where to find them:
+      1. Open Exit and stay on "Me → Exit".
+      2. Go to Documents. It appears when there is at least one document.
+      3. Click Download next to the letter or the F&F statement.
+
+      You can still do this after your last day for as long as your organisation keeps former-employee access open.
+
+      You cannot generate or request the letters yourself. If Documents is missing, clearance or the settlement is probably not
+      finished; check the clearance list and ask HR. For an absconding or termination exit, the experience letter is not issued as
+      standard; HR decides whether to add one.
+
+  - knowledgeId: faq.exit.access-after-leaving
+    type: FAQ
+    module: exit
+    pageId: exit
+    version: 2
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: What you can still open after your last working day
+    synonyms:
+      - access after leaving
+      - can I log in after I leave
+      - former employee access
+      - ex employee login
+      - payslips after resignation
+      - form 16 after leaving
+      - when is my account disabled
+      - what happens on my last day
+      - who approves my team's leave when I leave
+    body: |
+      Your normal access ends late in the evening of your last working day. You are signed out and marked as having left.
+
+      What a former employee can still use, for a period set by your organisation (365 days by default):
+      - My Finances, for payslips and tax papers.
+      - Exit, for your exit letters and settlement statement.
+      Everything else, such as leave, attendance and the directory, is closed. Emails from OneHR go to the personal email you gave
+      when you resigned. After that period you cannot sign in at all, so download what you need in time and contact HR for anything
+      later.
+
+      The exit interview is not available after your last day.
+
+      If you manage people: when you leave, your direct reports and the leave requests waiting for you move to your own manager. If
+      you have no manager, HR is told that these employees need a new one.
+
+      The exception is a termination that HR starts with immediate effect: normal access ends as soon as HR submits it, not at the end
+      of the day. The access of a former employee described above still applies.
+
+  # ---------------------------------------------------------------- the manager
+
+  - knowledgeId: action.exit.manager-review
+    type: ACTION
+    module: exit
+    pageId: exit
+    actionId: exit.manager-review
+    version: 2
+    audience: [MANAGER, HR, ADMIN]
+    title: Reviewing a team member's resignation as their manager
+    synonyms:
+      - approve a resignation
+      - reject a resignation
+      - my team member resigned
+      - someone on my team is leaving
+      - retention discussion
+      - hold a resignation
+      - team exits
+      - eligible for rehire
+      - change last working day of my report
+      - convince an employee to stay
+    body: |
+      A resignation reaches the employee's reporting manager first.
+
+      Steps:
+      1. Open Exit and choose "Team → Exits". You see it when people report to you. Resignations waiting for you are listed first,
+         under pending your approval.
+      2. Click Review on the case.
+      3. Read the reason, the requested last working day and the letter if one was attached.
+      4. Fill in Approved last working day. It cannot be before the resignation date.
+      5. Optionally set Eligible for rehire (Not specified, Yes or No) and a Notice shortfall recommendation (Waive or Recover
+         from settlement). HR makes the final choice.
+      6. Choose one:
+         - Approve: it moves to Pending HR Approval. The employee and HR are told.
+         - Hold for retention discussion: it becomes Under Discussion. The note is mandatory and is sent to the employee. You can
+           approve or reject later.
+         - Reject: a comment is mandatory. The resignation is closed and the comment is sent to the employee.
+
+      What the employee sees: only the note you write for Hold or Reject, in the notification they get. A comment on an approval, the
+      rehire choice and your shortfall recommendation are for HR and are not shown to the employee.
+
+      Who can decide: only the employee's direct reporting manager. Managers higher up can open the case and follow its
+      progress, but not act. They do not see the personal email, phone number, resignation reason or settlement amounts. If
+      the resignation is not decided in time (3 days by default) it is escalated: your own manager can then act on it and HR may
+      decide directly.
+
+      After an exit is approved, you may also receive a withdrawal request to approve or reject, and you own the handover task under
+      "Clearance tasks".
+
+      You cannot start an exit for a team member, confirm the final last working day, or read their exit interview. Those are for HR.
+
+  # ---------------------------------------------------------------- HR
+
+  - knowledgeId: action.exit.hr-approve
+    type: ACTION
+    module: exit
+    pageId: exit
+    actionId: exit.hr-approve
+    version: 2
+    audience: [HR, ADMIN]
+    title: Approving a resignation and confirming the last working day (HR)
+    synonyms:
+      - HR approve resignation
+      - confirm last working day
+      - approve LWD
+      - exits pending HR approval
+      - reject a resignation as HR
+      - finalise a resignation
+      - escalated resignation
+      - all exits list
+      - exit case
+      - change exit type
+    body: |
+      HR takes the final decision on every resignation. You need the Approve right of the Exit Cases permission; HR Admin and Super
+      Admin have it by default.
+
+      Steps:
+      1. Open Exit and choose "Org → Exits". "All exits" lists every case; search it or filter by status.
+      2. Open a case that is Pending HR Approval. You can also decide an escalated case that is still waiting for the manager.
+      3. Set Final last working day. It starts from the manager-approved date.
+      4. Check Exit type: Resignation, Termination, Absconding, Retirement, Contract end or Death.
+      5. Choose a Reason code if your organisation uses them. The list is the one kept in Settings; without a list it is a text
+         field.
+      6. If part of the notice is not served, choose Waive or Recover from settlement and read the settlement preview. Waiving needs a
+         Waiver reason.
+      7. Click Approve & confirm LWD, or Reject.
+
+      Rules:
+      - A comment is required to reject, and also when your last working day differs from the one the manager approved.
+      - The date cannot be before the resignation date. A date in the past asks you to confirm.
+      - You cannot decide your own exit; another approver must.
+
+      What approval does: it locks the last working day, creates the clearance tasks from the current checklist and tells the
+      employee. The manager is told if you changed the date. There is no button to change the last working day afterwards.
+
+      Next: follow the Clearance section, then Calculate and Finalize the F&F, then Generate letters. A withdrawal requested after
+      approval also comes to you, after the manager.
+
+  - knowledgeId: action.exit.notice-shortfall
+    type: ACTION
+    module: exit
+    pageId: exit
+    actionId: exit.notice-shortfall
+    version: 2
+    audience: [HR, ADMIN]
+    title: Waiving or recovering a notice shortfall (HR)
+    synonyms:
+      - waive notice period
+      - recover notice pay
+      - notice buyout calculation
+      - notice recovery amount
+      - short notice deduction
+      - use leave against notice
+      - how is notice recovery calculated
+      - notice amount cannot be calculated
+    body: |
+      When the last working day comes before the end of the policy notice, the unserved days are the shortfall. HR decides on it while
+      approving the exit, and can change it later.
+
+      How the amount is worked out:
+      1. Days served run from the resignation date to the last working day, both included. Shortfall is the policy notice minus the
+         days served.
+      2. If leave adjustment is switched on in Settings and you tick "Use available leave first (when the policy allows)", available
+         days of the configured paid leave type reduce the shortfall. It is off by default.
+      3. The remaining days are multiplied by a day's pay: the monthly pay on the configured basis (Basic by default, or Gross)
+         divided by the number of days in the month of the last working day.
+
+      Choices:
+      - Waive: nothing is recovered. A reason is mandatory.
+      - Recover from settlement: the amount is deducted in the F&F. This also covers a notice buyout; older cases saved as Buyout
+        keep their amount and show as recovered.
+
+      To change it after approval:
+      1. Open the case under "Org → Exits".
+      2. Go to the "Notice period & shortfall" card.
+      3. Click Waive shortfall with a Waiver reason, or Recalculate.
+      The card allows this only while the case is Approved. Once the case is Clearance Completed the page no longer offers it.
+
+      If the amount cannot be calculated, the employee has no salary structure for that period. Add the salary first, then
+      recalculate.
+
+      For exits started by HR, notice recovery applies only to termination and absconding.
+
+  - knowledgeId: action.exit.initiate
+    type: ACTION
+    module: exit
+    pageId: exit
+    actionId: exit.initiate
+    version: 2
+    audience: [HR, ADMIN]
+    title: Starting an exit for an employee - termination, absconding, retirement, contract end (HR)
+    synonyms:
+      - terminate an employee
+      - initiate exit
+      - employee absconding
+      - employee stopped coming to work
+      - retire an employee
+      - end a contract
+      - fire someone
+      - offboard an employee
+      - employee passed away
+      - release F&F hold
+    body: |
+      Use this when the employee is not resigning themselves. It needs the Approve right of the Exit Cases permission. A manager
+      cannot do it.
+
+      Steps:
+      1. Open Exit, choose "Org → Exits" and then Initiate exit.
+      2. Pick the Employee.
+      3. Choose the Exit type: Termination, Absconding, Retirement, Contract end or Death. Resignation is not offered, because
+         employees resign themselves.
+      4. Enter the Reason and, if used, choose a Reason code from the list kept in Settings.
+      5. Set the Notice date and the Last working day. The notice date cannot be after the last working day.
+      6. For termination or absconding, choose how to treat the Notice shortfall, or leave it on "Follow policy".
+      7. Attach a document if you have one, then click Initiate exit.
+
+      The exit is approved at once, without a manager step, and the clearance tasks are created.
+
+      Type by type:
+      - Termination: tick immediate effect to make today the last working day and end the person's access at once. They are signed out
+        as soon as you submit, so do it only when you are ready. It cannot be undone from the Exit page.
+      - Absconding: Absent since is required and cannot be in the future. You can list the dates notices were sent. The employee is
+        not notified, and the F&F is put on hold until you click Release F&F with a comment.
+      - Retirement: the last working day comes from the date of birth and the retirement age in Settings (60 by default). Without a
+        date of birth on record you get an error; add it first.
+      - Death: the minimum service rule for gratuity does not apply.
+
+      What stops you: "This employee already has an active exit", a missing last working day, or choosing yourself. A last working
+      day in the past asks for confirmation.
+
+      Letters later: a relieving letter is generated for every exit type, but for termination and absconding an experience letter
+      needs an override reason.
+
+  - knowledgeId: action.exit.clearance
+    type: ACTION
+    module: exit
+    pageId: exit
+    actionId: exit.clearance
+    version: 2
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Completing clearance tasks and recording returned assets
+    synonyms:
+      - clearance tasks
+      - mark clearance done
+      - no dues clearance
+      - dues found
+      - IT clearance
+      - asset return on exit
+      - lost laptop recovery
+      - damaged asset recovery
+      - assets still pending return
+      - reopen a clearance task
+    body: |
+      This is for the people who clear a leaver: the reporting manager, the department owners chosen by HR, and HR. The leaver sees the
+      progress but cannot clear their own tasks.
+
+      Steps:
+      1. Open Exit and choose "Clearance tasks". The tab appears when you own open tasks or work in HR.
+      2. On the task choose:
+         - Mark cleared: nothing is outstanding.
+         - Dues found: enter the Amount due and Remarks, both mandatory, then Save dues. The amount becomes a deduction in the
+           final settlement.
+         - Re-open: puts a finished task back to Pending.
+
+      Tasks about assets:
+      1. Click Show assets to see what the employee still holds.
+      2. Click Record next to each asset and choose the outcome: Returned (Good or Fair condition), Damaged or Lost.
+      3. Damaged and Lost need a Recovery amount, which is deducted in the settlement. Click Save.
+      A returned asset becomes available again, a damaged one goes to repair and a lost one is marked lost. An outcome cannot be
+      changed once recorded, so check before you save. The returned date cannot be in the future.
+
+      "... asset(s) are still pending return" means you must record every asset before the task can be cleared.
+
+      Who can act: the reporting manager on the manager's task, the named owners on their department's tasks, and HR approvers on
+      everything. A department with no owner falls to HR. Assets are recorded by HR or by the IT and Admin owners.
+
+      Due dates count back from the last working day. Owners of overdue tasks are reminded every morning. When the last task is
+      cleared the exit becomes Clearance Completed and HR is told, or Completed if the last working day has already passed; re-opening one moves it back to Approved.
+
+  - knowledgeId: action.exit.fnf
+    type: ACTION
+    module: exit
+    pageId: exit
+    actionId: exit.fnf
+    version: 2
+    audience: [HR, ADMIN]
+    title: Calculating and finalising the full and final settlement (HR)
+    synonyms:
+      - calculate F&F
+      - full and final settlement calculation
+      - finalize FnF
+      - reopen F&F
+      - add bonus to final settlement
+      - final settlement deductions
+      - F&F on hold
+      - TDS in final settlement
+      - gratuity in final settlement
+      - cannot finalize F&F
+    body: |
+      The F&F card is on the exit case under "Org → Exits", once the exit is approved. The actions need the Approve right of the Exit
+      Cases permission. With view access only, you can read the settlement but the buttons are not shown.
+
+      Steps:
+      1. Open the case and click Calculate F&F. Use Recalculate after anything changes, such as dues or a notice decision.
+      2. Check Earnings: final month's salary, leave encashment, gratuity and approved reimbursements waiting for payroll.
+      3. Check Deductions: statutory deductions, leave taken beyond entitlement, unserved notice, clearance dues, asset recovery and
+         outstanding advances or loans.
+      4. Use "+ Add line" for a bonus or incentive due, TDS, another earning or another deduction. Income tax (TDS) is not calculated
+         for you here; add it by hand. Only lines you added can be removed.
+      5. Click Finalize and confirm. The result reads Net Payable to Employee or Amount Recoverable from Employee.
+
+      Finalising sets the payment date (two days after the last working day by default), makes the statement visible to the employee
+      and notifies them.
+
+      What blocks it:
+      - "Clearance must be completed before the F&F can be finalized".
+      - "F&F is on hold. Release the hold before finalizing." This is the case for absconding exits.
+      - You cannot handle your own settlement.
+
+      To change a finalised settlement, click Reopen… and give a reason. If it is already in a locked payroll run you must unlock that
+      run first. A payroll run can pick up a finalised settlement; it leaves out the salary and statutory lines that payroll
+      calculates itself.
+
+      Rules set in Settings: encashment pay basis and day divisor, a maximum number of days, and gratuity. By default gratuity needs
+      five years of service and is 15/26 of monthly Basic plus DA for each year.
+
+  - knowledgeId: action.exit.letters
+    type: ACTION
+    module: exit
+    pageId: exit
+    actionId: exit.letters
+    version: 1
+    audience: [HR, ADMIN]
+    title: Generating relieving and experience letters (HR)
+    synonyms:
+      - generate relieving letter
+      - generate experience letter
+      - regenerate exit letters
+      - send exit letters
+      - experience letter for terminated employee
+      - override reason experience letter
+      - exit documents HR
+    body: |
+      Steps:
+      1. Open the exit case under "Org → Exits".
+      2. Go to the Documents card. It explains what is missing if letters cannot be issued yet: clearance must be completed and the
+         F&F finalised.
+      3. Click Generate letters. OneHR creates the Relieving letter and the Experience letter.
+      4. Download them from the same card to check them. After correcting the employee's record, use Regenerate letters.
+
+      The letters are emailed to the personal email on the exit, and the employee can download them, with the F&F statement, under
+      "Me → Exit".
+
+      Termination and absconding: only the Relieving letter is generated as standard. To add an experience letter, tick "Also generate
+      an experience letter" and enter an Override reason. Letters for an absconding exit are not emailed.
+
+      The wording comes from a fixed layout filled in from the employee's record, so check the name, designation, joining date and last
+      working day first. You cannot edit the text on this screen, and you cannot generate letters for your own exit. Generating needs
+      the Approve right of the Exit Cases permission.
+
+  - knowledgeId: page.exit.dashboard
+    type: PAGE
+    module: exit
+    pageId: exit
+    version: 2
+    audience: [HR, ADMIN]
+    title: The exit dashboard, attrition and export (HR)
+    synonyms:
+      - exit dashboard
+      - attrition report
+      - attrition rate
+      - how many people are leaving
+      - export exits to Excel
+      - exits by department
+      - exit reasons report
+      - exit interview insights
+      - exited this month
+    body: |
+      Open Exit, choose "Org → Exits" and then Dashboard. It needs the View right of the Exit Cases permission.
+
+      What it shows:
+      - Tiles: Active exits, Pending approval, Serving notice, Clearance pending, F&F pending and Exited this month. Click a tile to
+        narrow the list to those cases; click it again to clear it.
+      - Filters: department, location, exit type, status, and a last working day range. Clear resets them.
+      - Export to Excel: downloads the cases that match the filters.
+      - Attrition by year, month by month, with charts of exits by department, by reason and by type.
+      - Exit interview insights: combined ratings, shown only when there are at least three responses, and without names.
+
+      Above the "All exits" list you also see what is waiting: for the manager, under discussion, for HR, escalated, and withdrawal
+      requests.
+
+      To read one person's interview answers, open their case instead.
+
+      Managers do not have this dashboard. They see the exits of their own reporting line under "Team → Exits".
+
+  - knowledgeId: action.exit.settings
+    type: ACTION
+    module: exit
+    pageId: exit
+    actionId: exit.settings
+    version: 2
+    audience: [HR, ADMIN]
+    title: Exit settings, clearance checklist and interview questions (HR)
+    synonyms:
+      - change notice period policy
+      - exit settings
+      - clearance template
+      - clearance checklist setup
+      - set IT clearance owner
+      - edit exit interview questions
+      - retirement age setting
+      - ex-employee access days
+      - gratuity settings
+      - leave encashment settings
+    body: |
+      These are tabs under Exit → "Org → Exits". Anyone with the View right of Exit Cases can read them; saving needs the Configure
+      right.
+
+      Settings (Save settings):
+      - Notice period for confirmed employees and for employees on probation, 0 to 365 days (60 and 30 by default).
+      - Days before a waiting resignation is escalated, 1 to 60 (3 by default).
+      - Pay basis for notice recovery, and whether leave can be used against a shortfall and which leave type.
+      - Retirement age, 40 to 80 (60 by default).
+      - How many days before the last working day the exit interview opens, 0 to 60 (7 by default).
+      - Leave encashment basis, divisor and maximum days; gratuity on or off with its rules.
+      - Days after the last working day for the F&F payment, up to 120 (2 by default).
+      - Days a former employee can still sign in, up to 3650 (365 by default).
+      - Reason codes, separated by commas. HR picks from this list when approving or starting an exit. If it is empty, any code can be
+        typed.
+
+      Clearance setup (Save clearance configuration):
+      - Add, edit or remove checklist tasks: department, title, days before the last working day, and whether the task tracks assets.
+      - Choose the owners for each department. A department without owners goes to HR.
+      - Exits already approved keep the tasks they were given; changes apply to later approvals.
+
+      Exit interviews (Save questions):
+      - Add rating or written questions and mark them required.
+      - A question that has already been answered cannot be deleted; switch it off instead.

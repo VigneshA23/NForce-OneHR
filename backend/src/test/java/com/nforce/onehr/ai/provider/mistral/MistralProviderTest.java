@@ -223,5 +223,23 @@ class MistralProviderTest {
             assertThat(new MistralEmbeddingProvider(httpClient, properties).embedBatch(List.of())).isEmpty();
             org.mockito.Mockito.verifyNoInteractions(httpClient);
         }
+
+        @Test
+        @DisplayName("long texts are split across requests by size, and none is dropped")
+        void splitsLongBatchesBySize() {
+            List<Integer> requestSizes = new java.util.ArrayList<>();
+            when(httpClient.postJson(any(), any())).thenAnswer(call -> {
+                int size = ((List<?>) ((Map<?, ?>) call.getArgument(1)).get("input")).size();
+                requestSizes.add(size);
+                return json(embeddingJson(size, 1024));
+            });
+            String longUnit = "x".repeat(15_000);
+
+            List<float[]> vectors = new MistralEmbeddingProvider(httpClient, properties)
+                    .embedBatch(List.of(longUnit, longUnit, longUnit, "x".repeat(50_000), "short"));
+
+            assertThat(requestSizes).containsExactly(2, 1, 1, 1);
+            assertThat(vectors).hasSize(5);
+        }
     }
 }

@@ -19,6 +19,7 @@ import com.nforce.onehr.repository.EmployeeRepository;
 import com.nforce.onehr.repository.RegularizationApprovalRepository;
 import com.nforce.onehr.repository.RegularizationRequestRepository;
 import com.nforce.onehr.repository.UserRepository;
+import com.nforce.onehr.security.ApprovalGuards;
 import com.nforce.onehr.security.EffectivePermissionService;
 import com.nforce.onehr.util.RoleUtils;
 import lombok.RequiredArgsConstructor;
@@ -134,6 +135,9 @@ public class RegularizationService {
     // finalApprovedAt, ...) is untouched and still reads the real system clock directly.
     private final Clock clock;
     private final EffectivePermissionService effectivePermissionService;
+    // HR Revert/Undo: decisions are journaled (approvals:REVERT recalls a rejection; attendance:REVERT reverts an approval).
+    private final com.nforce.onehr.service.revert.RevertJournal revertJournal;
+    private final com.nforce.onehr.service.revert.PenaltyReversalTracker penaltyReversals;
 
     /** Resolved requested times after applying punch auto-fill from attendance history. */
     private record ResolvedTimes(LocalDateTime checkIn, LocalDateTime checkOut) {}
@@ -195,15 +199,15 @@ public class RegularizationService {
 
     /**
      * Max {@link #monthlyLimit} submissions per calendar month per employee, counting every
-     * request regardless of eventual status (a rejected request still consumed a slot) —
+     * non-rejected request (a rejected request frees its slot) —
      * skipped entirely for Super Admin submitters. Not enforced on update() — editing an
      * existing pending request must not consume an extra slot.
      */
     private void assertMonthlyLimitNotExceeded(UUID employeeId) {
         LocalDate today = regularizationBusinessToday();
         LocalDateTime monthStart = today.withDayOfMonth(1).atStartOfDay();
-        long countThisMonth = regularizationRepository.countByEmployeeUserIdAndCreatedAtBetween(
-                employeeId, monthStart, monthStart.plusMonths(1));
+        long countThisMonth = regularizationRepository.countByEmployeeUserIdAndStatusNotAndCreatedAtBetween(
+                employeeId, "REJECTED", monthStart, monthStart.plusMonths(1));
         if (countThisMonth >= monthlyLimit) {
             throw new IllegalArgumentException(
                     "You have reached the maximum of " + monthlyLimit + " regularization requests for this month");
@@ -222,12 +226,14 @@ public class RegularizationService {
         boolean isSuperAdmin = isSubmissionLimitExempt(actor);
         LocalDate today = regularizationBusinessToday();
         LocalDateTime monthStart = today.withDayOfMonth(1).atStartOfDay();
-        int usedCount = (int) regularizationRepository.countByEmployeeUserIdAndCreatedAtBetween(
-                actor.getId(), monthStart, monthStart.plusMonths(1));
-        return new RegularizationBalance(usedCount, monthlyLimit, Math.max(0, monthlyLimit - usedCount), isSuperAdmin);
+        int usedCount = (int) regularizationRepository.countByEmployeeUserIdAndStatusNotAndCreatedAtBetween(
+                actor.getId(), "REJECTED", monthStart, monthStart.plusMonths(1));
+        return new RegularizationBalance(usedCount, monthlyLimit, Math.max(0, monthlyLimit - usedCount), isSuperAdmin,
+                employeeLookbackDays);
     }
 
-    public record RegularizationBalance(int usedCount, int limitCount, int remainingCount, boolean unlimited) {}
+    /** {@code lookbackDays}: how many days back a request may go, today included; like the count, it does not apply when {@code unlimited}. */
+    public record RegularizationBalance(int usedCount, int limitCount, int remainingCount, boolean unlimited, int lookbackDays) {}
 
     /**
      * Edit a still-pending request. Only the submitting employee may edit, and only while
@@ -439,6 +445,9 @@ public class RegularizationService {
     /** Selected manager (validated as an eligible approver) else the employee's current manager. */
     private UUID resolveAssignedApprover(UUID employeeId, UUID managerUserId) {
         if (managerUserId != null) {
+            if (managerUserId.equals(employeeId)) {
+                throw new IllegalArgumentException("You cannot select yourself as your approver");
+            }
             User candidate = userRepository.findById(managerUserId)
                     .orElseThrow(() -> new IllegalArgumentException("Selected manager not found"));
             if (!eligibleApprover().test(candidate)) {
@@ -516,8 +525,11 @@ public class RegularizationService {
     @Transactional(readOnly = true)
     public List<RegularizationResponse> getHistoryForManager(String managerEmail, UUID employeeUserId, LocalDate attendanceDate) {
         User actor = requireActor(managerEmail);
+        // Permission AND eligibility: ALL sees anyone; otherwise regularization:VIEW:TEAM is
+        // required on top of the reporting line (a reporting line alone grants nothing).
         if (!effectivePermissionService.hasAuthority(actor, "regularization:VIEW:ALL")
-                && !historyRepository.findCurrentDirectReportIds(actor.getId()).contains(employeeUserId)) {
+                && !(effectivePermissionService.hasAuthority(actor, "regularization:VIEW:TEAM")
+                        && historyRepository.findCurrentDirectReportIds(actor.getId()).contains(employeeUserId))) {
             throw new AccessDeniedException("You can only view regularization history for your direct reports");
         }
         return toResponses(regularizationRepository.findByEmployeeUserIdAndAttendanceDateOrderByCreatedAtDesc(employeeUserId, attendanceDate));
@@ -585,6 +597,7 @@ public class RegularizationService {
         RegularizationRequest req = regularizationRepository.findById(requestId)
                 .orElseThrow(() -> new IllegalArgumentException("Request not found"));
 
+        ApprovalGuards.assertNotOwn(actor.getId(), req.getEmployeeUserId(), "regularization request");
         boolean finalStage;
         String actingRole = actingRoleLabel(actor);
         boolean override = hasOverrideRole(actor);
@@ -636,6 +649,8 @@ public class RegularizationService {
             // overwrite), so a disputed or repeated correction can always be reconstructed from
             // audit_log rather than silently losing what the record looked like beforehand.
             Map<String, Object> beforeAttendanceSnapshot = attendanceSnapshot(record);
+            // HR Revert: the exact prior attendance values (and the request's prior status), journaled below.
+            Map<String, Object> revertBefore = com.nforce.onehr.service.revert.RegularizationRevertHandler.state(record, req.getStatus());
             Employee employee = employeeRepository.findById(req.getEmployeeUserId()).orElse(null);
             if (isNewRecord) {
                 record = Attendance.builder()
@@ -677,9 +692,24 @@ public class RegularizationService {
             // automatically, scoped to only the types this correction could have affected (not a
             // blind "reverse everything for this date," which could erase an unrelated, still-
             // legitimate penalty of a different discrepancy type on the same day).
+            Set<UUID> penaltiesInForce = penaltyReversals.active(req.getEmployeeUserId(), req.getAttendanceDate(), req.getAttendanceDate());
             exceptionService.reevaluateAndReverseIfInvalid(req.getEmployeeUserId(), req.getAttendanceDate(),
                     ExceptionService.REGULARIZATION_REEVALUATION_TYPES, actor.getId(),
                     "Attendance corrected via approved regularization", "ATTENDANCE_PENALTY_REVERSED");
+            // HR Revert (attendance:REVERT): restores the attendance row and puts back the penalties this reversed.
+            Map<String, Object> revertSide = new LinkedHashMap<>();
+            revertSide.put("attendanceId", savedAttendance.getId());
+            revertSide.put("timezone", savedAttendance.getTimezone());
+            revertSide.put("reversedPenaltyIds", penaltyReversals.reversedSince(penaltiesInForce));
+            revertJournal.record(com.nforce.onehr.service.revert.RevertJournal.entry("attendance",
+                            com.nforce.onehr.service.revert.RegularizationRevertHandler.REGULARIZATION_APPROVED,
+                            "REGULARIZATION", req.getId())
+                    .subject(req.getEmployeeUserId()).actor(actor.getId())
+                    .summary("Regularization for " + req.getAttendanceDate().format(NOTIFICATION_DATE_FMT) + " approved")
+                    .before(revertBefore)
+                    .after(com.nforce.onehr.service.revert.RegularizationRevertHandler.state(savedAttendance, STATUS_APPROVED))
+                    .sideEffects(revertSide)
+                    .redoable(true));
         } else {
             req.setStatus(STATUS_PARTIALLY_APPROVED);
             req.setApprovedBy(actor.getId());
@@ -719,6 +749,7 @@ public class RegularizationService {
         RegularizationRequest req = regularizationRepository.findById(requestId)
                 .orElseThrow(() -> new IllegalArgumentException("Request not found"));
 
+        ApprovalGuards.assertNotOwn(actor.getId(), req.getEmployeeUserId(), "regularization request");
         String actingRole = actingRoleLabel(actor);
         boolean override = hasOverrideRole(actor);
         if (STATUS_PENDING.equals(req.getStatus())) {
@@ -738,6 +769,7 @@ public class RegularizationService {
         }
 
         String before = auditSnapshot.toJson(regularizationSnapshot(req));
+        Map<String, Object> revertBefore = com.nforce.onehr.service.revert.RevertSnapshots.decision(req);
 
         req.setStatus(STATUS_REJECTED);
         req.setReviewedBy(actor.getId());
@@ -748,6 +780,11 @@ public class RegularizationService {
 
         String after = auditSnapshot.toJson(Map.of("status", "REJECTED", "reviewComment", comment != null ? comment : ""));
         auditService.log(actor.getId(), "REGULARIZATION_REJECTED", req.getEmployeeUserId(), before, after);
+        revertJournal.record(com.nforce.onehr.service.revert.RevertJournal.entry("approvals", "REGULARIZATION_REJECTED", "REGULARIZATION_REQUEST", req.getId())
+                .subject(req.getEmployeeUserId()).actor(actor.getId())
+                .summary("Regularization for " + req.getAttendanceDate().format(NOTIFICATION_DATE_FMT) + " rejected for "
+                        + employeeName(req.getEmployeeUserId()))
+                .before(revertBefore).after(com.nforce.onehr.service.revert.RevertSnapshots.decision(req)));
 
         // Request Rejected: reject() has no interim stage — every reject() call is terminal —
         // so the employee is always notified, with the rejection reason included when given.
@@ -901,7 +938,7 @@ public class RegularizationService {
      * branches produced for the system roles.
      */
     private static String actingRoleLabel(User actor) {
-        return RoleUtils.primaryRoleCode(actor.getRoles().stream()
+        return RoleUtils.labelRoleCode(actor.getRoles().stream()
                 .filter(r -> !"EMPLOYEE".equals(r.getCode())).toList(), "EMPLOYEE");
     }
 

@@ -1,9 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  categoryState, filterCatalogue, grantableScopes, sameGrants, setCategory, setGrant, summarizeGrants, toGrantMap, toGrants,
+  categoryState, filterCatalogue, grantableScopes, isFenced, sameGrants, setCategory, setGrant, summarizeGrants, toGrantMap, toGrants,
 } from './rolePermissions';
-import { customRoleNavItems } from './permissions';
-import { NAV } from './nav.config';
 import type { CatalogueModule } from '../api/roles';
 import type { MyPermissionsResponse } from '../api/me';
 
@@ -76,21 +74,23 @@ describe('role editor selection', () => {
   });
 });
 
-describe('customRoleNavItems', () => {
-  it('surfaces admin items a custom role grants on top of the primary role nav', () => {
-    const perms = me({ user_management: { VIEW: ['ALL'] }, roles: { VIEW: ['ALL'] } },
-                     { user_management: { VIEW: ['ALL'] }, roles: { VIEW: ['ALL'] } });
-    expect(customRoleNavItems(NAV.Employee, perms).map((i) => i.key)).toEqual(['access', 'roles']);
+describe('Account Owner fences (V346)', () => {
+  const base = { primaryRole: 'SUPER_ADMIN', roles: ['SUPER_ADMIN'], permissions: { payroll: { VIEW: ['ALL'] }, employees: { VIEW: ['ALL'] } } };
+
+  it('a fenced permission is grantable only through a delegation, even when held', () => {
+    const fencedOnly = { ...base, fencedPermissions: ['payroll:VIEW'] };
+    expect(grantableScopes(fencedOnly, 'payroll', 'VIEW')).toEqual([]);
+    expect(isFenced(fencedOnly, 'payroll', 'VIEW')).toBe(true);
+    expect(grantableScopes({ ...fencedOnly, delegablePermissions: { 'payroll:VIEW': 'TEAM' } }, 'payroll', 'VIEW')).toEqual(['OWN', 'TEAM']);
   });
 
-  it('ignores system-role grants, so curated system navs never change shape', () => {
-    const perms = me({ employees: { VIEW: ['ALL'] }, exceptions: { VIEW: ['ALL'] } });
-    expect(customRoleNavItems(NAV['Super Admin'], perms)).toEqual([]);
+  it('a delegation is enough without holding the permission', () => {
+    const delegatedNotHeld = { ...base, permissions: {}, fencedPermissions: ['payroll:VIEW'], delegablePermissions: { 'payroll:VIEW': 'ALL' } };
+    expect(grantableScopes(delegatedNotHeld, 'payroll', 'VIEW')).toEqual(['OWN', 'TEAM', 'ALL']);
   });
 
-  it('adds one item per distinct requirement and nothing already in the role nav', () => {
-    const perms = me({}, { organization: { EDIT: ['ALL'] }, roles: { VIEW: ['ALL'] } });
-    expect(customRoleNavItems(NAV['Super Admin'], perms)).toEqual([]); // masters + roles already there
-    expect(customRoleNavItems(NAV.Employee, perms).map((i) => i.key)).toEqual(['organization', 'roles']);
+  it('unfenced permissions keep the hold-it-yourself rule', () => {
+    expect(grantableScopes({ ...base, fencedPermissions: ['payroll:VIEW'] }, 'employees', 'VIEW')).toEqual(['OWN', 'TEAM', 'ALL']);
+    expect(isFenced(base, 'payroll', 'VIEW')).toBe(false);
   });
 });

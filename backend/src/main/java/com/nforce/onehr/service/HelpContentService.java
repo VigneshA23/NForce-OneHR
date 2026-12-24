@@ -53,6 +53,9 @@ public class HelpContentService {
     // fallback approver when an author's chain has no active manager) — seeded SUPER_ADMIN-only
     // (V238), exactly the role this service used to check by code.
     private static final String CONTENT_APPROVE = "hr_help_content:APPROVE:ALL";
+    // A resolved approver (the author's manager) also needs this permission (V271: MANAGER, HR_ADMIN) —
+    // being the author's manager alone grants nothing. APPROVE:ALL holders cover it.
+    private static final String CONTENT_APPROVE_TEAM = "hr_help_content:APPROVE:TEAM";
     // A DRAFT hasn't been through approval yet, so there's nothing worth retaining via archive —
     // Delete is the only retirement path. PENDING_APPROVAL is fully locked (withdraw first).
     private static final Set<String> ARCHIVABLE_STATUSES = Set.of("APPROVED", "PUBLISHED", "UNPUBLISHED");
@@ -82,6 +85,7 @@ public class HelpContentService {
     private final UserRepository userRepo;
     private final EmployeeRepository employeeRepo;
     private final EffectivePermissionService effectivePermissionService;
+    private final com.nforce.onehr.service.revert.RevertJournal revertJournal;
 
     // ── Employee-facing reads (published only) ─────
 
@@ -307,7 +311,8 @@ public class HelpContentService {
                 .displayOrder(original.getDisplayOrder())
                 .status("DRAFT")
                 .supersedesId(original.getId())
-                .createdBy(original.getCreatedBy())
+                // The person revising it: a draft is visible to, and submitted by, only its creator.
+                .createdBy(actor.getId())
                 .updatedBy(actor.getId())
                 .build();
         revision = repo.save(revision);
@@ -566,14 +571,16 @@ public class HelpContentService {
         if (!"PENDING".equals(attempt.getStatus())) {
             throw new AccessDeniedException("This approval request has already been decided");
         }
+        HelpContent content = findOrThrow(attempt.getContentId());
+        Map<String, Object> revertBefore = com.nforce.onehr.service.revert.HelpContentRecallHandler.state(attempt, content);
         attempt.setStatus("APPROVED");
         attempt.setDecidedAt(Instant.now());
         approvalRepo.save(attempt);
 
-        HelpContent content = findOrThrow(attempt.getContentId());
         content.setStatus("APPROVED");
         content.setRejectionReason(null);
         repo.save(content);
+        journalDecision(attempt, content, actor, revertBefore, "approved");
 
         notificationService.send(content.getCreatedBy(), "HELP_CONTENT_APPROVED",
                 "Content approved",
@@ -590,21 +597,34 @@ public class HelpContentService {
         if (!"PENDING".equals(attempt.getStatus())) {
             throw new AccessDeniedException("This approval request has already been decided");
         }
+        HelpContent content = findOrThrow(attempt.getContentId());
+        Map<String, Object> revertBefore = com.nforce.onehr.service.revert.HelpContentRecallHandler.state(attempt, content);
         attempt.setStatus("REJECTED");
         attempt.setDecidedAt(Instant.now());
         attempt.setRejectionReason(req.getReason());
         approvalRepo.save(attempt);
 
-        HelpContent content = findOrThrow(attempt.getContentId());
         content.setStatus("DRAFT");
         content.setRejectionReason(req.getReason());
         repo.save(content);
+        journalDecision(attempt, content, actor, revertBefore, "rejected");
 
         notificationService.send(content.getCreatedBy(), "HELP_CONTENT_REJECTED",
                 "Content rejected",
                 "\"" + content.getTitle() + "\" was rejected: " + req.getReason(),
                 "/help");
         return toDetail(content);
+    }
+
+    /** HR Revert (approvals:REVERT): an Approval Center decision on an FAQ / guide can be recalled to Pending. */
+    private void journalDecision(HelpContentApproval attempt, HelpContent content, User actor, Map<String, Object> before, String what) {
+        String kind = "FAQ".equalsIgnoreCase(content.getType()) ? "FAQ" : "Guide";
+        revertJournal.record(com.nforce.onehr.service.revert.RevertJournal.entry("approvals",
+                        com.nforce.onehr.service.revert.HelpContentRecallHandler.HELP_CONTENT_DECISION, "HELP_CONTENT_APPROVAL", attempt.getId())
+                .subject(attempt.getSubmittedBy()).actor(actor.getId())
+                .summary(kind + " \"" + content.getTitle() + "\" " + what)
+                .before(before)
+                .after(com.nforce.onehr.service.revert.HelpContentRecallHandler.state(attempt, content)));
     }
 
     /**
@@ -734,16 +754,20 @@ public class HelpContentService {
                     .orElse(null);
             if (managerId == null) break;
             User candidate = userRepo.findById(managerId).orElse(null);
-            if (candidate != null && candidate.isActive() && candidate.getDeletedAt() == null) {
+            // Skip managers who could not actually decide it (no approval permission): routing to them
+            // would strand the submission; the chain continues upward, then the ALL-holder fallback.
+            if (candidate != null && candidate.isActive() && candidate.getDeletedAt() == null
+                    && effectivePermissionService.hasAuthority(candidate, CONTENT_APPROVE_TEAM)) {
                 return managerId;
             }
             current = managerId;
         }
         // Earliest-created active holder of the fallback approval authority — the same pick
         // findActiveSuperAdmins' ORDER BY createdAt made, over the same (seeded) set of users.
+        // Never the author themself while someone else could decide it.
         return userRepo.findAllById(effectivePermissionService.activeUserIdsWithAuthority("hr_help_content", "APPROVE", "ALL"))
                 .stream()
-                .min(Comparator.comparing(User::getCreatedAt))
+                .min(Comparator.comparing((User u) -> u.getId().equals(authorUserId)).thenComparing(User::getCreatedAt))
                 .map(User::getId)
                 .orElseThrow(() -> new IllegalStateException("No active fallback approver (hr_help_content:APPROVE:ALL) available"));
     }
@@ -755,8 +779,10 @@ public class HelpContentService {
         if (actor.getId().equals(attempt.getSubmittedBy())) {
             throw new AccessDeniedException("You cannot approve or reject your own submission");
         }
-        if (actor.getId().equals(attempt.getApproverId())) return;
         if (hasApprovalAuthority(actor)) return;
+        // Permission AND eligibility: the resolved approver must also hold the approval permission.
+        if (actor.getId().equals(attempt.getApproverId())
+                && effectivePermissionService.hasAuthority(actor, CONTENT_APPROVE_TEAM)) return;
         throw new AccessDeniedException("You are not authorized to decide this approval request");
     }
 
@@ -772,6 +798,9 @@ public class HelpContentService {
     @Transactional(readOnly = true)
     public List<ApprovalAttemptDto> listPendingApprovalsForApprover(String actorEmail) {
         User actor = requireUser(actorEmail);
+        if (!hasApprovalAuthority(actor) && !effectivePermissionService.hasAuthority(actor, CONTENT_APPROVE_TEAM)) {
+            throw new AccessDeniedException("Missing " + CONTENT_APPROVE_TEAM);
+        }
         List<HelpContentApproval> attempts = hasApprovalAuthority(actor)
                 ? approvalRepo.findByStatus("PENDING")
                 : approvalRepo.findByApproverIdAndStatus(actor.getId(), "PENDING");

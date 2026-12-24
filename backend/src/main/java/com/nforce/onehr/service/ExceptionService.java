@@ -1,11 +1,13 @@
 package com.nforce.onehr.service;
 
 import com.nforce.onehr.config.AttendanceProperties;
+import com.nforce.onehr.dto.attendance.PolicyDecision;
 import com.nforce.onehr.dto.attendance.PolicyDecisionType;
 import com.nforce.onehr.dto.attendance.PolicyEvaluationContext;
 import com.nforce.onehr.dto.attendance.WorkingDaySchedule;
 import com.nforce.onehr.dto.exceptions.ExceptionResponse;
 import com.nforce.onehr.entity.*;
+import java.math.BigDecimal;
 import com.nforce.onehr.security.EffectivePermissionService;
 import com.nforce.onehr.repository.*;
 import com.nforce.onehr.util.WorkHoursCalculator;
@@ -13,13 +15,16 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
@@ -49,7 +54,7 @@ public class ExceptionService {
     private static final Set<String> HIDDEN_FROM_EXCEPTION_DASHBOARD = Set.of(
             ExceptionType.NO_ATTENDANCE, ExceptionType.LEAVE_ATTENDANCE_CONFLICT,
             // Surfaced on Regularize & Cancel Penalties instead (see AttendancePenaltyService#list).
-            ExceptionType.EARLY_DEPARTURE);
+            ExceptionType.EARLY_DEPARTURE, ExceptionType.EXCESS_BREAK);
 
     // Every exception type emailed exclusively by the scheduled job (notifyUnnotifiedExceptions),
     // never immediately on detection — see that method's own javadoc. LEAVE_ATTENDANCE_CONFLICT
@@ -61,6 +66,8 @@ public class ExceptionService {
     // How far back notifyUnnotifiedExceptions looks for rows still waiting on an email — i.e. how
     // long a failed send keeps being retried (once per nightly run) before it's given up on.
     private static final int NOTIFY_RETRY_WINDOW_DAYS = 7;
+    /** Pause after each scheduled email so the job stays under Resend's 10 requests/second limit. */
+    private static final long EMAIL_SEND_GAP_MS = 120;
 
     private static final Set<String> SCHEDULED_EMAIL_TYPES = Set.of(
             ExceptionType.LATE_ARRIVAL, ExceptionType.MISSING_PUNCH,
@@ -91,6 +98,11 @@ public class ExceptionService {
     // resolving an employee's current/live Shift.
     private final ShiftRepository shiftRepository;
     private final EffectivePermissionService effectivePermissionService;
+    private final PlatformTransactionManager transactionManager;
+    // PN-05: Partial Day (leaving early) exemption and the Excess Break rule's daily total.
+    private final AttendanceRequestRepository attendanceRequestRepository;
+    private final AttendanceBreakCalculator attendanceBreakCalculator;
+    private final EarlyWarningService earlyWarningService;
 
     /**
      * Gap-033/034: every discrepancy type a corrected Attendance record could invalidate — a
@@ -100,9 +112,14 @@ public class ExceptionService {
      * retract — see detectExceptions' own javadoc on why that type is never gated the same way as
      * the other four).
      */
-    static final Set<String> REGULARIZATION_REEVALUATION_TYPES = Set.of(
+    public static final Set<String> REGULARIZATION_REEVALUATION_TYPES = Set.of(
             ExceptionType.LATE_ARRIVAL, ExceptionType.MISSING_PUNCH,
-            ExceptionType.WORK_HOURS_SHORTAGE, ExceptionType.NO_ATTENDANCE);
+            ExceptionType.WORK_HOURS_SHORTAGE, ExceptionType.NO_ATTENDANCE,
+            // PN-05: a corrected check-out / punch set can also clear an early-going or excess-break day.
+            ExceptionType.EARLY_DEPARTURE, ExceptionType.EXCESS_BREAK);
+
+    /** PN-05: approving a Partial Day (leaving early) request exempts that day from the Early Going rule. */
+    public static final Set<String> PARTIAL_DAY_REEVALUATION_TYPES = Set.of(ExceptionType.EARLY_DEPARTURE);
 
     /**
      * Gap-034: leave approval only ever changes what an employee was *expected* to work (via
@@ -120,11 +137,11 @@ public class ExceptionService {
      * for any user holding both roles.
      *
      * This dashboard is an individual-contributor view only: an exception subject must
-     * hold the EMPLOYEE role and none of MANAGER/HR_ADMIN/SUPER_ADMIN (see
-     * UserRepository.findEmployeeRoleUserIds()). Admin/HR/Manager accounts never appear
-     * as exception subjects, company-wide or as a direct report, even if they were also
-     * granted EMPLOYEE (e.g. to punch in/out themselves) or their own attendance would
-     * otherwise qualify.
+     * be an ordinary employee: none of MANAGER/HR_ADMIN/SUPER_ADMIN and no current direct
+     * reports (see UserRepository.findAttendancePolicySubjectIds(); no EMPLOYEE role row is
+     * required). Admin/HR/Manager accounts never appear as exception subjects, company-wide or as
+     * a direct report, even though they punch in/out like everyone else or their own attendance
+     * would otherwise qualify.
      */
     @Transactional
     public List<ExceptionResponse> getExceptionsForCaller(String actorEmail, LocalDate from, LocalDate to) {
@@ -152,10 +169,34 @@ public class ExceptionService {
      * arrivals / early departures / missing punches even when nobody has opened the Exceptions
      * dashboard since they happened and the nightly job hasn't run yet.
      */
-    @Transactional
     public void detectForCaller(String actorEmail, LocalDate from, LocalDate to) {
-        detectExceptions(resolveCallerScopeIds(actorEmail, "attendance"), from, to);
+        TransactionTemplate resolveTx = new TransactionTemplate(transactionManager);
+        List<UUID> scopeIds = resolveTx.execute(s -> resolveCallerScopeIds(actorEmail, "attendance"));
+        if (scopeIds == null || scopeIds.isEmpty()) return;
+        // For HR this is every employee. Doing them all in one transaction ran into the 30s transaction timeout, so
+        // the Regularize & Cancel Penalties page never loaded ("unexpected error"). So: a small batch per
+        // transaction, one failed batch costs only itself, and the pass stops once the time budget is spent; the
+        // nightly evaluation picks up whatever was left, so the page still opens fast.
+        TransactionTemplate batchTx = new TransactionTemplate(transactionManager);
+        batchTx.setTimeout(120);
+        long deadline = System.nanoTime() + DETECT_TIME_BUDGET_NANOS;
+        for (int i = 0; i < scopeIds.size(); i += DETECT_BATCH_SIZE) {
+            if (System.nanoTime() > deadline) {
+                log.warn("Penalty detection for {} stopped at {} of {} employees (time budget); the nightly run covers the rest",
+                        actorEmail, i, scopeIds.size());
+                break;
+            }
+            List<UUID> batch = scopeIds.subList(i, Math.min(i + DETECT_BATCH_SIZE, scopeIds.size()));
+            try {
+                batchTx.executeWithoutResult(s -> detectExceptions(batch, from, to));
+            } catch (RuntimeException e) {
+                log.error("Penalty detection failed for a batch of {} employees ({} to {}); skipped for this view", batch.size(), from, to, e);
+            }
+        }
     }
+
+    private static final int DETECT_BATCH_SIZE = 25;
+    private static final long DETECT_TIME_BUDGET_NANOS = 20_000_000_000L;
 
     /**
      * {@code module}:VIEW:ALL (seeded: HR_ADMIN, SUPER_ADMIN) is company-wide; :TEAM (adds MANAGER)
@@ -166,7 +207,7 @@ public class ExceptionService {
     private List<UUID> resolveCallerScopeIds(String actorEmail, String module) {
         User actor = userRepository.findByEmail(actorEmail)
                 .orElseThrow(() -> new IllegalStateException("Actor not found"));
-        Set<UUID> employeeRoleIds = userRepository.findEmployeeRoleUserIds();
+        Set<UUID> employeeRoleIds = userRepository.findAttendancePolicySubjectIds();
 
         if (effectivePermissionService.hasAuthority(actor, module + ":VIEW:ALL")) {
             return new java.util.ArrayList<>(employeeRoleIds);
@@ -197,8 +238,13 @@ public class ExceptionService {
      * instead — the correct place, since it's the one signal (Employee#lastWorkingDay) actually
      * meant to record employment end, and it applies uniformly to this scheduled path and the
      * dashboard-triggered one.
+     *
+     * <p>One transaction per employee, deliberately NOT one for the whole run: the app-wide
+     * spring.transaction.default-timeout (30s) cut the single company-wide transaction off
+     * mid-detection every night, rolling back every exception and penalty it had found — nobody
+     * was penalized from mid-October on. Per employee, one slow or failing employee costs only
+     * their own evaluation, and everyone else's commits.
      */
-    @Transactional
     public void runScheduledPenaltyEvaluation(int lookbackDays) {
         LocalDate today = LocalDateTime.now(ZoneId.of(attendanceProperties.getZone())).toLocalDate();
         LocalDate to = today.minusDays(1);
@@ -210,10 +256,25 @@ public class ExceptionService {
         // their manager) about a missing check-out etc., and Managers/HR/Super Admins punch in too.
         // Penalties stay EMPLOYEE-only — see evaluatePolicy.
         Set<UUID> scopeIds = userRepository.findAllNonDeletedUserIds();
-        if (scopeIds.isEmpty()) {
-            return;
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        // ponytail: 5 min per employee is generous for a 60-day window; raise if a backlog after downtime needs more.
+        tx.setTimeout(300);
+        int failed = 0;
+        for (UUID employeeId : scopeIds) {
+            try {
+                tx.executeWithoutResult(s -> {
+                    detectExceptions(List.of(employeeId), from, to);
+                    applyPenaltiesPastBuffer(employeeId, today);
+                });
+            } catch (RuntimeException e) {
+                failed++;
+                log.error("Scheduled penalty evaluation failed for employee {} ({} to {}) — retried on the next run",
+                        employeeId, from, to, e);
+            }
         }
-        detectExceptions(new java.util.ArrayList<>(scopeIds), from, to);
+        if (failed > 0) {
+            log.warn("Scheduled penalty evaluation: {} of {} account(s) failed", failed, scopeIds.size());
+        }
     }
 
     /**
@@ -262,6 +323,9 @@ public class ExceptionService {
         // yesterday-clamped range below, since a late arrival can legitimately be for *today*.
         Map<UUID, WorkingDaySchedule> workingDaySchedules = workingDayService.computeExpectedWorkingDaysBulk(employees, from, to);
 
+        Map<UUID, Employee> employeeById = employees.stream()
+                .collect(Collectors.toMap(Employee::getUserId, e -> e, (a, b) -> a));
+
         for (Attendance record : records) {
             WorkingDaySchedule schedule = workingDaySchedules.get(record.getEmployeeUserId());
             boolean isWorkingDay = schedule != null && schedule.getWorkingDates().contains(record.getWorkDate());
@@ -307,10 +371,29 @@ public class ExceptionService {
                                     ? record.getWorkDate().plusDays(1) : record.getWorkDate();
                             LocalDateTime shiftEnd = LocalDateTime.of(endDate, version.getEndTime());
                             if (record.getCheckOutAt().isBefore(shiftEnd)) {
+                                // PN-05: minutesLate holds the minutes left before the shift end for this
+                                // type - the Early Going rule's grace and exempt count are measured on it.
                                 upsertException(record, ExceptionType.EARLY_DEPARTURE,
-                                        version.getEndTime(), record.getCheckOutAt().toLocalTime(), null);
+                                        version.getEndTime(), record.getCheckOutAt().toLocalTime(),
+                                        (int) java.time.Duration.between(record.getCheckOutAt(), shiftEnd).toMinutes());
                             }
                         });
+            }
+            // PN-05 Excess Break: only for employees whose effective policy has the rule on, past
+            // days with a closed day (a still-open day may yet gain more punches).
+            if (isWorkingDay && record.getCheckOutAt() != null && record.getWorkDate().isBefore(today)) {
+                Employee breakEmployee = employeeById.get(record.getEmployeeUserId());
+                PenalizationPolicyVersion breakPolicy = breakEmployee == null ? null
+                        : penalizationPolicyResolutionService.resolveEffectiveVersionForEmployee(breakEmployee, record.getWorkDate());
+                if (breakPolicy != null && breakPolicy.isExcessBreakEnabled() && breakPolicy.getEbMaxBreakMinutes() != null) {
+                    int breakMinutes = attendanceBreakCalculator.breakMinutes(
+                            record.getEmployeeUserId(), record.getId(), record.getWorkDate());
+                    if (breakMinutes > breakPolicy.getEbMaxBreakMinutes()) {
+                        // minutesLate holds the minutes over the limit for this type.
+                        upsertException(record, ExceptionType.EXCESS_BREAK, null, null,
+                                breakMinutes - breakPolicy.getEbMaxBreakMinutes());
+                    }
+                }
             }
             if (record.getCheckInAt() != null && leaveCoveredDays.contains(record.getEmployeeUserId() + "|" + record.getWorkDate())) {
                 upsertException(record, ExceptionType.LEAVE_ATTENDANCE_CONFLICT,
@@ -400,6 +483,17 @@ public class ExceptionService {
                         upsertException(existing, ExceptionType.WORK_HOURS_SHORTAGE, null, null, null);
                     }
                 }
+            }
+
+            // A day only partly on leave (a half day, quarter day or hours) with no punch at all is still No
+            // Attendance for the rest of it; the engine charges only that share (noAttendanceDayShare). Nothing
+            // else is looked for on these days. Skipped when partial leaves together cover the whole day.
+            for (LocalDate date : schedule.getPartialLeaveDates()) {
+                if (byEmployeeDate.containsKey(employee.getUserId() + "|" + date)
+                        || expectedWorkHoursService.unaccountedDayShare(employee, date).signum() <= 0) {
+                    continue;
+                }
+                upsertException(syntheticNoAttendanceRecord(employee, date), ExceptionType.NO_ATTENDANCE, null, null, null);
             }
         }
 
@@ -572,6 +666,7 @@ public class ExceptionService {
             return Map.of();
         }
         return holidayRepository.findByLocation_IdInAndActiveTrue(locationIds).stream()
+                .filter(h -> !h.isOptional()) // LV-14: an optional holiday is a working day unless taken (approved leave)
                 .filter(h -> !h.getHolidayDate().isBefore(from.minusDays(7)) && !h.getHolidayDate().isAfter(to.plusDays(7)))
                 .collect(Collectors.groupingBy(h -> h.getLocation().getId(),
                         Collectors.mapping(com.nforce.onehr.entity.Holiday::getHolidayDate, Collectors.toSet())));
@@ -586,7 +681,9 @@ public class ExceptionService {
         List<LeaveRequest> approvedLeave = leaveRequestRepository
                 .findByEmployeeUserIdInAndStatusAndStartDateLessThanEqualAndEndDateGreaterThanEqual(
                         employeeIds, "APPROVED", to.plusDays(7), from.minusDays(7));
-        Map<String, Boolean> result = new java.util.HashMap<>();
+        // Every approved leave on each employee-date: a date can hold two half-day requests (e.g. Paid Leave in the
+        // morning and Unpaid Leave from the afternoon, raised when the balance ran short), which make a full day.
+        Map<String, List<LeaveRequest>> byEmployeeDate = new java.util.HashMap<>();
         for (LeaveRequest leave : approvedLeave) {
             LocalDate start = leave.getStartDate().isBefore(from.minusDays(7)) ? from.minusDays(7) : leave.getStartDate();
             LocalDate end = leave.getEndDate().isAfter(to.plusDays(7)) ? to.plusDays(7) : leave.getEndDate();
@@ -594,8 +691,11 @@ public class ExceptionService {
                 continue;
             }
             start.datesUntil(end.plusDays(1)).forEach(date ->
-                    result.put(leave.getEmployeeUserId() + "|" + date, leave.isHalfDay()));
+                    byEmployeeDate.computeIfAbsent(leave.getEmployeeUserId() + "|" + date, k -> new ArrayList<>()).add(leave));
         }
+        Map<String, Boolean> result = new java.util.HashMap<>();
+        byEmployeeDate.forEach((key, leaves) ->
+                result.put(key, LeaveOverlap.onlyHalfOn(leaves, LocalDate.parse(key.substring(key.indexOf('|') + 1)))));
         return result;
     }
 
@@ -654,7 +754,7 @@ public class ExceptionService {
         // ever emails the employee about any exception type, so the email time is never influenced
         // by whether/when anyone opened the dashboard.
         if (isNew) {
-            evaluatePolicy(record, exceptionType);
+            evaluatePolicy(record, exception);
         }
     }
 
@@ -721,6 +821,15 @@ public class ExceptionService {
                 log.error("Notification for exception {} ({} on {}) failed — will retry on the next run",
                         exception.getId(), exception.getExceptionType(), exception.getExceptionDate(), e);
             }
+            // Resend allows 10 requests/s. Sends are sequential at ~40 ms each, so without a gap this ran
+            // ~20/s and was 429'd. 120 ms + send time keeps it near 6/s.
+            // ponytail: fixed gap is fine up to ~1,000 emails a night; beyond that, drain in small chunks on a short schedule.
+            try {
+                Thread.sleep(EMAIL_SEND_GAP_MS);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                break; // the rest stay un-notified and retry on the next run
+            }
         }
         if (failed > 0) {
             log.warn("{} of {} attendance exception email(s) were not sent — they stay pending and retry on the next nightly run (for {} days)",
@@ -737,17 +846,69 @@ public class ExceptionService {
      * {@code APPLY_PENALTY}. Every discrepancy type reaches here uniformly — the engine itself,
      * not this method, decides which (if any) configured section applies.
      */
-    private void evaluatePolicy(Attendance record, String exceptionType) {
+    private void evaluatePolicy(Attendance record, AttendanceException exception) {
+        String exceptionType = exception.getExceptionType();
         // The nightly run now detects (and emails) every role, but the Penalization Policy has only
         // ever applied to EMPLOYEE-only accounts — keep it that way.
-        // ponytail: one findEmployeeRoleUserIds() per newly-detected row; cache per run if a big backlog makes it slow.
-        if (!userRepository.findEmployeeRoleUserIds().contains(record.getEmployeeUserId())) {
+        // ponytail: one findAttendancePolicySubjectIds() per newly-detected row; cache per run if a big backlog makes it slow.
+        if (!userRepository.findAttendancePolicySubjectIds().contains(record.getEmployeeUserId())) {
             return;
         }
         if (isPastEmploymentTermination(record.getEmployeeUserId(), record.getWorkDate())) {
             return;
         }
-        attendancePenaltyEvaluationService.evaluate(buildContext(record, exceptionType));
+        PolicyDecision decision = attendancePenaltyEvaluationService
+                .evaluateWithDecision(buildContext(record, exceptionType)).decision();
+        // Held back only for the buffer period: remember when it is due, so the nightly job applies it
+        // then (applyPenaltiesPastBuffer). Detection only ever evaluates an occurrence once.
+        LocalDate dueOn = decision.getType() == PolicyDecisionType.BUFFER_PENDING ? decision.getPenaltyDueOn() : null;
+        if (!java.util.Objects.equals(dueOn, exception.getPenaltyDueOn())) {
+            exception.setPenaltyDueOn(dueOn);
+            attendanceExceptionRepository.save(exception);
+        }
+        if (dueOn != null) {
+            // De-duplicated per occurrence, so being re-held on a later run sends nothing new.
+            earlyWarningService.warnPenaltyPending(record.getEmployeeUserId(), record.getWorkDate(), exceptionType, dueOn);
+        }
+    }
+
+    /**
+     * The nightly job's second pass for one employee: occurrences whose penalty the policy held back
+     * for its buffer period and that are now due. Re-checked like a reversal would be (still a working
+     * day, the discrepancy still stands) and then evaluated again, which applies the penalty now that
+     * the buffer is over. Only buffer-held occurrences come back here, never ones the policy decided
+     * not to penalise, so a later change elsewhere can't turn those into penalties.
+     */
+    private void applyPenaltiesPastBuffer(UUID employeeUserId, LocalDate today) {
+        List<AttendanceException> due = attendanceExceptionRepository
+                .findByEmployeeUserIdAndPenaltyDueOnLessThanEqual(employeeUserId, today);
+        if (due.isEmpty()) {
+            return;
+        }
+        Employee employee = employeeRepository.findById(employeeUserId).orElse(null);
+        for (AttendanceException exception : due) {
+            exception.setPenaltyDueOn(null); // evaluatePolicy sets it again if the buffer still runs
+            attendanceExceptionRepository.save(exception);
+            if (employee == null) {
+                continue;
+            }
+            LocalDate date = exception.getExceptionDate();
+            PenalizationPolicyVersion version = penalizationPolicyResolutionService.resolveEffectiveVersionForEmployee(employee, date);
+            if (ExceptionType.WORK_HOURS_SHORTAGE.equals(exception.getExceptionType()) && version != null
+                    && ("WEEK".equals(version.getWhsDeductionPeriod()) || "MONTH".equals(version.getWhsDeductionPeriod()))) {
+                // A weekly/monthly shortage sits on the cycle's last calendar day (a working day or not),
+                // as detectCyclicWorkHoursShortage raises it; the engine re-aggregates the whole cycle.
+                evaluatePolicy(Attendance.builder().employeeUserId(employeeUserId).workDate(date).build(), exception);
+                continue;
+            }
+            WorkingDaySchedule schedule = workingDayService.computeExpectedWorkingDays(employee, date, date);
+            if (!isPenaltyDay(schedule, date, exception.getExceptionType())) {
+                continue;
+            }
+            Attendance record = attendanceRepository.findByEmployeeUserIdAndWorkDate(employeeUserId, date).orElse(null);
+            activeDiscrepancyRecord(exception.getExceptionType(), employee, date, record, version, today)
+                    .ifPresent(r -> evaluatePolicy(r, exception));
+        }
     }
 
     /**
@@ -798,8 +959,11 @@ public class ExceptionService {
         // Section 27/34: exempt-count windows follow whichever cycle (WEEK/MONTH) the effective
         // policy configured for that section — never mixed, and never retroactively reinterpreted
         // for a cycle change (the window is derived from exceptionDate itself, not "now").
-        LocalDate[] laPeriod = cyclePeriod(exceptionDate, version != null ? version.getLaExemptPeriod() : null);
-        LocalDate[] mlPeriod = cyclePeriod(exceptionDate, version != null ? version.getMlExemptPeriod() : null);
+        // Running counts: from the cycle start up to and including this occurrence, never later ones.
+        // The occurrence is often evaluated days later (after its buffer period, or in a catch-up), and
+        // counting later occurrences then would make e.g. the 1st late arrival look like the 3rd.
+        LocalDate[] laPeriod = upToDate(cyclePeriod(exceptionDate, version != null ? version.getLaExemptPeriod() : null), exceptionDate);
+        LocalDate[] mlPeriod = upToDate(cyclePeriod(exceptionDate, version != null ? version.getMlExemptPeriod() : null), exceptionDate);
         // Counted straight off Attendance.status == LATE (live), NOT off the AttendanceException
         // snapshot rows upsertException wrote — the same query LatePenaltyService has always used
         // for its own "every 3rd late this month" count (see AttendanceRepository's Javadoc on
@@ -847,6 +1011,42 @@ public class ExceptionService {
                     .sum();
         }
 
+        // PN-05 facts, only gathered for the two new types so every other evaluation costs nothing extra.
+        Integer earlyMinutes = null;
+        Integer earlyGoingCount = null;
+        boolean leavingEarlyApproved = false;
+        Integer breakMinutes = null;
+        Integer excessBreakCount = null;
+        if (ExceptionType.EARLY_DEPARTURE.equals(exceptionType)) {
+            earlyMinutes = earlyMinutesFor(record);
+            leavingEarlyApproved = approvedLeavingEarlyDates(employeeUserId, exceptionDate, exceptionDate).contains(exceptionDate);
+            if (version != null) {
+                LocalDate[] egPeriod = upToDate(cyclePeriod(exceptionDate, version.getEgExemptPeriod()), exceptionDate);
+                int grace = version.getEgGracePeriodMinutes() != null ? version.getEgGracePeriodMinutes() : 0;
+                Set<LocalDate> excused = approvedLeavingEarlyDates(employeeUserId, egPeriod[0], egPeriod[1]);
+                excused.addAll(approvedRegularizationDates(employeeUserId, egPeriod[0], egPeriod[1]));
+                earlyGoingCount = (int) attendanceExceptionRepository
+                        .findByEmployeeUserIdAndExceptionTypeAndExceptionDateBetween(
+                                employeeUserId, ExceptionType.EARLY_DEPARTURE, egPeriod[0], egPeriod[1])
+                        .stream()
+                        .filter(e -> e.getMinutesLate() != null && e.getMinutesLate() > grace)
+                        .filter(e -> !excused.contains(e.getExceptionDate()))
+                        .count();
+            }
+        } else if (ExceptionType.EXCESS_BREAK.equals(exceptionType)) {
+            breakMinutes = attendanceBreakCalculator.breakMinutes(employeeUserId, record.getId(), exceptionDate);
+            if (version != null) {
+                LocalDate[] ebPeriod = upToDate(cyclePeriod(exceptionDate, version.getEbExemptPeriod()), exceptionDate);
+                Set<LocalDate> excused = approvedRegularizationDates(employeeUserId, ebPeriod[0], ebPeriod[1]);
+                excessBreakCount = (int) attendanceExceptionRepository
+                        .findByEmployeeUserIdAndExceptionTypeAndExceptionDateBetween(
+                                employeeUserId, ExceptionType.EXCESS_BREAK, ebPeriod[0], ebPeriod[1])
+                        .stream()
+                        .filter(e -> !excused.contains(e.getExceptionDate()))
+                        .count();
+            }
+        }
+
         return PolicyEvaluationContext.builder()
                 .employeeUserId(employeeUserId)
                 .attendanceDate(exceptionDate)
@@ -867,7 +1067,51 @@ public class ExceptionService {
                 .workHoursShortageAlsoOccurredSameDay(workHoursShortageSameDay)
                 .lateArrivalCausedByMissingLog(lateArrivalCausedByMissingLog)
                 .lateMinutesTotalInPeriod(lateMinutesTotalInPeriod)
+                .earlyMinutes(earlyMinutes)
+                .earlyGoingCountInPeriod(earlyGoingCount)
+                .hasApprovedLeavingEarlyRequest(leavingEarlyApproved)
+                .breakMinutes(breakMinutes)
+                .excessBreakCountInPeriod(excessBreakCount)
+                .noAttendanceDayShare(ExceptionType.NO_ATTENDANCE.equals(exceptionType) && employee != null
+                        ? expectedWorkHoursService.unaccountedDayShare(employee, exceptionDate) : null)
                 .build();
+    }
+
+    /** Minutes between this record's check-out and its snapshotted shift's scheduled end; null if it cannot be worked out. */
+    private Integer earlyMinutesFor(Attendance record) {
+        if (record.getCheckOutAt() == null) {
+            return null;
+        }
+        return resolveSnapshotShift(record)
+                .map(shift -> shiftVersionResolver.resolve(shift, record.getWorkDate()))
+                .map(version -> {
+                    // Overnight-aware, same rule as the detection loop and ShiftDayPolicy#shiftEndAt.
+                    LocalDate endDate = !version.getEndTime().isAfter(version.getStartTime())
+                            ? record.getWorkDate().plusDays(1) : record.getWorkDate();
+                    LocalDateTime shiftEnd = LocalDateTime.of(endDate, version.getEndTime());
+                    return (int) Math.max(0, java.time.Duration.between(record.getCheckOutAt(), shiftEnd).toMinutes());
+                })
+                .orElse(null);
+    }
+
+    /** Dates in the range covered by an APPROVED Partial Day request whose mode is LEAVING_EARLY (a mutable set). */
+    private Set<LocalDate> approvedLeavingEarlyDates(UUID employeeUserId, LocalDate from, LocalDate to) {
+        return attendanceRequestRepository
+                .findByEmployeeUserIdInAndRequestTypeAndRequestDateBetween(List.of(employeeUserId), "PARTIAL_DAY", from, to)
+                .stream()
+                .filter(r -> "APPROVED".equals(r.getStatus()) && "LEAVING_EARLY".equals(r.getPartialDayMode()))
+                .map(AttendanceRequest::getRequestDate)
+                .collect(Collectors.toCollection(java.util.HashSet::new));
+    }
+
+    /** Dates in the range with an APPROVED regularization (a mutable set). */
+    private Set<LocalDate> approvedRegularizationDates(UUID employeeUserId, LocalDate from, LocalDate to) {
+        return regularizationRequestRepository
+                .findByEmployeeUserIdInAndAttendanceDateBetween(List.of(employeeUserId), from, to)
+                .stream()
+                .filter(r -> "APPROVED".equals(r.getStatus()))
+                .map(RegularizationRequest::getAttendanceDate)
+                .collect(Collectors.toCollection(java.util.HashSet::new));
     }
 
     /**
@@ -900,17 +1144,99 @@ public class ExceptionService {
         }
         LocalDate today = LocalDateTime.now(ZoneId.of(attendanceProperties.getZone())).toLocalDate();
         WorkingDaySchedule schedule = workingDayService.computeExpectedWorkingDays(employee, date, date);
-        boolean isWorkingDay = schedule != null && schedule.getWorkingDates().contains(date);
         Attendance record = attendanceRepository.findByEmployeeUserIdAndWorkDate(employeeUserId, date).orElse(null);
         PenalizationPolicyVersion version = penalizationPolicyResolutionService.resolveEffectiveVersionForEmployee(employee, date);
 
         for (AttendancePenalty penalty : candidates) {
-            boolean stillValid = isWorkingDay
-                    && isDiscrepancyStillActive(penalty.getDiscrepancyType(), employee, date, record, version, today);
+            String type = penalty.getDiscrepancyType();
+            if (ExceptionType.NO_ATTENDANCE.equals(type) && record == null
+                    && schedule != null && schedule.getPartialLeaveDates().contains(date)) {
+                // The day is now partly on leave (e.g. a half day approved after the penalty): the engine says what
+                // the rest of the day costs, and a penalty above that is cut down to it rather than dropped.
+                PolicyDecision decision = attendancePolicyEngine.evaluate(
+                        buildContext(syntheticNoAttendanceRecord(employee, date), type));
+                if (decision.getType() != PolicyDecisionType.APPLY_PENALTY || decision.getDeductionDays() == null) {
+                    attendancePenaltyService.reverseIfActive(penalty.getId(), actorId, reason, auditAction);
+                } else {
+                    attendancePenaltyService.reduceIfActive(penalty.getId(), decision.getDeductionDays(), actorId, reason);
+                }
+                continue;
+            }
+            boolean stillValid = isPenaltyDay(schedule, date, type)
+                    && isDiscrepancyStillActive(type, employee, date, record, version, today);
             if (!stillValid) {
                 attendancePenaltyService.reverseIfActive(penalty.getId(), actorId, reason, auditAction);
             }
         }
+    }
+
+    /**
+     * The re-check after approved leave on {@code date} changed — approved, cancelled, cut short, recalled, or reverted
+     * by HR ({@code LeaveService#reevaluatePenalties}). Works both ways for {@link #LEAVE_REEVALUATION_TYPES}:
+     * <ul>
+     *   <li>leave added: a penalty the day no longer justifies is reversed, and a No Attendance one on a day now only
+     *       partly on leave is cut down to the rest of the day — both remembering their amount;</li>
+     *   <li>leave removed: a penalty leave had reduced or reversed goes back up to what the day now costs, never above
+     *       what it was before ({@link AttendancePenaltyService#restoreAfterLeave}).</li>
+     * </ul>
+     * A penalty something else reversed (manager, regularization, dispute, HR) is never brought back; one the facts
+     * no longer support (e.g. the day was regularized meanwhile) isn't either, since the engine is asked again.
+     */
+    @Transactional
+    public void reevaluateForLeaveChange(UUID employeeUserId, LocalDate date, UUID actorId, String reason) {
+        List<AttendancePenalty> candidates = attendancePenaltyRepository
+                .findByEmployeeUserIdAndIncidentDate(employeeUserId, date).stream()
+                .filter(p -> LEAVE_REEVALUATION_TYPES.contains(p.getDiscrepancyType()))
+                .toList();
+        if (candidates.isEmpty()) {
+            return;
+        }
+        Employee employee = employeeRepository.findById(employeeUserId).orElse(null);
+        if (employee == null) {
+            return;
+        }
+        LocalDate today = LocalDateTime.now(ZoneId.of(attendanceProperties.getZone())).toLocalDate();
+        WorkingDaySchedule schedule = workingDayService.computeExpectedWorkingDays(employee, date, date);
+        Attendance record = attendanceRepository.findByEmployeeUserIdAndWorkDate(employeeUserId, date).orElse(null);
+        PenalizationPolicyVersion version = penalizationPolicyResolutionService.resolveEffectiveVersionForEmployee(employee, date);
+
+        for (AttendancePenalty penalty : candidates) {
+            String type = penalty.getDiscrepancyType();
+            BigDecimal dueNow = null; // what the day costs now; null = nothing
+            if (isPenaltyDay(schedule, date, type)) {
+                if (ExceptionType.NO_ATTENDANCE.equals(type)) {
+                    if (record == null) {
+                        // The engine scales No Attendance by the part of the day not on leave.
+                        PolicyDecision decision = attendancePolicyEngine.evaluate(
+                                buildContext(syntheticNoAttendanceRecord(employee, date), type));
+                        if (decision.getType() == PolicyDecisionType.APPLY_PENALTY) dueNow = decision.getDeductionDays();
+                    }
+                } else if (isDiscrepancyStillActive(type, employee, date, record, version, today)) {
+                    // Other types are never scaled: it holds in full, up to what it was before leave changed it.
+                    dueNow = penalty.getDeductionDaysBeforeLeave() != null ? penalty.getDeductionDaysBeforeLeave()
+                            : penalty.getDeductionDays();
+                }
+            }
+            boolean inForce = AttendancePenaltyStatus.PENDING_REVIEW.equals(penalty.getStatus());
+            BigDecimal current = inForce && penalty.getDeductionDays() != null ? penalty.getDeductionDays() : BigDecimal.ZERO;
+            if (dueNow == null || dueNow.signum() <= 0) {
+                if (inForce) attendancePenaltyService.reverseForLeave(penalty.getId(), actorId, reason);
+            } else if (inForce && dueNow.compareTo(current) < 0) {
+                attendancePenaltyService.reduceIfActive(penalty.getId(), dueNow, actorId, reason);
+            } else if (dueNow.compareTo(current) > 0) {
+                attendancePenaltyService.restoreAfterLeave(penalty.getId(), dueNow, actorId, reason);
+            }
+        }
+    }
+
+    /**
+     * Whether {@code discrepancyType} is looked for on {@code date}: a working day, or, for No Attendance only, a day
+     * approved leave covers only part of (see {@link WorkingDaySchedule#getPartialLeaveDates}).
+     */
+    private static boolean isPenaltyDay(WorkingDaySchedule schedule, LocalDate date, String discrepancyType) {
+        if (schedule == null) return false;
+        return schedule.getWorkingDates().contains(date)
+                || (ExceptionType.NO_ATTENDANCE.equals(discrepancyType) && schedule.getPartialLeaveDates().contains(date));
     }
 
     /**
@@ -923,22 +1249,45 @@ public class ExceptionService {
      */
     private boolean isDiscrepancyStillActive(String discrepancyType, Employee employee, LocalDate date,
                                               Attendance record, PenalizationPolicyVersion version, LocalDate today) {
-        return switch (discrepancyType) {
+        if (!RECHECKABLE_TYPES.contains(discrepancyType)) {
+            return true; // unknown/unhandled type — never touch what this method doesn't understand
+        }
+        return activeDiscrepancyRecord(discrepancyType, employee, date, record, version, today)
+                .map(r -> engineStillAppliesPenalty(discrepancyType, r))
+                .orElse(false);
+    }
+
+    private static final Set<String> RECHECKABLE_TYPES = Set.of(ExceptionType.LATE_ARRIVAL, ExceptionType.MISSING_PUNCH,
+            ExceptionType.NO_ATTENDANCE, ExceptionType.WORK_HOURS_SHORTAGE, ExceptionType.EARLY_DEPARTURE,
+            ExceptionType.EXCESS_BREAK);
+
+    /**
+     * The record to evaluate this discrepancy against if its own fact still holds, else empty: the
+     * exact upstream gate each type has to pass in {@link #detectExceptions}/
+     * {@link #detectNoAttendanceAndShortage} before it can reach the engine. A discrepancy whose fact
+     * no longer holds is invalid without an engine call; one whose fact holds still needs the
+     * engine's own gate/tier decision (Scenario A: a regularization that only fixes lateness must not
+     * silently invalidate a still-legitimate shortage penalty by fact-check alone).
+     */
+    private Optional<Attendance> activeDiscrepancyRecord(String discrepancyType, Employee employee, LocalDate date,
+                                                         Attendance record, PenalizationPolicyVersion version, LocalDate today) {
+        boolean holds = switch (discrepancyType) {
             // Same STATUS_LATE gate detectExceptions itself uses, not a bare lateByMinutes check —
             // a regularization that corrects this record's status away from LATE (see
             // RegularizationService#applyInterpretation) must make this discrepancy inactive here
             // too, for exactly the same reason it must never have been counted in the first place.
-            case ExceptionType.LATE_ARRIVAL -> record != null && STATUS_LATE.equals(record.getStatus())
-                    && engineStillAppliesPenalty(discrepancyType, record);
-            case ExceptionType.MISSING_PUNCH -> record != null && record.isMissingCheckOut() && date.isBefore(today)
-                    && engineStillAppliesPenalty(discrepancyType, record);
-            case ExceptionType.NO_ATTENDANCE -> record == null
-                    && engineStillAppliesPenalty(discrepancyType, syntheticNoAttendanceRecord(employee, date));
-            case ExceptionType.WORK_HOURS_SHORTAGE -> stillHasShortageFact(employee, date, record, version)
-                    && engineStillAppliesPenalty(discrepancyType,
-                            record != null ? record : syntheticNoAttendanceRecord(employee, date));
-            default -> true; // unknown/unhandled type — never touch what this method doesn't understand
+            case ExceptionType.LATE_ARRIVAL -> record != null && STATUS_LATE.equals(record.getStatus());
+            case ExceptionType.MISSING_PUNCH -> record != null && record.isMissingCheckOut() && date.isBefore(today);
+            case ExceptionType.NO_ATTENDANCE -> record == null;
+            case ExceptionType.WORK_HOURS_SHORTAGE -> stillHasShortageFact(employee, date, record, version);
+            // PN-05: both are decided purely by the engine against current punches / requests.
+            case ExceptionType.EARLY_DEPARTURE, ExceptionType.EXCESS_BREAK -> record != null;
+            default -> false;
         };
+        if (!holds) {
+            return Optional.empty();
+        }
+        return Optional.of(record != null ? record : syntheticNoAttendanceRecord(employee, date));
     }
 
     /** Same predicate {@link #detectNoAttendanceAndShortage}'s DAY-mode branch uses, minus the cyclic-frequency case. */
@@ -972,6 +1321,11 @@ public class ExceptionService {
      * {@link WorkHoursShortageCalculationService} for weekly/monthly Work Hours Shortage
      * aggregation, so a "week"/"month" never means something subtly different there.
      */
+    /** {@code period} cut off at {@code date}: the part of the cycle up to and including it. */
+    private static LocalDate[] upToDate(LocalDate[] period, LocalDate date) {
+        return new LocalDate[]{period[0], period[1].isAfter(date) ? date : period[1]};
+    }
+
     static LocalDate[] cyclePeriod(LocalDate date, String periodUnit) {
         if ("WEEK".equals(periodUnit)) {
             LocalDate start = date.minusDays(date.getDayOfWeek().getValue() - 1L);

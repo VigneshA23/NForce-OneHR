@@ -35,4 +35,13 @@ public class ApprovalRuleRequest {
 
     @NotEmpty(message = "At least one approval stage is required")
     private List<String> approvalStages;
+
+    /** LV-12 (LEAVE only): limit the rule to one leave type; null = every type. */
+    private java.util.UUID leaveTypeId;
+
+    /** LV-12 (LEAVE only): lower is tried first when several active LEAVE rules match (default 100). */
+    private Integer priority;
+
+    /** LV-12 (LEAVE only): the levels in order (1–5); approvalStages is then derived from them. */
+    private List<ApprovalRuleLevelDto> levels;
 }

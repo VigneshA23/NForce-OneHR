@@ -25,7 +25,7 @@ public class KudosController {
         return kudosService.send(req, principal.getName());
     }
 
-    /** Kudos the caller has received — could back a "recognition" widget on the dashboard later. */
+    /** Kudos the caller has received (My Profile > Kudos). */
     @GetMapping("/received")
     public List<KudosResponse> received(Principal principal) {
         return kudosService.listReceived(principal.getName());

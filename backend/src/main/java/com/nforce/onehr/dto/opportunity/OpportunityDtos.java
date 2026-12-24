@@ -23,11 +23,17 @@ public final class OpportunityDtos {
 
     public record OpportunityResponse(UUID id, String title, int durationWeeks, OpportunityStatus status,
                                       List<String> requiredSkills, String postedBy, Instant createdAt,
-                                      long interestCount, boolean interested, String assignedEmployee) {}
+                                      long interestCount, boolean interested, String assignedEmployee,
+                                      /* the same skills in the skill master list, for those that are linked to it */
+                                      List<UUID> requiredSkillMasterIds,
+                                      /* set when assigning would take the employee over 100%: nothing was saved, resubmit with confirm */
+                                      String warning) {}
 
     public record InterestResponse(UUID employeeId, String employeeName, Instant expressedAt) {}
 
     public record CloseOpportunityRequest(@NotNull UUID employeeId, @NotNull UUID projectId,
                                           @NotNull @Min(1) @Max(100) Integer capacityPercent,
-                                          @NotNull LocalDate startDate, @NotNull LocalDate endDate) {}
+                                          @NotNull LocalDate startDate, @NotNull LocalDate endDate,
+                                          /* true to assign even though it takes the employee over 100% */
+                                          boolean confirm) {}
 }

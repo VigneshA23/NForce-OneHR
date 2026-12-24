@@ -13,6 +13,7 @@ import com.nforce.onehr.entity.BenchStatus;
 import com.nforce.onehr.entity.CompensationBand;
 import com.nforce.onehr.entity.Employee;
 import com.nforce.onehr.entity.EmployeeCompensationBand;
+import com.nforce.onehr.entity.EmployeeSkill;
 import com.nforce.onehr.entity.EmployeeSkillRating;
 import com.nforce.onehr.entity.Project;
 import com.nforce.onehr.entity.ProjectAllocation;
@@ -24,6 +25,7 @@ import com.nforce.onehr.repository.CompensationBandRepository;
 import com.nforce.onehr.repository.EmployeeCompensationBandRepository;
 import com.nforce.onehr.repository.EmployeeRepository;
 import com.nforce.onehr.repository.EmployeeSkillRatingRepository;
+import com.nforce.onehr.repository.EmployeeSkillRepository;
 import com.nforce.onehr.repository.ProjectAllocationRepository;
 import com.nforce.onehr.repository.ProjectRepository;
 import com.nforce.onehr.repository.SkillTaxonomyRepository;
@@ -68,6 +70,7 @@ public class BenchReportService {
     private final EmployeeCompensationBandRepository employeeBandRepository;
     private final ProjectAllocationRepository allocationRepository;
     private final ProjectRepository projectRepository;
+    private final EmployeeSkillRepository profileSkillRepository;
 
     /**
      * US-A08/US-A04: active bench list, optionally narrowed by aging bucket and by skills (AND =
@@ -76,11 +79,24 @@ public class BenchReportService {
      */
     @Transactional(readOnly = true)
     public List<BenchListRow> list(String bucket, Set<UUID> skillIds, String mode) {
+        return list(bucket, skillIds, null, mode);
+    }
+
+    /**
+     * ONEHR-1121: as {@link #list(String, Set, String)}, but skills may also be asked for by name —
+     * any skill an employee picked on My Skills (from the Skills master list), not only the small
+     * taxonomy. Ids and names are folded into one set of names, matched case-insensitively against
+     * both the employee's rated taxonomy skills and their profile skills.
+     */
+    @Transactional(readOnly = true)
+    public List<BenchListRow> list(String bucket, Set<UUID> skillIds, Set<String> skillNames, String mode) {
         boolean all = MODE_AND.equalsIgnoreCase(mode);
-        Set<UUID> wanted = skillIds == null ? Set.of() : skillIds;
         LocalDate today = LocalDate.now();
 
         List<BenchStatus> active = benchRepository.findByActiveTrue();
+        // The dashboard's own rule for who is on bench, so its count and this list always agree.
+        Set<UUID> onBench = benchRepository.findActiveForActiveEmployees().stream()
+                .map(BenchStatus::getEmployeeUserId).collect(Collectors.toSet());
         List<UUID> employeeIds = active.stream().map(BenchStatus::getEmployeeUserId).toList();
         Map<UUID, String> names = employeeRepository.findAllById(employeeIds).stream()
                 .collect(Collectors.toMap(Employee::getUserId, Employee::getFullName));
@@ -88,22 +104,48 @@ public class BenchReportService {
                 .collect(Collectors.toMap(SkillTaxonomy::getId, Function.identity()));
         Map<UUID, List<EmployeeSkillRating>> ratings = ratingRepository.findByEmployeeUserIdIn(employeeIds).stream()
                 .collect(Collectors.groupingBy(EmployeeSkillRating::getEmployeeUserId));
+        // ONEHR-727: the "Skills" card on My Skills writes profile skills (employee_skills), not
+        // taxonomy ratings — read both so a skill an employee added there shows up (and matches) here.
+        Map<UUID, List<EmployeeSkill>> profileSkills = profileSkillRepository.findByEmployeeUserIdInOrderByCreatedAtAsc(employeeIds)
+                .stream().collect(Collectors.groupingBy(EmployeeSkill::getEmployeeUserId));
+
+        // An id that is no longer in the taxonomy can never match; keep it as a token no name equals,
+        // so an AND search with it still returns nobody (as before).
+        Set<String> wanted = new java.util.LinkedHashSet<>();
+        if (skillIds != null) {
+            for (UUID id : skillIds) {
+                wanted.add(taxonomy.containsKey(id) ? normalize(taxonomy.get(id).getSkill()) : "\u0000" + id);
+            }
+        }
+        if (skillNames != null) {
+            skillNames.stream().map(BenchReportService::normalize).filter(n -> !n.isEmpty()).forEach(wanted::add);
+        }
 
         List<BenchListRow> rows = new ArrayList<>();
         for (BenchStatus b : active) {
             if (bucket != null && !bucket.isBlank() && !bucket.equals(b.getAgingBucket())) continue;
             List<EmployeeSkillRating> mine = ratings.getOrDefault(b.getEmployeeUserId(), List.of());
-            Set<UUID> mineIds = mine.stream().map(EmployeeSkillRating::getSkillId).collect(Collectors.toSet());
-            int matchScore = (int) wanted.stream().filter(mineIds::contains).count();
+            List<EmployeeSkill> profile = profileSkills.getOrDefault(b.getEmployeeUserId(), List.of());
+            Set<String> has = profile.stream().map(p -> normalize(p.getSkillName()))
+                    .collect(Collectors.toCollection(java.util.HashSet::new));
+            mine.stream().filter(r -> taxonomy.containsKey(r.getSkillId()))
+                    .forEach(r -> has.add(normalize(taxonomy.get(r.getSkillId()).getSkill())));
+            int matchScore = (int) wanted.stream().filter(has::contains).count();
             if (!wanted.isEmpty() && (all ? matchScore != wanted.size() : matchScore == 0)) continue;
-            List<String> skills = mine.stream()
-                    .filter(r -> taxonomy.containsKey(r.getSkillId()))
-                    .map(r -> taxonomy.get(r.getSkillId()).getSkill() + " ("
-                            + (r.getManagerRating() != null ? r.getManagerRating() : r.getSelfRating()) + "/5)")
-                    .sorted(String.CASE_INSENSITIVE_ORDER).toList();
+            Map<String, String> skillLabels = new LinkedHashMap<>();
+            for (EmployeeSkillRating r : mine) {
+                if (!taxonomy.containsKey(r.getSkillId())) continue;
+                String name = taxonomy.get(r.getSkillId()).getSkill();
+                skillLabels.put(normalize(name), name + " ("
+                        + (r.getManagerRating() != null ? r.getManagerRating() : r.getSelfRating()) + "/5)");
+            }
+            for (EmployeeSkill p : profile) {
+                skillLabels.putIfAbsent(normalize(p.getSkillName()), p.getSkillName() + " (" + p.getProficiencyLevel() + ")");
+            }
+            List<String> skills = skillLabels.values().stream().sorted(String.CASE_INSENSITIVE_ORDER).toList();
             rows.add(new BenchListRow(b.getId(), b.getEmployeeUserId(), names.get(b.getEmployeeUserId()),
                     b.getReasonCode(), b.getStartDate(), BenchAgingService.daysOnBench(b, today),
-                    b.getAgingBucket(), matchScore, skills));
+                    b.getAgingBucket(), matchScore, skills, onBench.contains(b.getEmployeeUserId())));
         }
         rows.sort(Comparator.comparingLong(BenchListRow::daysOnBench).reversed()
                 .thenComparing(Comparator.comparingInt(BenchListRow::matchScore).reversed()));
@@ -118,7 +160,8 @@ public class BenchReportService {
     @Transactional(readOnly = true)
     public BenchDashboard dashboard() {
         LocalDate today = LocalDate.now();
-        List<BenchStatus> active = benchRepository.findByActiveTrue();
+        // Same population as the headcount below: an inactive employee is neither headcount nor bench.
+        List<BenchStatus> active = benchRepository.findActiveForActiveEmployees();
         int benched = active.size();
         int total = (int) employeeRepository.countActiveEmployees();
 
@@ -147,11 +190,12 @@ public class BenchReportService {
     /**
      * US-A13: benched headcount per compensation band x that band's average CTC. Aggregate only —
      * the result carries counts and band averages, never anything about an individual, and the band
-     * tables hold no per-person salary to leak.
+     * tables hold no per-person salary to leak. Only active employees count: someone made inactive
+     * while still banded and benched drops out of their band's headcount and cost.
      */
     @Transactional(readOnly = true)
     public BenchCost cost() {
-        List<UUID> benchedIds = benchRepository.findByActiveTrue().stream().map(BenchStatus::getEmployeeUserId).toList();
+        List<UUID> benchedIds = benchRepository.findActiveForActiveEmployees().stream().map(BenchStatus::getEmployeeUserId).toList();
         Map<UUID, UUID> bandOf = employeeBandRepository.findByEmployeeUserIdIn(benchedIds).stream()
                 .collect(Collectors.toMap(EmployeeCompensationBand::getEmployeeUserId, EmployeeCompensationBand::getBandId));
         Map<UUID, CompensationBand> bands = bandRepository.findAll().stream()
@@ -184,5 +228,9 @@ public class BenchReportService {
                 .sorted(Comparator.comparing(ProjectAllocation::getStartDate).reversed())
                 .map(a -> new AllocationOption(a.getId(), projectNames.get(a.getProjectId()),
                         a.getCapacityPercent(), a.getStartDate(), a.getEndDate())).toList();
+    }
+
+    private static String normalize(String skill) {
+        return skill == null ? "" : skill.trim().toLowerCase();
     }
 }

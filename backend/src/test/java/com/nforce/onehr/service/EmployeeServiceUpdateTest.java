@@ -42,7 +42,7 @@ class EmployeeServiceUpdateTest {
     @Mock private RoleRepository roleRepository;
     @Mock private EmployeeRepository employeeRepository;
     @Mock private EmployeeManagerHistoryRepository historyRepository;
-    @Mock private ManagerRoleSyncService managerRoleSyncService;
+    @Mock private com.nforce.onehr.security.EffectivePermissionService effectivePermissionService;
     @Mock private BusinessUnitRepository businessUnitRepository;
     @Mock private DepartmentRepository departmentRepository;
     @Mock private DesignationRepository designationRepository;
@@ -55,6 +55,10 @@ class EmployeeServiceUpdateTest {
     @Mock private LeaveService leaveService;
     @Mock private EmployeeCodeGenerator employeeCodeGenerator;
 
+    @Mock private org.springframework.context.ApplicationEventPublisher applicationEventPublisher;
+    @Mock com.nforce.onehr.service.revert.RevertJournal revertJournal;
+    @Mock ProbationService probationService;
+    @Mock private NotificationService notificationService;
     @InjectMocks private EmployeeService employeeService;
 
     private final UUID targetUserId = UUID.randomUUID();
@@ -105,6 +109,47 @@ class EmployeeServiceUpdateTest {
 
         assertEquals(currentLocation, targetEmployee.getLocation());
         assertEquals(currentLocationId.toString(), response.getLocationId());
+    }
+
+    @Test
+    void updateEmployee_tellsTheEmployeeOnceWithTheNewValues() {
+        UUID departmentId = UUID.randomUUID();
+        UUID designationId = UUID.randomUUID();
+        UUID unitId = UUID.randomUUID();
+        when(departmentRepository.findById(departmentId)).thenReturn(Optional.of(
+                com.nforce.onehr.entity.Department.builder().id(departmentId).name("Engineering").active(true).build()));
+        when(designationRepository.findById(designationId)).thenReturn(Optional.of(
+                com.nforce.onehr.entity.Designation.builder().id(designationId).title("Senior Engineer").active(true).build()));
+        when(businessUnitRepository.findById(unitId)).thenReturn(Optional.of(
+                com.nforce.onehr.entity.BusinessUnit.builder().id(unitId).name("Cloud").build()));
+        UpdateEmployeeRequest req = new UpdateEmployeeRequest();
+        req.setDepartmentId(departmentId);
+        req.setDesignationId(designationId);
+        req.setBusinessUnitId(unitId);
+        req.setEmploymentType("CONTRACT");
+        req.setWorkMode("REMOTE");
+
+        employeeService.updateEmployee(targetUserId, req, actorEmail);
+        employeeService.updateEmployee(targetUserId, req, actorEmail); // saved again unchanged: nothing more to say
+
+        verify(notificationService).send(targetUserId, "ACCOUNT", "Your profile was updated",
+                "Designation: Senior Engineer. Department: Engineering. Business unit: Cloud. Employment type: Contract. Work mode: Remote.",
+                "/profile");
+        org.mockito.Mockito.verifyNoMoreInteractions(notificationService);
+    }
+
+    @Test
+    void updateEmployee_businessUnitIsEmptiedOnlyWhenAsked() {
+        com.nforce.onehr.entity.BusinessUnit unit = com.nforce.onehr.entity.BusinessUnit.builder().id(UUID.randomUUID()).name("Cloud").build();
+        targetEmployee.setBusinessUnit(unit);
+
+        employeeService.updateEmployee(targetUserId, new UpdateEmployeeRequest(), actorEmail);
+        assertEquals(unit, targetEmployee.getBusinessUnit());
+
+        UpdateEmployeeRequest req = new UpdateEmployeeRequest();
+        req.setClearBusinessUnit(true);
+        employeeService.updateEmployee(targetUserId, req, actorEmail);
+        org.junit.jupiter.api.Assertions.assertNull(targetEmployee.getBusinessUnit());
     }
 
     @Test

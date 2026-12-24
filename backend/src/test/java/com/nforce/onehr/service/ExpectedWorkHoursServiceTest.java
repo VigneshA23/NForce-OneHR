@@ -95,6 +95,65 @@ class ExpectedWorkHoursServiceTest {
         return Employee.builder().userId(employeeId).fullName("Test Employee").shift(shift).build();
     }
 
+    // ── unaccountedDayShare: the part of a day approved leave leaves uncovered (No Attendance penalty) ──
+
+    private void stubApprovedLeave(LeaveRequest... leaves) {
+        when(leaveRequestRepository.findByEmployeeUserIdInAndStatusAndStartDateLessThanEqualAndEndDateGreaterThanEqual(
+                any(), any(), any(), any())).thenReturn(List.of(leaves));
+    }
+
+    private LeaveRequest.LeaveRequestBuilder leaveOn(LocalDate from, LocalDate to) {
+        return LeaveRequest.builder().employeeUserId(employeeId).startDate(from).endDate(to);
+    }
+
+    @Test
+    void unaccountedDayShare_isWholeWithNoLeave_halfWithAHalfDay_zeroWithAFullDay() {
+        Employee employee = employeeWithShift(nineHourShift);
+
+        stubApprovedLeave();
+        assertEquals(new BigDecimal("1.0000"), service.unaccountedDayShare(employee, date));
+
+        stubApprovedLeave(leaveOn(date, date).halfDay(true).build());
+        assertEquals(new BigDecimal("0.5000"), service.unaccountedDayShare(employee, date));
+
+        stubApprovedLeave(leaveOn(date.minusDays(1), date.plusDays(1)).build());
+        assertEquals(new BigDecimal("0.0000"), service.unaccountedDayShare(employee, date));
+    }
+
+    @Test
+    void unaccountedDayShare_halfDayEdgesOfARange_andBothHalvesTogether() {
+        Employee employee = employeeWithShift(nineHourShift);
+
+        // A range ending at midday on this date covers its first half only.
+        stubApprovedLeave(leaveOn(date.minusDays(2), date).endSession("FIRST_HALF").build());
+        assertEquals(new BigDecimal("0.5000"), service.unaccountedDayShare(employee, date));
+
+        // Morning and afternoon half days together cover the day.
+        stubApprovedLeave(leaveOn(date, date).halfDay(true).halfDaySession("FIRST_HALF").build(),
+                leaveOn(date, date).halfDay(true).halfDaySession("SECOND_HALF").build());
+        assertEquals(new BigDecimal("0.0000"), service.unaccountedDayShare(employee, date));
+    }
+
+    @Test
+    void unaccountedDayShare_quarterAndHourlyLeave() {
+        Employee employee = employeeWithShift(nineHourShift);
+
+        stubApprovedLeave(leaveOn(date, date).durationType(LeaveDurationType.QUARTER_DAY).build());
+        assertEquals(new BigDecimal("0.7500"), service.unaccountedDayShare(employee, date));
+
+        // 3h of a 9h shift.
+        stubApprovedLeave(leaveOn(date, date).durationType(LeaveDurationType.HOURLY).leaveHours(new BigDecimal("3")).build());
+        assertEquals(new BigDecimal("0.6667"), service.unaccountedDayShare(employee, date));
+    }
+
+    @Test
+    void unaccountedDayShare_hourlyLeaveWithNoShift_countsAsTheWholeDay() {
+        Employee employee = employeeWithShift(null);
+        stubApprovedLeave(leaveOn(date, date).durationType(LeaveDurationType.HOURLY).leaveHours(new BigDecimal("3")).build());
+
+        assertEquals(new BigDecimal("0.0000"), service.unaccountedDayShare(employee, date));
+    }
+
     @Test
     void noShift_returnsNull() {
         Employee noShift = employeeWithShift(null);
@@ -165,6 +224,33 @@ class ExpectedWorkHoursServiceTest {
 
         // 540 * 0.25 = 135 -> 540 - 135 = 405, same as the non-overnight 9-hour case.
         assertEquals(405L, service.adjustedExpectedMinutes(employee, date, quarterDay));
+    }
+
+    /** Effective shift hours: the allowed break comes off the start-to-end span (09:00-18:00, 60-min break = 8 h). */
+    @Test
+    void shiftWithBreak_returnsSpanMinusBreak() {
+        Shift s = Shift.builder().id(UUID.randomUUID()).name("With break").build();
+        shiftVersions.add(ShiftVersion.builder().shift(s).startTime(LocalTime.of(9, 0)).endTime(LocalTime.of(18, 0))
+                .breakMinutes(60).effectiveFrom(LocalDate.MIN).build());
+        Employee employee = employeeWithShift(s);
+
+        assertEquals(480L, service.shiftMinutes(employee, date));
+        // Hourly leave of 2 h then leaves 6 h expected.
+        LeaveRequest hourly = LeaveRequest.builder().employeeUserId(employeeId)
+                .startDate(date).endDate(date).durationType(LeaveDurationType.HOURLY)
+                .leaveHours(new BigDecimal("2")).build();
+        assertEquals(360L, service.adjustedExpectedMinutes(employee, date, hourly));
+    }
+
+    /** Overnight shifts take the break off the rolled-over span too (15:30-00:30, 30-min break = 8.5 h). */
+    @Test
+    void overnightShiftWithBreak_returnsSpanMinusBreak() {
+        Shift s = Shift.builder().id(UUID.randomUUID()).name("Overnight with break").build();
+        shiftVersions.add(ShiftVersion.builder().shift(s).startTime(LocalTime.of(15, 30)).endTime(LocalTime.of(0, 30))
+                .breakMinutes(30).effectiveFrom(LocalDate.MIN).build());
+        Employee employee = employeeWithShift(s);
+
+        assertEquals(510L, service.shiftMinutes(employee, date));
     }
 
     @Test

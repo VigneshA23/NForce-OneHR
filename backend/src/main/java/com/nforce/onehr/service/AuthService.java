@@ -8,6 +8,7 @@ import com.nforce.onehr.repository.EmployeeRepository;
 import com.nforce.onehr.repository.UserRepository;
 import com.nforce.onehr.security.JwtTokenProvider;
 import com.nforce.onehr.util.RoleUtils;
+import com.nforce.onehr.util.TemporaryPassword;
 import com.nforce.onehr.validation.PasswordPolicy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -18,7 +19,6 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -28,8 +28,6 @@ import java.time.Instant;
 @Slf4j
 public class AuthService {
 
-    private static final SecureRandom RANDOM = new SecureRandom();
-
     private final UserRepository userRepository;
     private final EmployeeRepository employeeRepository;
     private final JwtTokenProvider jwtTokenProvider;
@@ -38,6 +36,7 @@ public class AuthService {
     private final EmailService emailService;
     private final NotificationService notificationService;
     private final Clock clock;
+    private final ExitAccessService exitAccessService;
 
     private static final String GENERIC_CRED_ERROR = "Invalid credentials";
     private static final int MAX_FAILED_ATTEMPTS = 7;
@@ -49,7 +48,13 @@ public class AuthService {
     // the transaction when the method exits via one of these exceptions.
     @Transactional(noRollbackFor = {BadCredentialsException.class, AccountLockedException.class})
     public LoginResponse login(LoginRequest request, String ipAddress, String userAgent) {
-        User user = userRepository.findByEmail(request.getEmail().toLowerCase().trim()).orElse(null);
+        String loginId = request.getEmail().toLowerCase().trim();
+        User user = userRepository.findByEmail(loginId).orElse(null);
+        if (user == null) {
+            // An ex-employee signs in with their personal email (US-E13); the work account is the same user.
+            java.util.List<com.nforce.onehr.entity.Employee> exited = employeeRepository.findExitedByPersonalEmail(loginId);
+            if (exited.size() == 1) user = exited.get(0).getUser();
+        }
 
         if (user != null && isCurrentlyLocked(user)) {
             throw new AccountLockedException(user.getEmail(), user.getLockedUntil());
@@ -73,6 +78,12 @@ public class AuthService {
             throw new DisabledException("Account has been deactivated");
         }
 
+        java.time.LocalDateTime exitedAt = employeeRepository.findExitedAt(user.getId());
+        if (exitedAt != null && exitAccessService.accessExpired(exitedAt)) {
+            auditService.log(user.getId(), "LOGIN_BLOCKED", user.getId());
+            throw new DisabledException("Your post-exit access period has ended");
+        }
+
         user.setFailedLoginAttempts(0);
         user.setLockedUntil(null);
         userRepository.save(user);
@@ -81,7 +92,7 @@ public class AuthService {
                 user.getEmail(), user.isMustChangePassword(), user.getTokenVersion(), request.isRememberMe());
         auditService.log(user.getId(), "LOGIN_SUCCESS", user.getId());
 
-        String roleCode = RoleUtils.primaryRoleCode(user.getRoles(), "EMPLOYEE");
+        String roleCode = exitedAt != null ? ExitAccessService.EX_EMPLOYEE_ROLE : RoleUtils.primaryRoleCode(user.getRoles(), "EMPLOYEE");
         String fullName = employeeRepository.findById(user.getId())
                 .map(com.nforce.onehr.entity.Employee::getFullName)
                 .orElse(user.getEmail());
@@ -224,9 +235,12 @@ public class AuthService {
             throw new DisabledException("This account has been deactivated. Please contact your HR administrator");
         }
 
-        String tempPassword = generateTempPassword();
+        String tempPassword = TemporaryPassword.generate();
         user.updatePasswordHash(passwordEncoder.encode(tempPassword));
         user.setMustChangePassword(true);
+        // The emailed password has to work straight away, so a reset also ends a lockout. That gives whoever was guessing
+        // no advantage: the password they were guessing at is gone and the new one is random (see TemporaryPassword).
+        user.clearLoginLock();
         // Invalidates any JWT issued under the old password (see JwtAuthenticationFilter).
         user.setTokenVersion(user.getTokenVersion() + 1);
         user.setTokenVersionReason("PASSWORD_CHANGED");
@@ -250,8 +264,4 @@ public class AuthService {
                 .build();
     }
 
-    private String generateTempPassword() {
-        int digits = 100000 + RANDOM.nextInt(900000);
-        return "OneHR@" + digits;
-    }
 }

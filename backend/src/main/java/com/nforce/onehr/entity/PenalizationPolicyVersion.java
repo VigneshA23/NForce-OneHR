@@ -121,6 +121,34 @@ public class PenalizationPolicyVersion {
     @Builder.Default
     private boolean laPenaliseWhenCausedByMissingLogEnabled = false;
 
+    // ── PN-05 Early Going (V320) ──
+    @Column(name = "early_going_enabled", nullable = false)
+    @Builder.Default
+    private boolean earlyGoingEnabled = false;
+    @Column(name = "eg_grace_period_minutes")
+    private Integer egGracePeriodMinutes;
+    @Column(name = "eg_exempt_count")
+    private Integer egExemptCount;
+    @Column(name = "eg_exempt_period")
+    private String egExemptPeriod;
+    @Column(name = "eg_deduction_days")
+    private BigDecimal egDeductionDays;
+    @Column(name = "eg_deduction_per_shifts")
+    private Integer egDeductionPerShifts;
+
+    // ── PN-05 Excess Break (V320) ──
+    @Column(name = "excess_break_enabled", nullable = false)
+    @Builder.Default
+    private boolean excessBreakEnabled = false;
+    @Column(name = "eb_max_break_minutes")
+    private Integer ebMaxBreakMinutes;
+    @Column(name = "eb_exempt_count")
+    private Integer ebExemptCount;
+    @Column(name = "eb_exempt_period")
+    private String ebExemptPeriod;
+    @Column(name = "eb_deduction_days")
+    private BigDecimal ebDeductionDays;
+
     // ── Work Hours Shortage ──
     @Column(name = "work_hours_shortage_enabled", nullable = false)
     @Builder.Default
@@ -180,6 +208,26 @@ public class PenalizationPolicyVersion {
 
     @Column(name = "buffer_period_days")
     private Integer bufferPeriodDays;
+
+    // ── PN-03 early warnings (V317) - off by default; see EarlyWarningService ──
+    @Column(name = "ew_enabled", nullable = false)
+    @Builder.Default
+    private boolean ewEnabled = false;
+    @Column(name = "ew_late_arrival_enabled", nullable = false)
+    @Builder.Default
+    private boolean ewLateArrivalEnabled = true;
+    @Column(name = "ew_missing_logs_enabled", nullable = false)
+    @Builder.Default
+    private boolean ewMissingLogsEnabled = true;
+    @Column(name = "ew_shortage_enabled", nullable = false)
+    @Builder.Default
+    private boolean ewShortageEnabled = true;
+    @Column(name = "ew_exempt_remaining", nullable = false)
+    @Builder.Default
+    private int ewExemptRemaining = 1;
+    @Column(name = "ew_shortage_margin_percent", nullable = false)
+    @Builder.Default
+    private BigDecimal ewShortageMarginPercent = BigDecimal.TEN;
 
     @Column(name = "notice_period_forces_lop_enabled", nullable = false)
     @Builder.Default

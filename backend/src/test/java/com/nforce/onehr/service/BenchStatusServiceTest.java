@@ -53,6 +53,7 @@ class BenchStatusServiceTest {
     @Mock private AuditService auditService;
     @Mock private AuditSnapshotSerializer snapshotSerializer;
     @Mock private BenchAgingService agingService;
+    @Mock private NotificationService notificationService;
 
     private BenchStatusService service;
 
@@ -63,7 +64,7 @@ class BenchStatusServiceTest {
     @BeforeEach
     void setUp() {
         service = new BenchStatusService(benchRepository, employeeRepository, userRepository, allocationRepository,
-                projectRepository, directReportScopeService, auditService, snapshotSerializer, agingService);
+                projectRepository, directReportScopeService, auditService, snapshotSerializer, agingService, notificationService);
         User actor = new User();
         actor.setId(actorId);
         employee = Employee.builder().userId(employeeId).fullName("Asha Rao").build();
@@ -98,9 +99,51 @@ class BenchStatusServiceTest {
     }
 
     @Test
+    void start_tellsTheEmployee() {
+        service.start(ACTOR_EMAIL, request(null));
+        verify(notificationService, times(1)).send(eq(employeeId), eq("BENCH_STARTED"), any(), any(), eq("/bench-opportunities"));
+    }
+
+    @Test
     void start_keepsAnExplicitStartDate() {
         LocalDate explicit = LocalDate.of(2026, 9, 1);
         assertEquals(explicit, service.start(ACTOR_EMAIL, request(explicit)).getStartDate());
+    }
+
+    @Test
+    void start_rejectsADateBeforeTheEmployeeJoined() {
+        employee.setJoiningDate(LocalDate.of(2026, 12, 24));
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> service.start(ACTOR_EMAIL, request(LocalDate.of(2026, 12, 23))));
+
+        assertEquals("Bench cannot start before the employee's date of joining (24 Dec 2026)", e.getMessage());
+        verify(benchRepository, never()).save(any());
+        verifyNoInteractions(auditService, notificationService);
+    }
+
+    @Test
+    void start_acceptsTheJoiningDateItself() {
+        LocalDate joined = LocalDate.of(2026, 12, 24);
+        employee.setJoiningDate(joined);
+
+        assertEquals(joined, service.start(ACTOR_EMAIL, request(joined)).getStartDate());
+    }
+
+    @Test
+    void start_withoutADate_isRejectedForSomeoneWhoHasNotJoinedYet() {
+        employee.setJoiningDate(LocalDate.now().plusDays(5));
+
+        assertThrows(IllegalArgumentException.class, () -> service.start(ACTOR_EMAIL, request(null)));
+    }
+
+    @Test
+    void start_checksTheThresholdNotificationImmediately() {
+        // ONEHR-729: a back-dated mark must not wait for the nightly job to notify the manager.
+        service.start(ACTOR_EMAIL, request(LocalDate.now().minusDays(40)));
+
+        verify(agingService).notifyThresholdCrossings(argThat(l -> l.size() == 1
+                && l.get(0).getEmployeeUserId().equals(employeeId)), eq(LocalDate.now()));
     }
 
     @Test
@@ -143,6 +186,7 @@ class BenchStatusServiceTest {
         EndBenchRequest req = new EndBenchRequest();
         req.setEndDate(LocalDate.of(2026, 9, 1));
         req.setCloseReason(BenchCloseReason.OTHER);
+        req.setCloseNote("n/a");
 
         assertThrows(IllegalArgumentException.class, () -> service.end(ACTOR_EMAIL, bench.getId(), req));
     }
@@ -236,6 +280,64 @@ class BenchStatusServiceTest {
         verifyNoInteractions(auditService);
     }
 
+    @Test
+    void end_closeReasonOther_needsANote() {
+        BenchStatus bench = activeBench(employeeId, LocalDate.of(2026, 9, 1));
+        when(benchRepository.findById(bench.getId())).thenReturn(Optional.of(bench));
+        EndBenchRequest req = new EndBenchRequest();
+        req.setCloseReason(BenchCloseReason.OTHER);
+        req.setCloseNote("   ");
+
+        assertThrows(IllegalArgumentException.class, () -> service.end(ACTOR_EMAIL, bench.getId(), req));
+        assertTrue(bench.isActive());
+        verifyNoInteractions(auditService);
+    }
+
+    @Test
+    void end_recordsTheNoteAndDurationInTheAuditSnapshot() {
+        BenchStatus bench = activeBench(employeeId, LocalDate.now().minusDays(10));
+        when(benchRepository.findById(bench.getId())).thenReturn(Optional.of(bench));
+        when(snapshotSerializer.toJson(any())).thenReturn("before", "after");
+        EndBenchRequest req = new EndBenchRequest();
+        req.setCloseReason(BenchCloseReason.OTHER);
+        req.setCloseNote("Moved to a client site");
+
+        BenchStatusResponse res = service.end(ACTOR_EMAIL, bench.getId(), req);
+
+        org.mockito.ArgumentCaptor<java.util.Map<String, Object>> fields = org.mockito.ArgumentCaptor.forClass(java.util.Map.class);
+        verify(snapshotSerializer, times(2)).toJson(fields.capture());
+        java.util.Map<String, Object> after = fields.getAllValues().get(1);
+        assertEquals("Moved to a client site", after.get("closeNote"));
+        assertEquals(10L, after.get("durationDays"));
+        assertEquals("Moved to a client site", res.getCloseNote());
+        assertEquals(10L, res.getDurationDays());
+    }
+
+    @Test
+    void history_listsEndedEpisodesWithDuration() {
+        BenchStatus ended = activeBench(employeeId, LocalDate.of(2026, 10, 20));
+        ended.setActive(false);
+        ended.setEndDate(LocalDate.of(2026, 11, 25));
+        ended.setCloseReason(BenchCloseReason.RESIGNED);
+        ended.setCloseNote("Notice served");
+        when(benchRepository.findByActiveFalseOrderByEndDateDescStartDateDesc()).thenReturn(List.of(ended));
+        when(employeeRepository.findAllById(any())).thenReturn(List.of(employee));
+
+        var rows = service.history();
+
+        assertEquals(1, rows.size());
+        assertEquals(36L, rows.get(0).durationDays());
+        assertEquals(BenchCloseReason.RESIGNED, rows.get(0).closeReason());
+        assertEquals("Notice served", rows.get(0).closeNote());
+    }
+
+    @Test
+    void history_isEmptyWhenNothingHasEnded() {
+        when(benchRepository.findByActiveFalseOrderByEndDateDescStartDateDesc()).thenReturn(List.of());
+
+        assertTrue(service.history().isEmpty());
+    }
+
     // ---- US-A02 ----
 
     @Test
@@ -250,10 +352,10 @@ class BenchStatusServiceTest {
     void teamBench_queriesOnlyTheCallersDirectReports() {
         UUID reportId = UUID.randomUUID();
         when(directReportScopeService.directReportIds(ACTOR_EMAIL)).thenReturn(Set.of(reportId));
-        when(benchRepository.findByActiveTrueAndEmployeeUserIdIn(Set.of(reportId))).thenReturn(List.of());
+        when(benchRepository.findActiveForActiveEmployeesIn(Set.of(reportId))).thenReturn(List.of());
 
         assertTrue(service.teamBench(ACTOR_EMAIL).isEmpty());
-        verify(benchRepository).findByActiveTrueAndEmployeeUserIdIn(Set.of(reportId));
+        verify(benchRepository).findActiveForActiveEmployeesIn(Set.of(reportId));
     }
 
     @Test
@@ -262,7 +364,7 @@ class BenchStatusServiceTest {
         UUID longId = UUID.randomUUID();
         UUID projectId = UUID.randomUUID();
         when(directReportScopeService.directReportIds(ACTOR_EMAIL)).thenReturn(Set.of(shortId, longId));
-        when(benchRepository.findByActiveTrueAndEmployeeUserIdIn(any())).thenReturn(List.of(
+        when(benchRepository.findActiveForActiveEmployeesIn(any())).thenReturn(List.of(
                 activeBench(shortId, LocalDate.now().minusDays(3)),
                 activeBench(longId, LocalDate.now().minusDays(40))));
         when(employeeRepository.findAllById(any())).thenReturn(List.of(

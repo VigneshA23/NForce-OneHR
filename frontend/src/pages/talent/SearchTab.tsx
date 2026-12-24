@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { usePaged } from '../../components/usePaged';
-import { TablePagination } from '../../components/TablePagination';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { clampPage, TablePagination } from '../../components/TablePagination';
 import { Search, X, Award, Bookmark, Trash2, Sparkles } from 'lucide-react';
 import { PersonAvatar } from '../../components/PersonCell';
 import { useAuthStore } from '../../store/authStore';
@@ -41,7 +40,13 @@ export function SearchTab() {
   const [learningStatus, setLearningStatus] = useState('');
 
   const [results, setResults] = useState<TalentSearchResultItem[] | null>(null);
-  const resPaged = usePaged(results ?? []);
+  // The server pages the matches: `total` is every match, `results` only the page on screen, and page
+  // changes repeat the search that was run, not filters edited since.
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
+  const lastRequest = useRef<TalentSearchRequest | null>(null);
+  const searchSeq = useRef(0);
   const [searching, setSearching] = useState(false);
   const [saveName, setSaveName] = useState('');
 
@@ -75,15 +80,23 @@ export function SearchTab() {
     };
   }
 
-  async function runSearch(req?: TalentSearchRequest) {
+  async function runSearch(req: TalentSearchRequest = buildRequest(), toPage = 1, size = pageSize) {
+    const seq = ++searchSeq.current;
+    lastRequest.current = req;
     setSearching(true);
     try {
-      const res = await talentSearchApi.search(token, req ?? buildRequest());
+      const res = await talentSearchApi.search(token, { ...req, page: toPage - 1, size });
+      if (seq !== searchSeq.current) return; // a newer search is on its way
+      // The list got shorter since the last page was opened: step back to its new last page.
+      if (res.items.length === 0 && res.totalElements > 0) { await runSearch(req, clampPage(toPage, res.totalElements, size), size); return; }
       setResults(res.items);
+      setTotal(res.totalElements);
+      setPage(clampPage(toPage, res.totalElements, size));
+      setPageSize(size);
     } catch (e) {
-      showToast('error', e instanceof Error ? e.message : 'Search failed');
+      if (seq === searchSeq.current) showToast('error', e instanceof Error ? e.message : 'Search failed');
     } finally {
-      setSearching(false);
+      if (seq === searchSeq.current) setSearching(false);
     }
   }
 
@@ -116,7 +129,8 @@ export function SearchTab() {
     setDepartment(s.query.department ?? '');
     setLocation(s.query.location ?? '');
     setManagerName(s.query.managerName ?? '');
-    setLearningStatus(s.query.learningStatus ?? '');
+    // "Not Started" is how a Planned entry is shown; searches saved earlier hold the label.
+    setLearningStatus(s.query.learningStatus === 'Not Started' ? 'Planned' : s.query.learningStatus ?? '');
     runSearch(s.query);
   }
 
@@ -183,7 +197,7 @@ export function SearchTab() {
           <input value={managerName} onChange={e => setManagerName(e.target.value)} placeholder="Manager name" style={inputStyle} />
           <select value={learningStatus} onChange={e => setLearningStatus(e.target.value)} style={inputStyle}>
             <option value="">Learning status: any</option>
-            <option value="Not Started">Not Started</option>
+            <option value="Planned">Not Started</option>
             <option value="In Progress">In Progress</option>
             <option value="Completed">Completed</option>
           </select>
@@ -224,12 +238,12 @@ export function SearchTab() {
       {results !== null && (
         <div style={{ ...card, overflow: 'hidden' }}>
           <div style={{ padding: '14px 20px', borderBottom: '1px solid var(--line)', background: 'linear-gradient(90deg, color-mix(in srgb, var(--brand) 9%, var(--panel)), var(--panel))', fontSize: 15, fontWeight: 800, color: 'var(--txt)' }}>
-            {results.length} matching employee{results.length === 1 ? '' : 's'}
+            {total} matching employee{total === 1 ? '' : 's'}
           </div>
           {results.length === 0 ? (
             <div style={{ padding: 30, textAlign: 'center', color: 'var(--txt-dim)', fontSize: 13 }}>No employees match these filters.</div>
           ) : (
-            resPaged.pageRows.map((r, i) => (
+            results.map((r, i) => (
               <div key={r.employeeUserId} className="nf-dir-row" style={{ cursor: 'default', borderTop: i === 0 ? 'none' : '1px solid var(--line)' }}>
                 <PersonAvatar userId={r.employeeUserId} name={r.employeeName} size={40} />
                 <div style={{ flex: '0 0 220px', minWidth: 0 }}>
@@ -249,7 +263,9 @@ export function SearchTab() {
               </div>
             ))
           )}
-          <TablePagination {...resPaged.pagerProps} noun="employees" />
+          <TablePagination page={page} pageSize={pageSize} total={total} noun="employees"
+            onPageChange={p => runSearch(lastRequest.current ?? undefined, p)}
+            onPageSizeChange={s => runSearch(lastRequest.current ?? undefined, 1, s)} />
         </div>
       )}
     </div>

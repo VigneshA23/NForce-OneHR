@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Sparkles, Check, Pencil, RotateCcw, Briefcase, Search, ChevronDown, IdCard, Mail, MapPin, GraduationCap, ShieldCheck, UserRound, FileText } from 'lucide-react';
+import { X, Sparkles, Check, Pencil, RotateCcw, Briefcase, Search, ChevronDown, IdCard, Mail, MapPin, GraduationCap, ShieldCheck, UserRound, FileText, Eye, EyeOff } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { ProfileData } from '../../api/profile';
 import './profilePolish.css';
@@ -263,6 +263,57 @@ export function ReadField({ label, value }: { label: string; value: string | nul
   );
 }
 
+/** How long a revealed value stays on screen before it hides itself again. */
+const REVEAL_MS = 30_000;
+
+/**
+ * A read-only field that shows its value masked, with an eye button that reveals the real one. The caller supplies
+ * {@code onReveal}, which fetches the full value (and is recorded server-side); pressing the eye again, or waiting
+ * {@link REVEAL_MS}, hides it. Nothing is fetched until the eye is pressed.
+ */
+export function MaskedReadField({ label, masked, onReveal }: {
+  label: string;
+  masked: string | null | undefined;
+  onReveal: () => Promise<string | null | undefined>;
+}) {
+  const [shown, setShown] = useState<string | null>(null); // null = hidden
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    if (shown === null) return;
+    const t = setTimeout(() => setShown(null), REVEAL_MS);
+    return () => clearTimeout(t);
+  }, [shown]);
+
+  async function toggle() {
+    if (shown !== null) { setShown(null); return; }
+    setBusy(true); setFailed(false);
+    try { setShown((await onReveal()) ?? ''); }
+    catch { setFailed(true); }
+    finally { setBusy(false); }
+  }
+
+  const value = shown ?? masked;
+  const visible = shown !== null;
+  return (
+    <div className="nf-ps-field">
+      <div className="nf-ps-label">{label}</div>
+      <div className={`nf-ps-value${value ? '' : ' is-empty'}`} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <span style={{ minWidth: 0, flex: 1 }}>{value || 'Not set'}</span>
+        {masked && (
+          <button type="button" onClick={toggle} disabled={busy} aria-pressed={visible}
+            aria-label={visible ? `Hide ${label}` : `Show ${label}`} title={visible ? 'Hide' : 'Show'}
+            style={{ background: 'none', border: 'none', padding: 4, borderRadius: 6, cursor: busy ? 'wait' : 'pointer', color: 'var(--txt-dim)', display: 'inline-flex', flexShrink: 0 }}>
+            {visible ? <EyeOff size={16} /> : <Eye size={16} />}
+          </button>
+        )}
+      </div>
+      {failed && <div role="alert" style={{ marginTop: 4, fontSize: 11.5, color: 'var(--risk)' }}>Couldn't load this value. Try again.</div>}
+    </div>
+  );
+}
+
 export const INPUT_STYLE: React.CSSProperties = {
   width: '100%', boxSizing: 'border-box',
   background: 'var(--raised)', border: '1px solid var(--line2)',
@@ -281,7 +332,7 @@ export function FieldLabel({ children }: { children: React.ReactNode }) {
 // keystroke — long enough to read, short enough to not linger once the person's moved on.
 const REJECT_HINT_MS = 2000;
 
-export function EditField({ label, value, onChange, type = 'text', placeholder, error, filter, filterHint }: {
+export function EditField({ label, value, onChange, type = 'text', placeholder, error, filter, filterHint, max }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
@@ -294,6 +345,7 @@ export function EditField({ label, value, onChange, type = 'text', placeholder, 
   // rather than the input silently ignoring what was typed.
   filter?: (v: string) => string;
   filterHint?: string;
+  max?: string;
 }) {
   const [showHint, setShowHint] = useState(false);
   const hintTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -312,7 +364,7 @@ export function EditField({ label, value, onChange, type = 'text', placeholder, 
   return (
     <div>
       <FieldLabel>{label}</FieldLabel>
-      <input type={type} value={value} onChange={e => handleChange(e.target.value)} placeholder={placeholder}
+      <input type={type} value={value} max={max} onChange={e => handleChange(e.target.value)} placeholder={placeholder}
         style={{ ...INPUT_STYLE, ...(error ? { borderColor: 'var(--risk)' } : {}) }} />
       {error ? (
         <div style={{ fontSize: 11, color: 'var(--risk)', marginTop: 4 }}>{error}</div>
@@ -471,9 +523,10 @@ export function SearchableSelectField({ label, value, onChange, options, placeho
           onFocus={() => !disabled && setOpen(true)}
           placeholder={placeholder}
           disabled={disabled}
+          className="nf-ss-input"
           style={{ ...INPUT_STYLE, paddingLeft: 30, paddingRight: 28, opacity: disabled ? 0.6 : 1, cursor: disabled ? 'not-allowed' : 'text' }}
         />
-        <ChevronDown size={13} style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--txt-dim)', pointerEvents: 'none' }} aria-hidden />
+        <ChevronDown className="nf-ss-chev" size={13} style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--txt-dim)', pointerEvents: 'none' }} aria-hidden />
       </div>
       {open && anchorRect && createPortal(
         <div ref={listRef} style={dropdownPlacement(anchorRect)}>
@@ -507,7 +560,7 @@ export function SearchableSelectField({ label, value, onChange, options, placeho
 // max-height shrunk to whatever space the chosen side actually has so it never runs off-screen.
 // zIndex sits above EditModal's overlay (600). Only the list scrolls — it lives outside the
 // modal, so the modal body never grows a second scrollbar next to it.
-function dropdownPlacement(anchor: DOMRect): React.CSSProperties {
+export function dropdownPlacement(anchor: DOMRect): React.CSSProperties {
   const GAP = 4, MARGIN = 8, FULL_HEIGHT = 220, MIN_HEIGHT = 96;
   const below = window.innerHeight - anchor.bottom - GAP - MARGIN;
   const above = anchor.top - GAP - MARGIN;
@@ -555,8 +608,10 @@ function editModalIcon(title: string): LucideIcon {
 // My Profile section modal (Primary Details, Contact, Addresses, Education, Identity &
 // Statutory) is built from this, following the same overlay pattern PhotoModal/AvatarPickerModal
 // already established in this file.
-export function EditModal({ title, onClose, onSave, saving, saveDisabled, children, width = 560 }: {
+export function EditModal({ title, subtitle = 'Update this section. Your changes are saved to your profile.', onClose, onSave, saving, saveDisabled, children, width = 560 }: {
   title: string;
+  /** Say it here when saving does something other than update the person's own profile at once. */
+  subtitle?: string;
   onClose: () => void;
   onSave: () => void;
   saving: boolean;
@@ -590,7 +645,7 @@ export function EditModal({ title, onClose, onSave, saving, saveDisabled, childr
           <span className="nf-pm-ico"><Icon size={20} /></span>
           <div className="nf-pm-titles">
             <div className="nf-pm-title">{title}</div>
-            <div className="nf-pm-sub">Update this section. Your changes are saved to your profile.</div>
+            <div className="nf-pm-sub">{subtitle}</div>
           </div>
           <button onClick={onClose} aria-label="Close" className="nf-pm-x"><X size={16} /></button>
         </div>

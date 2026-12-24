@@ -87,7 +87,8 @@ public class EmployeeLearningEntryService {
         entity.setProvider(trimOrNull(req.getProvider()));
         entity.setStartDate(req.getStartDate());
         entity.setCompletedDate(req.getCompletedDate());
-        entity.setSkillsDeveloped(toCsv(req.getSkillsDeveloped()));
+        // Left out of the request = not edited; an empty list clears it.
+        if (req.getSkillsDeveloped() != null) entity.setSkillsDeveloped(toCsv(req.getSkillsDeveloped()));
         entity.setCertificateName(trimOrNull(req.getCertificateName()));
         entity.setCertificateIssueDate(req.getCertificateIssueDate());
         entity.setCertificateExpiryDate(req.getCertificateExpiryDate());

@@ -5,8 +5,8 @@ import {
   Shield, User, LogOut, Menu, X as CloseIcon,
   Clock as ClockIcon, ArrowRight,
 } from 'lucide-react';
-import { NAV, ALL_NAV_ITEMS, toShellRole, isNavItemDisabled, navItemDisplayPhase, type Role, type NavItem } from '../lib/nav.config';
-import { customRoleNavItems, isNavItemVisible } from '../lib/permissions';
+import { ALL_NAV_ITEMS, toShellRole, isNavItemDisabled, navItemDisplayPhase, pathBelongsTo, type Role, type NavItem } from '../lib/nav.config';
+import { accessReady, canAccessPath, visibleNavItems as computeVisibleNavItems } from '../lib/access';
 import { meApi } from '../api/me';
 import { AccessDenied } from './AccessDenied';
 import { searchApi, type SearchResultItem as ApiSearchResultItem, type SearchGroup } from '../api/search';
@@ -15,6 +15,7 @@ import { useAuthStore } from '../store/authStore';
 import { BrandMark } from './BrandMark';
 import { notificationsApi } from '../api/notifications';
 import { publishNewNotifications, subscribeToNewNotifications } from '../lib/notificationEvents';
+import { showBrowserAlerts } from '../lib/browserAlerts';
 import { KudosCelebrationToast, type KudosCelebrationItem } from './KudosCelebrationToast';
 import { NotificationToast, type NotificationToastItem } from './NotificationToast';
 import { authApi } from '../api/auth';
@@ -28,6 +29,7 @@ import { EmployeeAvatar } from './EmployeeAvatar';
 import { WorkAnniversaryOverlay } from './WorkAnniversaryOverlay';
 import { getAnniversaryYears, hasShownAnniversaryThisYear, markAnniversaryShown } from '../lib/workAnniversary';
 import { BirthdayCelebrationOverlay } from './BirthdayCelebrationOverlay';
+import { tidyDashes } from '../lib/richText';
 import { isBirthdayToday, localDateKey, hasShownBirthdayToday, markBirthdayShown } from '../lib/birthday';
 import { useAccentColor, ACCENT_BAND_POSITION_X } from '../lib/accentColor';
 import sidebarDecoration from '../assets/sidebar-decoration.png';
@@ -177,6 +179,9 @@ export function Shell() {
   // state never affects rendering at tablet/desktop widths.
   const [navOpen, setNavOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  // The shell mounts right after the sign-in click/Enter; a click event still in flight from that gesture
+  // must not be able to toggle the profile menu open.
+  const shellMountedAt = useRef(Date.now());
 
   // ── Global search ────────────────────────────────────────────────────────────
   const [searchQuery, setSearchQuery] = useState('');
@@ -198,21 +203,22 @@ export function Shell() {
   const email       = storeUser?.email || '';
   const name        = storeUser?.fullName || email || 'User';
   const permissions = useAuthStore((s) => s.permissions);
+  const accessCatalogue = useAuthStore((s) => s.accessCatalogue);
+  // Set when the page-requirements fetch fails, so the user sees why nothing renders instead of a blank page.
+  const [accessLoadFailed, setAccessLoadFailed] = useState(false);
 
-  // NAV[role] plus any gated items this user's custom roles grant (see customRoleNavItems) — a
-  // custom-role holder's primary role is usually Employee, whose curated nav lists no admin items.
-  const extraNavItems = useMemo(() => customRoleNavItems(NAV[role], permissions), [role, permissions]);
-  const navItems = useMemo(() => [...NAV[role], ...extraNavItems], [role, extraNavItems]);
-  // Narrows the role's full candidate list down to what this user's live permissions actually
-  // grant — a plain membership check per item (see isNavItemVisible), not a re-derivation of role
-  // logic. Search suggestions and the sidebar both use this filtered set; `current` below still
-  // matches against the FULL navItems so a denied route is recognized (and its label available)
-  // rather than falling through to an unrelated item.
-  const visibleNavItems = useMemo(
-    () => navItems.filter((n) => isNavItemVisible(n, permissions)),
-    [navItems, permissions]
-  );
-  const isItemVisible = useCallback((n: NavItem) => isNavItemVisible(n, permissions), [permissions]);
+  // Every module this user may open — decided purely by their effective permissions and the backend's
+  // page-requirements catalogue (lib/access.ts), never by the name of a role. A person with no extra role,
+  // a built-in role and a custom role all go through the same rule. Search suggestions and the sidebar use
+  // this set; `current` below also looks at the full list so a denied route still has a label.
+  const ready = accessReady(permissions, accessCatalogue);
+  // US-E13: an ex-employee sees only My Finances (payslips, tax forms) and Exit (documents); the API enforces the same with 403s.
+  const isExEmployee = permissions?.primaryRole === 'EX_EMPLOYEE';
+  const navItems = useMemo(() => {
+    const all = computeVisibleNavItems(permissions, accessCatalogue);
+    return isExEmployee ? ALL_NAV_ITEMS.filter((i) => i.key === 'myfinances' || i.key === 'exit') : all;
+  }, [permissions, accessCatalogue, isExEmployee]);
+  const visibleNavItems = navItems;
   // My Profile is reached via the avatar dropdown (below), not a sidebar module, so it has no
   // entry in NAV — without this, the lookup below would silently fall back to navItems[0] and
   // both the topbar title and the sidebar's active-item highlight would show "Home" instead.
@@ -224,12 +230,12 @@ export function Shell() {
   // Directory — the closest existing section this view actually belongs to — while `label`
   // independently overrides what the topbar displays; SidebarNav and the topbar title read
   // different fields off this same object, so they don't have to agree.
-  const current: NavItem = navItems.find((n) => location.pathname.startsWith(n.path))
+  const current: NavItem = navItems.find((n) => pathBelongsTo(location.pathname, n.path))
     ?? (location.pathname.startsWith('/profile/')
       ? { key: 'directory', label: 'Employee Profile', icon: User, phase: 1, path: '/profile' }
       : location.pathname.startsWith('/profile')
         ? { key: 'profile', label: 'My Profile', icon: User, phase: 1, path: '/profile' }
-        : navItems[0]);
+        : ALL_NAV_ITEMS.find((n) => pathBelongsTo(location.pathname, n.path)) ?? navItems[0] ?? ALL_NAV_ITEMS[0]);
   // Looked up against ALL_NAV_ITEMS (every role's items, not just this one's NAV[role]) — a path
   // this role's own array doesn't even mention (e.g. an Employee directly visiting /organization,
   // a key only HR Admin/Super Admin ever see in their nav) must still be checked, or it would
@@ -237,8 +243,14 @@ export function Shell() {
   // above (not in ALL_NAV_ITEMS) or a path no role's nav mentions at all (falls through exactly
   // as before). Backend @PreAuthorize is still the real enforcement regardless of this check; this
   // only stops the page component from mounting at all on a denied direct-URL visit.
-  const globalMatch = ALL_NAV_ITEMS.find((n) => location.pathname.startsWith(n.path));
-  const deniedByPermission = globalMatch != null && !isNavItemVisible(globalMatch, permissions);
+  // The decision is the catalogue's route table (lib/access.ts canAccessPath): a page not listed there is
+  // baseline self-service. Until both permissions and the catalogue have loaded nothing is mounted, so a
+  // restricted page can never flash up for a user who may not open it.
+  const exAllowedPath = location.pathname.startsWith('/myfinances') || location.pathname.startsWith('/exit');
+  useEffect(() => {
+    if (ready && isExEmployee && !exAllowedPath) navigate('/myfinances', { replace: true });
+  }, [ready, isExEmployee, exAllowedPath, navigate]);
+  const deniedByPermission = ready && (!canAccessPath(location.pathname, permissions, accessCatalogue) || (isExEmployee && !exAllowedPath));
 
   type FlatResult =
     | { kind: 'nav'; item: NavItem }
@@ -361,6 +373,13 @@ export function Shell() {
   // route-level AccessDenied check above; the persisted copy from a previous session covers the
   // instant-of-reload gap before this resolves (see authStore's own comment on that tradeoff).
   const setPermissions = useAuthStore((s) => s.setPermissions);
+  const setAccessCatalogue = useAuthStore((s) => s.setAccessCatalogue);
+  // Which pages need which permission — static per release, so fetched once per token.
+  useEffect(() => {
+    if (!token) return;
+    setAccessLoadFailed(false);
+    meApi.getAccessCatalogue(token).then(setAccessCatalogue).catch(() => setAccessLoadFailed(true));
+  }, [token, setAccessCatalogue]);
   useEffect(() => {
     if (!token) return;
     const refresh = () => { meApi.getPermissions(token).then(setPermissions).catch(() => {}); };
@@ -496,6 +515,9 @@ export function Shell() {
     return () => clearInterval(id);
   }, [pollNotifications]);
 
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
+
   // "A teammate appreciated you" celebration — reacts to whatever the poll above just found,
   // same as AttendancePage/LeavePage/MyRequestsPage already do via this same pub/sub, except
   // this lives in Shell (the root layout) so it fires no matter which page is currently open.
@@ -504,6 +526,7 @@ export function Shell() {
   // the animation can appear up to ~30s after the kudos was actually sent, not instantly.
   useEffect(() => {
     return subscribeToNewNotifications((items) => {
+      showBrowserAlerts(items, (path) => navigateRef.current(path));
       const kudos = items.filter(n => n.type === 'KUDOS');
       if (kudos.length > 0) {
         setKudosQueue(prev => [...prev, ...kudos.map(n => ({ id: n.id, title: n.title, message: n.message }))]);
@@ -545,6 +568,11 @@ export function Shell() {
           stashSessionMessageForLogin(SESSION_PROFILE_UPDATED_MESSAGE);
           window.location.href = '/login';
         });
+        // A role's permissions (or its active flag) were edited: re-fetch them now so nav and route
+        // guards follow immediately instead of on the next tab focus. The connection stays open.
+        eventSource.addEventListener('PERMISSIONS_CHANGED', () => {
+          meApi.getPermissions(token).then(setPermissions).catch(() => {});
+        });
         eventSource.onerror = () => {
           // The ticket is single-use — EventSource's built-in auto-retry would reuse a now-dead
           // ticket, so close it ourselves and reconnect with a freshly-issued one instead.
@@ -563,7 +591,7 @@ export function Shell() {
       if (retryTimer) clearTimeout(retryTimer);
       eventSource?.close();
     };
-  }, [token, clearAuth, navigate]);
+  }, [token, clearAuth, navigate, setPermissions]);
 
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
@@ -698,7 +726,7 @@ export function Shell() {
                     style={dropdownRowStyle(searchIdx === globalIdx)}
                     onMouseEnter={() => setSearchIdx(globalIdx)} onMouseLeave={() => setSearchIdx(-1)}>
                     <div style={{ minWidth: 0, flex: 1 }}>
-                      <div style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.title}</div>
+                      <div style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{tidyDashes(item.title)}</div>
                       {item.subtitle && (
                         <div style={{ fontSize: 11, color: '#6B7280', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.subtitle}</div>
                       )}
@@ -710,7 +738,7 @@ export function Shell() {
                 <button onMouseDown={() => navigate(group.refineUrl!)} style={{ ...dropdownRowStyle(false), color: '#E4373D', fontSize: 12, fontWeight: 600 }}
                   onMouseEnter={(e) => { (e.currentTarget as HTMLButtonElement).style.background = 'rgba(255,255,255,.06)'; }}
                   onMouseLeave={(e) => { (e.currentTarget as HTMLButtonElement).style.background = 'none'; }}>
-                  See all {group.totalCount} in {group.label} →
+                  See all {group.totalCount} in {group.label}
                 </button>
               )}
             </div>
@@ -805,7 +833,7 @@ export function Shell() {
 
         {/* Nav items — hierarchical, click-only inline dropdowns; role visibility unchanged (see
             nav.config.ts), further narrowed by this user's live permissions (isNavItemVisible) */}
-        <SidebarNav role={role} currentKey={current.key} isVisible={isItemVisible} extraItems={extraNavItems} onNavigate={() => setNavOpen(false)} />
+        <SidebarNav currentKey={current.key} items={navItems} onNavigate={() => setNavOpen(false)} />
       </aside>
 
       {/* Main area */}
@@ -929,7 +957,10 @@ export function Shell() {
                   aria-label="Open profile menu"
                   aria-expanded={dropdownOpen}
                   aria-haspopup="menu"
-                  onClick={() => setDropdownOpen((v) => !v)}
+                  onClick={(e) => {
+                    if (!e.isTrusted || Date.now() - shellMountedAt.current < 800) return;
+                    setDropdownOpen((v) => !v);
+                  }}
                   style={{
                     position: 'relative', background: 'transparent', border: 'none',
                     cursor: 'pointer', padding: 4, borderRadius: '50%',
@@ -980,7 +1011,11 @@ export function Shell() {
               .nf-section-enter's entrance animation (same class DashboardPage etc. already use
               for section reveals) instead of the routed page just appearing instantly. */}
           <div key={location.pathname} className="nf-section-enter">
-            {deniedByPermission
+            {!ready
+              ? (accessLoadFailed
+                ? <div role="alert" style={{ padding: 32, color: '#6B7280' }}>Couldn't load your access. Please reload the page.</div>
+                : null)
+              : deniedByPermission
               ? <AccessDenied />
               : isNavItemDisabled(current)
                 ? <ComingInPhase label={current.label} phase={navItemDisplayPhase(current)} />

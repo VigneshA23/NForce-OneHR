@@ -47,12 +47,12 @@ This is the subtlest thing in the codebase and the easiest to get wrong.
 | | Derived from | Gates | Type |
 |---|---|---|---|
 | **Audience buckets** | *every* role the user holds, via `RoleUtils.audienceBuckets()` | knowledge retrieval | a **set** |
-| **Shell role** | the single highest-priority role, via `RoleUtils.primaryRoleCode()` | navigation | a **single value** |
+| **Shell role** | the single highest-priority role, via `RoleUtils.primaryRoleCode()` | which wording of a page applies | a **single value** |
+| **Authorities** | the user's effective permissions | which pages open, and live data | a **set** |
 
-An HR Admin holds `{EMPLOYEE, HR}`. A Super Admin holds `{EMPLOYEE, ADMIN}`. Both contain
-`EMPLOYEE`, so authorising navigation by bucket would offer a Super Admin the `my-team` page, which
-is not in their sidebar. Navigation is keyed by `ShellRole`, which mirrors `nav.config.ts`'s
-`toShellRole()` exactly — and `PageRegistryParityTest` fails the build if the two drift.
+Navigation never uses buckets. A page is offered when the user's permissions open it, exactly as the
+sidebar decides (`visibleNavItems()` in `frontend/src/lib/access.ts`), and `ShellRole` picks its label and
+description. `PageRegistryParityTest` fails the build if the registry and the sidebar rule drift.
 
 Retrieval is the opposite case: a Manager genuinely should see Employee-tagged knowledge, because
 they genuinely hold the Employee role. That is why it filters on the set.

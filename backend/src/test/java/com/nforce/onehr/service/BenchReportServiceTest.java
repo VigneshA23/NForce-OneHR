@@ -10,6 +10,7 @@ import com.nforce.onehr.entity.BenchStatus;
 import com.nforce.onehr.entity.CompensationBand;
 import com.nforce.onehr.entity.Employee;
 import com.nforce.onehr.entity.EmployeeCompensationBand;
+import com.nforce.onehr.entity.EmployeeSkill;
 import com.nforce.onehr.entity.EmployeeSkillRating;
 import com.nforce.onehr.entity.SkillTaxonomy;
 import com.nforce.onehr.repository.BenchAgingBucketRepository;
@@ -19,6 +20,7 @@ import com.nforce.onehr.repository.CompensationBandRepository;
 import com.nforce.onehr.repository.EmployeeCompensationBandRepository;
 import com.nforce.onehr.repository.EmployeeRepository;
 import com.nforce.onehr.repository.EmployeeSkillRatingRepository;
+import com.nforce.onehr.repository.EmployeeSkillRepository;
 import com.nforce.onehr.repository.ProjectAllocationRepository;
 import com.nforce.onehr.repository.ProjectRepository;
 import com.nforce.onehr.repository.SkillTaxonomyRepository;
@@ -56,6 +58,7 @@ class BenchReportServiceTest {
     @Mock private EmployeeCompensationBandRepository employeeBandRepository;
     @Mock private ProjectAllocationRepository allocationRepository;
     @Mock private ProjectRepository projectRepository;
+    @Mock private EmployeeSkillRepository profileSkillRepository;
 
     private BenchReportService service;
 
@@ -68,9 +71,11 @@ class BenchReportServiceTest {
     @BeforeEach
     void setUp() {
         service = new BenchReportService(benchRepository, bucketRepository, snapshotRepository, employeeRepository,
-                ratingRepository, taxonomyRepository, bandRepository, employeeBandRepository, allocationRepository, projectRepository);
-        lenient().when(benchRepository.findByActiveTrue()).thenReturn(List.of(
-                bench(ann, 40, "31-60 days"), bench(bob, 10, "0-15 days"), bench(cat, 50, "31-60 days")));
+                ratingRepository, taxonomyRepository, bandRepository, employeeBandRepository, allocationRepository, projectRepository, profileSkillRepository);
+        List<BenchStatus> episodes = List.of(
+                bench(ann, 40, "31-60 days"), bench(bob, 10, "0-15 days"), bench(cat, 50, "31-60 days"));
+        lenient().when(benchRepository.findByActiveTrue()).thenReturn(episodes);
+        lenient().when(benchRepository.findActiveForActiveEmployees()).thenReturn(episodes);
         lenient().when(employeeRepository.findAllById(any())).thenReturn(List.of(
                 emp(ann, "Ann"), emp(bob, "Bob"), emp(cat, "Cat")));
         lenient().when(taxonomyRepository.findAll()).thenReturn(List.of(
@@ -104,6 +109,19 @@ class BenchReportServiceTest {
     }
 
     @Test
+    void list_countsAsOnBenchExactlyWhoTheDashboardCounts_andKeepsTheOthersSoTheyCanBeEnded() {
+        // Bob's account was deactivated while his bench episode was open.
+        when(benchRepository.findActiveForActiveEmployees()).thenReturn(List.of(
+                bench(ann, 40, "31-60 days"), bench(cat, 50, "31-60 days")));
+
+        List<BenchListRow> rows = service.list(null, null, "OR");
+
+        assertEquals(List.of("Cat", "Ann"), rows.stream().filter(BenchListRow::employeeActive).map(BenchListRow::employeeName).toList());
+        assertEquals(List.of("Bob"), rows.stream().filter(r -> !r.employeeActive()).map(BenchListRow::employeeName).toList());
+        assertEquals(service.dashboard().benchedCount(), rows.stream().filter(BenchListRow::employeeActive).count());
+    }
+
+    @Test
     void list_skillsOr_keepsAnyMatch_andRanksByMatchThenIdleness() {
         List<BenchListRow> rows = service.list(null, Set.of(javaId, sql), "OR");
 
@@ -131,6 +149,46 @@ class BenchReportServiceTest {
         BenchListRow ann = service.list(null, null, "OR").stream().filter(r -> r.employeeName().equals("Ann")).findFirst().orElseThrow();
 
         assertEquals(List.of("Java (4/5)", "SQL (3/5)"), ann.skills());
+    }
+
+    @Test
+    void list_includesProfileSkillsFromMySkills_andMatchesThemByName() {
+        // ONEHR-727: Cat only added skills on the My Skills "Skills" card (employee_skills), no ratings.
+        when(profileSkillRepository.findByEmployeeUserIdInOrderByCreatedAtAsc(any())).thenReturn(List.of(
+                EmployeeSkill.builder().employeeUserId(cat).skillName("sql").proficiencyLevel("Expert").build(),
+                EmployeeSkill.builder().employeeUserId(cat).skillName("Kotlin").proficiencyLevel("Beginner").build(),
+                EmployeeSkill.builder().employeeUserId(ann).skillName("Java").proficiencyLevel("Expert").build()));
+
+        List<BenchListRow> all = service.list(null, null, "OR");
+        BenchListRow catRow = all.stream().filter(r -> r.employeeName().equals("Cat")).findFirst().orElseThrow();
+        BenchListRow annRow = all.stream().filter(r -> r.employeeName().equals("Ann")).findFirst().orElseThrow();
+        assertEquals(List.of("Kotlin (Beginner)", "sql (Expert)"), catRow.skills());
+        assertEquals(List.of("Java (4/5)", "SQL (3/5)"), annRow.skills(), "a rated skill is not listed twice");
+
+        List<BenchListRow> sqlSearch = service.list(null, Set.of(sql), "OR");
+        assertEquals(List.of("Cat", "Ann"), sqlSearch.stream().map(BenchListRow::employeeName).toList());
+    }
+
+    @Test
+    void list_searchesByAnySkillNameFromMySkills_notOnlyTheTaxonomy() {
+        // ONEHR-1121: "Cucumber" is in the Skills master list employees pick from, not in the taxonomy.
+        when(profileSkillRepository.findByEmployeeUserIdInOrderByCreatedAtAsc(any())).thenReturn(List.of(
+                EmployeeSkill.builder().employeeUserId(cat).skillName("Cucumber").proficiencyLevel("Beginner").build(),
+                EmployeeSkill.builder().employeeUserId(bob).skillName("cucumber ").proficiencyLevel("Expert").build()));
+
+        List<BenchListRow> byName = service.list(null, null, Set.of("CUCUMBER"), "OR");
+        assertEquals(List.of("Cat", "Bob"), byName.stream().map(BenchListRow::employeeName).toList());
+        assertEquals(1, byName.get(0).matchScore());
+
+        // a taxonomy name works by name too, and mixes with a profile-only skill under AND
+        List<BenchListRow> and = service.list(null, null, Set.of("java", "Cucumber"), "AND");
+        assertEquals(List.of("Bob"), and.stream().map(BenchListRow::employeeName).toList());
+        assertEquals(2, and.get(0).matchScore());
+
+        // the same skill asked for by id and by name counts once
+        List<BenchListRow> both = service.list(null, Set.of(javaId), Set.of("Java"), "AND");
+        assertEquals(List.of("Ann", "Bob"), both.stream().map(BenchListRow::employeeName).toList());
+        assertEquals(1, both.get(0).matchScore());
     }
 
     // ---- dashboard ----
@@ -208,5 +266,39 @@ class BenchReportServiceTest {
         assertEquals(2, cost.rows().get(0).benchedCount());
         assertEquals(0, new BigDecimal("2000000.00").compareTo(cost.totalCost()));
         assertEquals(1, cost.unbandedCount());
+    }
+
+    @Test
+    void cost_leavesOutAnEmployeeMadeInactive_fromTheirBandsHeadcountAndCost() {
+        // Bob is still banded and his bench episode is still open, but he has been made inactive.
+        when(benchRepository.findActiveForActiveEmployees()).thenReturn(List.of(
+                bench(ann, 40, "31-60 days"), bench(cat, 50, "31-60 days")));
+        UUID band = UUID.randomUUID();
+        when(employeeBandRepository.findByEmployeeUserIdIn(any())).thenAnswer(inv -> {
+            java.util.Collection<UUID> ids = inv.getArgument(0);
+            assertFalse(ids.contains(bob), "an inactive employee's band is never even looked up");
+            return List.of(EmployeeCompensationBand.builder().employeeUserId(ann).bandId(band).build());
+        });
+        when(bandRepository.findAll()).thenReturn(List.of(
+                CompensationBand.builder().id(band).bandLabel("B2").avgCtc(new BigDecimal("1000000.00")).build()));
+
+        BenchCost cost = service.cost();
+
+        assertEquals(1, cost.rows().get(0).benchedCount());
+        assertEquals(0, new BigDecimal("1000000.00").compareTo(cost.totalCost()));
+        assertEquals(1, cost.unbandedCount(), "Cat (active, no band) is still the only unbanded one");
+    }
+
+    @Test
+    void dashboard_doesNotCountAnInactiveEmployeesOpenEpisode_asOnBench() {
+        when(benchRepository.findActiveForActiveEmployees()).thenReturn(List.of(bench(ann, 40, "31-60 days")));
+        when(employeeRepository.countActiveEmployees()).thenReturn(4L);
+        when(bucketRepository.findAllByOrderByMinDaysAsc()).thenReturn(List.of());
+        when(snapshotRepository.findBySnapshotDateGreaterThanEqualOrderBySnapshotDateAsc(any())).thenReturn(List.of());
+
+        BenchDashboard d = service.dashboard();
+
+        assertEquals(1, d.benchedCount());
+        assertEquals(25.0, d.benchPercent());
     }
 }

@@ -2,7 +2,9 @@ package com.nforce.onehr.controller;
 
 import com.nforce.onehr.dto.CreateHolidayRequest;
 import com.nforce.onehr.dto.HolidayResponse;
+import com.nforce.onehr.dto.OptionalHolidayDtos;
 import com.nforce.onehr.service.HolidayService;
+import com.nforce.onehr.service.OptionalHolidayService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -19,10 +21,32 @@ import java.util.UUID;
 public class HolidayController {
 
     private final HolidayService holidayService;
+    private final OptionalHolidayService optionalHolidayService;
 
     @GetMapping("/my-location")
     public List<HolidayResponse> getHolidaysForMyLocation(Authentication authentication) {
         return holidayService.getHolidaysForMyLocation(authentication.getName());
+    }
+
+    /** LV-14: the caller's optional holidays this year and next, and how much of their allowance is used. */
+    @GetMapping("/optional/mine")
+    public OptionalHolidayDtos.Options myOptionalHolidays(Authentication authentication) {
+        return optionalHolidayService.mine(authentication.getName());
+    }
+
+    /** LV-14: each location's optional-holiday allowance and whether taking one needs approval. */
+    @GetMapping("/optional/settings")
+    @PreAuthorize("hasAuthority('holidays:VIEW:ALL')")
+    public List<OptionalHolidayDtos.Settings> optionalSettings() {
+        return optionalHolidayService.listSettings();
+    }
+
+    @PutMapping("/optional/settings/{locationId}")
+    @PreAuthorize("hasAuthority('holidays:EDIT:ALL')")
+    public OptionalHolidayDtos.Settings updateOptionalSettings(@PathVariable UUID locationId,
+                                                               @Valid @RequestBody OptionalHolidayDtos.SettingsRequest req,
+                                                               Authentication authentication) {
+        return optionalHolidayService.updateSettings(locationId, req, authentication.getName());
     }
 
     @GetMapping
@@ -36,20 +60,21 @@ public class HolidayController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("hasAuthority('holidays:CREATE:ALL')")
-    public HolidayResponse createHoliday(@Valid @RequestBody CreateHolidayRequest req) {
-        return holidayService.createHoliday(req);
+    public HolidayResponse createHoliday(@Valid @RequestBody CreateHolidayRequest req, Authentication authentication) {
+        return holidayService.createHoliday(req, authentication.getName());
     }
 
     @PatchMapping("/{id}")
     @PreAuthorize("hasAuthority('holidays:EDIT:ALL')")
-    public HolidayResponse updateHoliday(@PathVariable UUID id, @Valid @RequestBody CreateHolidayRequest req) {
-        return holidayService.updateHoliday(id, req);
+    public HolidayResponse updateHoliday(@PathVariable UUID id, @Valid @RequestBody CreateHolidayRequest req,
+                                         Authentication authentication) {
+        return holidayService.updateHoliday(id, req, authentication.getName());
     }
 
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasAuthority('holidays:DELETE:ALL')")
-    public void deleteHoliday(@PathVariable UUID id) {
-        holidayService.deleteHoliday(id);
+    public void deleteHoliday(@PathVariable UUID id, Authentication authentication) {
+        holidayService.deleteHoliday(id, authentication.getName());
     }
 }

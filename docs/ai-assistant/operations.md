@@ -25,7 +25,7 @@ open-read precedent.
 
 `AiRateLimiter` enforces a per-user request budget before any retrieval, embedding, or LLM call —
 see `AiAssistantService.chat()`. The budget itself (on/off, requests per window, window length in
-minutes) is Super-Admin-editable from **Organization Masters → AI Assistant** in the UI, or via the
+minutes) is Super-Admin-editable from **Organization Structure → AI Assistant** in the UI, or via the
 two endpoints above, and persists in the `ai_rate_limit_settings` table (`V192`) rather than static
 config.
 
@@ -175,8 +175,8 @@ check the API key and model availability — a model your subscription cannot se
 reason. Run `emp.scope.capital` from the evaluation set.
 
 **It offers a page the user cannot open.** Should be impossible — `NavigationValidator` authorises
-against `ShellRole` server-side and `pageTargets.ts` checks again. If it happens, `PageRegistryParityTest`
-has probably been skipped or the registry has drifted from `nav.config.ts`.
+against the user's permissions server-side and `pageTargets.ts` checks again. If it happens, `PageRegistryParityTest`
+has probably been skipped or the registry has drifted from `frontend/src/lib/access.ts`.
 
 **`contextLoads()` fails with a circular reference through `LeaveService`.** Almost certainly a
 stale incremental build, not a real cycle. `LeaveService` breaks that cycle with `@Lazy` on its

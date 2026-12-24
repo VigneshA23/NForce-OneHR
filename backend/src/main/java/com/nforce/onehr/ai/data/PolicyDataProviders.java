@@ -58,8 +58,8 @@ public final class PolicyDataProviders {
     }
 
     /**
-     * The latest published announcements. {@link DataScope#SHARED}: every role reads the same list
-     * with no role check ({@code GET /api/announcements/published}), on My Documents &amp; Policies.
+     * The latest published announcements addressed to the caller, the list they read on My Documents
+     * &amp; Policies ({@code GET /api/announcements/published}). {@link DataScope#SHARED}: no personal records.
      */
     @Component
     @RequiredArgsConstructor
@@ -79,7 +79,7 @@ public final class PolicyDataProviders {
 
         @Override
         public Optional<String> fetch(AssistantRequestContext context) {
-            List<AnnouncementResponse> published = announcementService.listPublished();
+            List<AnnouncementResponse> published = announcementService.listPublished(context.getActorEmail());
             if (published == null || published.isEmpty()) return Optional.of("No announcements are published.");
 
             ZoneId zone = attendanceRulesService.getDefaultZoneId();

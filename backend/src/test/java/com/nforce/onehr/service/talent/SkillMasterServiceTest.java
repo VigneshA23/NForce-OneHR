@@ -33,6 +33,7 @@ class SkillMasterServiceTest {
     @Mock private SkillMasterRepository skillMasterRepo;
     @Mock private SkillAliasRepository skillAliasRepo;
     @Mock private EmployeeSkillRepository employeeSkillRepo;
+    @Mock private com.nforce.onehr.repository.SkillTaxonomyRepository taxonomyRepo;
     @Mock private UserRepository userRepository;
     @Mock private AuditService auditService;
     @Mock private AuditSnapshotSerializer auditSnapshot;
@@ -88,8 +89,12 @@ class SkillMasterServiceTest {
         when(employeeSkillRepo.countBySkillId(target.getId())).thenReturn(0L);
         when(userRepository.findByEmail(any())).thenReturn(Optional.of(User.builder().id(UUID.randomUUID()).build()));
 
+        com.nforce.onehr.entity.SkillTaxonomy linked = com.nforce.onehr.entity.SkillTaxonomy.builder().skill("Java").skillMasterId(req.getSourceSkillId()).build();
+        when(taxonomyRepo.findBySkillMasterId(req.getSourceSkillId())).thenReturn(List.of(linked));
+
         service.merge(req, "actor@test.com");
 
+        assertEquals(req.getTargetSkillId(), linked.getSkillMasterId(), "the linked opportunity skill follows the merge");
         assertEquals(target.getId(), row.getSkillId(), "employee_skills row repointed at the target");
         assertEquals(target.getId(), alias.getSkillId(), "pre-existing alias repointed at the target");
         assertFalse(source.isActive(), "source deactivated, not deleted");

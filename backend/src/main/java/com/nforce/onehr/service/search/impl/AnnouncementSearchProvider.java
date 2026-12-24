@@ -17,9 +17,8 @@ import static com.nforce.onehr.service.search.SearchSupport.encode;
 import static com.nforce.onehr.service.search.SearchSupport.paginate;
 
 /**
- * Announcements — reuses {@link AnnouncementService#listPublished()}, the same published/active
- * list every authenticated user already sees on the Announcements tab of My Documents & Policies
- * (no audience-based narrowing exists there today, so none is added here).
+ * Announcements — reuses {@link AnnouncementService#listPublished(String)}, the same published/active
+ * list this person sees on the Announcements tab of My Documents & Policies (addressed to their roles).
  */
 @Component
 @RequiredArgsConstructor
@@ -39,12 +38,12 @@ public class AnnouncementSearchProvider implements SearchProvider {
 
     @Override
     public SearchProviderResult preview(User actor, String query, int limit) {
-        return search(query, 0, limit);
+        return search(actor, query, 0, limit);
     }
 
     @Override
     public SearchProviderResult page(User actor, String query, int page, int size) {
-        return search(query, page, size);
+        return search(actor, query, page, size);
     }
 
     @Override
@@ -52,8 +51,8 @@ public class AnnouncementSearchProvider implements SearchProvider {
         return "/my-documents?tab=announcements&search=" + encode(query);
     }
 
-    private SearchProviderResult search(String query, int page, int size) {
-        List<Scored> ranked = announcementService.listPublished().stream()
+    private SearchProviderResult search(User actor, String query, int page, int size) {
+        List<Scored> ranked = announcementService.listPublished(actor.getEmail()).stream()
                 .map(a -> new Scored(a, RelevanceScorer.bestScore(query, a.getTitle(), a.getBody())))
                 .filter(s -> s.score > 0)
                 .sorted(Comparator.<Scored>comparingInt(s -> s.score).reversed()

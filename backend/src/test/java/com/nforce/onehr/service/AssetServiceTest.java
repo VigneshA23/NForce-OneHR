@@ -55,6 +55,7 @@ class AssetServiceTest {
             "CUSTOM_TEAM_APPROVER", Map.of("assets:APPROVE", "TEAM"),
             "CUSTOM_OTHER", Map.of("holidays:VIEW", "ALL")));
 
+    @Mock private com.nforce.onehr.service.revert.RevertJournal revertJournal;
     @InjectMocks
     private AssetService assetService;
 
@@ -215,8 +216,20 @@ class AssetServiceTest {
         verify(requestRepo, never()).findByStatus(any());
     }
 
+    /** The screen hides Reject on the viewer's own approved request, which the server refuses to let them decide. */
+    @Test
+    void pendingQueue_marksTheViewersOwnApprovedRequest() {
+        actingAs("HR_ADMIN");
+        when(requestRepo.findByStatusIn(List.of("PENDING", "APPROVED"))).thenReturn(List.of(
+                AssetRequest.builder().id(8L).employeeUserId(actorId).categoryId(1).status("APPROVED").build(),
+                AssetRequest.builder().id(9L).employeeUserId(requesterId).categoryId(1).status("APPROVED").build()));
+
+        assertEquals(List.of(8L), assetService.listPendingForApprover(actorEmail).stream()
+                .filter(r -> r.isOwn()).map(r -> r.getId()).toList());
+    }
+
     @ParameterizedTest
-    @ValueSource(strings = {"MANAGER", "EMPLOYEE", "CUSTOM_TEAM_APPROVER"})
+    @ValueSource(strings = {"MANAGER", "CUSTOM_TEAM_APPROVER"})
     void pendingQueue_everyoneElseSeesOnlyDirectReportsPending(String roleCode) {
         actingAs(roleCode);
         when(requestRepo.findByStatus("PENDING")).thenReturn(List.of(
@@ -226,6 +239,30 @@ class AssetServiceTest {
 
         assertEquals(List.of(5L), assetService.listPendingForApprover(actorEmail).stream().map(r -> r.getId()).toList());
         verify(requestRepo, never()).findByStatusIn(any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"EMPLOYEE", "CUSTOM_OTHER"})
+    void pendingQueueAndManagerTiles_areDenied_toAReportingLineWithoutTheApprovePermission(String roleCode) {
+        // Phase 1: having direct reports used to be enough to read their pending asset requests.
+        actingAs(roleCode);
+        lenient().when(historyRepo.findCurrentDirectReportIds(actorId)).thenReturn(List.of(requesterId));
+
+        assertThrows(AccessDeniedException.class, () -> assetService.listPendingForApprover(actorEmail));
+        assertThrows(AccessDeniedException.class, () -> assetService.managerTileSummary(actorEmail));
+        verifyNoInteractions(requestRepo);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"HR_ADMIN", "SUPER_ADMIN", "CUSTOM_ASSETS"})
+    void approve_andReject_ownRequestIsRefused_evenWithTheOrgWideOverride(String roleCode) {
+        actingAs(roleCode);
+        lenient().when(requestRepo.findById(7L)).thenReturn(Optional.of(AssetRequest.builder()
+                .id(7L).employeeUserId(actorId).categoryId(1).status("PENDING").build()));
+
+        assertThrows(AccessDeniedException.class, () -> assetService.approveRequest(7L, actorEmail));
+        assertThrows(AccessDeniedException.class, () -> assetService.rejectRequest(7L, "no", actorEmail));
+        verify(requestRepo, never()).save(any());
     }
 
     // ── Delete: only assets that were never assigned ──
@@ -253,5 +290,112 @@ class AssetServiceTest {
         assertTrue(ex.getMessage().contains("Retire it instead"));
         verify(assetRepo, never()).delete(any(Asset.class));
         verify(auditService, never()).log(any(), eq("ASSET_DELETED"), any(), any(), any());
+    }
+
+    // ── Repair, editing, reassignment, and requests after approval ──
+
+    @Test
+    void completeRepair_makesTheAssetAvailableAgainAndAudits_onlyFromInRepair() {
+        Asset asset = assetWithStatus("IN_REPAIR");
+        when(assetRepo.findById(1L)).thenReturn(Optional.of(asset));
+        when(assetRepo.save(any(Asset.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        assertThrows(IllegalArgumentException.class, () -> assetService.completeRepair(1L, "DAMAGED", adminEmail));
+        assertEquals("AVAILABLE", assetService.completeRepair(1L, "GOOD", adminEmail).getStatus());
+        assertEquals("GOOD", asset.getCondition());
+        verify(auditService).log(eq(adminUser.getId()), eq("ASSET_REPAIRED"), any(), any(), any());
+        assertThrows(IllegalStateException.class, () -> assetService.completeRepair(1L, "GOOD", adminEmail));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"EMPLOYEE", "MANAGER", "CUSTOM_TEAM_APPROVER"})
+    void editAndRepair_areDeniedWithoutTheEditPermission(String roleCode) {
+        actingAs(roleCode);
+        assertThrows(AccessDeniedException.class, () -> assetService.completeRepair(1L, "GOOD", actorEmail));
+        assertThrows(AccessDeniedException.class, () -> assetService.updateAsset(1L, new CreateAssetRequest(), actorEmail));
+        verify(assetRepo, never()).save(any());
+    }
+
+    private CreateAssetRequest edit(String tag) {
+        CreateAssetRequest req = new CreateAssetRequest();
+        req.setAssetTag(tag);
+        req.setCategoryId(1);
+        req.setBrand("Dell");
+        return req;
+    }
+
+    @Test
+    void updateAsset_changesTheDetailsKeepsTheStatusAndAudits() {
+        Asset asset = assetWithStatus("ASSIGNED");
+        when(assetRepo.findById(1L)).thenReturn(Optional.of(asset));
+        when(assetRepo.save(any(Asset.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AssetResponse res = assetService.updateAsset(1L, edit("A-2"), adminEmail);
+
+        assertEquals("A-2", res.getAssetTag());
+        assertEquals("Dell", asset.getBrand());
+        assertEquals("ASSIGNED", res.getStatus());
+        verify(auditService).log(eq(adminUser.getId()), eq("ASSET_UPDATED"), any(), any(), any());
+    }
+
+    @Test
+    void updateAsset_refusesATagInUseAndARetiredAsset() {
+        when(assetRepo.findById(1L)).thenReturn(Optional.of(assetWithStatus("AVAILABLE")));
+        when(assetRepo.existsByAssetTag("A-2")).thenReturn(true);
+        assertThrows(IllegalArgumentException.class, () -> assetService.updateAsset(1L, edit("A-2"), adminEmail));
+
+        when(assetRepo.findById(1L)).thenReturn(Optional.of(assetWithStatus("RETIRED")));
+        assertThrows(IllegalStateException.class, () -> assetService.updateAsset(1L, edit("A-1"), adminEmail));
+        verify(assetRepo, never()).save(any());
+    }
+
+    private AssetRequest request(UUID owner, String status) {
+        AssetRequest r = AssetRequest.builder().id(9L).employeeUserId(owner).categoryId(1).status(status).build();
+        lenient().when(requestRepo.findById(9L)).thenReturn(Optional.of(r));
+        return r;
+    }
+
+    @Test
+    void rejectRequest_alreadyApproved_needsAReasonThenRejects() {
+        AssetRequest r = request(requesterId, "APPROVED");
+
+        assertThrows(IllegalArgumentException.class, () -> assetService.rejectRequest(9L, " ", adminEmail));
+        assertEquals("APPROVED", r.getStatus());
+        assertEquals("REJECTED", assetService.rejectRequest(9L, "No stock", adminEmail).getStatus());
+        verify(notificationService).send(eq(requesterId), eq("ASSET_REQUEST_REJECTED"), any(), contains("No stock"), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"FULFILLED", "REJECTED", "WITHDRAWN"})
+    void closedRequests_canNeitherBeRejectedNorWithdrawn(String status) {
+        request(adminUser.getId(), status);
+        assertThrows(RuntimeException.class, () -> assetService.withdrawRequest(9L, adminEmail));
+        request(requesterId, status);
+        assertThrows(IllegalStateException.class, () -> assetService.rejectRequest(9L, "no", adminEmail));
+        verify(requestRepo, never()).save(any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"PENDING", "APPROVED"})
+    void withdrawRequest_theOwnerCanTakeBackAnOpenRequest_approvedOrNot(String status) {
+        request(adminUser.getId(), status);
+        assertEquals("WITHDRAWN", assetService.withdrawRequest(9L, adminEmail).getStatus());
+    }
+
+    @Test
+    void reassignAsset_tellsTheNewHolder() {
+        UUID newHolder = UUID.randomUUID();
+        when(assetRepo.findById(1L)).thenReturn(Optional.of(assetWithStatus("ASSIGNED")));
+        lenient().when(assetRepo.save(any(Asset.class))).thenAnswer(inv -> inv.getArgument(0));
+        lenient().when(assignmentRepo.findByAssetIdAndEffectiveToIsNull(1L)).thenReturn(Optional.of(
+                AssetAssignment.builder().id(1L).assetId(1L).employeeUserId(requesterId).build()));
+        User holder = User.builder().id(newHolder).email("new@test.com").roles(Set.of(SeedMatrix.role("EMPLOYEE"))).build();
+        lenient().when(userRepo.findById(newHolder)).thenReturn(Optional.of(holder));
+        com.nforce.onehr.dto.asset.AssignAssetRequest req = new com.nforce.onehr.dto.asset.AssignAssetRequest();
+        req.setEmployeeUserId(newHolder);
+
+        assetService.reassignAsset(1L, req, adminEmail);
+
+        verify(notificationService).send(eq(newHolder), eq("ASSET_ASSIGNED"), any(), any(), any());
     }
 }

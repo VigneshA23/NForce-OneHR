@@ -66,6 +66,11 @@ public class EmployeeSkillService {
         UUID actorId = requireActor(actorEmail).getId();
         SkillMaster skill = requireActiveSkill(req.getSkillId());
         ProficiencyLevel level = requireActiveLevel(req.getProficiencyLevelId());
+        // A skill can be listed only once, and adding never changes an existing entry: someone who forgot they had
+        // listed a skill would silently overwrite its level. Add Skill offers to update that entry instead.
+        if (repository.existsByEmployeeUserIdAndSkillId(actorId, skill.getId())) {
+            throw duplicate(skill);
+        }
         EmployeeSkill entity = EmployeeSkill.builder()
                 .employeeUserId(actorId)
                 .skillId(skill.getId()).skillName(skill.getName())
@@ -85,6 +90,9 @@ public class EmployeeSkillService {
         // offers active options anyway, so this only matters for a pre-existing row.
         SkillMaster skill = requireSkill(req.getSkillId());
         ProficiencyLevel level = requireLevel(req.getProficiencyLevelId());
+        if (repository.existsByEmployeeUserIdAndSkillIdAndIdNot(actorId, skill.getId(), id)) {
+            throw duplicate(skill);
+        }
         entity.setSkillId(skill.getId());
         entity.setSkillName(skill.getName());
         entity.setProficiencyLevelId(level.getId());
@@ -132,6 +140,10 @@ public class EmployeeSkillService {
             throw new AccessDeniedException("You can only modify your own skills");
         }
         return entity;
+    }
+
+    private IllegalArgumentException duplicate(SkillMaster skill) {
+        return new IllegalArgumentException("\"" + skill.getName() + "\" is already in your skills. Edit that entry to change its proficiency.");
     }
 
     private SkillMaster requireSkill(UUID id) {

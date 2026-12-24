@@ -1,5 +1,5 @@
 import { NAV, isNavItemDisabled, toShellRole } from '../nav.config';
-import type { Role } from '../nav.config';
+import type { NavItem, Role } from '../nav.config';
 
 /**
  * Turns a `pageId` from the assistant into a route this user can actually open.
@@ -41,14 +41,12 @@ const NON_NAV_TARGETS: Record<string, PageTarget> = {
   // NAV item with client-side tab/category state (see MyTeamPage.tsx's `tab` and `category`), not
   // separate routes, so these piggyback on its `/my-team` path with the same query params the page
   // already reads — never a route that does not exist. Server-side, `NavigationValidator` only
-  // ever hands a pageId like this to a Manager or HR Admin (the registry variants for these ids
-  // list no other role — Super Admin has no My Team nav item at all, see registry.yaml's own
-  // comment there), so no extra role check is needed here — the same "server authorises, this is
-  // defence in depth only" reasoning the rest of this file already documents.
-  'my-team-efforts': { route: '/my-team?tab=effort', label: 'My Team → Efforts' },
+  // ever hands a pageId like this to a Manager, HR Admin or Super Admin, so no extra role check is
+  // needed here. Labels match the tabs on screen and `pages/registry.yaml` (registryLabels.test.ts).
+  'my-team-efforts': { route: '/my-team?tab=effort', label: 'My Team → Efforts / Punctuality' },
   'my-team-negligence': { route: '/my-team?tab=negligence', label: 'My Team → Negligence' },
-  'my-team-penalties': { route: '/my-team?tab=penalties', label: 'My Team → Penalties' },
-  'my-team-assignments': { route: '/my-team?tab=assignments', label: 'My Team → Time Assignments' },
+  'my-team-penalties': { route: '/my-team?tab=penalties', label: 'My Team → Regularize & Cancel Penalties' },
+  'my-team-assignments': { route: '/my-team?tab=assignments', label: 'My Team → Employee Assignments' },
   'my-team-reports': { route: '/my-team?tab=reports', label: 'My Team → Reports' },
   'my-team-reports-attendance': {
     route: '/my-team?tab=reports&category=' + encodeURIComponent('Attendance Reports'),
@@ -70,16 +68,24 @@ const NON_NAV_TARGETS: Record<string, PageTarget> = {
 
 /**
  * @param pageId  a nav key, or one of NON_NAV_TARGETS
- * @param dbRole  the raw role on the auth store (`SUPER_ADMIN`, `HR_ADMIN`, …)
+ * @param dbRole  the raw role on the auth store (`SUPER_ADMIN`, `HR_ADMIN`, …) — only the fallback
+ * @param visibleItems  the modules this user may open right now (lib/access.ts visibleNavItems —
+ *        permission-driven, so a custom-role holder can be taken to what their permissions grant and
+ *        never to a page they cannot open). Omitted only before permissions have loaded, in which
+ *        case the persona preset is the (narrower-or-equal) fallback.
  * @returns the target, or null when this user has no way to get there
  */
-export function resolvePageTarget(pageId: string | null | undefined, dbRole: string | undefined): PageTarget | null {
+export function resolvePageTarget(
+  pageId: string | null | undefined,
+  dbRole: string | undefined,
+  visibleItems?: NavItem[] | null,
+): PageTarget | null {
   if (!pageId) return null;
   const key = pageId.trim();
   if (!key) return null;
 
   const role: Role = toShellRole(dbRole);
-  const item = NAV[role].find((n) => n.key === key);
+  const item = (visibleItems ?? NAV[role]).find((n) => n.key === key);
 
   if (item) {
     // A Phase 2 or locked item renders a roadmap placeholder, not the module. Offering to "take
@@ -92,6 +98,6 @@ export function resolvePageTarget(pageId: string | null | undefined, dbRole: str
 }
 
 /** Whether a navigation action can be offered at all, without building the target. */
-export function canNavigateTo(pageId: string | null | undefined, dbRole: string | undefined): boolean {
-  return resolvePageTarget(pageId, dbRole) !== null;
+export function canNavigateTo(pageId: string | null | undefined, dbRole: string | undefined, visibleItems?: NavItem[] | null): boolean {
+  return resolvePageTarget(pageId, dbRole, visibleItems) !== null;
 }

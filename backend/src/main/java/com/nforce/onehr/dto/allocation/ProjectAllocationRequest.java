@@ -29,4 +29,11 @@ public class ProjectAllocationRequest {
 
     @NotNull(message = "End date is required")
     private LocalDate endDate;
+
+    /** US-B06: resubmit with true to persist despite an over-100% warning. */
+    private boolean confirm;
+
+    /** Set by the opportunity flow, which tells the employee itself: one notification per event. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private boolean skipNotification;
 }

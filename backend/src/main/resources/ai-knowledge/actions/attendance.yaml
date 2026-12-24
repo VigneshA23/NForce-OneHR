@@ -1,24 +1,23 @@
-# Attendance, regularization, Work From Home, partial day and overtime.
+# Attendance: check-in and check-out, day statuses, logs, regularization, overtime, exceptions, and the
+# shift, weekly-off and attendance rules behind them. Work From Home and Partial Day are in wfh.yaml,
+# penalties in penalties.yaml.
 #
-# Authored from AttendanceService, RegularizationService, AttendanceRequestService,
-# WebClockInService and migrations V17/V44/V45/V47/V51/V52/V53/V174/V179.
-#
-# Two behaviours here have changed from what older documentation describes, and both are stated as
-# they now are:
-#   1. A Manager's regularization approval is FINAL. The two-stage hand-off to HR is gone, and
-#      PARTIALLY_APPROVED survives only for rows that reached it before that change.
-#   2. Web clock-in no longer needs approval at all (V174).
+# Authored from AttendanceService, WebClockInService, RegularizationService, OvertimeRequestService,
+# OtCalculationService, ExceptionService, OrgService, and the Attendance, My Team, Overtime Management,
+# Exception Dashboard and Organization Structure screens.
 
 knowledge:
+
+  # ── Checking in and out ───────────────────────────────────────────────────
 
   - knowledgeId: action.attendance.clock-in-out
     type: ACTION
     module: attendance
     pageId: attendance
     actionId: attendance.punch
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
-    title: Clocking in and out
+    title: Checking in and out (clocking in and out)
     synonyms:
       - clock in
       - clock out
@@ -27,37 +26,337 @@ knowledge:
       - check in
       - check out
       - mark attendance
+      - mark my attendance for today
       - start my day
       - log my hours
+      - can I check in twice
+      - does checking in need approval
     body: |
-      Open My Attendance from the sidebar. The panel at the top shows your current state and the
-      button to change it: Check In when you are not clocked in, Check Out when you are.
+      You can check in from two places: the attendance banner on Home, or Quick Actions on the
+      Attendance page (called My Attendance for employees).
 
-      You can clock in and out more than once in a day. Each pair is recorded as a separate punch,
-      and your total worked hours for the day are the sum of them, so stepping out and back in is
-      handled normally.
+      Steps:
+      1. Choose Check-in when you start work. The time is recorded immediately.
+      2. Choose Check-out when you finish, and confirm the "Check out?" question.
 
-      Clocking in from the browser does not need anyone's approval. It used to require one, and
-      that requirement was removed, so web clock-ins no longer appear in your Requests list and
-      there is nothing to chase.
+      You can check in and out more than once in a day. After a check-out the Home banner offers Check
+      In Again. The time between two sessions counts as a break.
 
-      Your day is interpreted against the shift assigned to you, which decides the expected start
-      time and how much lateness is tolerated before the day is marked LATE. Grace is configured
-      per shift, not globally, so colleagues on different shifts can have different allowances.
+      There is also a Web Check-In button for when you are working away from the office. It works in the
+      same way but asks for a note the first time you use it each day.
 
-      Daily statuses you may see: PRESENT, LATE, HALF_DAY, MISSING_CHECKOUT, and NO_SHIFT_ASSIGNED.
-      NO_SHIFT_ASSIGNED means no shift is effective for you on that date; it is a valid state for a
-      new joiner and is not an error you can fix yourself.
+      No check-in needs anyone's approval, whether it is a normal check-in or a web check-in.
 
-      If you forgot to clock in or out, the fix is a regularization request rather than editing the
-      record, which you cannot do.
+      What can stop a check-in:
+      - Your organisation has set up an office network for your location and you are not connected to
+        it. You are then offered Check in as Work From Home and must add a reason.
+      - You are already checked in. Check out first.
+      - The date is before your joining date.
+
+      Check-out is never blocked by the office network. If you try to check out long after the working
+      day has ended, the session is closed as a missing check-out and you need to raise a
+      regularization request instead.
+
+      You are late if your first check-in is after your shift start plus the grace period of that
+      shift. If no shift is assigned to you, you can still check in and you are not marked late.
+
+      You cannot edit or delete a check-in or check-out yourself. Use Request Regularization to have a
+      wrong or missing time corrected.
+
+  - knowledgeId: faq.attendance.office-network
+    type: ERROR
+    module: attendance
+    pageId: attendance
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: "You're not connected to the office Wi-Fi - why check-in is refused"
+    synonyms:
+      - you're not connected to the office wifi
+      - cannot check in
+      - check in not working
+      - why can't I check in from home
+      - check in as work from home and add a reason
+      - office network check in
+      - it asks me for a reason when I check in
+      - off network tag on my punch
+      - office wifi check in error
+    body: |
+      Your organisation can register an office network for a location. When your location has one, the
+      normal Check-in only counts as an in-office check-in while you are connected to that network. If
+      you are not, you see "You're not connected to the office Wi-Fi. Check in as Work From Home and add
+      a reason."
+
+      What to do:
+      - If you are in the office, connect to the office Wi-Fi and try Check-in again.
+      - If you are working from home, use the Work From Home Check-In window that opens. Write a reason
+        and choose Check in as WFH. You are checked in straight away and nobody has to approve it.
+
+      A reason is required. Without one the check-in is not saved.
+
+      If your location has no office network registered, this check does not apply and you can check in
+      from anywhere.
+
+      Check-out is never refused because of the network.
+
+      In the day's details on the Attendance page, each session shows OFFICE WI-FI or OFF-NETWORK, so
+      you and your manager can see how it was recorded.
+
+      Checking in as Work From Home is not the same as having an approved Work From Home request. If
+      your organisation expects a request for days at home, raise that as well with Work From Home on
+      the Attendance page.
+
+      If you are in the office on the correct Wi-Fi and still see the message, contact HR through Help
+      and Guidance so they can check the network registered for your location.
+
+  - knowledgeId: action.attendance.web-check-in
+    type: ACTION
+    module: attendance
+    pageId: attendance
+    actionId: attendance.web-punch
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Web Check-In when you work remotely
+    synonyms:
+      - web clock in
+      - web check in
+      - web clock out
+      - remote clock in
+      - does my web clock-in need approval
+      - who approves my web clock-in
+      - clock in while travelling
+      - a note is required for your first web clock-in
+      - check in from outside the office
+      - difference between check-in and web check-in
+    body: |
+      Web Check-In records your working time when you are not in the office, for example at a client
+      site, travelling or at home.
+
+      Steps:
+      1. On the Attendance page choose Web Check-In in Quick Actions, or Web Clock In next to "Working
+         remotely?" on the Home banner.
+      2. Write a note saying why. The note is required for your first web check-in of the day. Later
+         ones the same day do not need it.
+      3. When you finish, choose Web Clock-Out. The button shows the time the session started.
+
+      Approval: none. The session counts as soon as you start it. It does not appear in My Requests and
+      there is nothing for your manager to approve. Your reporting manager gets a notification for your
+      first web check-in of the day, for information only.
+
+      You do not need an approved Work From Home request to use it. If your organisation expects a Work
+      From Home request for days at home, raise that separately.
+
+      Web sessions and normal sessions are added together for the day. Time that overlaps is counted
+      once. In the day's details they are listed separately as Web Check-In and Web Check-Out.
+
+      What can stop it:
+      - You are already checked in. Finish the open session first.
+      - The date is before your joining date.
+      - The note is missing on the first one of the day.
+
+      You cannot delete a web check-in. If the time is wrong, raise a regularization request for that
+      date.
+
+  - knowledgeId: faq.attendance.missed-check-out
+    type: FAQ
+    module: attendance
+    pageId: attendance
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Forgot to check out, or the day shows Missing Check-Out
+    synonyms:
+      - I forgot to check out
+      - I forgot to clock out yesterday
+      - missing check-out
+      - what does missing check out mean
+      - this session is past its check-out window
+      - no check-out on my attendance
+      - forgot to punch out
+      - my attendance shows no out time
+      - system did not check me out
+    body: |
+      OneHR never invents a check-out time for you. If you leave a session open, the day is marked
+      Missing Check-Out once your working day has ended.
+
+      Your working day does not end at midnight. It runs from your shift start for a number of hours set
+      by your organisation (18 hours by default), so night shifts can check out the next morning. After
+      that you see "This session is past its check-out window and has been marked as a missing
+      check-out. Please submit a regularization request."
+
+      How to fix it:
+      1. Open the Attendance page.
+      2. Find the date in the Attendance Log, open it with View and choose Regularize, or choose Request
+         Regularization at the top and pick the date.
+      3. Enter your Corrected Check-out time and a note, then choose Request.
+      4. Once it is approved, the day is recalculated with the new time.
+
+      Do it soon. Regularization is only open for the last few days, 7 counting today, and there is a
+      monthly limit on requests.
+
+      If you do nothing, the day keeps its Missing Check-Out record. Depending on your organisation's
+      penalization policy it can lead to a Missing Logs penalty. An approved regularization removes that
+      penalty automatically.
+
+      Yesterday's open session does not stop you checking in once that window has passed. Until then,
+      check out first.
+
+  - knowledgeId: faq.attendance.statuses
+    type: TERM
+    module: attendance
+    pageId: attendance
+    version: 2
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: What each attendance status and badge means
+    synonyms:
+      - attendance status meaning
+      - what does half day mean
+      - why am I marked half day
+      - why am I marked late
+      - why does it say absent
+      - what is W-OFF
+      - what is HLDY
+      - attendance badges
+      - present late half day
+      - attendance colours in the calendar
+      - no shift assigned
+    body: |
+      Statuses for a day:
+      - Present: you checked in on time and worked at least the half-day threshold.
+      - Late: your first check-in was after your shift start plus its grace period.
+      - Half Day: the hours you worked were below the half-day threshold. It is set by your
+        organisation (3.5 hours by default) and shown as "Half day below" in the Shift & Rules panel.
+        Half Day takes priority over Late.
+      - Missing Check-Out: you checked in but never checked out.
+      - On Leave: approved leave covers the day.
+
+      Badges on a row of the Attendance Log:
+      - HLDY: a holiday at your location.
+      - W-OFF: your weekly off.
+      - LEAVE: leave on that day.
+      - WFH: a Work From Home request for that day.
+      - PARTIAL DAY: a Partial Day request for that day.
+      - Regularization: a correction was raised or applied.
+      - PENALIZED: a penalty is in force for that day. See the My Penalties tab.
+
+      - Absent: a past working day with no check-in and no leave. The calendar marks it and the Absent Days
+        tile counts it. It can also lead to a No Attendance penalty if your organisation's policy has one.
+
+      "No shift assigned." in the Shift & Rules panel means no shift applies to you on that date, which
+      is common for a new joiner. You can still check in, and you are not marked late. Ask your manager
+      or HR to assign a shift.
+
+      Present or Late is set when you check in, and Half Day is worked out when you check out, so today's
+      status can still change. Approving a regularization works the status out again.
+
+  - knowledgeId: faq.attendance.worked-hours
+    type: FAQ
+    module: attendance-history
+    pageId: attendance
+    version: 2
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: How worked hours and breaks are calculated
+    synonyms:
+      - how are my hours calculated
+      - why are my worked hours less
+      - my hours are wrong
+      - break time calculation
+      - gross hours and effective hours
+      - do extra hours count
+      - I worked late but hours did not increase
+      - how is break calculated
+      - expected out time
+      - remaining hours today
+    body: |
+      Worked hours are the total of your check-in sessions for the day, normal and web together.
+      Overlapping time is counted once.
+
+      Breaks: OneHR has no break button. The gap between checking out and checking in again is your
+      break. If you do not check out for lunch, no break is recorded.
+
+      After your shift ends: time after your shift's end is not added to the day's worked hours. If you
+      stayed late, clock out when you really finish and raise an overtime request. Overtime is calculated
+      from that time.
+
+      Regularized days are different: they use your corrected check-out minus your corrected check-in,
+      with no break taken off.
+
+      What you see during the day, in today's timings on the Attendance page:
+      - your check-in time
+      - Break used
+      - Remaining, the time left to complete your shift
+      - Expected out, the time you will complete it
+      - your shift and its grace period
+
+      In the Attendance Log, the Hours column shows the time worked and, when there is one, the break.
+      Choose View on a row to see every session of that day.
+
+      If the total looks wrong, check for these first:
+      1. A forgotten check-out, shown as Missing Check-Out.
+      2. A session you started late, or a gap where you were checked out.
+      3. Work after the shift end, which counts for overtime but not for worked hours.
+
+      If a time itself is wrong, use Request Regularization. If the shift is wrong, ask your manager or
+      HR, because shifts are assigned by them.
+
+  - knowledgeId: page.attendance.my-attendance
+    type: PAGE
+    module: attendance-history
+    pageId: attendance
+    version: 2
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Finding your way around the Attendance page - log, calendar and export
+    synonyms:
+      - attendance page
+      - where can I see my attendance
+      - attendance log
+      - attendance calendar
+      - download my attendance
+      - export attendance to excel
+      - my attendance report
+      - where are my attendance requests
+      - 24 hour format
+      - what is on my attendance page
+      - see last month attendance
+    body: |
+      Open Attendance from the sidebar. It is titled My Attendance for employees, Team Attendance for
+      managers and Attendance Administration for HR Admins and Super Admins. Everyone's own attendance
+      is on it.
+
+      At the top:
+      - Today's timings and your check-in and check-out buttons.
+      - Quick Actions: Check-in, Web Check-In, Work From Home, Partial Day Request and Attendance
+        Policy.
+      - Request Regularization, to correct a day.
+      - Export selected month, which downloads the month you are looking at as an Excel file.
+
+      Month tiles show Days Present, Worked Hours, Late Arrivals, Absent Days and Leave / Holidays.
+
+      Logs & Requests has these tabs:
+      - Attendance Log: one row per day with in and out times, hours, arrival and badges. Choose View
+        to open the day's details.
+      - Calendar: the same month as a calendar with coloured statuses.
+      - Attendance Requests: your Regularization requests, and your WFH & Partial Day requests.
+      - Overtime Requests: your overtime requests and the Request OT button.
+      - My Penalties: penalties on your attendance and what you can do about them.
+
+      Use the arrows to change month, and the 24 hour format switch to change how times are shown.
+
+      The day's details let you choose Regularize, Apply Partial Day or Request Leave. They are also
+      there for a past working day with no record at all.
+
+      The Shift & Rules panel shows your shift, its length, grace period, half-day threshold, weekly offs
+      and next holiday.
+
+      You can only see your own attendance here. Managers also see their direct reports, and HR Admins
+      and Super Admins see everyone.
+
+  # ── Regularization ────────────────────────────────────────────────────────
 
   - knowledgeId: action.attendance.regularize
     type: ACTION
     module: attendance
     pageId: attendance
     actionId: attendance.regularize
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Regularizing attendance (fixing a missed or wrong punch)
     synonyms:
@@ -69,50 +368,56 @@ knowledge:
       - I forgot to clock in
       - I forgot to punch out
       - wrong check in time
+      - my hours are wrong can someone fix them
       - attendance correction
-      - amend my attendance
       - missed punch correction
+      - how many regularizations can I raise in a month
+      - can I regularize last month
     body: |
-      Regularization is how a day with a missing or wrong punch gets corrected. You cannot edit an
-      attendance record directly; you request the correction and an approver applies it.
+      Regularization is how a day with a missing or wrong punch gets corrected. You cannot edit the
+      record yourself. You request the correction and your manager or HR approves it.
 
       Steps:
-      1. Open My Attendance.
-      2. Find the date that is wrong and choose Regularize for it.
-      3. Enter the corrected check-in time, the corrected check-out time, or both.
-      4. Give a reason explaining what happened.
-      5. Choose the approver from the eligible list.
-      6. Submit.
+      1. Open the Attendance page and choose Request Regularization. You can also open a day in the
+         Attendance Log and choose Regularize.
+      2. Pick the Selected Date.
+      3. Enter the Corrected Check-in, the Corrected Check-out, or both.
+      4. Write a Note explaining what happened. It is required.
+      5. Choose Request.
 
-      Rules that will stop a submission:
-      - The date cannot be in the future.
-      - You must provide at least one of a corrected check-in or check-out time.
-      - A corrected time cannot be later than the current time.
-      - Check-out must be after check-in.
-      - You cannot raise a second request for a date that already has one pending or approved.
-      - The person you select must be an eligible approver.
+      You do not choose an approver. The request goes to your current reporting manager, and HR Admins
+      are notified too.
 
-      There are two limits on how much you can regularize, and both apply to everyone except Super
-      Admins, who are exempt from both:
-      - A lookback window of seven days, counting today. Older dates cannot be regularized.
-      - A maximum of three regularization requests per calendar month, counted on submission
-        regardless of whether they were later approved or rejected.
+      Limits (Super Admins are exempt):
+      - Only the last 7 days, counting today. Attendance from last month cannot be regularized once it
+        is older than that.
+      - At most 3 requests in a calendar month. Rejected requests are not counted. The window shows your
+        Remaining balance.
 
-      Your remaining allowance for the month is shown on the regularization screen.
+      Other rules that stop a request:
+      - The date is in the future, or a corrected time is later than now.
+      - Neither a check-in nor a check-out time was given.
+      - The check-out is not after the check-in.
+      - The date already has a pending or approved regularization. If it was rejected, you can raise it
+        again.
 
-      While a request is still pending you can edit it. Once it is decided you cannot.
+      Statuses: Pending, Approved or Rejected. While it is Pending you can edit it from the Attendance
+      Requests tab. There is no withdraw button for a regularization. Once decided, you cannot change it.
 
-      When it is approved, the attendance record for that date is actually rewritten with the
-      corrected times and the day is re-interpreted against the shift that was effective on that
-      date, not your current shift. If a penalty had been applied for that day and the correction
-      means it no longer holds, the penalty is reversed automatically.
+      When it is approved, the day's record is rewritten with the corrected times, and its status and
+      hours are worked out again using the shift you had on that date. If a penalty for that day no
+      longer holds, it is reversed automatically and any leave taken for it is given back. You are
+      notified of the decision, with the reason if it is rejected.
+
+      If the day is too old or you have used your 3 requests, OneHR will not accept a request. Raise a
+      ticket with HR from Help and Guidance.
 
   - knowledgeId: action.attendance.regularize-approve
     type: ACTION
     module: attendance
     pageId: approvals
     actionId: attendance.regularize.approve
-    version: 1
+    version: 2
     audience: [MANAGER, HR, ADMIN]
     title: Approving a regularization request
     synonyms:
@@ -120,192 +425,708 @@ knowledge:
       - reject regularization
       - approve attendance correction
       - regularization approvals
+      - bulk approve regularization
+      - does HR also have to approve a regularization
+      - pending regularization requests
+      - approve missed punch
+      - cannot approve no attendance record exists
     body: |
-      Regularization requests waiting on you appear in the Approval Center.
+      Regularization requests waiting on you are in the Approval Center. They are also listed under
+      Pending Approvals on the Attendance page. Deciding in either place has the same effect.
 
-      Who can decide, and what their decision does:
-      - A Manager can decide requests raised by their own direct reports, and their approval is
-        FINAL. It moves the request straight to APPROVED. There is no second sign-off.
-      - An HR Admin or Super Admin can decide any request, and does not need to be the assigned
-        approver or the employee's manager.
+      Steps:
+      1. Open the request and compare the requested times and note with the day.
+      2. Choose Approve, or Reject. A rejection needs a reason.
+      3. For several at once, tick them and use the bulk approve or bulk reject buttons.
 
-      There is a PARTIALLY_APPROVED status, but no new request can reach it. It exists only for
-      rows created before manager approval became final, and only an HR Admin or Super Admin can
-      finalise one of those.
+      Who can decide:
+      - The employee's reporting manager. This approval is final. There is no second sign-off by HR.
+      - Any HR Admin or Super Admin, for any employee, without being the assigned approver.
+      - Never yourself. You cannot decide your own request, whatever your role.
 
-      Approving rewrites the attendance record for that date and may reverse a penalty. It is a
-      real change to the employee's attendance history, not just a status flag.
+      What approving does:
+      - Rewrites the attendance record of that date with the corrected times.
+      - Works out the day's status and hours again, using the shift that applied on that date.
+      - Reverses attendance penalties for that day that no longer hold, and gives back any leave that
+        was deducted.
+      - Tells the employee.
 
-      Managers can also act on several at once using bulk approve or bulk reject.
+      Rejecting changes nothing in the attendance record. The employee can raise the date again while it
+      is still within the allowed days.
 
-      Super Admins have an additional organisation-wide view of every regularization request.
+      If you see "Cannot approve: no attendance record exists for this date and no check-in time was
+      requested", the request only has a check-out for a day with no check-in. Reject it and ask the
+      employee to send both times.
 
-      If two approvers act simultaneously, one is told the record was just updated and to refresh.
+      If two people decide at the same moment, one of them is told the record has just been updated and
+      should refresh.
 
-  - knowledgeId: action.attendance.wfh
-    type: ACTION
-    module: attendance
+      A few very old requests may show as partially approved. No new request can reach that state, and
+      only HR can finish those.
+
+      A wrong decision can be undone only by someone allowed to revert approvals, normally HR.
+
+  - knowledgeId: page.attendance.all-regularizations
+    type: PAGE
+    module: regularization
     pageId: attendance
-    actionId: attendance.wfh
     version: 1
-    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
-    title: Requesting Work From Home or a partial day
+    audience: [ADMIN]
+    title: Viewing every regularization request and its audit trail
     synonyms:
-      - work from home
-      - wfh request
-      - remote work
-      - work remotely
-      - partial day
-      - come in late
-      - leave early
-      - step out during the day
-      - half day at home
+      - all regularization requests
+      - regularization history for the organisation
+      - regularization audit trail
+      - view all and audit trail
+      - who approved this regularization
+      - revert a regularization
+      - regularization report for all employees
+      - recall a rejected regularization
     body: |
-      Work From Home and Partial Day are requested from My Attendance. Both go to your approver and
-      appear in your Requests list.
+      Super Admins have a full list called Attendance Regularization - All Requests. Open the Attendance
+      page and choose View All & Audit Trail in the regularization section.
 
-      Work From Home covers a whole day or half a day: full day, first half or second half.
+      It shows Employee, Department, Date, Total Hours, Status, Assigned Approver, Reviewed By and
+      Submitted. Filter it by employee, manager, department, month and status.
 
-      Partial Day covers part of a normal in-office day, in one of three modes: arriving late,
-      taking time off in the middle of the day, or leaving early.
+      Open a row to see the original and requested times, the note, and the full Approval / Rejection
+      History, with who acted and when.
 
-      Rules that will stop a submission:
-      - Work From Home needs a minimum notice period before the date. The required number of days
-        is configured by your organisation, and the message tells you what it is.
-      - You cannot raise a second Work From Home request for a date that already has one.
-      - A partial day needs a mode, and the hours must be greater than zero.
-      - You can nominate someone to notify, and they must be a valid employee.
+      From here you can also:
+      - Revert an approved regularization, which puts back the attendance as it was before the approval.
+      - Recall a rejected request, which returns it to pending so that it can be decided again.
 
-      Only pending requests can be reviewed. Once decided they are final.
+      You are asked to confirm, and to give a reason, before either of these is carried out.
+
+      Who can open it: anyone with Export on the Regularization permission. By default only Super Admins
+      have it. HR Admins and managers work from the Approval Center and the Attendance page instead, and
+      do not see this link.
+
+  # ── Team and organisation attendance ──────────────────────────────────────
+
+  - knowledgeId: page.attendance.team-roster
+    type: PAGE
+    module: team-attendance
+    pageId: attendance
+    version: 2
+    audience: [MANAGER, HR, ADMIN]
+    title: Seeing your team's or the organisation's attendance for a day
+    synonyms:
+      - team attendance
+      - my team's attendance
+      - organisation attendance
+      - who has not checked in
+      - who is present today
+      - attendance of my reports
+      - see an employee's attendance
+      - not marked attendance
+      - daily attendance roster
+      - check someone's punch times
+    body: |
+      Open Attendance from the sidebar. Below your own attendance is Team attendance for managers, or
+      Organization attendance for HR Admins and Super Admins.
+
+      Steps:
+      1. Pick the date.
+      2. Search by name, or filter by Status. "Absent" lists people who should have worked that day and did not check in.
+         "Not marked" lists the others with no check-in.
+      3. Read the row: Name, Email, Check In, Check Out, Timezone, Hours, Status and Source. Source tells
+         you how the record was made, for example by a regularization.
+
+      Absent is shown only for a day that is over: a working day for that person with no check-in and no
+      approved leave. Not marked does not mean absent. It includes people on a holiday or weekly off, people
+      who had not joined yet, and everyone who has not checked in so far today.
+
+      Who sees whom:
+      - A manager sees their own direct reports only.
+      - An HR Admin or Super Admin sees everyone.
+      - An employee sees only their own attendance.
+      This follows the Team & Organization Attendance permission, so a custom role can be given it too.
+
+      You cannot type in or change somebody's punches here. If a time is wrong, the employee raises a
+      regularization request and you approve it.
+
+      For trends rather than one day, use My Team: Efforts / Punctuality for hours and on-time
+      rankings, Negligence for late arrivals, least hours and frequent breaks, and Reports to view the
+      team's attendance over a period.
+
+  # ── Overtime ──────────────────────────────────────────────────────────────
 
   - knowledgeId: action.attendance.overtime
     type: ACTION
     module: attendance
     pageId: attendance
     actionId: attendance.overtime
-    version: 1
+    version: 4
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
-    title: Raising an overtime request
+    title: How overtime works, and raising an overtime request
     synonyms:
       - overtime
       - extra hours
       - claim overtime
       - worked late
-      - ot request
+      - OT request
+      - how do I get paid for overtime
+      - request OT
+      - overtime is not enabled by company policy
+      - I worked on a holiday
+      - I worked on Sunday
+      - can I withdraw an overtime request
+      - when can I request overtime for today
+      - you can request overtime for today after your shift ends
+      - overtime cannot be requested for a future date
     body: |
-      Overtime is requested from My Attendance and follows the same pattern as the other attendance
-      requests: it is created as PENDING, goes to your approver, and ends as APPROVED or REJECTED.
+      Steps:
+      1. Open the Attendance page and choose the Overtime Requests tab.
+      2. Choose Request OT.
+      3. Set From and To, and choose Fixed hours or Custom hours.
+      4. Write a Reason. You can also pick someone under Notify, who is told about it.
+      5. Submit.
 
-      It appears in your Requests list while it waits, and in your approver's Approval Center.
+      Your request goes to your current reporting manager. It is Pending until your manager, an HR Admin
+      or a Super Admin approves or rejects it, and you are notified of the decision. It is also listed in
+      My Requests.
 
-  - knowledgeId: action.attendance.penalty
+      What can stop a request:
+      - "Overtime is not enabled by company policy": your organisation uses Comp-Off instead, and the
+        Request OT button is not shown.
+      - The hours worked on that day were already taken as Comp-Off. One day cannot earn both.
+      - The hours are more than the limit for one request, set by your organisation (12 hours by
+        default).
+      - You already have an overtime request for that date.
+      - Your shift for that day has not ended yet: "You can request overtime for today after your shift
+        ends at ...". Submit opens by itself once the shift ends. For a night shift that is the next
+        morning. On a weekly off or holiday, or if you have no shift, you can ask at any time that day.
+      - The date is in the future, or before your joining date.
+
+      You cannot edit or withdraw an overtime request after sending it. If it is wrong, ask your approver
+      to reject it, then raise a new one.
+
+      How it becomes pay: an approved request does not pay you by itself. HR calculates overtime from
+      your actual attendance and approves it for payroll. On a working day it is the time you
+      actually worked after your shift ended, plus any time beyond your scheduled hours before that. It
+      counts only when you clocked out yourself or the day was regularized. On a weekly off or holiday it is all the time you worked. Small amounts are
+      ignored and the rest is rounded down, as set by your organisation. The amount uses your hourly
+      rate and a multiplier for the type of day. You are notified when HR approves or rejects it, and
+      approved overtime is added to payroll as "Over Time (OT)".
+
+      If your organisation allows both overtime and Comp-Off, you choose one for each eligible day.
+
+  - knowledgeId: action.attendance.overtime-approve
     type: ACTION
-    module: penalties
-    pageId: attendance
-    actionId: attendance.penalty
-    version: 1
-    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
-    title: Attendance penalties
+    module: approvals
+    pageId: approvals
+    actionId: attendance.overtime.approve
+    version: 2
+    audience: [MANAGER, HR, ADMIN]
+    title: Approving an overtime request
     synonyms:
-      - attendance penalty
-      - why was I penalized
-      - on which day was I penalized
-      - penalized badge
-      - PENALIZED tag
-      - penalty deduction
-      - late penalty
-      - did I get penalized
-      - leave deducted for attendance
+      - approve overtime
+      - reject overtime
+      - approve OT request
+      - pending overtime requests
+      - who approves overtime
+      - overtime approval
+      - my team's overtime requests
+      - does approving overtime pay the employee
     body: |
-      A penalty is a leave or Loss-of-Pay deduction OneHR applies automatically when your
-      organisation's configured Penalization Policy matches an attendance discrepancy on a day —
-      most commonly a late arrival or a missing punch. It is a separate thing from an attendance
-      exception: an exception is the detected discrepancy itself, a penalty is the deduction that
-      followed from it.
+      Overtime requests waiting on you are in the Approval Center. They are also under Pending Approvals
+      on the Attendance page.
 
-      Where to see it: on My Attendance, a date with an active penalty is tagged PENALIZED. You can
-      ask this assistant which specific date(s) that applies to — it can read your own active
-      penalties directly, it does not need you to open the page first.
+      Steps:
+      1. Open the request and check the date, hours and reason.
+      2. Choose Approve, or Reject with a reason.
 
-      A penalty stays active until it is resolved. It
-      does not expire or clear itself.
+      Who can decide:
+      - The employee's reporting manager.
+      - Any HR Admin or Super Admin.
+      - Never yourself, for your own request.
 
-      How it gets resolved:
-      - If the discrepancy was a mistake — a forgotten punch, a wrong time — submit a regularization
-        request for that date. If it is approved, the penalty for that date is reversed
-        automatically and any leave it deducted is credited back.
-      - Otherwise, your Manager, an HR Admin or a Super Admin can cancel a still-pending penalty
-        directly from the Regularize & Cancel Penalties screen, which also restores any leave it
-        deducted.
+      The employee is notified of your decision. A decided request cannot be decided again.
 
-      You cannot cancel your own penalty yourself — only regularizing the underlying attendance
-      record, or having a Manager/HR Admin/Super Admin cancel it, resolves one.
+      What approval means: you agree that the extra time was needed. It does not pay the employee. HR
+      calculates the actual overtime from attendance in Overtime Management and approves it for payroll.
+      If your organisation requires an approved request, overtime without one is left out, and overtime
+      above the approved hours is not paid.
+
+      You are notified when an overtime request arrives: the employee's reporting manager and the HR Admins
+      who can approve overtime each get one notification, which opens the Approval Center.
+
+  - knowledgeId: page.attendance.overtime-management
+    type: PAGE
+    module: attendance
+    pageId: overtime-management
+    actionId: overtime.calculate
+    version: 2
+    audience: [HR, ADMIN]
+    title: Overtime Management - calculating and approving overtime for payroll
+    synonyms:
+      - overtime management
+      - calculate overtime
+      - calculate from attendance
+      - approve OT for payroll
+      - overtime calculation excluded records
+      - records excluded until corrected
+      - why is overtime zero
+      - how is OT amount calculated
+      - overtime payroll
+      - no OT rate rule applies
+      - no approved OT request
+    body: |
+      Overtime Management turns attendance into overtime that payroll can pay. HR Admins and Super Admins
+      can open it. A custom role needs organisation-wide Approve on the Overtime permission.
+
+      Steps:
+      1. Open Overtime Management. On Calculations, set From and To. The range can be up to 62 days and
+         cannot include future dates.
+      2. Choose Calculate from attendance.
+      3. Read the note about records "excluded until corrected" and fix them if needed.
+      4. Tick rows and choose Approve selected, or Reject selected with a reason. Use the Status filter
+         to see Awaiting review, Approved or Rejected.
+
+      How it is worked out:
+      - Working day: the time clocked after the shift ended, plus any time beyond the scheduled hours before
+        that. The shift break is not counted. A session that OneHR closed by itself never adds overtime.
+      - Weekly off or holiday: all the time worked.
+      - Anything below the minimum is ignored, and the rest is rounded down (30 and 15 minutes by
+        default).
+      - Amount = overtime hours x hourly rate x multiplier. The hourly rate is annual pay divided by 12,
+        then by working days per month times shift hours.
+
+      Reasons a record is excluded: missing check-in, missing check-out, no shift assigned, no shift
+      timings for the date, no approved OT request when one is required, no OT rate rule applies, no
+      compensation on that date, or a span of more than 24 hours. Correct the cause and calculate again.
+      Days the employee claimed as Comp-Off are skipped.
+
+      Calculating again never changes a row you have already decided or adjusted. A row already in a
+      payroll run cannot be changed.
+
+      The employee is notified when you approve or reject. History on a row shows every change.
+
+      The Payroll tab checks a payroll run: enter the Payroll run ID and choose Load OT summary. Rows that
+      do not match are highlighted. Approved overtime is added automatically as "Over Time (OT)" when a
+      draft payroll is generated.
+
+  - knowledgeId: action.attendance.overtime-adjust
+    type: ACTION
+    module: attendance
+    pageId: overtime-management
+    actionId: overtime.adjust
+    version: 1
+    audience: [HR, ADMIN]
+    title: Adjusting a calculated overtime record
+    synonyms:
+      - adjust overtime
+      - change OT hours
+      - override overtime amount
+      - correct overtime calculation
+      - overtime adjustment approval
+      - you cannot approve your own adjustment
+      - manual overtime change
+      - OT adjustment pending
+    body: |
+      Use an adjustment when a calculated overtime row is wrong and the attendance itself does not need
+      correcting.
+
+      Steps:
+      1. Open Overtime Management and find the row on Calculations.
+      2. Choose Adjust.
+      3. Enter the OT minutes. If the amount must differ from the usual calculation, enter an amount as
+         well.
+      4. Write a Reason. It is required.
+      5. Save.
+
+      Who can do it: people with Configure on the Overtime permission, which HR Admins and Super Admins
+      have by default.
+
+      Second approval: if "Require a second approver for OT adjustments" is switched on in Rates &
+      Settings, the change waits on the Adjustments tab until a different person approves it. You cannot
+      approve your own adjustment. While it waits, the row cannot be approved for payroll. The setting is
+      off by default, and then the change applies at once.
+
+      What you cannot do:
+      - Adjust a rejected row.
+      - Adjust a row that is already part of a payroll run.
+
+      Adjusted rows are kept as they are when you calculate the period again. Every adjustment, with the
+      old and new values, the reason and who made it, is in the row's History.
+
+      If the cause is a wrong punch or a missing check-out, have the employee regularize the day instead,
+      and then calculate again.
+
+  - knowledgeId: action.attendance.overtime-rates
+    type: ACTION
+    module: attendance
+    pageId: overtime-management
+    actionId: overtime.settings
+    version: 2
+    audience: [HR, ADMIN]
+    title: Setting overtime rates and overtime rules
+    synonyms:
+      - overtime rates
+      - OT multiplier
+      - change overtime rate
+      - double pay for holidays
+      - minimum overtime
+      - overtime settings
+      - maximum overtime request hours
+      - require approved OT request
+      - weekend overtime rate
+      - OT rounding
+    body: |
+      Open Overtime Management and choose Rates & Settings. You need Configure on the Overtime permission.
+      HR Admins and Super Admins have it by default.
+
+      To add a rate:
+      1. Enter a Name.
+      2. Choose the Day type: Any day, Working day, Weekly off or Holiday.
+      3. Choose a Department or a Shift if the rate is only for them. Otherwise leave All.
+      4. Enter the Multiplier. For example 2 pays twice the hourly rate.
+      5. Set Effective from, and Effective to if it should end.
+      6. Choose Add rule.
+
+      To stop a rate, choose Deactivate. OneHR starts with 1.5 for working days and 2 for weekly offs and
+      holidays. When more than one rule fits, the more specific one is used: a department counts most,
+      then a shift, then the day type.
+
+      Settings on the same tab:
+      - Minimum OT: overtime shorter than this is ignored.
+      - Round down to: overtime is rounded down to this step.
+      - Working days / month: used to work out the hourly rate.
+      - Max request: the longest overtime one request can ask for.
+      - Only calculate OT when the employee has an approved OT request. Off by default. When on, paid
+        overtime is also limited to the approved hours.
+      - Whether an employee can raise more than one request for the same date.
+      - Require a second approver for OT adjustments.
+
+      Choose Save settings. Changes affect later calculations. Rows already approved, rejected or
+      adjusted are not recalculated.
+
+      Whether the company uses overtime at all is not set here. A Super Admin chooses between overtime
+      and Comp-Off on Comp-Off Management.
+
+  - knowledgeId: action.attendance.overtime-or-compoff
+    type: ACTION
+    module: comp-off
+    pageId: comp-off-management
+    actionId: attendance.extra-hours-policy
+    version: 1
+    audience: [HR, ADMIN]
+    title: Choosing Overtime, Comp-Off or both for extra hours
+    synonyms:
+      - switch from overtime to comp-off
+      - disable overtime
+      - enable comp off
+      - company policy for extra working hours
+      - turn off overtime
+      - use both overtime and comp-off
+      - why is request OT missing
+      - overtime only or comp off only
+    body: |
+      The company policy for extra hours decides whether they are paid as overtime, given as Comp-Off
+      leave, or either.
+
+      Steps:
+      1. Open Comp-Off Management and go to its settings.
+      2. Under "Company policy for extra working hours" choose Overtime only, Comp-Off only, or Both
+         (employee chooses).
+      3. The choice is saved as soon as you click it. There is no separate save button.
+
+      Only a Super Admin can change this. HR Admins can see the current choice.
+
+      What each choice does:
+      - Overtime only: employees see Request OT, and Comp-Off cannot be requested.
+      - Comp-Off only: Request OT disappears and new overtime requests are refused with "Overtime is not
+        enabled by company policy".
+      - Both: each employee picks overtime or Comp-Off for each eligible day. The same day can never earn
+        both.
+
+      One of the two must always be on. Nobody can switch both off.
+
+  # ── Exceptions ────────────────────────────────────────────────────────────
 
   - knowledgeId: action.attendance.my-exceptions
     type: ACTION
     module: exceptions
     pageId: attendance
     actionId: attendance.my-exceptions
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Your own recent late arrivals and missed punches
     synonyms:
-      - when did i come late
-      - which days did i come late
-      - what days was i late
-      - was i late this week
+      - when did I come late
+      - which days did I come late
+      - what days was I late
+      - was I late this week
       - my late arrivals
       - late arrivals in the last 7 days
       - my attendance exceptions
       - my missing punches
-      - did i miss any punches
-      - how many times was i late
-      - days i came late in the past week
+      - did I miss any punches
+      - how many times was I late
+      - I got an email about an attendance exception
     body: |
-      You can ask this assistant about your own recent attendance problems directly — which days you
-      arrived late or had a missing punch in the last 30 days — without opening My Attendance first.
-      It reads your own attendance record for that window and states the exact dates.
+      An attendance exception is a problem OneHR has found on one of your days. You can ask this
+      assistant which days have one. It reads your own record for the last 30 days, or the period you
+      name.
 
-      The exception types that can show up here: late arrival (clocked in after your shift start plus
-      its grace period), missing punch (a check-in without a check-out, or the reverse), no attendance
-      recorded, and work hours shortage (worked fewer hours than the day expected). More than one can
-      land on the same date, and each one is listed and counted separately.
+      The kinds of exception you can have:
+      - Late arrival: your first check-in was after shift start plus the grace period.
+      - Missing punch: you checked in but did not check out.
+      - No attendance: a working day with no check-in and no approved leave.
+      - Work hours shortage: you worked fewer hours than the day expected.
+      - Early departure: you left before your shift ended.
+      - Too much break, if your organisation tracks breaks.
+      - Attendance on a day of approved leave.
 
-      An exception is a detected discrepancy, not a deduction — it does not by itself mean leave or
-      pay was docked. The assistant says for each exception whether it carries an active penalty.
+      More than one can fall on the same date, and each is counted separately.
 
-      For anything beyond roughly the last week, or the full picture with punch times, open My
-      Attendance directly.
+      An exception is not a deduction. It becomes a penalty only if your organisation's penalization
+      policy says so. The assistant says which of your exceptions carry a penalty, and the My Penalties
+      tab on the Attendance page shows the deduction.
+
+      OneHR checks past days every night and emails you, with your manager in copy, about late arrivals,
+      missing punches, days with no attendance, shortages of hours, and attendance on a leave day.
+
+      To see the same days yourself, open the Attendance Log on the Attendance page. Late days show how
+      late you were in the Arrival column.
+
+      To clear one that is wrong, raise a regularization request for the date within the allowed days, or
+      apply for leave if you were away.
+
+      Employees cannot open the Exception Dashboard. It is for managers and HR.
 
   - knowledgeId: action.attendance.exceptions
     type: ACTION
     module: attendance
     pageId: exceptions
     actionId: attendance.exceptions
-    version: 1
-    audience: [MANAGER, HR]
+    version: 2
+    audience: [MANAGER, HR, ADMIN]
     title: The Exception Dashboard
     synonyms:
       - attendance exceptions
       - exception dashboard
-      - attendance problems
+      - attendance problems in my team
       - who was late
       - missing punches report
+      - what does the exception dashboard show
+      - work hours shortage list
+      - resolve an exception
+      - why is an absent day not on the exception dashboard
     body: |
-      The Exception Dashboard lists attendance problems detected across the people you are
-      responsible for, so they can be chased or resolved.
+      The Exception Dashboard lists attendance problems among the people you are responsible for. Managers
+      see their direct reports. HR Admins and Super Admins see everyone. A custom role needs the
+      Exception Dashboard permission.
 
-      The exception types OneHR actually detects are:
-      - Late arrival, when someone clocked in after their shift start plus its grace period.
-      - Missing punch, when a day has a check-in without a check-out or the reverse.
-      - Leave and attendance conflict, when attendance is recorded on a day covered by approved
-        leave.
-      - Pending leave approval, which is worked out when the dashboard is loaded rather than stored.
-      - No attendance recorded, when a working day has no punch at all.
-      - Work hours shortage, when a day's worked hours fall short of what it expected.
+      It shows three types:
+      - Late Arrival: the first check-in was after shift start plus the grace period.
+      - Missing Punch: a check-in without a check-out.
+      - Work Hours Shortage: fewer hours worked than expected that day.
 
-      One further type exists in the data model but is never generated: early departure. It is
-      reserved for future use, so an empty result for it means the detection does not exist, not
-      that there is nothing to find.
+      How to use it:
+      1. Choose Exception Dashboard from the sidebar. It opens on the last 7 days.
+      2. Change From and To, or filter by Exception Type.
+      3. Read each row: Employee, Type, Date, Expected, Actual, Minutes Late and Status.
 
-      Managers see their own direct reports. HR Admins see the organisation.
+      It is a list to read. There are no buttons to resolve, approve or cancel anything on it. To act:
+      - Ask the employee to raise a regularization request, then approve it.
+      - To remove a penalty, use My Team, Regularize & Cancel Penalties.
+
+      What it does not show: days with no attendance at all, early departures, too much break time, and
+      attendance recorded on a leave day. OneHR does detect these, and they can lead to penalties or
+      emails, but they are not on this page. For days with no attendance, use My Team, Reports,
+      Attendance Reports, or Regularize & Cancel Penalties.
+
+      Exceptions are worked out overnight for days up to yesterday, so today's late arrivals are better
+      checked on the Attendance page.
+
+  # ── Shifts, weekly offs and attendance rules ──────────────────────────────
+
+  - knowledgeId: faq.attendance.my-shift
+    type: FAQ
+    module: shift
+    pageId: attendance
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Your shift, weekly offs and the Attendance Policy window
+    synonyms:
+      - how do I change my shift
+      - request a shift change
+      - who assigns my shift
+      - my shift is wrong
+      - change my weekly off
+      - where can I see the attendance policy
+      - attendance policy
+      - what is my penalization policy
+      - my weekly off is wrong
+      - time tracking policy
+    body: |
+      Your shift, grace period, shift length, half-day threshold and weekly offs are in the Shift & Rules
+      panel on the Attendance page. You can also ask this assistant for them.
+
+      You cannot change your own shift or weekly off, and there is no shift change request in OneHR.
+      Speak to your reporting manager. Managers can assign shifts and weekly offs to their direct
+      reports, and HR Admins and Super Admins can do it for anyone. A change starts on a date they
+      choose, and past days keep the shift you had then.
+
+      If no weekly off has been assigned to you, Saturday and Sunday are used.
+
+      To see the rules that can lead to a deduction:
+      1. On the Attendance page choose Attendance Policy in Quick Actions.
+      2. Open the Penalisation Policy tab. It shows the policy that applies to you: the kind of
+         deduction and the rules for no attendance, late arrival, work hours and missing swipes. Rules on
+         leaving early or long breaks are not listed there, so ask HR if you are unsure about those.
+
+      The Time Tracking Policy tab in the same window is general text. It is not adjusted to your own
+      settings, so do not rely on the numbers in it. The actual rules are:
+      - Regularization: the last 7 days counting today, and 3 requests a month.
+      - Work From Home: the notice and limits shown in the Work From Home request window.
+      - Web Check-In: no approval needed.
+
+  - knowledgeId: action.attendance.assign-shift
+    type: ACTION
+    module: my-team-assignments
+    pageId: my-team-assignments
+    actionId: attendance.assign-shift
+    version: 1
+    audience: [MANAGER, HR, ADMIN]
+    title: Assigning a shift, weekly off or penalization policy to employees
+    synonyms:
+      - assign shift to employee
+      - change an employee's shift
+      - bulk update shift
+      - assign weekly off
+      - import shifts and weekly offs
+      - upload shifts csv
+      - employee assignments
+      - time assignments
+      - schedule a future shift change
+      - employee has no shift
+      - put someone on night shift
+    body: |
+      Steps:
+      1. Open My Team and choose the Employee Assignments tab.
+      2. Find people with the search or the filters for shift, weekly off, penalization policy, department
+         and location.
+      3. Tick one or more employees.
+      4. Choose Update Shift, Update Weekly Off or Update Penalization Policy.
+      5. Pick the new value. For a shift or weekly off, set Effective From. It is required and cannot be
+         in the past. A penalization policy has no date here and starts today.
+      6. Choose Apply. A message tells you how many succeeded, and why any failed.
+
+      A future date is shown under the current value as Scheduled until it starts. Past days always keep
+      the shift that applied then.
+
+      To load many at once, choose Import Shifts & Weekly Offs and upload a CSV with these columns:
+      employee_code, shift_name, shift_effective_from, weekly_off_policy_name, weekly_off_effective_from.
+      Leave a cell blank to leave that value unchanged.
+
+      What blocks a change:
+      - The date is before the employee's joining date.
+      - The shift is inactive.
+      - For a penalization policy, the person already has one allocated for today or later. HR can change
+        it in Penalization Policy Allocation.
+      - In an import, the employee code, shift name or weekly off name is not recognised.
+
+      Who can do it: managers for their direct reports, HR Admins and Super Admins for everyone. A custom
+      role needs Edit on the Employee Assignments permission.
+
+      You can only pick shifts and weekly offs that already exist. Creating them is done by a Super Admin
+      in Organization Structure. To set a penalization policy with start and end dates, HR uses
+      Penalization Policy Allocation there instead.
+
+  - knowledgeId: action.attendance.shift-setup
+    type: ACTION
+    module: organization
+    pageId: organization
+    actionId: attendance.shift-setup
+    version: 1
+    audience: [HR, ADMIN]
+    title: Creating and editing shifts
+    synonyms:
+      - create a shift
+      - add shift
+      - edit shift timings
+      - change grace period
+      - night shift setup
+      - shift break duration
+      - delete a shift
+      - deactivate shift
+      - shift versions
+      - track shift versions
+      - overnight shift
+    body: |
+      Shifts are in Organization Structure, under Shift & Weekly Off, on the Shifts tab.
+
+      To add one:
+      1. Choose Add Shift.
+      2. Enter the Shift Name, Shift Code and, if useful, a Description.
+      3. Set Start Time and End Time. If the end is earlier than the start, it is an overnight shift.
+      4. Set Break Duration (minutes) and Grace Period (minutes). The grace period starts at 10. A
+         check-in later than start plus grace is late.
+      5. Save.
+
+      To change one, choose Edit Shift. The new timings need an Effective From date of tomorrow or later.
+      Until then the current timings apply, and past days keep the timings they had. A new edit replaces
+      any change already scheduled.
+
+      Open a shift to see its Summary, its Employees, and Track Shift Versions, which lists past, current
+      and scheduled timings.
+
+      Retiring a shift: a shift that people have now, or are scheduled to have, can be neither deactivated nor
+      deleted. Move them to another shift first. If past attendance used the shift, it cannot be deleted, so
+      deactivate it. An inactive shift can no longer be assigned. The Default Shift cannot be renamed,
+      deactivated or deleted.
+
+      Who can do it: anyone who can open Organization Structure can view shifts. Only Super Admins can add,
+      edit, deactivate or delete them by default. A custom role needs the Shifts & Weekly Offs permission.
+
+      Creating a shift does not give it to anyone. Assign it in My Team, Employee Assignments.
+
+  - knowledgeId: action.attendance.weekly-off-setup
+    type: ACTION
+    module: organization
+    pageId: organization
+    actionId: attendance.weekly-off-setup
+    version: 1
+    audience: [HR, ADMIN]
+    title: Setting up weekly offs, half-day hours and the length of a working day
+    synonyms:
+      - create weekly off policy
+      - add weekly off
+      - half day max hours
+      - change half day threshold
+      - attendance rules
+      - maximum shift day duration
+      - default timezone
+      - shift and weekly off rules
+      - six day week
+      - when does the attendance day end
+      - friday saturday weekly off
+    body: |
+      These settings are in Organization Structure. By default only Super Admins can change them. HR Admins
+      can see them. A custom role needs the Shifts & Weekly Offs permission.
+
+      Weekly offs (Shift & Weekly Off, Weekly Offs tab):
+      1. Choose Add Weekly Off.
+      2. Enter a Policy Name and choose the Off Days. At least one is needed. Each is a full day off.
+      3. Save, then assign it to people in My Team, Employee Assignments.
+      A weekly off that is assigned to employees cannot be deleted. People with none assigned get Saturday
+      and Sunday.
+
+      Maximum Shift Day Duration (Shift & Weekly Off, Shift and Weekly Off Rules tab): how many hours after
+      the shift start a check-out still belongs to that day. It must be more than 0 and at most 24, and is
+      18 by default. After it, an open session becomes a missing check-out.
+
+      Attendance Rules tab:
+      - Half Day Max Hours: a day with fewer worked hours than this is a Half Day. It must be below 24,
+        and is 3.5 by default. It applies to everyone.
+      - Default Timezone: used only for employees with no Location. Everyone else uses the timezone of
+        their Location.
+      - Work From Home policies are set up further down the same tab.
+
+      Lateness is not set here. The grace period belongs to each shift.
+
+      The 7-day window and the limit of 3 requests a month for regularization cannot be changed on any
+      screen.

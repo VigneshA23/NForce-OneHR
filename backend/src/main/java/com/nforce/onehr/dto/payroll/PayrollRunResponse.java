@@ -21,11 +21,16 @@ public class PayrollRunResponse {
     private BigDecimal totalGross;
     private BigDecimal totalDeductions;
     private BigDecimal totalNet;
+    private LocalDateTime processedAt;
+    private UUID processedBy;
+    private LocalDateTime lockedAt;
+    private UUID lockedBy;
     private LocalDateTime submittedAt;
     private LocalDateTime approvedAt;
     private LocalDateTime disbursedAt;
     private LocalDateTime lastRolledBackAt;
     private String lastRollbackReason;
+    private UUID lastRolledBackBy;
     // US-C09 — the snapshotted approval chain and which stage is currently pending; both null
     // before submission or once APPROVED.
     private List<String> approvalStages;

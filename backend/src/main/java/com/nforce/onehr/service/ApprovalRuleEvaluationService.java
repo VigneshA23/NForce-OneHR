@@ -58,6 +58,9 @@ public class ApprovalRuleEvaluationService {
     }
 
     public static final String REQUEST_TYPE_PAYROLL_RUN = "PAYROLL_RUN";
+    /** LV-12: leave requests — matched on the number of days and, optionally, the leave type. */
+    public static final String REQUEST_TYPE_LEAVE = "LEAVE";
+    public static final String CONDITION_FIELD_DAYS = "DAYS";
     public static final String CONDITION_FIELD_TOTAL_NET = "TOTAL_NET";
     public static final String ROLE_HR_ADMIN = "HR_ADMIN";
 
@@ -80,6 +83,26 @@ public class ApprovalRuleEvaluationService {
         return ruleRepository.findByRequestTypeAndActiveTrue(REQUEST_TYPE_EXPENSE)
                 .map(rule -> evaluate(rule, amount))
                 .orElseGet(this::legacyDefault);
+    }
+
+    /**
+     * The same decision, combined with the claim category's own "Second Approval Above" amount (null = none): the
+     * stricter of the two wins. A claim above it always gets the second approval, even when the active rule would let
+     * the manager alone clear it; it never takes a stage away from what the rule requires.
+     */
+    @Transactional(readOnly = true)
+    public Decision evaluateExpense(BigDecimal amount, BigDecimal secondApprovalAbove) {
+        Decision decision = evaluateExpense(amount);
+        if (decision.secondApprovalRequired() || secondApprovalAbove == null || amount.compareTo(secondApprovalAbove) <= 0) return decision;
+        return new Decision(true, List.of(ROLE_MANAGER, ROLE_HR_ADMIN), decision.evaluatedRuleId());
+    }
+
+    /** The stages new expense claims can currently go through, for telling whether a custom role is one of them. */
+    @Transactional(readOnly = true)
+    public List<String> activeExpenseStages() {
+        return ruleRepository.findByRequestTypeAndActiveTrue(REQUEST_TYPE_EXPENSE)
+                .map(rule -> parseStages(rule.getApprovalStages()))
+                .orElse(List.of());
     }
 
     /** No active rule for this request type: preserve the app's original, unconditional behavior. */
@@ -143,6 +166,24 @@ public class ApprovalRuleEvaluationService {
                 rule.getId(), rule.getRequestType(), rule.getOperator(), rule.getConditionValue(), matches,
                 secondApprovalRequired ? "second approval required" : "manager only", stages);
         return new Decision(secondApprovalRequired, stages, rule.getId());
+    }
+
+    /**
+     * LV-12: the LEAVE rule that routes a request of {@code leaveTypeId} for {@code days} days — the first active
+     * rule, lowest priority first (then oldest), whose leave type (if it names one) and days condition match.
+     * Empty = no rule: the request keeps the single-level routing (reporting manager).
+     */
+    @Transactional(readOnly = true)
+    public java.util.Optional<ApprovalRule> evaluateLeave(UUID leaveTypeId, BigDecimal days) {
+        return ruleRepository.findByRequestTypeAndActiveTrueOrderByPriorityAscCreatedAtAsc(REQUEST_TYPE_LEAVE).stream()
+                .filter(rule -> leaveRuleMatches(rule, leaveTypeId, days))
+                .findFirst();
+    }
+
+    /** LV-12: does a LEAVE rule apply to a request of this type and length (shared with Workflow Studio's preview)? */
+    public static boolean leaveRuleMatches(ApprovalRule rule, UUID leaveTypeId, BigDecimal days) {
+        if (rule.getLeaveTypeId() != null && !rule.getLeaveTypeId().equals(leaveTypeId)) return false;
+        return evaluateCondition(days, rule.getOperator(), new BigDecimal(rule.getConditionValue()));
     }
 
     /** Evaluates a plain numeric condition — shared by production evaluation and preview alike. */

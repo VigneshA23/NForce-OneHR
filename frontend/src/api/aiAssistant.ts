@@ -235,6 +235,32 @@ export async function fetchUsageStats(token: string, days?: number): Promise<AiU
   return handle<AiUsageStats>(res);
 }
 
+// ── NORA Query Insights (Super Admin) ───────────────────────────────────────
+
+export interface AiUnmatchedPhrase {
+  phrase: string;
+  occurrences: number;
+  lastAsked: string;
+}
+
+export interface AiQueryInsights {
+  from: string;
+  to: string;
+  total: number;
+  matched: number;
+  ambiguous: number;
+  unmatched: number;
+  /** matched / total, 0..1 */
+  matchRate: number;
+  topUnmatched: AiUnmatchedPhrase[];
+}
+
+/** Super-Admin-only. `from`/`to` are inclusive yyyy-MM-dd; the server defaults to this month. */
+export async function fetchQueryInsights(token: string, from: string, to: string): Promise<AiQueryInsights> {
+  const res = await fetch(`${BASE}/admin/query-insights?from=${from}&to=${to}`, { headers: authHeaders(token) });
+  return handle<AiQueryInsights>(res);
+}
+
 // ── Billing estimate (Super Admin) ──────────────────────────────────────────
 //
 // An estimate computed from OneHR's own token logs × an admin-configured price, never real
@@ -296,7 +322,7 @@ export async function updateBillingSettings(
 // The assistant answers from a vector index in Postgres, embedded from the YAML/Help Content
 // sources at the last reindex — editing a knowledge source has no effect on live answers until
 // this runs. There is no automatic trigger (see KnowledgeIndexingService's own Javadoc: a full
-// rebuild costs real embedding calls and briefly leaves the index inconsistent), so a content
+// rebuild costs real embedding calls; a failed one keeps the previous index), so a content
 // change is only "live" once a Super Admin explicitly re-indexes from here.
 
 export interface KnowledgeIndexingReport {

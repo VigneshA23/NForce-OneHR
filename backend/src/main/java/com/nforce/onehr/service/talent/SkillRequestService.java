@@ -1,9 +1,11 @@
 package com.nforce.onehr.service.talent;
 
+import org.springframework.dao.DataIntegrityViolationException;
 import com.nforce.onehr.dto.talent.CreateSkillRequestRequest;
 import com.nforce.onehr.dto.talent.SkillRequestResponse;
 import com.nforce.onehr.entity.*;
 import com.nforce.onehr.repository.*;
+import com.nforce.onehr.security.ApprovalGuards;
 import com.nforce.onehr.service.AuditService;
 import com.nforce.onehr.service.AuditSnapshotSerializer;
 import com.nforce.onehr.service.NotificationService;
@@ -34,6 +36,8 @@ public class SkillRequestService {
 
     private final SkillRequestRepository skillRequestRepo;
     private final SkillMasterRepository skillMasterRepo;
+    private final SkillAliasRepository skillAliasRepo;
+    private final SkillTaxonomyRepository taxonomyRepo;
     private final EmployeeSkillRepository employeeSkillRepo;
     private final ProficiencyLevelRepository proficiencyLevelRepo;
     private final EmployeeRepository employeeRepo;
@@ -45,9 +49,11 @@ public class SkillRequestService {
     @Transactional
     public SkillRequestResponse submit(CreateSkillRequestRequest req, String actorEmail) {
         User actor = requireUser(actorEmail);
+        String name = requireName(req.getName());
+        assertWorthRequesting(name, actor.getId());
         SkillRequest request = SkillRequest.builder()
                 .requestedByUserId(actor.getId())
-                .name(requireName(req.getName()))
+                .name(name)
                 .category(blankToNull(req.getCategory()))
                 .note(blankToNull(req.getNote()))
                 .build();
@@ -86,8 +92,15 @@ public class SkillRequestService {
     @Transactional
     public SkillRequestResponse approve(UUID requestId, String actorEmail) {
         SkillRequest request = requirePendingRequest(requestId);
+        assertNotOwnRequest(request, actorEmail);
+        assertNotListedYet(request.getName());
         SkillMaster skill = SkillMaster.builder().name(request.getName()).category(request.getCategory()).build();
-        skillMasterRepo.save(skill);
+        try {
+            skillMasterRepo.saveAndFlush(skill);
+        } catch (DataIntegrityViolationException e) { // added by someone else at the same moment
+            throw new IllegalStateException(alreadyListed(request.getName(), request.getName()));
+        }
+        linkTaxonomy(skill);
         attachSkillToRequester(request, skill);
         return resolveRequest(request, "Approved", skill.getId(), actorEmail, "SKILL_REQUEST_APPROVED");
     }
@@ -95,6 +108,7 @@ public class SkillRequestService {
     @Transactional
     public SkillRequestResponse mapToExisting(UUID requestId, UUID existingSkillId, String actorEmail) {
         SkillRequest request = requirePendingRequest(requestId);
+        assertNotOwnRequest(request, actorEmail);
         SkillMaster skill = skillMasterRepo.findById(existingSkillId)
                 .orElseThrow(() -> new NoSuchElementException("Skill not found: " + existingSkillId));
         attachSkillToRequester(request, skill);
@@ -104,10 +118,68 @@ public class SkillRequestService {
     @Transactional
     public SkillRequestResponse reject(UUID requestId, String actorEmail) {
         SkillRequest request = requirePendingRequest(requestId);
+        assertNotOwnRequest(request, actorEmail);
         return resolveRequest(request, "Rejected", null, actorEmail, "SKILL_REQUEST_REJECTED");
     }
 
     // ── Helpers ──
+
+    /** The skill on the list under this name or a known alternate spelling, active or not; null when there is none. */
+    private SkillMaster findListed(String name) {
+        return skillMasterRepo.findFirstByNameIgnoreCase(name)
+                .or(() -> skillAliasRepo.findByNormalizedAlias(SkillTextNormalizer.normalize(name)).flatMap(a -> skillMasterRepo.findById(a.getSkillId())))
+                .orElse(null);
+    }
+
+    /**
+     * Refuses a request HR could only map or reject: the skill can already be picked, or this employee is already
+     * waiting for it. An inactive skill may be requested, because the employee cannot pick it.
+     */
+    private void assertWorthRequesting(String name, UUID requesterId) {
+        SkillMaster existing = findListed(name);
+        if (existing != null && existing.isActive()) {
+            throw new IllegalArgumentException(inTheList(name, existing.getName()) + ". Search for it in Add Skill.");
+        }
+        String normalized = SkillTextNormalizer.normalize(name);
+        boolean waiting = skillRequestRepo.findByRequestedByUserIdOrderByCreatedAtDesc(requesterId).stream()
+                .anyMatch(r -> "Pending".equals(r.getStatus())
+                        && (r.getName().equalsIgnoreCase(name)
+                            || !normalized.isEmpty() && SkillTextNormalizer.normalize(r.getName()).equals(normalized)));
+        if (waiting) {
+            throw new IllegalArgumentException("You have already requested \"" + name + "\". HR has not decided yet.");
+        }
+    }
+
+    /** Approving a name that is already on the list (or a known alternate spelling) would create a duplicate. */
+    private void assertNotListedYet(String name) {
+        SkillMaster existing = findListed(name);
+        if (existing == null) return;
+        if (!existing.isActive()) {
+            throw new IllegalStateException("\"" + existing.getName() + "\" is already in the skill list but is inactive. Reactivate it, then use Map to existing.");
+        }
+        throw new IllegalStateException(alreadyListed(name, existing.getName()));
+    }
+
+    private static String alreadyListed(String requested, String existing) {
+        return inTheList(requested, existing) + ". Use Map to existing to add it to the employee.";
+    }
+
+    private static String inTheList(String requested, String existing) {
+        return "\"" + requested + "\" is already in the skill list" + (existing.equalsIgnoreCase(requested) ? "" : " as \"" + existing + "\"");
+    }
+
+    /** A bench/opportunity skill of the same name that had no counterpart until now is linked to this one. */
+    private void linkTaxonomy(SkillMaster skill) {
+        taxonomyRepo.findBySkillIgnoreCaseAndSkillMasterIdIsNull(skill.getName()).forEach(t -> {
+            t.setSkillMasterId(skill.getId());
+            taxonomyRepo.save(t);
+        });
+    }
+
+    /** A talent_skills:APPROVE holder must not decide their own skill request. */
+    private void assertNotOwnRequest(SkillRequest request, String actorEmail) {
+        ApprovalGuards.assertNotOwn(requireUser(actorEmail).getId(), request.getRequestedByUserId(), "skill request");
+    }
 
     private void attachSkillToRequester(SkillRequest request, SkillMaster skill) {
         boolean alreadyHasIt = employeeSkillRepo.findByEmployeeUserIdOrderByCreatedAtAsc(request.getRequestedByUserId())
@@ -135,7 +207,20 @@ public class SkillRequestService {
         skillRequestRepo.save(request);
         auditService.log(reviewer.getId(), auditAction, request.getId(),
                 auditSnapshot.toJson(Map.of("status", "Pending")), auditSnapshot.toJson(Map.of("status", status)));
-        return toResponse(request);
+        SkillRequestResponse response = toResponse(request);
+        notifyRequester(request, response.getMappedSkillName());
+        return response;
+    }
+
+    private void notifyRequester(SkillRequest r, String skillName) {
+        String title = "Rejected".equals(r.getStatus()) ? "Skill request not approved" : "Skill request approved";
+        String message = switch (r.getStatus()) {
+            case "Rejected" -> "Your request to add the skill \"" + r.getName() + "\" was not approved.";
+            case "Mapped" -> "Your request for \"" + r.getName() + "\" was matched to the existing skill \"" + skillName
+                    + "\", which is now in your skills. Check the proficiency level and change it if needed.";
+            default -> "\"" + r.getName() + "\" was approved and is now in your skills. Check the proficiency level and change it if needed.";
+        };
+        notificationService.send(r.getRequestedByUserId(), "SKILL_REQUEST_" + r.getStatus().toUpperCase(java.util.Locale.ROOT), title, message, "/my-skills");
     }
 
     private SkillRequestResponse toResponse(SkillRequest r) {
@@ -157,7 +242,7 @@ public class SkillRequestService {
     }
 
     private static String requireName(String raw) {
-        String name = raw == null ? "" : raw.trim();
+        String name = raw == null ? "" : raw.trim().replaceAll("\\s+", " ");
         if (name.isEmpty()) throw new IllegalArgumentException("Skill name is required");
         if (name.length() > 100) throw new IllegalArgumentException("Skill name must be at most 100 characters");
         return name;

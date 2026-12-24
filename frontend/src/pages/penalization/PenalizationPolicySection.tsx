@@ -6,34 +6,40 @@ import { TabBar } from '../../components/TabBar';
 import {
   getCurrentPolicy, getPolicyVersion, getPolicyVersions, savePolicy,
   type PenalizationPolicy, type PenalizationPolicyRequest, type PenalizationPolicyVersionSummary,
-  type WorkHoursTier, type LateHoursTier,
+  type WorkHoursTier, type LateHoursTier, type EarlyWarningConfig, DEFAULT_EARLY_WARNING,
+  DEFAULT_EARLY_GOING, DEFAULT_EXCESS_BREAK,
 } from '../../api/penalizationPolicy';
+import { openPicker } from '../../utils/openPicker';
 
-type SectionKey = 'basicInfo' | 'noAttendance' | 'lateArrival' | 'workHoursShortage' | 'missingLogs';
+type SectionKey = 'basicInfo' | 'noAttendance' | 'lateArrival' | 'earlyGoing' | 'workHoursShortage' | 'missingLogs' | 'excessBreak';
 
 const SECTION_LABELS: Record<SectionKey, string> = {
   basicInfo: 'Basic Information',
   noAttendance: 'No Attendance',
   lateArrival: 'Late Arrival',
+  earlyGoing: 'Early Going',
   workHoursShortage: 'Work Hours Shortage',
   missingLogs: 'Missing Logs',
+  excessBreak: 'Excess Break',
 };
 
-const SECTIONS: SectionKey[] = ['basicInfo', 'noAttendance', 'lateArrival', 'workHoursShortage', 'missingLogs'];
-// Sections with their own Enabled/Disabled toggle — Basic Information applies to the whole
+const SECTIONS: SectionKey[] = ['basicInfo', 'noAttendance', 'lateArrival', 'earlyGoing', 'workHoursShortage', 'missingLogs', 'excessBreak'];
+// Sections with their own Enabled/Disabled toggle - Basic Information applies to the whole
 // document (deduction method, buffer period, notice period, effective date), so it has no
 // enabled flag of its own and is never part of the wizard's method-selection step.
-const TOGGLEABLE_SECTIONS: SectionKey[] = ['noAttendance', 'lateArrival', 'workHoursShortage', 'missingLogs'];
+const TOGGLEABLE_SECTIONS: SectionKey[] = ['noAttendance', 'lateArrival', 'earlyGoing', 'workHoursShortage', 'missingLogs', 'excessBreak'];
 
 const METHOD_HELP: Record<SectionKey, string> = {
   basicInfo: 'Applies to every penalty this policy produces: whether a penalty deducts Loss of Pay or a configured paid-leave type, the buffer period before a penalty is finalized, and (optionally) a future effective date for this save.',
   noAttendance: 'Penalizes a working day with no recorded attendance at all. Can also treat a day with unusually low worked hours as a no-show, and can extend the penalty to an adjoining holiday or weekly-off day when no-attendance days sandwich it.',
   lateArrival: 'Penalizes arriving after the shift start, beyond a configurable grace period. Choose between counting incidents (with a configurable exempt count per week/month) or accumulated total late hours against tiered rules.',
+  earlyGoing: 'Penalizes leaving before the shift ends, beyond a grace period. Same pattern as Late Arrival: an exempt count per week/month, then a deduction every N occurrences. A day covered by an approved Partial Day (Leaving early) request is exempt.',
+  excessBreak: 'Penalizes a day on which the total break time (the gaps between check-out and the next check-in) goes over a daily limit. The first few occurrences per week/month can be exempt, after which each one deducts the configured amount.',
   workHoursShortage: 'Penalizes working fewer hours than the assigned shift, using tiered "less than X% of shift hours" rules. Evaluated on Effective (worked, breaks excluded) or Gross (first check-in to last check-out) hours, daily or aggregated weekly/monthly. Can be configured to avoid double-penalizing a day that already triggered a Late Arrival penalty (or vice versa).',
   missingLogs: 'Penalizes missing check-in/check-out punches, with a configurable number of exempt occurrences per week/month and a deduction rate (per shift, or a single flat amount for the whole period).',
 };
 
-// ── Shared style tokens — matching OrgSetupPage's inline-style convention ──
+// ── Shared style tokens - matching OrgSetupPage's inline-style convention ──
 const inputStyle: React.CSSProperties = {
   background: 'var(--raised)', border: '1px solid var(--line2)',
   borderRadius: 6, padding: '7px 9px', fontSize: 13, color: 'var(--txt)',
@@ -74,33 +80,30 @@ function SectionStatusBadge({ status }: { status: SectionStatus }) {
 }
 
 function fmtDate(iso: string | null | undefined): string {
-  if (!iso) return '–';
+  if (!iso) return '-';
   return new Date(iso).toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
-/** Local calendar date (not UTC) as YYYY-MM-DD — same convention LeavePage uses for its date inputs. */
+/** Local calendar date (not UTC) as YYYY-MM-DD - same convention LeavePage uses for its date inputs. */
 function todayIsoDate(): string {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 
-// ── Validation — mirrors PenalizationPolicyService's backend validation exactly, including its
+// ── Validation - mirrors PenalizationPolicyService's backend validation exactly, including its
 // deliberate choice NOT to enforce monotonically increasing deduction amounts across tiers (an
 // already-shipped example intentionally configures them non-monotonically; see
 // PenalizationPolicyServiceTest#save_validDistinctTiers_accepted_savedInOrder on the backend). ──
 
-function basicInfoErrors(basicInfo: PenalizationPolicyRequest['basicInfo'], currentEffectiveFrom: string | null): string[] {
+function basicInfoErrors(basicInfo: PenalizationPolicyRequest['basicInfo']): string[] {
   const errors: string[] = [];
   if (basicInfo.deductionMethod === 'PAID_LEAVE' && basicInfo.leavePriorityOrder.length === 0) {
     errors.push('At least one leave type must be configured in priority order when deduction method is Paid Leave.');
   }
   const requested = basicInfo.requestedEffectiveFrom;
   if (requested) {
-    const today = todayIsoDate();
-    if (requested <= today) {
-      errors.push('Effective date must be in the future.');
-    } else if (currentEffectiveFrom && requested <= currentEffectiveFrom.slice(0, 10)) {
-      errors.push(`Effective date must be after the currently scheduled version's effective date (${fmtDate(currentEffectiveFrom)}).`);
+    if (requested < todayIsoDate()) {
+      errors.push('Effective date cannot be in the past.');
     }
   }
   return errors;
@@ -139,14 +142,25 @@ function lateHoursTierErrors(tiers: LateHoursTier[], enabled: boolean, basis: st
   return errors;
 }
 
-function sectionErrors(key: SectionKey, form: PenalizationPolicyRequest, currentEffectiveFrom: string | null): string[] {
-  if (key === 'basicInfo') return basicInfoErrors(form.basicInfo, currentEffectiveFrom);
+function sectionErrors(key: SectionKey, form: PenalizationPolicyRequest): string[] {
+  if (key === 'basicInfo') return basicInfoErrors(form.basicInfo);
   if (key === 'workHoursShortage') return workHoursTierErrors(form.workHoursShortage.tiers, form.workHoursShortage.enabled);
   if (key === 'lateArrival') return lateHoursTierErrors(form.lateArrival.lateHoursTiers, form.lateArrival.enabled, form.lateArrival.basis);
+  if (key === 'earlyGoing') {
+    const eg = form.earlyGoing;
+    return eg.enabled && eg.deductionDays == null ? ['Enter the deduction (day(s)) to apply once the exempt count is used up.'] : [];
+  }
+  if (key === 'excessBreak') {
+    const eb = form.excessBreak;
+    const errs: string[] = [];
+    if (eb.enabled && (eb.maxBreakMinutes == null || eb.maxBreakMinutes < 1)) errs.push('Enter the maximum break minutes allowed per day (at least 1).');
+    if (eb.enabled && eb.deductionDays == null) errs.push('Enter the deduction (day(s)) to apply once the exempt count is used up.');
+    return errs;
+  }
   return [];
 }
 
-// ── Modal chrome — same fixed-overlay pattern as OrgSetupPage's ConfirmModal/AddEditModal ──
+// ── Modal chrome - same fixed-overlay pattern as OrgSetupPage's ConfirmModal/AddEditModal ──
 function ModalShell({ title, onClose, width = 480, children }: { title: string; onClose: () => void; width?: number; children: React.ReactNode }) {
   return (
     <div role="dialog" aria-modal="true" aria-label={title} style={{
@@ -180,7 +194,7 @@ function DetailRow({ label, value }: { label: string; value: React.ReactNode }) 
   );
 }
 
-// ── View (read-only) — used for viewing a specific historical/future version from Version History.
+// ── View (read-only) - used for viewing a specific historical/future version from Version History.
 // Has its own section tab bar so one modal can show all five sections for that version. ──
 function ViewModal({ policy, initialSection, onClose }: { policy: PenalizationPolicy; initialSection: SectionKey; onClose: () => void }) {
   const [section, setSection] = useState<SectionKey>(initialSection);
@@ -199,6 +213,8 @@ function ViewModal({ policy, initialSection, onClose }: { policy: PenalizationPo
           <EnabledBadge enabled={
             section === 'noAttendance' ? policy.noAttendance.enabled :
             section === 'lateArrival' ? policy.lateArrival.enabled :
+            section === 'earlyGoing' ? (policy.earlyGoing?.enabled ?? false) :
+            section === 'excessBreak' ? (policy.excessBreak?.enabled ?? false) :
             section === 'workHoursShortage' ? policy.workHoursShortage.enabled :
             policy.missingLogs.enabled
           } />
@@ -216,12 +232,20 @@ function ViewModal({ policy, initialSection, onClose }: { policy: PenalizationPo
           )}
           <DetailRow label="Buffer period" value={policy.basicInfo.bufferPeriodDays != null ? `${policy.basicInfo.bufferPeriodDays} day(s)` : 'None'} />
           <DetailRow label="Notice period forces LoP" value={policy.basicInfo.noticePeriodForcesLopEnabled ? 'Yes' : 'No'} />
+          <DetailRow label="Early-warning notifications" value={policy.basicInfo.earlyWarning?.enabled
+            ? [
+                policy.basicInfo.earlyWarning.lateArrivalEnabled && 'Late arrival',
+                policy.basicInfo.earlyWarning.missingLogsEnabled && 'Missing logs',
+                policy.basicInfo.earlyWarning.shortageEnabled && 'Work-hours shortage',
+              ].filter(Boolean).join(', ') + ' · warn at ' + policy.basicInfo.earlyWarning.exemptRemaining + ' exempt left / within '
+                + policy.basicInfo.earlyWarning.shortageMarginPercent + '% of a shortage tier'
+            : 'Off'} />
         </>
       )}
       {section === 'noAttendance' && (
         <>
           <DetailRow label="Deduction" value={policy.noAttendance.deductionDays != null ? `${policy.noAttendance.deductionDays} day(s) per no-attendance day` : 'Not configured'} />
-          <DetailRow label="No-show rule" value={policy.noAttendance.noShowEnabled ? `Below ${policy.noAttendance.noShowThresholdHours ?? '–'} effective hours` : 'Disabled'} />
+          <DetailRow label="No-show rule" value={policy.noAttendance.noShowEnabled ? `Below ${policy.noAttendance.noShowThresholdHours ?? '-'} effective hours` : 'Disabled'} />
           <DetailRow label="Adjoining holiday" value={policy.noAttendance.adjoiningHolidayEnabled
             ? `${policy.noAttendance.adjoiningHolidayCondition ?? 'ANY'} · threshold ${policy.noAttendance.adjoiningHolidayCalendarDayThreshold ?? 1} day(s) · ${policy.noAttendance.adjoiningHolidayIgnoreHalfDayLeave ? 'ignores' : 'counts'} half-day leave`
             : 'Disabled'} />
@@ -235,7 +259,7 @@ function ViewModal({ policy, initialSection, onClose }: { policy: PenalizationPo
           <DetailRow label="Basis" value={policy.lateArrival.basis === 'TOTAL_HOURS' ? 'Total hours' : 'Number of incidents'} />
           {policy.lateArrival.basis === 'TOTAL_HOURS' ? (
             <>
-              {/* Only this basis still consults the policy's own grace period server-side — the
+              {/* Only this basis still consults the policy's own grace period server-side - the
                   Number of Incidents basis is governed entirely by the employee's assigned Shift's
                   own allowed-late privilege (one allowed-late grace, not a second one here). */}
               <DetailRow label="Grace period" value={policy.lateArrival.gracePeriodMinutes != null ? `${policy.lateArrival.gracePeriodMinutes} min(s) every shift` : 'Not configured'} />
@@ -262,6 +286,27 @@ function ViewModal({ policy, initialSection, onClose }: { policy: PenalizationPo
           <DetailRow label="Penalise if caused by missing log" value={policy.lateArrival.penaliseWhenCausedByMissingLogEnabled ? 'Yes' : 'No (default)'} />
         </>
       )}
+      {section === 'earlyGoing' && (() => {
+        const eg = { ...DEFAULT_EARLY_GOING, ...(policy.earlyGoing ?? {}) };
+        return (
+          <>
+            <DetailRow label="Grace period" value={eg.gracePeriodMinutes != null ? `${eg.gracePeriodMinutes} min before the shift end` : 'None'} />
+            <DetailRow label="Exempt" value={eg.exemptCount != null ? `${eg.exemptCount} early going(s) / ${eg.exemptPeriod.toLowerCase()}` : 'Not configured'} />
+            <DetailRow label="Deduction" value={eg.deductionDays != null ? `${eg.deductionDays} day(s) per ${eg.deductionPerShifts ?? 1} occurrence(s)` : 'Not configured'} />
+            <DetailRow label="Approved Partial Day (Leaving early)" value="Exempts the day" />
+          </>
+        );
+      })()}
+      {section === 'excessBreak' && (() => {
+        const eb = { ...DEFAULT_EXCESS_BREAK, ...(policy.excessBreak ?? {}) };
+        return (
+          <>
+            <DetailRow label="Max break per day" value={eb.maxBreakMinutes != null ? `${eb.maxBreakMinutes} min` : 'Not configured'} />
+            <DetailRow label="Exempt" value={eb.exemptCount != null ? `${eb.exemptCount} day(s) / ${eb.exemptPeriod.toLowerCase()}` : 'Not configured'} />
+            <DetailRow label="Deduction" value={eb.deductionDays != null ? `${eb.deductionDays} day(s) per day over the limit` : 'Not configured'} />
+          </>
+        );
+      })()}
       {section === 'workHoursShortage' && (
         <>
           <DetailRow label="Deduction basis" value={policy.workHoursShortage.deductionBasis === 'GROSS_HOURS' ? 'Gross Hours' : 'Effective Hours'} />
@@ -285,7 +330,7 @@ function ViewModal({ policy, initialSection, onClose }: { policy: PenalizationPo
           <DetailRow label="Exempt" value={policy.missingLogs.exemptDays != null ? `${policy.missingLogs.exemptDays} day(s) / ${policy.missingLogs.exemptPeriod.toLowerCase()}` : 'Not configured'} />
           <DetailRow label="Deduction mode" value={policy.missingLogs.deductionMode === 'PER_SHIFT' ? 'Per shift of missing logs' : 'Irrespective of missed logs'} />
           <DetailRow label="Deduction" value={policy.missingLogs.deductionDays != null ? `${policy.missingLogs.deductionDays} day(s)${policy.missingLogs.deductionMode === 'PER_SHIFT' ? ` per ${policy.missingLogs.deductionPerShifts ?? 1} shift(s)` : ''}` : 'Not configured'} />
-          <DetailRow label="Ignore rule" value={policy.missingLogs.ignoreRuleEnabled ? `Above ${policy.missingLogs.ignoreRuleThresholdPercent ?? '–'}% effective hours` : 'Disabled'} />
+          <DetailRow label="Ignore rule" value={policy.missingLogs.ignoreRuleEnabled ? `Above ${policy.missingLogs.ignoreRuleThresholdPercent ?? '-'}% effective hours` : 'Disabled'} />
         </>
       )}
     </ModalShell>
@@ -312,6 +357,7 @@ function VersionsModal({ token, policyId, onClose }: { token: string; policyId?:
   const now = new Date().toISOString();
   function statusOf(v: PenalizationPolicyVersionSummary): { label: string; bg: string; fg: string } {
     if (v.effectiveTo == null && v.effectiveFrom <= now) return { label: 'Current', bg: 'rgba(47,182,124,.15)', fg: 'var(--ok)' };
+    if (v.effectiveTo != null && v.effectiveTo < v.effectiveFrom) return { label: 'Replaced', bg: 'rgba(107,114,128,.15)', fg: 'var(--txt-dim)' };
     if (v.effectiveFrom > now) return { label: 'Future', bg: 'rgba(99,102,241,.18)', fg: 'var(--brand-bright)' };
     return { label: 'Historical', bg: 'rgba(107,114,128,.15)', fg: 'var(--txt-dim)' };
   }
@@ -342,7 +388,7 @@ function VersionsModal({ token, policyId, onClose }: { token: string; policyId?:
               <div key={v.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 12px', border: '1px solid var(--line2)', borderRadius: 8, background: 'var(--raised)' }}>
                 <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--txt)', width: 44 }}>V{v.version}</span>
                 <span style={{ flex: 1, fontSize: 12.5, color: 'var(--txt-mut)' }}>
-                  Effective {fmtDate(v.effectiveFrom)}{v.effectiveTo ? ` → ${fmtDate(v.effectiveTo)}` : ''}
+                  Effective {fmtDate(v.effectiveFrom)}{v.effectiveTo && v.effectiveTo >= v.effectiveFrom ? ` → ${fmtDate(v.effectiveTo)}` : ''}
                 </span>
                 <span style={{ display: 'inline-flex', padding: '2px 8px', borderRadius: 20, fontSize: 10.5, fontWeight: 700, background: s.bg, color: s.fg }}>{s.label}</span>
                 <button type="button" onClick={() => view(v.id)} style={{ padding: '5px 10px', background: 'var(--panel)', border: '1px solid var(--line2)', borderRadius: 6, fontSize: 12, color: 'var(--txt-mut)', cursor: 'pointer' }}>
@@ -408,7 +454,7 @@ function MethodSelectionStep({ onContinue }: { onContinue: (selected: SectionKey
 }
 
 const EMPTY_REQUEST: PenalizationPolicyRequest = {
-  basicInfo: { deductionMethod: 'LOSS_OF_PAY', leavePriorityOrder: [], bufferPeriodDays: null, noticePeriodForcesLopEnabled: false, requestedEffectiveFrom: null },
+  basicInfo: { deductionMethod: 'LOSS_OF_PAY', leavePriorityOrder: [], bufferPeriodDays: null, noticePeriodForcesLopEnabled: false, requestedEffectiveFrom: null, earlyWarning: { ...DEFAULT_EARLY_WARNING } },
   noAttendance: {
     enabled: false, deductionDays: null, noShowEnabled: false, noShowThresholdHours: null,
     adjoiningHolidayEnabled: false, adjoiningHolidayCondition: null, adjoiningHolidayCalendarDayThreshold: 1, adjoiningHolidayIgnoreHalfDayLeave: true,
@@ -425,18 +471,22 @@ const EMPTY_REQUEST: PenalizationPolicyRequest = {
     excludeHoursOutsideShiftEnabled: false, penalizeShortageCausedByMissingLogsEnabled: false,
   },
   missingLogs: { enabled: false, exemptDays: null, exemptPeriod: 'MONTH', deductionMode: 'PER_SHIFT', deductionDays: null, deductionPerShifts: null, ignoreRuleEnabled: false, ignoreRuleThresholdPercent: null },
+  earlyGoing: { ...DEFAULT_EARLY_GOING },
+  excessBreak: { ...DEFAULT_EXCESS_BREAK },
 };
 
 function toRequest(p: PenalizationPolicy | null): PenalizationPolicyRequest {
   if (!p) return EMPTY_REQUEST;
   return {
     // requestedEffectiveFrom is a save-time directive, never echoed back by the backend (the
-    // version's actual resolved date is p.effectiveFrom at the top level) — always starts blank.
-    basicInfo: { ...p.basicInfo, leavePriorityOrder: [...p.basicInfo.leavePriorityOrder], requestedEffectiveFrom: null },
+    // version's actual resolved date is p.effectiveFrom at the top level) - always starts blank.
+    basicInfo: { ...p.basicInfo, leavePriorityOrder: [...p.basicInfo.leavePriorityOrder], requestedEffectiveFrom: null, earlyWarning: { ...DEFAULT_EARLY_WARNING, ...(p.basicInfo.earlyWarning ?? {}) } },
     noAttendance: { ...p.noAttendance },
     lateArrival: { ...p.lateArrival, lateHoursTiers: p.lateArrival.lateHoursTiers.map(t => ({ ...t })) },
     workHoursShortage: { ...p.workHoursShortage, tiers: p.workHoursShortage.tiers.map(t => ({ ...t })) },
     missingLogs: { ...p.missingLogs },
+    earlyGoing: { ...DEFAULT_EARLY_GOING, ...(p.earlyGoing ?? {}) },
+    excessBreak: { ...DEFAULT_EXCESS_BREAK, ...(p.excessBreak ?? {}) },
   };
 }
 
@@ -463,9 +513,9 @@ export function ConfirmDiscardModal({ onKeepEditing, onDiscard }: { onKeepEditin
   );
 }
 
-// ── Configuration workspace — Keka-style left (sections + status) / right (active section) layout.
+// ── Configuration workspace - Keka-style left (sections + status) / right (active section) layout.
 // Every Save persists the WHOLE policy document via the one backend PUT endpoint (there is no
-// per-section save API) — a section's own Save button saves everything currently in `form`, which
+// per-section save API) - a section's own Save button saves everything currently in `form`, which
 // is exactly why switching sections never loses edits: they all live in one shared `form` object
 // the whole time, and any pending edit anywhere is included the next time Save is pressed. ──
 function ConfigurationWorkspace({ policy, token, leaveTypes, policyId, initialVisibleSections, onSaved, onOpenVersions, onDirtyChange }: {
@@ -479,7 +529,7 @@ function ConfigurationWorkspace({ policy, token, leaveTypes, policyId, initialVi
   const [savedSnapshot, setSavedSnapshot] = useState<PenalizationPolicyRequest>(() => toRequest(policy));
   const [form, setForm] = useState<PenalizationPolicyRequest>(() => {
     const base = toRequest(policy);
-    // Sections chosen just now in the wizard start pre-enabled — selecting a method implies
+    // Sections chosen just now in the wizard start pre-enabled - selecting a method implies
     // wanting it active; the admin can still flip it off inside the section.
     for (const key of initialVisibleSections) {
       if (TOGGLEABLE_SECTIONS.includes(key)) (base as any)[key] = { ...(base as any)[key], enabled: true };
@@ -496,12 +546,12 @@ function ConfigurationWorkspace({ policy, token, leaveTypes, policyId, initialVi
   const dirty = useMemo(() => !deepEqual(form, savedSnapshot), [form, savedSnapshot]);
   const errorsBySection = useMemo(() => {
     const map = {} as Record<SectionKey, string[]>;
-    for (const key of SECTIONS) map[key] = sectionErrors(key, form, currentEffectiveFrom);
+    for (const key of SECTIONS) map[key] = sectionErrors(key, form);
     return map;
-  }, [form, currentEffectiveFrom]);
+  }, [form]);
   const hasAnyError = SECTIONS.some(k => errorsBySection[k].length > 0);
 
-  // Warn before an actual tab/browser close with unsaved edits — never a silent reset.
+  // Warn before an actual tab/browser close with unsaved edits - never a silent reset.
   useEffect(() => {
     function handler(e: BeforeUnloadEvent) {
       if (dirty) { e.preventDefault(); e.returnValue = ''; }
@@ -511,12 +561,15 @@ function ConfigurationWorkspace({ policy, token, leaveTypes, policyId, initialVi
   }, [dirty]);
 
   // Reports dirty state to the enclosing modal (PolicyListSection's EditPolicyModal) so its own
-  // close (X) button can confirm before discarding — this component has no close button of its own.
+  // close (X) button can confirm before discarding - this component has no close button of its own.
   useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
   function patch<K extends SectionKey>(key: K, patchValue: Partial<PenalizationPolicyRequest[K]>) {
     setForm(f => ({ ...f, [key]: { ...f[key], ...patchValue } }));
+  }
+  function patchEarlyWarning(p: Partial<EarlyWarningConfig>) {
+    setForm(f => ({ ...f, basicInfo: { ...f.basicInfo, earlyWarning: { ...DEFAULT_EARLY_WARNING, ...(f.basicInfo.earlyWarning ?? {}), ...p } } }));
   }
 
   function statusOf(key: SectionKey): SectionStatus {
@@ -553,7 +606,7 @@ function ConfigurationWorkspace({ policy, token, leaveTypes, policyId, initialVi
     }
   }
 
-  const basicInfo = form.basicInfo, na = form.noAttendance, la = form.lateArrival, whs = form.workHoursShortage, ml = form.missingLogs;
+  const basicInfo = form.basicInfo, na = form.noAttendance, la = form.lateArrival, whs = form.workHoursShortage, ml = form.missingLogs, eg = form.earlyGoing, eb = form.excessBreak;
 
   function setTier(i: number, field: keyof WorkHoursTier, value: number) {
     const tiers = whs.tiers.map((t, idx) => idx === i ? { ...t, [field]: value } : t);
@@ -670,6 +723,7 @@ function ConfigurationWorkspace({ policy, token, leaveTypes, policyId, initialVi
             <label style={checkboxRow}>
               <input type="checkbox" checked={
                 tab === 'noAttendance' ? na.enabled : tab === 'lateArrival' ? la.enabled :
+                tab === 'earlyGoing' ? eg.enabled : tab === 'excessBreak' ? eb.enabled :
                 tab === 'workHoursShortage' ? whs.enabled : ml.enabled
               } onChange={e => patch(tab, { enabled: e.target.checked } as any)} />
               Enabled
@@ -724,9 +778,45 @@ function ConfigurationWorkspace({ policy, token, leaveTypes, policyId, initialVi
                   onChange={e => patch('basicInfo', { noticePeriodForcesLopEnabled: e.target.checked })} />
                 If employee is under notice period, consider all penalties as Loss of Pay
               </label>
+              <div data-testid="early-warning-config" style={{ border: '1px solid var(--line)', borderRadius: 8, padding: '12px 14px', background: 'var(--raised)' }}>
+                <label style={checkboxRow}>
+                  <input type="checkbox" checked={!!basicInfo.earlyWarning?.enabled}
+                    onChange={e => patchEarlyWarning({ enabled: e.target.checked })} />
+                  <b>Send early-warning notifications</b> before a penalty applies
+                </label>
+                <div style={{ fontSize: 11.5, color: 'var(--txt-dim)', margin: '4px 0 0 24px' }}>
+                  Employees get an in-app and email heads-up when they are one step from a deduction. Sent once per threshold per period.
+                </div>
+                {basicInfo.earlyWarning?.enabled && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 12, paddingLeft: 24 }}>
+                    <label style={checkboxRow}>
+                      <input type="checkbox" checked={basicInfo.earlyWarning.lateArrivalEnabled} onChange={e => patchEarlyWarning({ lateArrivalEnabled: e.target.checked })} />
+                      Late arrival - exempt late marks nearly used
+                    </label>
+                    <label style={checkboxRow}>
+                      <input type="checkbox" checked={basicInfo.earlyWarning.missingLogsEnabled} onChange={e => patchEarlyWarning({ missingLogsEnabled: e.target.checked })} />
+                      Missing logs - exempt missing-log days nearly used
+                    </label>
+                    <label style={checkboxRow}>
+                      <input type="checkbox" checked={basicInfo.earlyWarning.shortageEnabled} onChange={e => patchEarlyWarning({ shortageEnabled: e.target.checked })} />
+                      Work-hours shortage - a weekly/monthly tier is about to trigger (shows hours still needed)
+                    </label>
+                    <div>
+                      <span style={labelText}>Warn when this many exempt late marks / missing-log days are left (1 = limit minus 1)</span>
+                      <input data-testid="ew-remaining" type="number" min={1} max={10} style={inputStyle} value={basicInfo.earlyWarning.exemptRemaining}
+                        onChange={e => patchEarlyWarning({ exemptRemaining: Number(e.target.value) })} />
+                    </div>
+                    <div>
+                      <span style={labelText}>Warn when work-hours % is within this many points above a shortage tier</span>
+                      <input data-testid="ew-margin" type="number" min={1} max={50} step={1} style={inputStyle} value={basicInfo.earlyWarning.shortageMarginPercent}
+                        onChange={e => patchEarlyWarning({ shortageMarginPercent: Number(e.target.value) })} />
+                    </div>
+                  </div>
+                )}
+              </div>
               <div>
                 <span style={labelText}>Effective date (optional - leave blank for the 1st of next month)</span>
-                <input type="date" min={todayIsoDate()} style={inputStyle}
+                <input type="date" onClick={openPicker} min={todayIsoDate()} style={inputStyle}
                   value={basicInfo.requestedEffectiveFrom ?? ''}
                   onChange={e => patch('basicInfo', { requestedEffectiveFrom: e.target.value || null })} />
                 <div style={{ fontSize: 11.5, color: 'var(--txt-dim)', marginTop: 4 }}>
@@ -734,6 +824,11 @@ function ConfigurationWorkspace({ policy, token, leaveTypes, policyId, initialVi
                     ? `This save becomes effective on ${fmtDate(basicInfo.requestedEffectiveFrom)}. Attendance before that date keeps using the current configuration.`
                     : 'Defaults to the 1st of next calendar month if left blank.'}
                 </div>
+                {basicInfo.requestedEffectiveFrom && currentEffectiveFrom && basicInfo.requestedEffectiveFrom < currentEffectiveFrom.slice(0, 10) && (
+                  <div role="note" style={{ fontSize: 11.5, color: '#E0A93B', marginTop: 4 }}>
+                    This replaces the version scheduled for {fmtDate(currentEffectiveFrom)}; it will not take effect.
+                  </div>
+                )}
               </div>
             </>
           )}
@@ -833,7 +928,7 @@ function ConfigurationWorkspace({ policy, token, leaveTypes, policyId, initialVi
               {la.basis === 'TOTAL_HOURS' && (
                 // Only this basis still consults this grace period server-side. Under Number of
                 // Incidents, the employee's assigned Shift's own allowed-late privilege is the
-                // sole grace — there is no separate policy-level one for this admin to configure.
+                // sole grace - there is no separate policy-level one for this admin to configure.
                 <div>
                   <span style={labelText}>Grace period (minutes every shift)</span>
                   <input type="number" min={0} style={inputStyle} value={la.gracePeriodMinutes ?? ''}
@@ -935,6 +1030,45 @@ function ConfigurationWorkspace({ policy, token, leaveTypes, policyId, initialVi
                   onChange={e => patch('lateArrival', { penaliseWhenCausedByMissingLogEnabled: e.target.checked })} />
                 Penalise any late arrival caused by missing logs (off by default - avoids double-penalising)
               </label>
+            </>
+          )}
+
+          {tab === 'earlyGoing' && (
+            <>
+              <div>
+                <span style={labelText}>Grace period (minutes before the shift end)</span>
+                <input type="number" min={0} style={inputStyle} value={eg.gracePeriodMinutes ?? ''}
+                  onChange={e => patch('earlyGoing', { gracePeriodMinutes: e.target.value === '' ? null : Number(e.target.value) })} />
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
+                <div>
+                  <span style={labelText}>Exempt early going(s)</span>
+                  <input type="number" min={0} style={inputStyle} value={eg.exemptCount ?? ''}
+                    onChange={e => patch('earlyGoing', { exemptCount: e.target.value === '' ? null : Number(e.target.value) })} />
+                </div>
+                <div>
+                  <span style={labelText}>Per cycle</span>
+                  <select style={inputStyle} value={eg.exemptPeriod} onChange={e => patch('earlyGoing', { exemptPeriod: e.target.value as any })}>
+                    <option value="WEEK">Week</option>
+                    <option value="MONTH">Month</option>
+                  </select>
+                </div>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
+                <div>
+                  <span style={labelText}>Post exemption, deduct (day(s))</span>
+                  <input type="number" min={0} step={0.25} style={inputStyle} value={eg.deductionDays ?? ''}
+                    onChange={e => patch('earlyGoing', { deductionDays: e.target.value === '' ? null : Number(e.target.value) })} />
+                </div>
+                <div>
+                  <span style={labelText}>Per occurrence(s) of early going</span>
+                  <input type="number" min={1} style={inputStyle} value={eg.deductionPerShifts ?? ''}
+                    onChange={e => patch('earlyGoing', { deductionPerShifts: e.target.value === '' ? null : Number(e.target.value) })} />
+                </div>
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--txt-dim)', lineHeight: 1.5 }}>
+                A day covered by an approved Partial Day request with the Leaving early mode is exempt from this rule.
+              </div>
             </>
           )}
 
@@ -1060,6 +1194,38 @@ function ConfigurationWorkspace({ policy, token, leaveTypes, policyId, initialVi
               <div style={{ fontSize: 11.5, color: 'var(--txt-dim)', marginTop: 2 }}>
                 Excluding hours worked outside shift timing, and linking missing-log detection to work-hour
                 shortage, are not yet supported by the backend.
+              </div>
+            </>
+          )}
+
+          {tab === 'excessBreak' && (
+            <>
+              <div>
+                <span style={labelText}>Max break per day (minutes)</span>
+                <input type="number" min={1} style={inputStyle} value={eb.maxBreakMinutes ?? ''}
+                  onChange={e => patch('excessBreak', { maxBreakMinutes: e.target.value === '' ? null : Number(e.target.value) })} />
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
+                <div>
+                  <span style={labelText}>Exempt day(s) over the limit</span>
+                  <input type="number" min={0} style={inputStyle} value={eb.exemptCount ?? ''}
+                    onChange={e => patch('excessBreak', { exemptCount: e.target.value === '' ? null : Number(e.target.value) })} />
+                </div>
+                <div>
+                  <span style={labelText}>Per cycle</span>
+                  <select style={inputStyle} value={eb.exemptPeriod} onChange={e => patch('excessBreak', { exemptPeriod: e.target.value as any })}>
+                    <option value="WEEK">Week</option>
+                    <option value="MONTH">Month</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <span style={labelText}>Post exemption, deduct (day(s)) for each day over the limit</span>
+                <input type="number" min={0} step={0.25} style={inputStyle} value={eb.deductionDays ?? ''}
+                  onChange={e => patch('excessBreak', { deductionDays: e.target.value === '' ? null : Number(e.target.value) })} />
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--txt-dim)', lineHeight: 1.5 }}>
+                Break time is the total of the gaps between a check-out and the next check-in during the day.
               </div>
             </>
           )}

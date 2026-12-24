@@ -5,20 +5,24 @@ import com.nforce.onehr.dto.SendKudosRequest;
 import com.nforce.onehr.entity.Employee;
 import com.nforce.onehr.entity.Kudos;
 import com.nforce.onehr.entity.User;
+import com.nforce.onehr.exception.KudosNotAllowedException;
 import com.nforce.onehr.repository.EmployeeManagerHistoryRepository;
 import com.nforce.onehr.repository.EmployeeRepository;
 import com.nforce.onehr.repository.KudosRepository;
 import com.nforce.onehr.repository.UserRepository;
 import com.nforce.onehr.security.EffectivePermissionService;
 import lombok.RequiredArgsConstructor;
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * "Appreciate your lead" / peer kudos (ONEHR-73), extended (ONEHR: Managers and HR/Super Admin
@@ -64,7 +68,7 @@ public class KudosService {
             throw new IllegalArgumentException("You can't appreciate a deactivated or offboarded employee");
         }
         if (!canAppreciate(from, to.getId())) {
-            throw new AccessDeniedException("You can only appreciate your reporting manager, a direct report, or a current peer");
+            throw new KudosNotAllowedException("You can only appreciate your reporting manager, a direct report, or a current peer");
         }
 
         Kudos saved = kudosRepository.save(Kudos.builder()
@@ -80,34 +84,23 @@ public class KudosService {
         notificationService.send(to.getId(), "KUDOS",
                 "You've been appreciated 🎉",
                 fromName + " sent you kudos for \"" + req.getCategory() + "\"" + note,
-                // No linkPath: nothing in OneHR displays received kudos. KudosController exposes
-                // /received and the API client has kudosApi.received, but no page renders either, so
-                // there is no destination to offer. This previously pointed at /my-team, which is
-                // where kudos are SENT from - the recipient landed on a team roster with no mention
-                // of the appreciation they had just been notified about.
-                //
-                // NotificationsPage hides the "Open related page" button when linkPath is null, so
-                // the notification simply reads as the complete message it already is. Give it a
-                // real path the day a page exists to show these.
-                null);
+                // The Kudos tab of My Profile, where received kudos are listed. Not /my-team: that is
+                // where kudos are SENT from, and says nothing about the one just received.
+                "/profile?tab=kudos");
 
-        return toResponse(saved);
+        return toResponses(List.of(saved)).get(0);
     }
 
     @Transactional(readOnly = true)
     public List<KudosResponse> listReceived(String actorEmail) {
         UUID userId = requireUserId(actorEmail);
-        return kudosRepository.findByToUserIdOrderByCreatedAtDesc(userId).stream()
-                .map(this::toResponse)
-                .collect(Collectors.toList());
+        return toResponses(kudosRepository.findByToUserIdOrderByCreatedAtDesc(userId));
     }
 
     @Transactional(readOnly = true)
     public List<KudosResponse> listSent(String actorEmail) {
         UUID userId = requireUserId(actorEmail);
-        return kudosRepository.findByFromUserIdOrderByCreatedAtDesc(userId).stream()
-                .map(this::toResponse)
-                .collect(Collectors.toList());
+        return toResponses(kudosRepository.findByFromUserIdOrderByCreatedAtDesc(userId));
     }
 
     private UUID requireUserId(String email) {
@@ -158,21 +151,25 @@ public class KudosService {
                 .orElse(true);
     }
 
-    private KudosResponse toResponse(Kudos k) {
+    /** Names are looked up once for the whole list, not once per row. */
+    private List<KudosResponse> toResponses(List<Kudos> kudos) {
+        Set<UUID> ids = kudos.stream().flatMap(k -> Stream.of(k.getFromUserId(), k.getToUserId())).collect(Collectors.toSet());
+        Map<UUID, String> names = new HashMap<>();
+        for (Employee e : employeeRepository.findAllById(ids)) names.put(e.getUserId(), e.getFullName());
+        for (User u : userRepository.findAllById(ids)) names.putIfAbsent(u.getId(), u.getEmail());
+        return kudos.stream().map(k -> toResponse(k, names)).toList();
+    }
+
+    private KudosResponse toResponse(Kudos k, Map<UUID, String> names) {
         return KudosResponse.builder()
                 .id(k.getId())
                 .fromUserId(k.getFromUserId().toString())
-                .fromName(displayName(k.getFromUserId()))
+                .fromName(names.getOrDefault(k.getFromUserId(), "Unknown"))
                 .toUserId(k.getToUserId().toString())
-                .toName(displayName(k.getToUserId()))
+                .toName(names.getOrDefault(k.getToUserId(), "Unknown"))
                 .category(k.getCategory())
                 .note(k.getNote())
                 .createdAt(k.getCreatedAt())
                 .build();
-    }
-
-    private String displayName(UUID userId) {
-        return employeeRepository.findById(userId).map(Employee::getFullName)
-                .orElseGet(() -> userRepository.findById(userId).map(User::getEmail).orElse("Unknown"));
     }
 }

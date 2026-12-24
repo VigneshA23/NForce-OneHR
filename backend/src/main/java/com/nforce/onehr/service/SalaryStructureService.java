@@ -4,11 +4,13 @@ import com.nforce.onehr.dto.payroll.CreateSalaryStructureRequest;
 import com.nforce.onehr.dto.payroll.SalaryComponentRequest;
 import com.nforce.onehr.dto.payroll.SalaryComponentResponse;
 import com.nforce.onehr.dto.payroll.SalaryStructureResponse;
+import com.nforce.onehr.entity.EmployeeCompensation;
 import com.nforce.onehr.entity.SalaryCalculationType;
 import com.nforce.onehr.entity.SalaryComponent;
 import com.nforce.onehr.entity.SalaryStructure;
 import com.nforce.onehr.entity.SalaryStructureComponent;
 import com.nforce.onehr.entity.User;
+import com.nforce.onehr.repository.EmployeeCompensationRepository;
 import com.nforce.onehr.repository.SalaryComponentRepository;
 import com.nforce.onehr.repository.SalaryStructureComponentRepository;
 import com.nforce.onehr.repository.SalaryStructureRepository;
@@ -17,6 +19,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -44,11 +48,17 @@ public class SalaryStructureService {
     private final UserRepository userRepository;
     private final AuditService auditService;
     private final AuditSnapshotSerializer auditSnapshot;
+    private final SalaryStructureResolutionService resolutionService;
+    private final EmployeeCompensationRepository employeeCompensationRepository;
+
+    /** High enough for fixed amounts to stop mattering: a component below zero here is below zero at every salary. */
+    private static final BigDecimal VERY_HIGH_CTC = new BigDecimal("1000000000000");
 
     @Transactional
     public SalaryStructureResponse create(CreateSalaryStructureRequest req, String actorEmail) {
         Map<String, SalaryComponent> catalogByName = resolveCatalogComponents(req.getComponents());
         validateComponents(req.getComponents(), catalogByName);
+        requireNotOverAllocated(draft(req.getComponents(), catalogByName));
 
         final SalaryStructure savedStructure = salaryStructureRepository.save(SalaryStructure.builder()
                 .name(req.getName().trim())
@@ -56,25 +66,75 @@ public class SalaryStructureService {
                 .financialYear(req.getFinancialYear() != null ? req.getFinancialYear().trim() : null)
                 .build());
 
-        // Two passes, same reason as before the catalog existed: a PERCENT_OF_COMPONENT request
-        // references a sibling by its catalog componentName, since that sibling has no
-        // structure-component id yet when the request is submitted — save every line first to get
-        // ids, then resolve names to ids and save again. Order-independent: HRA can list "Basic"
-        // whether Basic appears before or after it in the request. A plain Java field (not a DB
-        // CHECK constraint) enforces "reference set iff PERCENT_OF_COMPONENT" — see V250's own
-        // header for why a CHECK here doesn't work with this two-phase save.
-        List<SalaryStructureComponent> components = req.getComponents().stream()
-                .map(c -> toStructureComponentEntity(c, savedStructure, catalogByName.get(c.getComponentName().trim())))
+        List<SalaryStructureComponent> components = saveComponents(savedStructure, req.getComponents(), catalogByName);
+
+        User actor = requireActor(actorEmail);
+        String after = auditSnapshot.toJson(structureSnapshot(savedStructure, components));
+        auditService.log(actor.getId(), "SALARY_STRUCTURE_CREATED", savedStructure.getId(), null, after);
+
+        return toResponse(savedStructure, components);
+    }
+
+    /**
+     * Edits an existing structure in place — every employee currently assigned it (via
+     * EmployeeCompensation) picks up the new components on their NEXT payroll regenerate, same as
+     * any other config change. Safe to do retroactively: a Payslip/PayslipLineItem never
+     * references the structure or its components directly, only a frozen componentId/name/amount
+     * snapshot taken at generation time (see PayslipLineItem's own shape) — so editing never
+     * changes an already-generated payslip, only future ones. Components are deleted and
+     * recreated wholesale (not diffed) — same "delete and rebuild" pattern used everywhere else in
+     * this codebase a child-row set needs to exactly match a fresh request (e.g. a payroll run
+     * regenerate), simpler and less error-prone than reconciling adds/removes/renames by hand.
+     */
+    @Transactional
+    public SalaryStructureResponse update(UUID id, CreateSalaryStructureRequest req, String actorEmail) {
+        SalaryStructure structure = salaryStructureRepository.findById(id)
+                .orElseThrow(() -> new NoSuchElementException("Salary structure not found: " + id));
+        List<SalaryStructureComponent> before = salaryStructureComponentRepository.findByStructureId(id);
+        String beforeSnapshot = auditSnapshot.toJson(structureSnapshot(structure, before));
+
+        Map<String, SalaryComponent> catalogByName = resolveCatalogComponents(req.getComponents());
+        validateComponents(req.getComponents(), catalogByName);
+        List<SalaryStructureComponent> draft = draft(req.getComponents(), catalogByName);
+        requireNotOverAllocated(draft);
+        requireAssignedSalariesFit(id, before, draft);
+
+        structure.setName(req.getName().trim());
+        structure.setGrade(req.getGrade() != null ? req.getGrade().trim() : null);
+        structure.setFinancialYear(req.getFinancialYear() != null ? req.getFinancialYear().trim() : null);
+        structure = salaryStructureRepository.save(structure);
+
+        salaryStructureComponentRepository.deleteByStructureId(id);
+        salaryStructureComponentRepository.flush();
+        List<SalaryStructureComponent> components = saveComponents(structure, req.getComponents(), catalogByName);
+
+        User actor = requireActor(actorEmail);
+        String after = auditSnapshot.toJson(structureSnapshot(structure, components));
+        auditService.log(actor.getId(), "SALARY_STRUCTURE_UPDATED", structure.getId(), beforeSnapshot, after);
+
+        return toResponse(structure, components);
+    }
+
+    // Two passes, same reason as before the catalog existed: a PERCENT_OF_COMPONENT request
+    // references a sibling by its catalog componentName, since that sibling has no
+    // structure-component id yet when the request is submitted — save every line first to get
+    // ids, then resolve names to ids and save again. Order-independent: HRA can list "Basic"
+    // whether Basic appears before or after it in the request. A plain Java field (not a DB
+    // CHECK constraint) enforces "reference set iff PERCENT_OF_COMPONENT" — see V250's own
+    // header for why a CHECK here doesn't work with this two-phase save.
+    private List<SalaryStructureComponent> saveComponents(SalaryStructure structure, List<SalaryComponentRequest> requested, Map<String, SalaryComponent> catalogByName) {
+        List<SalaryStructureComponent> components = requested.stream()
+                .map(c -> toStructureComponentEntity(c, structure, catalogByName.get(c.getComponentName().trim())))
                 .collect(Collectors.toList());
         components = salaryStructureComponentRepository.saveAll(components);
 
         Map<String, SalaryStructureComponent> byComponentName = new HashMap<>();
         for (int i = 0; i < components.size(); i++) {
-            byComponentName.put(req.getComponents().get(i).getComponentName().trim(), components.get(i));
+            byComponentName.put(requested.get(i).getComponentName().trim(), components.get(i));
         }
         boolean anyReferenceResolved = false;
         for (int i = 0; i < components.size(); i++) {
-            SalaryComponentRequest reqComponent = req.getComponents().get(i);
+            SalaryComponentRequest reqComponent = requested.get(i);
             if (SalaryCalculationType.PERCENT_OF_COMPONENT.equals(reqComponent.getCalcType())) {
                 SalaryStructureComponent target = byComponentName.get(reqComponent.getReferenceComponentName().trim());
                 components.get(i).setReferenceStructureComponentId(target.getId());
@@ -84,12 +144,7 @@ public class SalaryStructureService {
         if (anyReferenceResolved) {
             components = salaryStructureComponentRepository.saveAll(components);
         }
-
-        User actor = requireActor(actorEmail);
-        String after = auditSnapshot.toJson(structureSnapshot(savedStructure, components));
-        auditService.log(actor.getId(), "SALARY_STRUCTURE_CREATED", savedStructure.getId(), null, after);
-
-        return toResponse(savedStructure, components);
+        return components;
     }
 
     @Transactional(readOnly = true)
@@ -189,6 +244,42 @@ public class SalaryStructureService {
                         + c.getReferenceComponentName().trim() + "' does not match any component in this structure");
             }
         }
+    }
+
+    /** The requested components as they would be saved, to try the salary calculation on before saving anything. */
+    private List<SalaryStructureComponent> draft(List<SalaryComponentRequest> requested, Map<String, SalaryComponent> catalogByName) {
+        Map<String, SalaryStructureComponent> byName = new LinkedHashMap<>();
+        for (SalaryComponentRequest c : requested) {
+            SalaryStructureComponent sc = toStructureComponentEntity(c, null, catalogByName.get(c.getComponentName().trim()));
+            sc.setId(UUID.randomUUID());
+            byName.put(c.getComponentName().trim(), sc);
+        }
+        for (SalaryComponentRequest c : requested) {
+            if (SalaryCalculationType.PERCENT_OF_COMPONENT.equals(c.getCalcType())) {
+                byName.get(c.getComponentName().trim()).setReferenceStructureComponentId(byName.get(c.getReferenceComponentName().trim()).getId());
+            }
+        }
+        return new ArrayList<>(byName.values());
+    }
+
+    private void requireNotOverAllocated(List<SalaryStructureComponent> components) {
+        resolutionService.negativeComponent(components, VERY_HIGH_CTC).ifPresent(n -> {
+            throw new IllegalArgumentException("The percentages in this structure add up to more than the whole salary, so \""
+                    + n.componentName() + "\" would be negative for everyone. Lower the other components");
+        });
+    }
+
+    /** An edit reaches everyone on the structure at the next payroll, so it may not push any of them below zero. */
+    private void requireAssignedSalariesFit(UUID structureId, List<SalaryStructureComponent> before, List<SalaryStructureComponent> after) {
+        List<BigDecimal> newlyNegative = employeeCompensationRepository.findCurrentByStructureId(structureId).stream()
+                .map(EmployeeCompensation::getCtc)
+                .filter(ctc -> resolutionService.negativeComponent(after, ctc).isPresent() && resolutionService.negativeComponent(before, ctc).isEmpty())
+                .sorted().toList();
+        if (newlyNegative.isEmpty()) return;
+        String component = resolutionService.negativeComponent(after, newlyNegative.get(0)).orElseThrow().componentName();
+        throw new IllegalArgumentException("With this change \"" + component + "\" would be negative for " + newlyNegative.size()
+                + " employee(s) on this structure (lowest CTC " + newlyNegative.get(0).stripTrailingZeros().toPlainString()
+                + "). Lower the other components, or move those employees to another structure first");
     }
 
     private SalaryStructureComponent toStructureComponentEntity(SalaryComponentRequest req, SalaryStructure structure, SalaryComponent catalogEntry) {

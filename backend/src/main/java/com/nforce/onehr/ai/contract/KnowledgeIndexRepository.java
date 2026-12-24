@@ -25,20 +25,21 @@ public interface KnowledgeIndexRepository {
      */
     int EMBEDDING_DIMENSIONS = 1024;
 
-    /** Insert or replace a chunk by {@code (knowledgeId, chunkOrdinal)}. Requires a non-null embedding. */
-    void upsert(KnowledgeChunk chunk);
-
-    void upsertAll(List<KnowledgeChunk> chunks);
+    /**
+     * Swaps the whole content of the given sources for {@code chunks}, all or nothing.
+     *
+     * <p>Every row whose {@code sourceRef} starts with one of the prefixes is removed, which is how a
+     * re-index retires units that disappeared from a source entirely (a deleted YAML file, an
+     * unpublished help article). Removal and insertion are one operation on purpose: if either fails,
+     * the previous index stays in place and the assistant keeps answering from it.
+     *
+     * @param chunks every one needs an embedding and at least one audience
+     * @return how many previous rows were removed
+     */
+    int replaceSources(List<String> sourceRefPrefixes, List<KnowledgeChunk> chunks);
 
     /** Removes every chunk of a document. Returns rows deleted. */
     int deleteByKnowledgeId(String knowledgeId);
-
-    /**
-     * Removes every chunk whose {@code sourceRef} starts with the given prefix — how a re-index
-     * retires units that disappeared from a source entirely (a deleted YAML file, an unpublished
-     * help article), which a per-id upsert loop cannot detect.
-     */
-    int deleteBySourceRefPrefix(String sourceRefPrefix);
 
     long count();
 

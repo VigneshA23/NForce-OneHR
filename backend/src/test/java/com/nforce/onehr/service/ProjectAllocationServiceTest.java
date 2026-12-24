@@ -5,6 +5,10 @@ import com.nforce.onehr.dto.allocation.BulkProjectAllocationRequest;
 import com.nforce.onehr.dto.allocation.EmployeeCapacityResponse;
 import com.nforce.onehr.dto.allocation.ProjectAllocationRequest;
 import com.nforce.onehr.dto.allocation.ProjectAllocationResponse;
+import com.nforce.onehr.dto.allocation.ProjectAllocationUpdateRequest;
+import com.nforce.onehr.dto.allocation.UtilizationReportPoint;
+import com.nforce.onehr.entity.BenchReasonCode;
+import com.nforce.onehr.entity.BenchStatus;
 import com.nforce.onehr.entity.Department;
 import com.nforce.onehr.entity.Employee;
 import com.nforce.onehr.entity.Project;
@@ -12,6 +16,7 @@ import com.nforce.onehr.entity.ProjectAllocation;
 import com.nforce.onehr.entity.ProjectStatus;
 import com.nforce.onehr.entity.Role;
 import com.nforce.onehr.entity.User;
+import com.nforce.onehr.repository.BenchStatusRepository;
 import com.nforce.onehr.repository.EmployeeRepository;
 import com.nforce.onehr.repository.ProjectAllocationRepository;
 import com.nforce.onehr.repository.ProjectRepository;
@@ -55,6 +60,11 @@ class ProjectAllocationServiceTest {
     @Mock private ProjectRepository projectRepository;
     @Mock private UserRepository userRepository;
     @Mock private DirectReportScopeService directReportScopeService;
+    @Mock private BenchStatusRepository benchStatusRepository;
+    @Mock private EmployeeService employeeService;
+    @Mock private NotificationService notificationService;
+    @Mock private AuditService auditService;
+    @Mock private AuditSnapshotSerializer snapshotSerializer;
 
     // Real seed matrix (V241: project_allocations:VIEW is MANAGER TEAM, HR_ADMIN/SUPER_ADMIN ALL) plus two custom roles.
     private final EffectivePermissionService effectivePermissionService = SeedMatrix.permissionService(Map.of(
@@ -75,7 +85,8 @@ class ProjectAllocationServiceTest {
     @BeforeEach
     void setUp() {
         service = new ProjectAllocationService(allocationRepository, employeeRepository, projectRepository,
-                userRepository, directReportScopeService, effectivePermissionService);
+                userRepository, directReportScopeService, effectivePermissionService, benchStatusRepository,
+                employeeService, notificationService, auditService, snapshotSerializer);
         lenient().when(userRepository.findByEmail(HR_EMAIL)).thenReturn(Optional.of(User.builder()
                 .id(UUID.randomUUID()).email(HR_EMAIL).roles(Set.of(Role.builder().code("HR_ADMIN").build())).build()));
         lenient().when(userRepository.findByEmail(OWNER_EMAIL)).thenReturn(Optional.of(User.builder()
@@ -120,7 +131,7 @@ class ProjectAllocationServiceTest {
     void allocate_savesWhenWithinCapacity() {
         when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(employee(employeeId)));
         when(projectRepository.findById(projectId)).thenReturn(Optional.of(activeProject()));
-        when(allocationRepository.findOverlapping(employeeId, start, end)).thenReturn(List.of());
+        when(allocationRepository.sumOverlappingCapacity(employeeId, start, end)).thenReturn(0L);
 
         ProjectAllocationResponse res = service.allocate(HR_EMAIL, request(employeeId, 60, start, end));
 
@@ -160,16 +171,44 @@ class ProjectAllocationServiceTest {
     }
 
     @Test
-    void allocate_throwsWhenCapacityExceeds100Percent() {
+    void allocate_over100Percent_warnsAndDoesNotSave() {
         when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(employee(employeeId)));
         when(projectRepository.findById(projectId)).thenReturn(Optional.of(activeProject()));
-        ProjectAllocation existing = ProjectAllocation.builder()
-                .employeeUserId(employeeId).projectId(UUID.randomUUID())
-                .capacityPercent(70).startDate(start).endDate(end).build();
-        when(allocationRepository.findOverlapping(employeeId, start, end)).thenReturn(List.of(existing));
+        when(allocationRepository.sumOverlappingCapacity(employeeId, start, end)).thenReturn(70L);
 
-        assertThrows(IllegalArgumentException.class, () -> service.allocate(HR_EMAIL, request(employeeId, 40, start, end)));
+        ProjectAllocationResponse res = service.allocate(HR_EMAIL, request(employeeId, 40, start, end));
+
+        assertNull(res.getId());
+        assertEquals(110, res.getProjectedCapacityPercent());
+        assertNotNull(res.getWarning());
         verify(allocationRepository, never()).save(any());
+    }
+
+    @Test
+    void allocate_over100Percent_confirmed_savesWithWarning() {
+        when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(employee(employeeId)));
+        when(projectRepository.findById(projectId)).thenReturn(Optional.of(activeProject()));
+        when(allocationRepository.sumOverlappingCapacity(employeeId, start, end)).thenReturn(70L);
+        ProjectAllocationRequest req = request(employeeId, 40, start, end);
+        req.setConfirm(true);
+
+        ProjectAllocationResponse res = service.allocate(HR_EMAIL, req);
+
+        assertNotNull(res.getId());
+        assertNotNull(res.getWarning());
+        verify(allocationRepository).save(any());
+    }
+
+    @Test
+    void allocate_exactly100Percent_savesWithoutWarning() {
+        when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(employee(employeeId)));
+        when(projectRepository.findById(projectId)).thenReturn(Optional.of(activeProject()));
+        when(allocationRepository.sumOverlappingCapacity(employeeId, start, end)).thenReturn(60L);
+
+        ProjectAllocationResponse res = service.allocate(HR_EMAIL, request(employeeId, 40, start, end));
+
+        assertNotNull(res.getId());
+        assertNull(res.getWarning());
     }
 
     @Test
@@ -183,11 +222,8 @@ class ProjectAllocationServiceTest {
         when(employeeRepository.findById(overAllocatedEmployee)).thenReturn(Optional.of(employee(overAllocatedEmployee)));
         when(employeeRepository.findById(missingEmployee)).thenReturn(Optional.empty());
 
-        when(allocationRepository.findOverlapping(okEmployee, start, end)).thenReturn(List.of());
-        ProjectAllocation existing = ProjectAllocation.builder()
-                .employeeUserId(overAllocatedEmployee).projectId(UUID.randomUUID())
-                .capacityPercent(80).startDate(start).endDate(end).build();
-        when(allocationRepository.findOverlapping(overAllocatedEmployee, start, end)).thenReturn(List.of(existing));
+        when(allocationRepository.sumOverlappingCapacity(okEmployee, start, end)).thenReturn(0L);
+        when(allocationRepository.sumOverlappingCapacity(overAllocatedEmployee, start, end)).thenReturn(80L);
 
         BulkProjectAllocationRequest req = new BulkProjectAllocationRequest();
         req.setEmployeeIds(List.of(okEmployee, overAllocatedEmployee, missingEmployee));
@@ -200,9 +236,15 @@ class ProjectAllocationServiceTest {
 
         assertEquals(3, res.getResults().size());
         assertEquals("SUCCESS", statusFor(res, okEmployee));
-        assertEquals("FAILED", statusFor(res, overAllocatedEmployee));
+        assertEquals("WARNING", statusFor(res, overAllocatedEmployee));
         assertEquals("FAILED", statusFor(res, missingEmployee));
         verify(allocationRepository, times(1)).save(any());
+
+        // Resubmitting just the warned employee with confirm=true persists it.
+        req.setEmployeeIds(List.of(overAllocatedEmployee));
+        req.setConfirm(true);
+        assertEquals("SUCCESS", statusFor(service.bulkAllocate(HR_EMAIL, req), overAllocatedEmployee));
+        verify(allocationRepository, times(2)).save(any());
     }
 
     private String statusFor(BulkAllocationResponse res, UUID employeeId) {
@@ -230,12 +272,59 @@ class ProjectAllocationServiceTest {
     void allocate_managerWhoOwnsProject_isAllowed() {
         when(projectRepository.findById(projectId)).thenReturn(Optional.of(projectOwnedBy(managerId)));
         when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(employee(employeeId)));
-        when(allocationRepository.findOverlapping(employeeId, start, end)).thenReturn(List.of());
+        when(directReportScopeService.directReportIds(OWNER_EMAIL)).thenReturn(Set.of(employeeId));
+        when(allocationRepository.sumOverlappingCapacity(employeeId, start, end)).thenReturn(0L);
 
         ProjectAllocationResponse res = service.allocate(OWNER_EMAIL, request(employeeId, 50, start, end));
 
         assertEquals(projectId, res.getProjectId());
         verify(allocationRepository).save(any());
+    }
+
+    @Test
+    void allocate_ownerManager_cannotAllocateSomeoneOutsideTheirTeam() {
+        when(projectRepository.findById(projectId)).thenReturn(Optional.of(projectOwnedBy(managerId)));
+        when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(employee(employeeId)));
+        when(directReportScopeService.directReportIds(OWNER_EMAIL)).thenReturn(Set.of(UUID.randomUUID()));
+
+        assertThrows(AccessDeniedException.class,
+                () -> service.allocate(OWNER_EMAIL, request(employeeId, 50, start, end)));
+        verify(allocationRepository, never()).save(any());
+    }
+
+    @Test
+    void bulkAllocate_ownerManager_outOfTeamEmployeeFailsOthersSucceed() {
+        UUID mine = UUID.randomUUID();
+        UUID notMine = UUID.randomUUID();
+        when(projectRepository.findById(projectId)).thenReturn(Optional.of(projectOwnedBy(managerId)));
+        when(employeeRepository.findById(mine)).thenReturn(Optional.of(employee(mine)));
+        when(employeeRepository.findById(notMine)).thenReturn(Optional.of(employee(notMine)));
+        when(directReportScopeService.directReportIds(OWNER_EMAIL)).thenReturn(Set.of(mine));
+        when(allocationRepository.sumOverlappingCapacity(mine, start, end)).thenReturn(0L);
+        BulkProjectAllocationRequest req = new BulkProjectAllocationRequest();
+        req.setEmployeeIds(List.of(mine, notMine));
+        req.setProjectId(projectId);
+        req.setCapacityPercent(50);
+        req.setStartDate(start);
+        req.setEndDate(end);
+
+        BulkAllocationResponse res = service.bulkAllocate(OWNER_EMAIL, req);
+
+        assertEquals("SUCCESS", statusFor(res, mine));
+        assertEquals("FAILED", statusFor(res, notMine));
+        verify(allocationRepository, times(1)).save(any());
+    }
+
+    @Test
+    void allocatableEmployees_teamScopeGetsDirectReports_organizationGetsAll() {
+        UUID report = UUID.randomUUID();
+        when(directReportScopeService.directReportIds(OWNER_EMAIL)).thenReturn(Set.of(report));
+        service.allocatableEmployees(OWNER_EMAIL);
+        verify(employeeService).listEmployees(Set.of(report));
+        verify(employeeService, never()).listEmployees();
+
+        service.allocatableEmployees(HR_EMAIL);
+        verify(employeeService).listEmployees();
     }
 
     @Test
@@ -259,7 +348,7 @@ class ProjectAllocationServiceTest {
     void allocate_hrAdmin_mayAllocateOnAnyonesProject() {
         when(projectRepository.findById(projectId)).thenReturn(Optional.of(projectOwnedBy(UUID.randomUUID())));
         when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(employee(employeeId)));
-        when(allocationRepository.findOverlapping(employeeId, start, end)).thenReturn(List.of());
+        when(allocationRepository.sumOverlappingCapacity(employeeId, start, end)).thenReturn(0L);
 
         service.allocate(HR_EMAIL, request(employeeId, 50, start, end));
 
@@ -306,6 +395,89 @@ class ProjectAllocationServiceTest {
         assertEquals(2, res.size());
         assertTrue(idsOf(res).containsAll(List.of(empA, empB)));
         verify(employeeRepository, never()).findAll();
+    }
+
+    // ── capacityView() — "active projects" filtering + onBench flag ───────────
+
+    private BenchStatus activeBenchStatus(UUID employeeUserId) {
+        return BenchStatus.builder().id(UUID.randomUUID()).employeeUserId(employeeUserId)
+                .reasonCode(BenchReasonCode.PROJECT_ENDED).startDate(LocalDate.now()).build();
+    }
+
+    @Test
+    void capacityView_excludesPastDatedAllocation_fromTotalOnly_butStillListsIt() {
+        UUID empA = UUID.randomUUID();
+        when(userRepository.findByEmail(MANAGER_EMAIL)).thenReturn(Optional.of(userWithRole("MANAGER")));
+        when(directReportScopeService.directReportIds(MANAGER_EMAIL)).thenReturn(Set.of(empA));
+        when(employeeRepository.findAllById(Set.of(empA))).thenReturn(List.of(employee(empA)));
+        ProjectAllocation pastAllocation = ProjectAllocation.builder()
+                .employeeUserId(empA).projectId(projectId).capacityPercent(60)
+                .startDate(LocalDate.now().minusDays(60)).endDate(LocalDate.now().minusDays(1)).build();
+        when(allocationRepository.findByEmployeeUserIdIn(any())).thenReturn(List.of(pastAllocation));
+        when(projectRepository.findAllById(Set.of(projectId))).thenReturn(List.of(activeProject()));
+        when(benchStatusRepository.findByActiveTrueAndEmployeeUserIdIn(any())).thenReturn(List.of());
+
+        List<EmployeeCapacityResponse> res = service.capacityView(MANAGER_EMAIL, null, null);
+
+        assertEquals(0, res.get(0).getTotalCapacityPercent());
+        assertEquals(1, res.get(0).getAllocations().size(), "still listed for history/editing, just not counted");
+    }
+
+    @Test
+    void capacityView_excludesAllocationAgainstNoLongerActiveProject_fromTotalOnly_butStillListsIt() {
+        UUID empA = UUID.randomUUID();
+        when(userRepository.findByEmail(MANAGER_EMAIL)).thenReturn(Optional.of(userWithRole("MANAGER")));
+        when(directReportScopeService.directReportIds(MANAGER_EMAIL)).thenReturn(Set.of(empA));
+        when(employeeRepository.findAllById(Set.of(empA))).thenReturn(List.of(employee(empA)));
+        ProjectAllocation currentAllocation = ProjectAllocation.builder()
+                .employeeUserId(empA).projectId(projectId).capacityPercent(60)
+                .startDate(LocalDate.now().minusDays(5)).endDate(LocalDate.now().plusDays(5)).build();
+        when(allocationRepository.findByEmployeeUserIdIn(any())).thenReturn(List.of(currentAllocation));
+        Project closedProject = Project.builder().id(projectId).name("Phoenix").status(ProjectStatus.CLOSED).build();
+        when(projectRepository.findAllById(Set.of(projectId))).thenReturn(List.of(closedProject));
+        when(benchStatusRepository.findByActiveTrueAndEmployeeUserIdIn(any())).thenReturn(List.of());
+
+        List<EmployeeCapacityResponse> res = service.capacityView(MANAGER_EMAIL, null, null);
+
+        assertEquals(0, res.get(0).getTotalCapacityPercent());
+        assertEquals(1, res.get(0).getAllocations().size(), "still listed for history/editing, just not counted");
+    }
+
+    @Test
+    void capacityView_includesCurrentAllocationAgainstActiveProject_inTotalAndBreakdown() {
+        UUID empA = UUID.randomUUID();
+        when(userRepository.findByEmail(MANAGER_EMAIL)).thenReturn(Optional.of(userWithRole("MANAGER")));
+        when(directReportScopeService.directReportIds(MANAGER_EMAIL)).thenReturn(Set.of(empA));
+        when(employeeRepository.findAllById(Set.of(empA))).thenReturn(List.of(employee(empA)));
+        ProjectAllocation currentAllocation = ProjectAllocation.builder()
+                .employeeUserId(empA).projectId(projectId).capacityPercent(60)
+                .startDate(LocalDate.now().minusDays(5)).endDate(LocalDate.now().plusDays(5)).build();
+        when(allocationRepository.findByEmployeeUserIdIn(any())).thenReturn(List.of(currentAllocation));
+        when(projectRepository.findAllById(Set.of(projectId))).thenReturn(List.of(activeProject()));
+        when(benchStatusRepository.findByActiveTrueAndEmployeeUserIdIn(any())).thenReturn(List.of());
+
+        List<EmployeeCapacityResponse> res = service.capacityView(MANAGER_EMAIL, null, null);
+
+        assertEquals(60, res.get(0).getTotalCapacityPercent());
+        assertEquals(1, res.get(0).getAllocations().size());
+        assertFalse(res.get(0).isOnBench());
+    }
+
+    @Test
+    void capacityView_onBenchFlag_trueOnlyForEmployeesWithAnActiveBenchStatusRow() {
+        UUID empA = UUID.randomUUID();
+        UUID empB = UUID.randomUUID();
+        when(userRepository.findByEmail(MANAGER_EMAIL)).thenReturn(Optional.of(userWithRole("MANAGER")));
+        when(directReportScopeService.directReportIds(MANAGER_EMAIL)).thenReturn(Set.of(empA, empB));
+        when(employeeRepository.findAllById(Set.of(empA, empB))).thenReturn(
+                List.of(employee(empA), employee(empB)));
+        when(allocationRepository.findByEmployeeUserIdIn(any())).thenReturn(List.of());
+        when(benchStatusRepository.findByActiveTrueAndEmployeeUserIdIn(any())).thenReturn(List.of(activeBenchStatus(empA)));
+
+        List<EmployeeCapacityResponse> res = service.capacityView(MANAGER_EMAIL, null, null);
+
+        assertTrue(res.stream().filter(r -> r.getEmployeeId().equals(empA)).findFirst().orElseThrow().isOnBench());
+        assertFalse(res.stream().filter(r -> r.getEmployeeId().equals(empB)).findFirst().orElseThrow().isOnBench());
     }
 
     @Test
@@ -423,5 +595,259 @@ class ProjectAllocationServiceTest {
 
         assertTrue(service.capacityView(email, null, null).isEmpty());
         verify(employeeRepository, never()).findAll();
+    }
+
+    // ── utilizationReport() — org-wide HR report, time-series + bench exclusion ────────────────
+
+    @Test
+    void utilizationReport_managerWithOnlyTeamScope_isDenied() {
+        assertThrows(AccessDeniedException.class, () -> service.utilizationReport(
+                OWNER_EMAIL, start, end, ProjectAllocationService.UtilizationGranularity.MONTH));
+    }
+
+    @Test
+    void utilizationReport_hrAdminSuperAdminAndCustomRoleWithViewAll_succeed() {
+        for (String code : List.of("HR_ADMIN", "SUPER_ADMIN", "CUSTOM_CAPACITY_ALL")) {
+            String email = code + "@test.com";
+            when(userRepository.findByEmail(email)).thenReturn(Optional.of(userWithRole(code)));
+            when(employeeRepository.findAll()).thenReturn(List.of());
+
+            List<UtilizationReportPoint> points = service.utilizationReport(
+                    email, start, end, ProjectAllocationService.UtilizationGranularity.MONTH);
+
+            assertEquals(1, points.size(), code);
+        }
+    }
+
+    @Test
+    void utilizationReport_endDateBeforeStartDate_throws() {
+        assertThrows(IllegalArgumentException.class, () -> service.utilizationReport(
+                HR_EMAIL, end, start, ProjectAllocationService.UtilizationGranularity.MONTH));
+    }
+
+    @Test
+    void utilizationReport_excludesEmployeeOnBenchDuringPeriod_butIncludesAfterBenchEnds() {
+        UUID empA = UUID.randomUUID();
+        when(employeeRepository.findAll()).thenReturn(List.of(employee(empA)));
+        ProjectAllocation allocation = ProjectAllocation.builder()
+                .employeeUserId(empA).projectId(projectId).capacityPercent(50)
+                .startDate(LocalDate.of(2026, 1, 1)).endDate(LocalDate.of(2026, 2, 28)).build();
+        when(allocationRepository.findByEmployeeUserIdIn(any())).thenReturn(List.of(allocation));
+        when(projectRepository.findAllById(Set.of(projectId))).thenReturn(List.of(activeProject()));
+        // Closed bench episode covering only January — still returned by findByEmployeeUserIdIn
+        // (unlike findByActiveTrueAndEmployeeUserIdIn), since a past period's exclusion depends on
+        // the episode's own date range, not on whether it's still open today.
+        BenchStatus benchJanuary = BenchStatus.builder().id(UUID.randomUUID()).employeeUserId(empA)
+                .reasonCode(BenchReasonCode.PROJECT_ENDED).active(false)
+                .startDate(LocalDate.of(2026, 1, 1)).endDate(LocalDate.of(2026, 1, 31)).build();
+        when(benchStatusRepository.findByEmployeeUserIdIn(any())).thenReturn(List.of(benchJanuary));
+
+        List<UtilizationReportPoint> points = service.utilizationReport(HR_EMAIL,
+                LocalDate.of(2026, 1, 1), LocalDate.of(2026, 2, 28), ProjectAllocationService.UtilizationGranularity.MONTH);
+
+        assertEquals(2, points.size());
+        UtilizationReportPoint january = points.get(0);
+        UtilizationReportPoint february = points.get(1);
+        assertEquals(0, january.getTotalAllocationPercent());
+        assertEquals(0, january.getEmployeeCount());
+        assertEquals(50, february.getTotalAllocationPercent());
+        assertEquals(1, february.getEmployeeCount());
+        assertEquals(50.0, february.getAverageUtilizationPercent());
+    }
+
+    @Test
+    void utilizationReport_excludesAllocationAgainstNonActiveProject() {
+        UUID empA = UUID.randomUUID();
+        when(employeeRepository.findAll()).thenReturn(List.of(employee(empA)));
+        ProjectAllocation allocation = ProjectAllocation.builder()
+                .employeeUserId(empA).projectId(projectId).capacityPercent(40).startDate(start).endDate(end).build();
+        when(allocationRepository.findByEmployeeUserIdIn(any())).thenReturn(List.of(allocation));
+        when(projectRepository.findAllById(Set.of(projectId))).thenReturn(
+                List.of(Project.builder().id(projectId).name("Wound down").status(ProjectStatus.CLOSED).build()));
+
+        List<UtilizationReportPoint> points = service.utilizationReport(
+                HR_EMAIL, start, end, ProjectAllocationService.UtilizationGranularity.MONTH);
+
+        assertEquals(0, points.get(0).getTotalAllocationPercent());
+        assertEquals(1, points.get(0).getEmployeeCount());
+    }
+
+    @Test
+    void utilizationReport_allocationOnlyCountsForThePeriodItOverlaps() {
+        UUID empA = UUID.randomUUID();
+        when(employeeRepository.findAll()).thenReturn(List.of(employee(empA)));
+        ProjectAllocation januaryOnly = ProjectAllocation.builder()
+                .employeeUserId(empA).projectId(projectId).capacityPercent(30)
+                .startDate(LocalDate.of(2026, 1, 1)).endDate(LocalDate.of(2026, 1, 31)).build();
+        when(allocationRepository.findByEmployeeUserIdIn(any())).thenReturn(List.of(januaryOnly));
+        when(projectRepository.findAllById(Set.of(projectId))).thenReturn(List.of(activeProject()));
+
+        List<UtilizationReportPoint> points = service.utilizationReport(HR_EMAIL,
+                LocalDate.of(2026, 1, 1), LocalDate.of(2026, 2, 28), ProjectAllocationService.UtilizationGranularity.MONTH);
+
+        assertEquals(30, points.get(0).getTotalAllocationPercent());
+        assertEquals(0, points.get(1).getTotalAllocationPercent());
+    }
+
+    @Test
+    void utilizationReport_monthGranularity_splitsIntoCalendarMonthsClippedToRange() {
+        when(employeeRepository.findAll()).thenReturn(List.of());
+
+        List<UtilizationReportPoint> points = service.utilizationReport(HR_EMAIL,
+                LocalDate.of(2026, 1, 15), LocalDate.of(2026, 2, 10), ProjectAllocationService.UtilizationGranularity.MONTH);
+
+        assertEquals(2, points.size());
+        assertEquals(LocalDate.of(2026, 1, 15), points.get(0).getPeriodStart());
+        assertEquals(LocalDate.of(2026, 1, 31), points.get(0).getPeriodEnd());
+        assertEquals("Jan 2026", points.get(0).getPeriodLabel());
+        assertEquals(LocalDate.of(2026, 2, 1), points.get(1).getPeriodStart());
+        assertEquals(LocalDate.of(2026, 2, 10), points.get(1).getPeriodEnd());
+        assertEquals("Feb 2026", points.get(1).getPeriodLabel());
+    }
+
+    @Test
+    void utilizationReport_weekGranularity_splitsIntoSevenDayBucketsClippedToEndDate() {
+        when(employeeRepository.findAll()).thenReturn(List.of());
+
+        List<UtilizationReportPoint> points = service.utilizationReport(HR_EMAIL,
+                LocalDate.of(2026, 1, 1), LocalDate.of(2026, 1, 10), ProjectAllocationService.UtilizationGranularity.WEEK);
+
+        assertEquals(2, points.size());
+        assertEquals(LocalDate.of(2026, 1, 1), points.get(0).getPeriodStart());
+        assertEquals(LocalDate.of(2026, 1, 7), points.get(0).getPeriodEnd());
+        assertEquals(LocalDate.of(2026, 1, 8), points.get(1).getPeriodStart());
+        assertEquals(LocalDate.of(2026, 1, 10), points.get(1).getPeriodEnd());
+    }
+
+    // ── what counts towards capacity today ─────────────────────────────────────────────────────
+
+    private ProjectAllocation stored(int percent, LocalDate from, LocalDate to, LocalDate actualEnd) {
+        ProjectAllocation a = ProjectAllocation.builder().id(UUID.randomUUID()).employeeUserId(employeeId).projectId(projectId)
+                .capacityPercent(percent).startDate(from).endDate(to).actualEndDate(actualEnd).build();
+        lenient().when(allocationRepository.findById(a.getId())).thenReturn(Optional.of(a));
+        return a;
+    }
+
+    @Test
+    void capacityView_totalCountsOnlyAllocationsRunningToday() {
+        LocalDate today = LocalDate.now();
+        when(employeeRepository.findAll()).thenReturn(List.of(employee(employeeId)));
+        when(projectRepository.findAllById(any())).thenReturn(List.of(activeProject()));
+        List<ProjectAllocation> rows = List.of(
+                stored(40, today.minusDays(5), today.plusDays(5), null),
+                stored(10, today.minusDays(5), today, null),                      // last day counts
+                stored(60, today.minusDays(50), today.minusDays(1), null),        // ended
+                stored(70, today.minusDays(5), today.plusDays(5), today.minusDays(1)), // released early
+                stored(80, today.plusDays(1), today.plusDays(50), null));         // not started
+        when(allocationRepository.findByEmployeeUserIdIn(any())).thenReturn(rows);
+
+        EmployeeCapacityResponse res = service.capacityView(HR_EMAIL, null, null).get(0);
+
+        assertEquals(50, res.getTotalCapacityPercent());
+        assertEquals(5, res.getAllocations().size(), "every allocation is still listed");
+        assertTrue(res.getAllocations().stream().allMatch(EmployeeCapacityResponse.AllocationSummary::isEditable));
+    }
+
+    @Test
+    void capacityView_aManagerMayEditOnlyRowsOnTheirOwnProjects() {
+        UUID otherProject = UUID.randomUUID();
+        when(directReportScopeService.directReportIds(OWNER_EMAIL)).thenReturn(Set.of(employeeId));
+        when(employeeRepository.findAllById(Set.of(employeeId))).thenReturn(List.of(employee(employeeId)));
+        when(projectRepository.findAllById(any())).thenReturn(List.of(projectOwnedBy(managerId),
+                Project.builder().id(otherProject).name("Other").ownerEmployeeId(UUID.randomUUID()).status(ProjectStatus.ACTIVE).build()));
+        ProjectAllocation mine = stored(40, start, end, null);
+        ProjectAllocation theirs = stored(40, start, end, null);
+        theirs.setProjectId(otherProject);
+        when(allocationRepository.findByEmployeeUserIdIn(any())).thenReturn(List.of(mine, theirs));
+
+        List<EmployeeCapacityResponse.AllocationSummary> rows = service.capacityView(OWNER_EMAIL, null, null).get(0).getAllocations();
+
+        assertTrue(rows.get(0).isEditable());
+        assertFalse(rows.get(1).isEditable());
+    }
+
+    // ── edit, release, remove ──────────────────────────────────────────────────────────────────
+
+    private ProjectAllocationUpdateRequest change(Integer capacity, LocalDate newEnd, LocalDate actualEnd, boolean confirm) {
+        ProjectAllocationUpdateRequest r = new ProjectAllocationUpdateRequest();
+        r.setCapacityPercent(capacity);
+        r.setEndDate(newEnd);
+        r.setActualEndDate(actualEnd);
+        r.setConfirm(confirm);
+        return r;
+    }
+
+    @Test
+    void update_over100Percent_warnsAndChangesNothingUntilConfirmed() {
+        ProjectAllocation a = stored(40, start, end, null);
+        when(projectRepository.findById(projectId)).thenReturn(Optional.of(activeProject()));
+        when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(employee(employeeId)));
+        when(allocationRepository.sumOverlappingCapacity(employeeId, start, end)).thenReturn(90L); // this row's 40 + 50 elsewhere
+
+        ProjectAllocationResponse res = service.update(HR_EMAIL, a.getId(), change(60, null, null, false));
+        assertNull(res.getId());
+        assertTrue(res.getWarning().contains("110%"), res.getWarning());
+        assertEquals(40, a.getCapacityPercent());
+        verify(allocationRepository, never()).save(any());
+
+        assertNotNull(service.update(HR_EMAIL, a.getId(), change(60, null, null, true)).getId());
+        assertEquals(60, a.getCapacityPercent());
+        assertNull(service.update(HR_EMAIL, a.getId(), change(50, null, null, false)).getWarning(), "a lower share is never held up");
+    }
+
+    @Test
+    void update_release_keepsThePlanAndRefusesADateOutsideIt() {
+        ProjectAllocation a = stored(40, start, end, null);
+        when(projectRepository.findById(projectId)).thenReturn(Optional.of(activeProject()));
+        when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(employee(employeeId)));
+        assertThrows(IllegalArgumentException.class, () -> service.update(HR_EMAIL, a.getId(), change(null, null, end.plusDays(1), false)));
+        assertThrows(IllegalArgumentException.class, () -> service.update(HR_EMAIL, a.getId(), change(null, null, start.minusDays(1), false)));
+        service.update(HR_EMAIL, a.getId(), change(null, null, start.plusDays(3), false));
+        assertEquals(start.plusDays(3), a.getActualEndDate());
+        assertEquals(end, a.getEndDate());
+    }
+
+    @Test
+    void remove_deletesAndAudits_butOnlyForTheOwnerOrHr_andNeverBenchHistory() {
+        ProjectAllocation a = stored(40, start, end, null);
+        when(projectRepository.findById(projectId)).thenReturn(Optional.of(projectOwnedBy(UUID.randomUUID())));
+        assertThrows(AccessDeniedException.class, () -> service.remove(OWNER_EMAIL, a.getId()));
+
+        when(benchStatusRepository.existsByAllocationId(a.getId())).thenReturn(true);
+        assertThrows(IllegalStateException.class, () -> service.remove(HR_EMAIL, a.getId()));
+        verify(allocationRepository, never()).delete(any());
+
+        when(benchStatusRepository.existsByAllocationId(a.getId())).thenReturn(false);
+        service.remove(HR_EMAIL, a.getId());
+        verify(allocationRepository).delete(a);
+        verify(auditService).log(any(), eq("PROJECT_ALLOCATION_REMOVED"), eq(employeeId), any(), isNull());
+    }
+
+    @Test
+    void remove_anOwnerCannotRemoveSomeoneOutsideTheirTeam() {
+        ProjectAllocation a = stored(40, start, end, null);
+        when(projectRepository.findById(projectId)).thenReturn(Optional.of(projectOwnedBy(managerId)));
+        when(directReportScopeService.directReportIds(OWNER_EMAIL)).thenReturn(Set.of(UUID.randomUUID()));
+        assertThrows(AccessDeniedException.class, () -> service.remove(OWNER_EMAIL, a.getId()));
+        verify(allocationRepository, never()).delete(any());
+    }
+
+    // ── the employee is told ───────────────────────────────────────────────────────────────────
+
+    @Test
+    void allocate_tellsTheEmployeeOnce_andOnlyWhenSaved() {
+        when(projectRepository.findById(projectId)).thenReturn(Optional.of(activeProject()));
+        when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(employee(employeeId)));
+        when(allocationRepository.sumOverlappingCapacity(employeeId, start, end)).thenReturn(70L);
+        service.allocate(HR_EMAIL, request(employeeId, 50, start, end)); // over 100%: only a warning
+        verifyNoInteractions(notificationService);
+
+        service.allocate(HR_EMAIL, request(employeeId, 30, start, end));
+        verify(notificationService, times(1)).send(eq(employeeId), eq("PROJECT_ALLOCATED"), any(), contains("Phoenix"), any());
+
+        ProjectAllocationRequest quiet = request(employeeId, 30, start, end);
+        quiet.setSkipNotification(true);
+        service.allocate(HR_EMAIL, quiet);
+        verifyNoMoreInteractions(notificationService);
     }
 }

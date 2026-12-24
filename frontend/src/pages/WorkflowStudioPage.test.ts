@@ -3,6 +3,7 @@ import {
   evaluateConditionLocally, validateRuleForm, stagesFromForm, EMPTY_FORM, type RuleFormValues,
 } from './WorkflowStudioPage';
 import type { ApprovalRuleMetadata } from '../api/workflowRules';
+import { defaultExtraStages, extraStageOptions, unmatchedClaimsWarning } from '../lib/approvalRuleForm';
 
 const metadata: ApprovalRuleMetadata = {
   requestTypes: ['EXPENSE'],
@@ -57,6 +58,41 @@ describe('stagesFromForm', () => {
   it('orders HR Admin before Super Admin regardless of tick order', () => {
     const values: RuleFormValues = { ...EMPTY_FORM, secondApprovalRoles: ['SUPER_ADMIN', 'HR_ADMIN'] };
     expect(stagesFromForm(values)).toEqual(['MANAGER', 'HR_ADMIN', 'SUPER_ADMIN']);
+  });
+});
+
+describe('payroll rules', () => {
+  const payroll: ApprovalRuleMetadata = {
+    ...metadata, requestTypes: ['EXPENSE', 'PAYROLL_RUN'], conditionFieldsByRequestType: { EXPENSE: ['AMOUNT'], PAYROLL_RUN: ['TOTAL_NET'] },
+  };
+  const values: RuleFormValues = {
+    ruleName: 'Large payroll', requestType: 'PAYROLL_RUN', conditionField: 'TOTAL_NET', operator: '>', conditionValue: '5000000',
+    secondApprovalRoles: defaultExtraStages('PAYROLL_RUN'),
+  };
+  it('starts with HR Admin, never Manager, which the server refuses for a payroll run', () => {
+    expect(stagesFromForm(values)).toEqual(['HR_ADMIN', 'SUPER_ADMIN']);
+    expect(validateRuleForm(values, payroll)).toEqual([]);
+  });
+  it('may stop at HR Admin, and offers only Super Admin on top', () => {
+    expect(stagesFromForm({ ...values, secondApprovalRoles: [] })).toEqual(['HR_ADMIN']);
+    expect(validateRuleForm({ ...values, secondApprovalRoles: [] }, payroll)).toEqual([]);
+    expect(validateRuleForm({ ...values, secondApprovalRoles: ['HR_ADMIN'] }, payroll)).toHaveLength(1);
+    expect(extraStageOptions('PAYROLL_RUN', ['MANAGER', 'HR_ADMIN', 'SUPER_ADMIN', 'FINANCE_TEAM'])).toEqual(['SUPER_ADMIN']);
+    expect(extraStageOptions('EXPENSE', ['MANAGER', 'HR_ADMIN', 'SUPER_ADMIN'])).toEqual(['HR_ADMIN', 'SUPER_ADMIN']);
+  });
+});
+
+describe('the warning about claims an expense rule does not match', () => {
+  it('names the amounts that lose the second approval', () => {
+    expect(unmatchedClaimsWarning('EXPENSE', '>', '500')).toContain('500 or less');
+    expect(unmatchedClaimsWarning('EXPENSE', '>=', '500')).toContain('less than 500');
+    expect(unmatchedClaimsWarning('EXPENSE', '<', '500')).toContain('500 or more');
+    expect(unmatchedClaimsWarning('EXPENSE', '=', '500')).toContain('other than 500');
+    expect(unmatchedClaimsWarning('EXPENSE', '>', '')).toContain('this amount or less');
+  });
+  it('is only about expenses', () => {
+    expect(unmatchedClaimsWarning('PAYROLL_RUN', '>', '500')).toBeNull();
+    expect(unmatchedClaimsWarning('LEAVE', '>', '5')).toBeNull();
   });
 });
 

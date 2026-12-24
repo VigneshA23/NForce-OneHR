@@ -30,7 +30,8 @@ import java.util.UUID;
  *
  * <p>Full-day and half-day leave are NOT handled here — those still remove the entire date via
  * {@link WorkingDayService} exactly as before this change; this service only ever reduces (never
- * zeroes) a day that remains a working day.
+ * zeroes) a day that remains a working day. The one exception is {@link #unaccountedDayShare}, which
+ * the No Attendance penalty uses to charge only for the part of a partly-on-leave day not on leave.
  */
 @Service
 @RequiredArgsConstructor
@@ -60,6 +61,12 @@ public class ExpectedWorkHoursService {
      * using the exact same rollover rule already established elsewhere for this purpose (see
      * {@link ShiftDayPolicy#shiftEndAt}): when the end is not after the start, it falls on the
      * next calendar day, so the elapsed span wraps forward by 24h instead of going negative.
+     *
+     * <p>Effective hours: the version's allowed break ({@code breakMinutes}) is taken off the
+     * start-to-end span — a 09:00-18:00 shift with a 60-minute break is 480 minutes (8 h) of
+     * expected work. Every consumer (attendance status/stats, Work Hours Shortage, penalties, and
+     * leave's hours-to-days conversion via {@link LeaveShiftHours}) sees this same figure, as does
+     * Overtime's own scheduled minutes ({@link OtCalculationService#scheduledMinutes}).
      */
     public Long shiftMinutes(Employee employee, LocalDate date) {
         if (employee == null) {
@@ -76,6 +83,9 @@ public class ExpectedWorkHoursService {
         long minutes = Duration.between(start, end).toMinutes();
         if (!end.isAfter(start)) {
             minutes += 24 * 60;
+        }
+        if (version.getBreakMinutes() != null && version.getBreakMinutes() > 0) {
+            minutes -= version.getBreakMinutes();
         }
         return minutes > 0 ? minutes : null;
     }
@@ -107,6 +117,37 @@ public class ExpectedWorkHoursService {
             default -> 0L; // shouldn't reach here — loadPartialHourLeaveByEmployeeDate only returns HOURLY/QUARTER_DAY rows
         };
         return Math.max(0L, shiftMinutes - reduction);
+    }
+
+    /**
+     * The share of {@code date} (0 to 1) that approved leave does not cover: 1 with no leave, 0.5 with a half day,
+     * 0.75 with a quarter day, 1 minus hours/shift hours with hourly leave, 0 when leave covers all of it. Several
+     * partial leaves on one date add up. Hourly leave on a date with no shift to measure it against counts as covering
+     * the whole day, as it did before partial days were looked at. Scale 4.
+     */
+    public BigDecimal unaccountedDayShare(Employee employee, LocalDate date) {
+        List<LeaveRequest> leaves = leaveRequestRepository
+                .findByEmployeeUserIdInAndStatusAndStartDateLessThanEqualAndEndDateGreaterThanEqual(
+                        List.of(employee.getUserId()), LEAVE_STATUS_APPROVED, date, date);
+        BigDecimal covered = BigDecimal.ZERO;
+        for (LeaveRequest leave : leaves) {
+            if (date.isBefore(leave.getStartDate()) || date.isAfter(leave.getEndDate())) continue;
+            covered = covered.add(coveredShare(employee, date, leave));
+            if (covered.compareTo(BigDecimal.ONE) >= 0) return BigDecimal.ZERO.setScale(4);
+        }
+        return BigDecimal.ONE.subtract(covered).setScale(4, java.math.RoundingMode.HALF_UP);
+    }
+
+    private BigDecimal coveredShare(Employee employee, LocalDate date, LeaveRequest leave) {
+        if (WorkingDayService.coversWholeDay(leave, date)) return BigDecimal.ONE;
+        if (LeaveDurationType.QUARTER_DAY.equals(leave.getDurationType())) return new BigDecimal("0.25");
+        if (LeaveDurationType.HOURLY.equals(leave.getDurationType())) {
+            Long shift = shiftMinutes(employee, date);
+            if (shift == null || leave.getLeaveHours() == null) return BigDecimal.ONE;
+            return leave.getLeaveHours().multiply(BigDecimal.valueOf(60))
+                    .divide(BigDecimal.valueOf(shift), 4, java.math.RoundingMode.HALF_UP).min(BigDecimal.ONE);
+        }
+        return new BigDecimal("0.5"); // a half of this date
     }
 
     /** Approved hourly/quarter-day leave overlapping [from, to] for the given employees, keyed by "employeeId|date" (both types are always single-day, so one leave request maps to exactly one key). */

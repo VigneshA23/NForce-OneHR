@@ -26,6 +26,13 @@ public class UserManagementController {
         return userManagementService.listUsers();
     }
 
+    /** Lets the Create Employee form refuse a taken company email on Step 1, not at the final submit. */
+    @GetMapping("/email-available")
+    @PreAuthorize("hasAuthority('user_management:CREATE:ALL')")
+    public Map<String, Boolean> emailAvailable(@RequestParam String email) {
+        return Map.of("available", userManagementService.isEmailAvailable(email));
+    }
+
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("hasAuthority('user_management:CREATE:ALL')")
@@ -41,7 +48,7 @@ public class UserManagementController {
         return userManagementService.updateUser(userId, req, principal.getName());
     }
 
-    /** Joining date is deliberately not part of updateUser — see UserManagementService for why. */
+    /** Changes only the joining date; the Edit User form sends it with its other fields (updateUser). */
     @PatchMapping("/{userId}/joining-date")
     @PreAuthorize("hasAuthority('user_management:EDIT:ALL')")
     public EmployeeResponse updateJoiningDate(@PathVariable UUID userId,
@@ -54,6 +61,13 @@ public class UserManagementController {
     @PreAuthorize("hasAuthority('user_management:EDIT:ALL')")
     public ResetPasswordResponse resetPassword(@PathVariable UUID userId, Principal principal) {
         return userManagementService.resetPassword(userId, principal.getName());
+    }
+
+    /** Ends a sign-in lockout early. Same right as resetting the password. */
+    @PostMapping("/{userId}/unlock")
+    @PreAuthorize("hasAuthority('user_management:EDIT:ALL')")
+    public EmployeeResponse unlock(@PathVariable UUID userId, Principal principal) {
+        return userManagementService.unlockAccount(userId, principal.getName());
     }
 
     @PatchMapping("/{userId}/status")

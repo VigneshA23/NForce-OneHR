@@ -56,6 +56,7 @@ class AuthServiceTest {
     @Mock private AuditService auditService;
     @Mock private EmailService emailService;
     @Mock private NotificationService notificationService;
+    @Mock private ExitAccessService exitAccessService;
 
     private final MutableClock clock = new MutableClock();
     private AuthService authService;
@@ -65,7 +66,7 @@ class AuthServiceTest {
     void setUp() {
         clock.reset();
         authService = new AuthService(userRepository, employeeRepository, jwtTokenProvider,
-                passwordEncoder, auditService, emailService, notificationService, clock);
+                passwordEncoder, auditService, emailService, notificationService, clock, exitAccessService);
 
         user = User.builder()
                 .id(UUID.randomUUID())
@@ -268,6 +269,23 @@ class AuthServiceTest {
 
         assertEquals(3, user.getTokenVersion());
         verify(userRepository).save(user);
+    }
+
+    @Test
+    void forgotPassword_endsALockout_soTheEmailedPasswordWorksStraightAway() {
+        user.setFailedLoginAttempts(7);
+        user.setLockedUntil(clock.instant().plus(Duration.ofHours(4)));
+        when(employeeRepository.findById(user.getId())).thenReturn(Optional.empty());
+        when(passwordEncoder.encode(anyString())).thenReturn("new-hash");
+
+        authService.forgotPassword(EMAIL, "http://localhost:5180");
+
+        assertNull(user.getLockedUntil());
+        assertEquals(0, user.getFailedLoginAttempts());
+        // Not guessable: a reset ends the lockout and anyone can ask for one.
+        org.mockito.ArgumentCaptor<String> temp = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(emailService).sendPasswordResetEmail(any(), any(), temp.capture(), any());
+        assertTrue(temp.getValue().length() >= 18, temp.getValue());
     }
 
     // --- changePassword: token-version bump (ONEHR-179) ---------------------------------------

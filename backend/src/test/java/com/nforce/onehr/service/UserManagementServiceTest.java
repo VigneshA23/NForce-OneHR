@@ -46,7 +46,6 @@ class UserManagementServiceTest {
     @Mock private RoleRepository roleRepository;
     @Mock private EmployeeRepository employeeRepository;
     @Mock private EmployeeManagerHistoryRepository historyRepository;
-    @Mock private ManagerRoleSyncService managerRoleSyncService;
     @Mock private DepartmentRepository departmentRepository;
     @Mock private DesignationRepository designationRepository;
     @Mock private LocationRepository locationRepository;
@@ -63,11 +62,17 @@ class UserManagementServiceTest {
     @Mock private EmployeeShiftAssignmentRepository employeeShiftAssignmentRepository;
     @Mock private EmployeeShiftAssignmentResolver employeeShiftAssignmentResolver;
     @Mock private AttendanceProperties attendanceProperties;
+    @Mock private EmployeeAssignmentService employeeAssignmentService;
+    @Mock private PenalizationPolicyAllocationService penalizationPolicyAllocationService;
     // Stubbed to a Super-Admin-equivalent actor (can assign roles, ceiling always satisfied) — the
     // ceiling/escalation rules themselves are covered against the real service in
     // UserManagementServiceRolesTest.
     @Mock private EffectivePermissionService effectivePermissionService;
 
+    @Mock private org.springframework.context.ApplicationEventPublisher applicationEventPublisher;
+    @Mock private com.nforce.onehr.service.GovernanceGuard governanceGuard;
+    @Mock com.nforce.onehr.service.revert.RevertJournal revertJournal;
+    @Mock ProbationService probationService;
     @InjectMocks private UserManagementService userManagementService;
 
     private final UUID actorId = UUID.randomUUID();
@@ -133,6 +138,7 @@ class UserManagementServiceTest {
         // from (see AttendanceProperties.zone's own Javadoc) — never the JVM default.
         lenient().when(attendanceProperties.getZone()).thenReturn("Asia/Kolkata");
         lenient().when(effectivePermissionService.coverage(any())).thenReturn(Set.of("user_roles:EDIT:ALL"));
+        lenient().when(effectivePermissionService.coverageOf(any())).thenReturn(Set.of("user_roles:EDIT:ALL"));
     }
 
     private UpdateUserRequest requestWithRole(String roleCode) {
@@ -159,7 +165,60 @@ class UserManagementServiceTest {
         assertEquals(4, targetUser.getTokenVersion());
         verify(userRepository).save(targetUser);
         verify(forceLogoutBroadcaster).forceLogout(targetUserId);
-        verify(notificationService).send(eq(targetUserId), eq("ACCOUNT"), eq("Role Updated"), any(), any());
+        assertNotifiedOnce("Role: Hr admin.");
+    }
+
+    private void assertNotifiedOnce(String message) {
+        verify(notificationService).send(targetUserId, "ACCOUNT", "Your profile was updated", message, "/profile");
+        verifyNoMoreInteractions(notificationService);
+    }
+
+    @Test
+    void updateUser_severalChanges_sendOneNotificationWithTheNewValues() {
+        com.nforce.onehr.entity.BusinessUnit unit = com.nforce.onehr.entity.BusinessUnit.builder().id(UUID.randomUUID()).name("Cloud").build();
+        targetEmployee.setBusinessUnit(unit);
+        Role manager = Role.builder().id(3).code("MANAGER").displayName("Manager").build();
+        when(roleRepository.findByCode("MANAGER")).thenReturn(Optional.of(manager));
+        when(userRepository.existsByEmailAndDeletedAtIsNull("new@test.com")).thenReturn(false);
+        UpdateUserRequest req = requestWithRole("MANAGER");
+        req.setDesignationId(newDesignationId);
+        req.setDepartmentId(newDepartmentId);
+        req.setEmploymentType("PART_TIME");
+        req.setWorkMode("HYBRID");
+        req.setEmail("new@test.com");
+        req.setShiftId(activeShiftId);
+        LocalDate from = LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).plusDays(3);
+        req.setShiftEffectiveFrom(from);
+        req.setClear(Set.of(UpdateUserRequest.BUSINESS_UNIT));
+
+        userManagementService.updateUser(targetUserId, req, actorEmail);
+
+        assertNotifiedOnce("Role: Manager. Designation: Senior Analyst. Department: Finance. Business unit: none. "
+                + "Employment type: Part time. Work mode: Hybrid. Email: new@test.com. Shift: Day Shift from "
+                + from.format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy")) + ".");
+        // The new sign-in address still gets its own email.
+        verify(emailService).sendEmailUpdatedEmail("new@test.com", "Target User", "target@test.com");
+    }
+
+    @Test
+    void updateUser_editingYourOwnRecord_sendsNoNotification() {
+        when(userRepository.findByEmail("target@test.com")).thenReturn(Optional.of(targetUser));
+        UpdateUserRequest req = new UpdateUserRequest();
+        req.setWorkMode("HYBRID");
+
+        userManagementService.updateUser(targetUserId, req, "target@test.com");
+
+        verifyNoInteractions(notificationService);
+    }
+
+    @Test
+    void updateJoiningDate_tellsTheEmployee() {
+        com.nforce.onehr.dto.UpdateJoiningDateRequest req = new com.nforce.onehr.dto.UpdateJoiningDateRequest();
+        req.setNewJoiningDate(LocalDate.of(2026, 3, 2));
+
+        userManagementService.updateJoiningDate(targetUserId, req, actorEmail);
+
+        assertNotifiedOnce("Joining date: 2 Mar 2026.");
     }
 
     @Test
@@ -169,7 +228,7 @@ class UserManagementServiceTest {
 
         assertForcedLogout(req);
 
-        verify(notificationService, never()).send(eq(targetUserId), eq("ACCOUNT"), eq("Role Updated"), any(), any());
+        assertNotifiedOnce("Name: New Name.");
     }
 
     @Test
@@ -378,19 +437,48 @@ class UserManagementServiceTest {
                         .employeeUserId(targetUserId)
                         .managerUserId(currentManagerId)
                         .build()));
+        User newManager = User.builder().id(newManagerId).email("newmanager@test.com").build();
+        lenient().when(userRepository.findById(newManagerId)).thenReturn(Optional.of(newManager));
+        lenient().when(employeeRepository.findById(newManagerId)).thenReturn(Optional.of(
+                Employee.builder().userId(newManagerId).fullName("Priya Sharma").build()));
+        when(effectivePermissionService.isEligibleReportingManager(newManager)).thenReturn(true);
+        Set<Role> rolesBefore = new HashSet<>(targetUser.getRoles());
 
         UpdateUserRequest req = new UpdateUserRequest();
         req.setManagerId(newManagerId);
 
         assertForcedLogout(req);
 
+        // Changing the reporting line never touches roles or permissions.
+        assertEquals(rolesBefore, targetUser.getRoles());
+        verify(roleRepository, never()).findByCode("MANAGER");
+
         verify(historyRepository).closeCurrentEntry(eq(targetUserId), any());
         verify(historyRepository).save(argThat(h ->
                 targetUserId.equals(h.getEmployeeUserId())
                         && newManagerId.equals(h.getManagerUserId())
                         && actorId.equals(h.getChangedBy())));
-        verify(notificationService).send(targetUserId, "ACCOUNT", "Manager Updated", "Your manager has been updated.", "/profile");
-        verify(notificationService, never()).send(eq(targetUserId), eq("ACCOUNT"), eq("Role Updated"), any(), any());
+        assertNotifiedOnce("Reporting manager: Priya Sharma.");
+    }
+
+    @Test
+    void updateUser_managerWithoutTeamResponsibility_isRejected_nothingIsChanged() {
+        when(historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(targetUserId))
+                .thenReturn(Optional.of(EmployeeManagerHistory.builder()
+                        .employeeUserId(targetUserId)
+                        .managerUserId(currentManagerId)
+                        .build()));
+        // E.g. a custom role that only administers Roles & Permissions: no employees:VIEW:TEAM.
+        User rolesOnly = User.builder().id(newManagerId).email("rolesonly@test.com").build();
+        lenient().when(userRepository.findById(newManagerId)).thenReturn(Optional.of(rolesOnly));
+        when(effectivePermissionService.isEligibleReportingManager(rolesOnly)).thenReturn(false);
+
+        UpdateUserRequest req = new UpdateUserRequest();
+        req.setManagerId(newManagerId);
+
+        assertThrows(IllegalArgumentException.class, () -> userManagementService.updateUser(targetUserId, req, actorEmail));
+        verify(historyRepository, never()).closeCurrentEntry(any(), any());
+        verify(historyRepository, never()).save(any(EmployeeManagerHistory.class));
     }
 
     @Test
@@ -411,7 +499,7 @@ class UserManagementServiceTest {
         verifyNoInteractions(forceLogoutBroadcaster);
         verify(historyRepository, never()).closeCurrentEntry(any(), any());
         verify(historyRepository, never()).save(any(EmployeeManagerHistory.class));
-        verify(notificationService, never()).send(eq(targetUserId), eq("ACCOUNT"), eq("Manager Updated"), any(), any());
+        verifyNoInteractions(notificationService);
     }
 
     @Test
@@ -437,18 +525,17 @@ class UserManagementServiceTest {
         assertEquals(3, targetUser.getTokenVersion());
         verify(userRepository, never()).save(any());
         verifyNoInteractions(forceLogoutBroadcaster);
-        verify(notificationService, never()).send(eq(targetUserId), eq("ACCOUNT"), eq("Role Updated"), any(), any());
-        verify(notificationService, never()).send(eq(targetUserId), eq("ACCOUNT"), eq("Manager Updated"), any(), any());
+        verifyNoInteractions(notificationService);
     }
 
     @Test
-    void updateUser_nonRoleProfileChange_doesNotSendRoleUpdatedNotification() {
+    void updateUser_nonRoleProfileChange_namesOnlyWhatChanged() {
         UpdateUserRequest req = new UpdateUserRequest();
         req.setWorkMode("HYBRID");
 
         assertForcedLogout(req);
 
-        verify(notificationService, never()).send(eq(targetUserId), eq("ACCOUNT"), eq("Role Updated"), any(), any());
+        assertNotifiedOnce("Work mode: Hybrid.");
     }
 
     @Test
@@ -472,6 +559,150 @@ class UserManagementServiceTest {
         assertEquals(4, targetUser.getTokenVersion());
         assertTrue(targetUser.isMustChangePassword());
         verify(userRepository).save(targetUser);
+    }
+
+    // ── Password reset email, lockout, unlock ──
+
+    private void lockTarget() {
+        targetUser.setFailedLoginAttempts(7);
+        targetUser.setLockedUntil(java.time.Instant.now().plusSeconds(3600));
+    }
+
+    @Test
+    void resetPassword_emailsTheTemporaryPasswordAndEndsTheLockout() {
+        lockTarget();
+        when(userRepository.findById(targetUserId)).thenReturn(Optional.of(targetUser));
+        when(passwordEncoder.encode(anyString())).thenReturn("temp-hash");
+
+        var response = userManagementService.resetPassword(targetUserId, actorEmail);
+
+        verify(emailService).sendAdminPasswordResetEmail("target@test.com", "Target User", response.getTempPassword());
+        assertEquals("target@test.com", response.getEmailedTo());
+        assertNull(targetUser.getLockedUntil());
+        assertEquals(0, targetUser.getFailedLoginAttempts());
+    }
+
+    @Test
+    void resetPassword_ofADeactivatedAccount_sendsNoEmail() {
+        targetUser.setActive(false);
+        when(userRepository.findById(targetUserId)).thenReturn(Optional.of(targetUser));
+        when(passwordEncoder.encode(anyString())).thenReturn("temp-hash");
+
+        assertNull(userManagementService.resetPassword(targetUserId, actorEmail).getEmailedTo());
+
+        verify(emailService, never()).sendAdminPasswordResetEmail(any(), any(), any());
+    }
+
+    @Test
+    void resetPassword_ofSomeoneWhoHasLeft_goesToTheirPersonalEmail() {
+        targetEmployee.setPersonalEmail("me@home.com");
+        when(employeeRepository.findExitedAt(targetUserId)).thenReturn(java.time.LocalDateTime.now());
+        when(userRepository.findById(targetUserId)).thenReturn(Optional.of(targetUser));
+        when(passwordEncoder.encode(anyString())).thenReturn("temp-hash");
+
+        userManagementService.resetPassword(targetUserId, actorEmail);
+
+        verify(emailService).sendAdminPasswordResetEmail(eq("me@home.com"), any(), any());
+    }
+
+    @Test
+    void unlockAccount_endsTheLockoutKeepsThePasswordAndIsAudited() {
+        lockTarget();
+        targetUser.updatePasswordHash("their-own-hash");
+
+        EmployeeResponse response = userManagementService.unlockAccount(targetUserId, actorEmail);
+
+        assertNull(targetUser.getLockedUntil());
+        assertEquals(0, targetUser.getFailedLoginAttempts());
+        assertEquals("their-own-hash", targetUser.getPasswordHash());
+        assertNull(response.getLockedUntil());
+        verify(auditService).log(eq(actorId), eq("USER_UNLOCKED"), eq(targetUserId), any(), any());
+    }
+
+    @Test
+    void unlockAccount_isRefusedWhenTheAccountIsNotLocked() {
+        targetUser.setLockedUntil(java.time.Instant.now().minusSeconds(60)); // the lock has already run out
+
+        assertThrows(IllegalStateException.class, () -> userManagementService.unlockAccount(targetUserId, actorEmail));
+
+        verify(auditService, never()).log(any(), eq("USER_UNLOCKED"), any(), any(), any());
+    }
+
+    // ── Clearing fields, and the joining date saved with the rest ──
+
+    private void withManager() {
+        when(historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(targetUserId)).thenReturn(Optional.of(
+                EmployeeManagerHistory.builder().employeeUserId(targetUserId).managerUserId(currentManagerId).build()));
+    }
+
+    @Test
+    void updateUser_businessUnitIsEmptiedOnlyWhenAskedByName() {
+        BusinessUnit unit = BusinessUnit.builder().id(UUID.randomUUID()).name("Cloud").build();
+        targetEmployee.setBusinessUnit(unit);
+
+        userManagementService.updateUser(targetUserId, new UpdateUserRequest(), actorEmail);
+        assertEquals(unit, targetEmployee.getBusinessUnit(), "a field that was not sent stays as it is");
+
+        UpdateUserRequest req = new UpdateUserRequest();
+        req.setClear(Set.of(UpdateUserRequest.BUSINESS_UNIT));
+        userManagementService.updateUser(targetUserId, req, actorEmail);
+        assertNull(targetEmployee.getBusinessUnit());
+    }
+
+    @Test
+    void updateUser_managerCanBeClearedForASuperAdmin() {
+        withManager();
+        targetUser.setRoles(new LinkedHashSet<>(Set.of(Role.builder().id(4).code("SUPER_ADMIN").build())));
+        UpdateUserRequest req = new UpdateUserRequest();
+        req.setClear(Set.of(UpdateUserRequest.REPORTING_MANAGER));
+
+        userManagementService.updateUser(targetUserId, req, actorEmail);
+
+        verify(historyRepository).closeCurrentEntry(eq(targetUserId), any());
+        verify(historyRepository, never()).save(any(EmployeeManagerHistory.class));
+    }
+
+    @Test
+    void updateUser_managerCannotBeClearedForAnyoneElse() {
+        withManager();
+        UpdateUserRequest req = new UpdateUserRequest();
+        req.setClear(Set.of(UpdateUserRequest.REPORTING_MANAGER));
+
+        assertThrows(IllegalArgumentException.class, () -> userManagementService.updateUser(targetUserId, req, actorEmail));
+
+        verify(historyRepository, never()).closeCurrentEntry(any(), any());
+    }
+
+    @Test
+    void updateUser_savesTheJoiningDateWithTheRestAndAuditsTheReason() {
+        LocalDate before = targetEmployee.getJoiningDate();
+        LocalDate after = before.minusDays(10);
+        UpdateUserRequest req = new UpdateUserRequest();
+        req.setFullName("New Name");
+        req.setJoiningDate(after);
+        req.setJoiningDateNote(" typed wrong ");
+
+        userManagementService.updateUser(targetUserId, req, actorEmail);
+
+        assertEquals("New Name", targetEmployee.getFullName());
+        assertEquals(after, targetEmployee.getJoiningDate());
+        verify(probationService).onJoiningDateChanged(targetEmployee, before, actorId);
+        verify(auditService).log(eq(actorId), eq("JOINING_DATE_UPDATED"), eq(targetUserId), any(), any());
+        verify(auditSnapshot).toJson(Map.of("joiningDate", after.toString(), "note", "typed wrong"));
+    }
+
+    @Test
+    void updateUser_refusedSave_writesNeitherTheJoiningDateNorAnyAuditEntry() {
+        when(effectivePermissionService.isEligibleReportingManager(any())).thenReturn(false);
+        when(userRepository.findById(newManagerId)).thenReturn(Optional.of(User.builder().id(newManagerId).email("m@test.com").build()));
+        UpdateUserRequest req = new UpdateUserRequest();
+        req.setJoiningDate(LocalDate.now().minusDays(10));
+        req.setManagerId(newManagerId);
+
+        assertThrows(IllegalArgumentException.class, () -> userManagementService.updateUser(targetUserId, req, actorEmail));
+
+        verify(employeeRepository, never()).save(any());
+        verifyNoInteractions(auditService);
     }
 
     // ONEHR-351: the admin-triggered Password Reset notification must not carry a linkPath,
@@ -518,6 +749,56 @@ class UserManagementServiceTest {
             req.setEmail("jane@nforceone.com");
             req.setRole("EMPLOYEE");
             req.setJoiningDate(LocalDate.now());
+        }
+
+        private String refusal() {
+            lenient().when(effectivePermissionService.hasAuthority(any(), eq("employee_sensitive:EDIT:ALL"))).thenReturn(true);
+            return assertThrows(IllegalArgumentException.class, () -> userManagementService.createUser(req, actorEmail)).getMessage();
+        }
+
+        @Test
+        void personalEmailThatMatchesTheCompanyEmail_isRefused() {
+            req.setPersonalEmail("  JANE@nforceone.com ");
+            assertEquals("Personal email must be different from the company email.", refusal());
+        }
+
+        @Test
+        void aPhoneOrEmergencyPhoneThatIsNotTenDigits_isRefused() {
+            req.setPhone("98765");
+            assertEquals("Phone number must be exactly 10 digits.", refusal());
+            req.setPhone("9876543210");
+            req.setEmergencyContactPhone("123456789012");
+            assertEquals("Emergency contact phone must be exactly 10 digits.", refusal());
+        }
+
+        @Test
+        void theSameNumberForPhoneAndEmergencyContact_isRefused() {
+            req.setPhone("9876543210");
+            req.setEmergencyContactPhone("9876543210");
+            assertEquals("Emergency contact phone must be different from the phone number.", refusal());
+        }
+
+        @Test
+        void aFutureOrUnderageDateOfBirth_isRefused() {
+            req.setDateOfBirth(LocalDate.now().plusDays(1));
+            assertEquals("Date of birth cannot be in the future.", refusal());
+            req.setDateOfBirth(LocalDate.now().minusYears(17));
+            assertEquals("The employee must be at least 18 years old.", refusal());
+        }
+
+        @Test
+        void managerWithoutTeamResponsibility_isRejected_beforeTheCodeSequenceIsConsumed() {
+            UUID managerId = UUID.randomUUID();
+            User rolesOnly = User.builder().id(managerId).email("rolesonly@test.com").build();
+            when(userRepository.findById(managerId)).thenReturn(Optional.of(rolesOnly));
+            when(effectivePermissionService.isEligibleReportingManager(rolesOnly)).thenReturn(false);
+            req.setManagerId(managerId);
+
+            assertThrows(IllegalArgumentException.class, () -> userManagementService.createUser(req, actorEmail));
+
+            verifyNoInteractions(employeeCodeGenerator);
+            verify(userRepository, never()).save(any(User.class));
+            verify(historyRepository, never()).save(any(EmployeeManagerHistory.class));
         }
 
         @Test
@@ -698,6 +979,204 @@ class UserManagementServiceTest {
             verify(employeeRepository).save(argThat(e -> e.getShift() == null));
             verifyNoInteractions(employeeShiftAssignmentRepository);
         }
+
+        // Sensitive profile data entered for someone else needs employee_sensitive:EDIT, on top of
+        // user_management:CREATE — the actor in this fixture holds neither employee_sensitive grant.
+        @Test
+        void sensitiveFieldsWithoutEditPermission_areRefused_andNothingIsSaved() {
+            req.setPhone("555-0100");
+
+            org.junit.jupiter.api.Assertions.assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                    () -> userManagementService.createUser(req, actorEmail));
+
+            org.mockito.Mockito.verify(userRepository, org.mockito.Mockito.never()).save(any());
+            org.mockito.Mockito.verify(employeeRepository, org.mockito.Mockito.never()).save(any());
+        }
+
+        // Four-step wizard, Step 1 (Basic Information) — optional fields map straight onto the
+        // same Employee columns ProfileService/My Profile already read/write; fullName stays
+        // exactly as submitted (see CreateUserRequest's own comment on why it's never derived
+        // from these).
+        @Test
+        void step1BasicInfoFields_areMappedOntoTheSavedEmployee() {
+            req.setFirstName(" Jane ");
+            req.setMiddleName("");
+            req.setLastName("Smith");
+            req.setDateOfBirth(LocalDate.of(1990, 5, 20));
+            req.setGender("Female");
+            req.setMaritalStatus("Single");
+            req.setPhone(" 9876543210 ");
+            req.setPersonalEmail("jane.personal@example.com");
+            req.setEmergencyContactName("John Smith");
+            req.setEmergencyContactPhone("9876543211");
+            req.setEmergencyContactRelationship("Spouse");
+            when(effectivePermissionService.hasAuthority(any(), org.mockito.ArgumentMatchers.eq("employee_sensitive:EDIT:ALL")))
+                    .thenReturn(true);
+            when(employeeCodeGenerator.claim(req.getEmployeeCode())).thenReturn("NF-2026-0057");
+
+            userManagementService.createUser(req, actorEmail);
+
+            verify(employeeRepository).save(argThat(e ->
+                    "Jane Smith".equals(e.getFullName()) // untouched, directly-submitted fullName
+                            && "Jane".equals(e.getFirstName())
+                            && e.getMiddleName() == null // blank input normalized to null, not stored as ""
+                            && "Smith".equals(e.getLastName())
+                            && LocalDate.of(1990, 5, 20).equals(e.getDateOfBirth())
+                            && "Female".equals(e.getGender())
+                            && "Single".equals(e.getMaritalStatus())
+                            && "9876543210".equals(e.getPhone())
+                            && "jane.personal@example.com".equals(e.getPersonalEmail())
+                            && "John Smith".equals(e.getEmergencyContactName())
+                            && "9876543211".equals(e.getEmergencyContactPhone())
+                            && "Spouse".equals(e.getEmergencyContactRelationship())));
+        }
+
+        @Test
+        void step1BasicInfoFields_allOptional_absentLeavesThemNull() {
+            when(employeeCodeGenerator.claim(req.getEmployeeCode())).thenReturn("NF-2026-0057");
+
+            userManagementService.createUser(req, actorEmail);
+
+            verify(employeeRepository).save(argThat(e ->
+                    e.getFirstName() == null && e.getMiddleName() == null && e.getLastName() == null
+                            && e.getDateOfBirth() == null && e.getGender() == null && e.getMaritalStatus() == null
+                            && e.getPhone() == null && e.getPersonalEmail() == null
+                            && e.getEmergencyContactName() == null && e.getEmergencyContactPhone() == null
+                            && e.getEmergencyContactRelationship() == null));
+        }
+
+        // Step 3 — Weekly-Off Policy assignment at creation. Routed through
+        // EmployeeAssignmentService#assignWeeklyOffAtCreation (a separate injected bean), never a
+        // duplicated insert here — see that method's own tests in EmployeeAssignmentServiceTest
+        // for its validation behavior.
+        @Nested
+        class WeeklyOffAssignmentAtCreation {
+
+            private final UUID weeklyOffPolicyId = UUID.randomUUID();
+
+            @BeforeEach
+            void setUp() {
+                when(employeeCodeGenerator.claim(req.getEmployeeCode())).thenReturn("NF-2026-0057");
+            }
+
+            @Test
+            void policyAndEffectiveFromProvided_delegatesToEmployeeAssignmentService() {
+                LocalDate effectiveFrom = LocalDate.now().plusDays(2);
+                req.setWeeklyOffPolicyId(weeklyOffPolicyId);
+                req.setWeeklyOffEffectiveFrom(effectiveFrom);
+
+                userManagementService.createUser(req, actorEmail);
+
+                verify(employeeAssignmentService).assignWeeklyOffAtCreation(
+                        targetUserId, weeklyOffPolicyId, effectiveFrom, actorId);
+            }
+
+            @Test
+            void noPolicySelected_neverCallsEmployeeAssignmentService() {
+                userManagementService.createUser(req, actorEmail);
+
+                verifyNoInteractions(employeeAssignmentService);
+            }
+
+            @Test
+            void policySelected_missingEffectiveFrom_throwsAndNeverDelegates() {
+                req.setWeeklyOffPolicyId(weeklyOffPolicyId);
+
+                IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                        () -> userManagementService.createUser(req, actorEmail));
+
+                assertTrue(ex.getMessage().contains("Effective From"));
+                verifyNoInteractions(employeeAssignmentService);
+            }
+
+            /**
+             * Propagation proof (see Decisions Log #2 / #5): this repo has no real-database test
+             * infrastructure (see EmployeeCodeGeneratorTest's own documented precedent) so true
+             * cross-table rollback is a Spring @Transactional guarantee exercised at the database
+             * level, not re-provable here. What IS provable at this level: a failure from the
+             * reused assignment service is never caught/swallowed inside createUser — it propagates
+             * straight out, before the USER_CREATED audit entry or the invite email are ever sent,
+             * which is exactly the behavior Spring's proxy needs to see in order to mark the
+             * surrounding (shared, REQUIRED-propagation) transaction for rollback.
+             */
+            @Test
+            void assignmentFailure_propagatesUncaught_beforeAuditOrInviteEmail() {
+                LocalDate effectiveFrom = LocalDate.now().plusDays(2);
+                req.setWeeklyOffPolicyId(weeklyOffPolicyId);
+                req.setWeeklyOffEffectiveFrom(effectiveFrom);
+                doThrow(new IllegalArgumentException("Weekly off policy not found"))
+                        .when(employeeAssignmentService)
+                        .assignWeeklyOffAtCreation(any(), any(), any(), any());
+
+                assertThrows(IllegalArgumentException.class, () -> userManagementService.createUser(req, actorEmail));
+
+                verifyNoInteractions(auditService);
+                verifyNoInteractions(emailService);
+            }
+        }
+
+        // Step 3 — Attendance (Penalisation) Policy assignment at creation. Reuses
+        // PenalizationPolicyAllocationService#allocate as-is (no new service method needed — see
+        // the plan's own rationale for why this one, unlike Weekly-Off, needed no wrapper).
+        @Nested
+        class PenalisationPolicyAssignmentAtCreation {
+
+            private final UUID penalisationPolicyId = UUID.randomUUID();
+
+            @BeforeEach
+            void setUp() {
+                when(employeeCodeGenerator.claim(req.getEmployeeCode())).thenReturn("NF-2026-0057");
+            }
+
+            @Test
+            void policyAndEffectiveFromProvided_delegatesToAllocationService() {
+                LocalDate effectiveFrom = LocalDate.now();
+                req.setPenalisationPolicyId(penalisationPolicyId);
+                req.setPenalisationEffectiveFrom(effectiveFrom);
+
+                userManagementService.createUser(req, actorEmail);
+
+                verify(penalizationPolicyAllocationService).allocate(argThat(a ->
+                        targetUserId.equals(a.getEmployeeUserId())
+                                && penalisationPolicyId.equals(a.getPenalisationPolicyId())
+                                && effectiveFrom.equals(a.getEffectiveFrom())
+                                && a.getEffectiveTo() == null), eq(actorEmail));
+            }
+
+            @Test
+            void noPolicySelected_neverCallsAllocationService() {
+                userManagementService.createUser(req, actorEmail);
+
+                verifyNoInteractions(penalizationPolicyAllocationService);
+            }
+
+            @Test
+            void policySelected_missingEffectiveFrom_throwsAndNeverDelegates() {
+                req.setPenalisationPolicyId(penalisationPolicyId);
+
+                IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                        () -> userManagementService.createUser(req, actorEmail));
+
+                assertTrue(ex.getMessage().contains("Effective From"));
+                verifyNoInteractions(penalizationPolicyAllocationService);
+            }
+
+            /** Propagation proof — see WeeklyOffAssignmentAtCreation's identical test for the full rationale. */
+            @Test
+            void assignmentFailure_propagatesUncaught_beforeAuditOrInviteEmail() {
+                LocalDate effectiveFrom = LocalDate.now();
+                req.setPenalisationPolicyId(penalisationPolicyId);
+                req.setPenalisationEffectiveFrom(effectiveFrom);
+                doThrow(new IllegalStateException("This employee already has an allocation..."))
+                        .when(penalizationPolicyAllocationService)
+                        .allocate(any(), any());
+
+                assertThrows(IllegalStateException.class, () -> userManagementService.createUser(req, actorEmail));
+
+                verifyNoInteractions(auditService);
+                verifyNoInteractions(emailService);
+            }
+        }
     }
 
     // N+1 fix: listUsers() must resolve every employee's current manager via
@@ -844,5 +1323,85 @@ class UserManagementServiceTest {
             assertEquals(activeShiftId.toString(), response.getShiftId());
             assertEquals("Day Shift", response.getShiftName());
         }
+    }
+
+    // ── HR Revert (employees:REVERT) ─────────────────────────────────────────────────────────────
+
+    @Test
+    void updateUser_journalsOnlyTheChangedRevertibleFields_withTheirPriorValues() {
+        UpdateUserRequest req = new UpdateUserRequest();
+        req.setFullName("New Name");
+        req.setDepartmentId(newDepartmentId);
+        userManagementService.updateUser(targetUserId, req, actorEmail);
+
+        org.mockito.ArgumentCaptor<com.nforce.onehr.service.revert.RevertJournal.Entry> entry =
+                org.mockito.ArgumentCaptor.forClass(com.nforce.onehr.service.revert.RevertJournal.Entry.class);
+        verify(revertJournal).record(entry.capture());
+        assertEquals("EMPLOYEE_FIELDS_UPDATED", entry.getValue().operationType());
+        assertEquals(targetUserId, entry.getValue().subjectUserId());
+        assertEquals(Set.of("fullName", "departmentId"), entry.getValue().before().keySet());
+        assertEquals("Target User", entry.getValue().before().get("fullName"));
+        assertEquals(currentDepartmentId, entry.getValue().before().get("departmentId"));
+        assertEquals("New Name", entry.getValue().after().get("fullName"));
+    }
+
+    @Test
+    void updateUser_withNothingRevertibleChanged_journalsNothing() {
+        UpdateUserRequest req = new UpdateUserRequest();
+        req.setFullName("Target User");
+        userManagementService.updateUser(targetUserId, req, actorEmail);
+        verify(revertJournal, never()).record(any());
+    }
+
+    @Test
+    void restoreFieldBlockers_reportAnInactiveDepartment_aTakenEmail_andAnIneligibleManager() {
+        when(userRepository.findById(targetUserId)).thenReturn(Optional.of(targetUser));
+        newDepartment.setActive(false);
+        when(userRepository.existsByEmailAndDeletedAtIsNull("old@test.com")).thenReturn(true);
+        User manager = User.builder().id(newManagerId).email("m@test.com").active(true).build();
+        when(userRepository.findById(newManagerId)).thenReturn(Optional.of(manager));
+        when(effectivePermissionService.isEligibleReportingManager(manager)).thenReturn(false);
+
+        List<String> blockers = userManagementService.restoreFieldBlockers(targetUserId,
+                new java.util.LinkedHashMap<>(Map.of("departmentId", newDepartmentId.toString(), "email", "old@test.com",
+                        "managerUserId", newManagerId.toString())));
+
+        assertEquals(3, blockers.size(), blockers.toString());
+        assertTrue(blockers.stream().anyMatch(b -> b.contains("inactive")));
+        assertTrue(blockers.stream().anyMatch(b -> b.contains("old@test.com")));
+        assertTrue(blockers.stream().anyMatch(b -> b.contains("reporting manager")));
+    }
+
+    @Test
+    void undeleteAndReactivateBlockers_coverATakenEmailAndAnExitedEmployee() {
+        targetUser.setDeletedAt(java.time.Instant.now());
+        when(userRepository.findById(targetUserId)).thenReturn(Optional.of(targetUser));
+        when(userRepository.existsByEmailAndDeletedAtIsNull("target@test.com")).thenReturn(true);
+        assertTrue(userManagementService.undeleteBlockers(targetUserId).get(0).contains("Another account"));
+
+        targetUser.setDeletedAt(null);
+        when(employeeRepository.findExitedAt(targetUserId)).thenReturn(java.time.LocalDateTime.now());
+        assertTrue(userManagementService.reactivateBlockers(targetUserId).get(0).contains("exit-processed"));
+    }
+
+    @Test
+    void restoreFieldsForRevert_putsTheValuesBack_movesTheManagerThroughHistory_andSignsTheUserOut() {
+        when(userRepository.findById(targetUserId)).thenReturn(Optional.of(targetUser));
+        User manager = User.builder().id(currentManagerId).email("m@test.com").active(true).build();
+        when(userRepository.findById(currentManagerId)).thenReturn(Optional.of(manager));
+        when(effectivePermissionService.isEligibleReportingManager(manager)).thenReturn(true);
+        User actor = User.builder().id(actorId).email(actorEmail).build();
+
+        userManagementService.restoreFieldsForRevert(targetUserId,
+                new java.util.LinkedHashMap<>(Map.of("fullName", "Old Name", "departmentId", newDepartmentId.toString(),
+                        "managerUserId", currentManagerId.toString())), actor, "Edited the wrong employee");
+
+        assertEquals("Old Name", targetEmployee.getFullName());
+        assertEquals(newDepartment, targetEmployee.getDepartment());
+        verify(historyRepository).closeCurrentEntry(eq(targetUserId), any());
+        verify(historyRepository).save(argThat(h -> currentManagerId.equals(h.getManagerUserId()) && actorId.equals(h.getChangedBy())));
+        assertEquals(4, targetUser.getTokenVersion());
+        verify(forceLogoutBroadcaster).forceLogout(targetUserId);
+        verify(revertJournal, never()).record(any());
     }
 }

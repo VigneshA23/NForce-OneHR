@@ -6,6 +6,7 @@ import com.nforce.onehr.dto.asset.AssetRequestResponse;
 import com.nforce.onehr.dto.attendance.AttendanceRequestResponse;
 import com.nforce.onehr.dto.attendance.OvertimeRequestResponse;
 import com.nforce.onehr.dto.attendance.RegularizationResponse;
+import com.nforce.onehr.dto.compoff.CompOffDtos.CreditDto;
 import com.nforce.onehr.dto.expense.ExpenseClaimResponse;
 import com.nforce.onehr.dto.helpcontent.ApprovalAttemptDto;
 import com.nforce.onehr.entity.Role;
@@ -18,6 +19,7 @@ import org.springframework.stereotype.Service;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -35,12 +37,16 @@ import java.util.stream.Collectors;
 public class ApprovalCenterService {
 
     private final LeaveService leaveService;
+    private final LeaveCancellationService leaveCancellationService;
     private final RegularizationService regularizationService;
     private final ExpenseService expenseService;
     private final AssetService assetService;
     private final AttendanceRequestService attendanceRequestService;
     private final OvertimeRequestService overtimeRequestService;
+    private final CompOffPolicyService compOffPolicyService;
+    private final CompOffService compOffService;
     private final HelpContentService helpContentService;
+    private final ProfileChangeRequestService profileChangeRequestService;
     private final UserRepository userRepo;
     private final EffectivePermissionService effectivePermissionService;
 
@@ -58,19 +64,28 @@ public class ApprovalCenterService {
     public List<ApprovalItemDto> pendingApprovals(String email) {
         User actor = userRepo.findByEmail(email)
                 .orElseThrow(() -> new IllegalStateException("Actor not found"));
-        Set<String> granted = effectivePermissionService.coverage(actor.getRoles());
-        // FAQs & Guides approval is relationship-based (the author's manager chain), so its queue
-        // stays on the role gate plus the hr_help_content:APPROVE:ALL fallback below.
-        Set<String> roleCodes = actor.getRoles().stream().map(Role::getCode).collect(Collectors.toSet());
-        boolean isAdmin = roleCodes.contains("HR_ADMIN") || roleCodes.contains("SUPER_ADMIN");
-        boolean isManager = roleCodes.contains("MANAGER");
+        Set<String> granted = effectivePermissionService.coverageOf(actor);
 
         List<ApprovalItemDto> items = new ArrayList<>();
+        // Show only what the company has configured: Comp-Off leave when Comp-Off is on, Overtime when OT is on.
+        boolean compOffOn = compOffPolicyService.compOffEnabled();
+        boolean overtimeOn = compOffPolicyService.overtimeEnabled();
 
         // Leave — TEAM: own reports; ALL (HR/SA): all pending, regardless of direct-report relationship
         if (granted.contains("leave:APPROVE:TEAM")) {
             leaveService.listPendingApprovals(email).stream()
+                    .filter(r -> compOffOn || !"COMP_OFF".equals(r.getLeaveTypeCode()))
                     .map(this::leaveToApprovalItem).forEach(items::add);
+            // LV-08: cancellations of approved leave waiting for the same approver — LEAVE rows whose id is the
+            // cancellation's (approve / reject them at /api/leave/cancellations/{id}).
+            leaveCancellationService.listPendingApprovals(email).stream()
+                    .filter(p -> compOffOn || !"COMP_OFF".equals(p.request().getLeaveTypeCode()))
+                    .map(this::cancellationToApprovalItem).forEach(items::add);
+            // Comp-Off credits waiting to be added to a balance: own reports' (TEAM) or everyone's (ALL), never one's own.
+            if (compOffOn) {
+                compOffService.pendingApprovals(email).stream()
+                        .map(this::compOffCreditToApprovalItem).forEach(items::add);
+            }
         }
         // Regularization — TEAM: requests assigned to them; ALL (HR/SA): all pending
         if (granted.contains("regularization:APPROVE:TEAM")) {
@@ -119,17 +134,22 @@ public class ApprovalCenterService {
         }
         // WFH / Partial Day — TEAM: requests assigned to them; ALL (HR/SA): all pending
         if (granted.contains("attendance_requests:APPROVE:TEAM")) {
-            attendanceRequestService.listPendingForApprover(email).stream()
-                    .map(this::attendanceRequestToApprovalItem).forEach(items::add);
+            items.addAll(attendanceRequestItems(attendanceRequestService.listPendingForApprover(email)));
         }
         // Overtime — TEAM: requests assigned to them; ALL (HR/SA): all pending
-        if (granted.contains("overtime:APPROVE:TEAM")) {
+        if (overtimeOn && granted.contains("overtime:APPROVE:TEAM")) {
             overtimeRequestService.listPendingForApprover(email).stream()
                     .map(this::overtimeToApprovalItem).forEach(items::add);
         }
-        // hr_help_content:APPROVE:ALL (V238, Super Admin by default) is the approval fallback —
-        // a custom role granted it gets the queue too; managers approve their own reports' content.
-        if (isManager || isAdmin || granted.contains("hr_help_content:APPROVE:ALL")) {
+        // Employee bank / government-ID changes: HR approves (employee_sensitive:APPROVE:ALL); never your own.
+        if (granted.contains("employee_sensitive:APPROVE:ALL")) {
+            profileChangeRequestService.listPending(email).stream()
+                    .map(this::profileChangeToApprovalItem).forEach(items::add);
+        }
+        // FAQs & Guides: hr_help_content:APPROVE:TEAM (V271: Manager, HR Admin; cascaded from the
+        // V238 APPROVE:ALL fallback, Super Admin by default) — the author's manager decides their own
+        // reports' content, but only when they actually hold the permission. No role code involved.
+        if (granted.contains("hr_help_content:APPROVE:TEAM")) {
             // FAQs & Guides — attempts resolved to the caller; Super Admin has blanket
             // fallback-authority visibility, same convention as every other request type here.
             helpContentService.listPendingApprovalsForApprover(email).stream()
@@ -150,12 +170,54 @@ public class ApprovalCenterService {
                 .employeeName(r.getEmployeeName())
                 .createdAt(r.getCreatedAt() != null
                         ? r.getCreatedAt().atZone(ZoneId.of("UTC")).toInstant() : null)
+                .editedAt(r.getEditedAt() != null
+                        ? r.getEditedAt().atZone(ZoneId.of("UTC")).toInstant() : null)
+                .leaveTypeCode(r.getLeaveTypeCode())
                 .leaveTypeName(r.getLeaveTypeName())
                 .leaveStartDate(r.getStartDate())
                 .leaveEndDate(r.getEndDate())
                 .leaveTotalDays(r.getTotalDays())
+                .leaveDaysByYear(r.getDaysByYear())
                 .leaveHalfDay(r.isHalfDay())
+                .leaveHalfDaySession(r.getHalfDaySession())
+                .leaveStartSession(r.getStartSession())
+                .leaveEndSession(r.getEndSession())
                 .leaveReason(r.getEmployeeReason())
+                .leaveHours(r.getHours())
+                .leaveDurationType(r.getDurationType())
+                .leaveHolidayName(r.getHolidayName())
+                .leaveAttachmentName(r.getAttachmentName())
+                .leaveBackdated(r.isBackdated())
+                .leavePayrollLockNote(r.getPayrollLockNote())
+                .leaveApprovalSteps(r.getApprovalSteps())
+                .leaveApprovingFor(r.getApprovingForName())
+                .build();
+    }
+
+    private ApprovalItemDto cancellationToApprovalItem(LeaveCancellationService.PendingCancellation p) {
+        ApprovalItemDto item = leaveToApprovalItem(p.request());
+        item.setId(p.cancellation().id().toString());
+        item.setCreatedAt(p.cancellation().requestedAt() != null
+                ? p.cancellation().requestedAt().atZone(ZoneId.of("UTC")).toInstant() : null);
+        item.setLeaveCancellation(true);
+        item.setLeaveRequestId(p.request().getId());
+        item.setLeaveCancelFrom(p.cancellation().cancelFrom());
+        item.setLeaveCancelTo(p.cancellation().cancelTo());
+        item.setLeaveCancelDays(p.cancellation().days());
+        item.setLeaveCancelReason(p.cancellation().reason());
+        return item;
+    }
+
+    private ApprovalItemDto compOffCreditToApprovalItem(CreditDto c) {
+        return ApprovalItemDto.builder()
+                .id(c.id().toString())
+                .requestType("COMP_OFF_CREDIT")
+                .employeeUserId(c.employeeUserId())
+                .employeeName(c.employeeName())
+                .createdAt(c.earnedOn() != null ? c.earnedOn().atStartOfDay(ZoneId.of("UTC")).toInstant() : null)
+                .compOffWorkDate(c.workDate())
+                .compOffDays(c.creditDays())
+                .compOffReason(c.reason())
                 .build();
     }
 
@@ -203,6 +265,41 @@ public class ApprovalCenterService {
                 .build();
     }
 
+    /**
+     * One item per request: the days of a multi-day Work From Home request (they share a group id) are shown as
+     * a single item the manager can approve whole or day by day; everything else is one item per row as before.
+     */
+    private List<ApprovalItemDto> attendanceRequestItems(List<AttendanceRequestResponse> pending) {
+        List<ApprovalItemDto> out = new java.util.ArrayList<>();
+        Map<java.util.UUID, List<AttendanceRequestResponse>> groups = new java.util.LinkedHashMap<>();
+        for (AttendanceRequestResponse r : pending) {
+            if ("WFH".equals(r.getRequestType()) && r.getRequestGroupId() != null) {
+                groups.computeIfAbsent(r.getRequestGroupId(), k -> new java.util.ArrayList<>()).add(r);
+            } else {
+                out.add(attendanceRequestToApprovalItem(r));
+            }
+        }
+        groups.forEach((groupId, rows) -> {
+            rows.sort(java.util.Comparator.comparing(AttendanceRequestResponse::getRequestDate));
+            AttendanceRequestResponse first = rows.get(0);
+            ApprovalItemDto item = attendanceRequestToApprovalItem(first);
+            item.setId(groupId.toString());
+            item.setWfhGroupId(groupId.toString());
+            item.setWfhDays(rows.stream()
+                    .map(r -> new ApprovalItemDto.WfhDayItem(r.getId().toString(), r.getRequestDate(), r.getPartialDayMode(), r.getWfhDayFraction()))
+                    .toList());
+            item.setWfhDayMode(rows.size() == 1 ? first.getPartialDayMode() : null);
+            item.setWfhOverLimit(rows.stream().anyMatch(AttendanceRequestResponse::isOverLimit));
+            rows.stream().map(AttendanceRequestResponse::getOverLimitJustification).filter(j -> j != null && !j.isBlank()).findFirst()
+                    .ifPresent(item::setWfhOverLimitJustification);
+            item.setWfhAnchorDay(rows.stream().anyMatch(AttendanceRequestResponse::isAnchorDay));
+            rows.stream().map(AttendanceRequestResponse::getAnchorExceptionReason).filter(j -> j != null && !j.isBlank()).findFirst()
+                    .ifPresent(item::setWfhAnchorReason);
+            out.add(item);
+        });
+        return out;
+    }
+
     private ApprovalItemDto attendanceRequestToApprovalItem(AttendanceRequestResponse r) {
         return ApprovalItemDto.builder()
                 .id(r.getId().toString())
@@ -213,6 +310,11 @@ public class ApprovalCenterService {
                         ? r.getCreatedAt().atZone(ZoneId.of("UTC")).toInstant() : null)
                 .attendanceDate(r.getRequestDate())
                 .partialDayHours(r.getPartialDayHours())
+                .wfhDayMode("WFH".equals(r.getRequestType()) ? r.getPartialDayMode() : null)
+                .wfhOverLimit("WFH".equals(r.getRequestType()) ? r.isOverLimit() : null)
+                .wfhOverLimitJustification(r.getOverLimitJustification())
+                .wfhAnchorDay("WFH".equals(r.getRequestType()) ? r.isAnchorDay() : null)
+                .wfhAnchorReason(r.getAnchorExceptionReason())
                 .regularizationReason(r.getReason())
                 .build();
     }
@@ -229,6 +331,18 @@ public class ApprovalCenterService {
                 .requestedCheckIn(r.getRequestedStart())
                 .requestedCheckOut(r.getRequestedEnd())
                 .regularizationReason(r.getReason())
+                .build();
+    }
+
+    private ApprovalItemDto profileChangeToApprovalItem(com.nforce.onehr.dto.ProfileChangeRequestResponse r) {
+        return ApprovalItemDto.builder()
+                .id(r.getId().toString())
+                .requestType("PROFILE_CHANGE")
+                .employeeUserId(r.getEmployeeUserId())
+                .employeeName(r.getEmployeeName())
+                .createdAt(r.getCreatedAt() != null
+                        ? r.getCreatedAt().atZone(ZoneId.of("UTC")).toInstant() : null)
+                .profileChangeFields(r.getFields())
                 .build();
     }
 

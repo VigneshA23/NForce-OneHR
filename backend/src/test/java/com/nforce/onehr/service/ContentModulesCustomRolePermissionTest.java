@@ -187,7 +187,7 @@ class ContentModulesCustomRolePermissionTest {
                     mock(NotificationRepository.class), mock(NotificationService.class), permissions);
             policies = new PolicyService(mock(PolicyRepository.class), mock(PolicyAcknowledgmentRepository.class), userRepo,
                     employeeRepo, mock(NotificationService.class), permissions);
-            announcements = new AnnouncementService(announcementRepo, userRepo, permissions);
+            announcements = new AnnouncementService(announcementRepo, userRepo, permissions, mock(NotificationService.class));
             onboarding = new OnboardingService(mock(OnboardingChecklistRepository.class), mock(OnboardingChecklistItemRepository.class),
                     employeeRepo, mock(EmployeeManagerHistoryRepository.class), userRepo, mock(EmployeeService.class),
                     mock(DocumentService.class), mock(AssetService.class), mock(AuditService.class),

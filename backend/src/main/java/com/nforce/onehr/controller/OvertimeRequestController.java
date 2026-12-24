@@ -3,6 +3,7 @@ package com.nforce.onehr.controller;
 import com.nforce.onehr.dto.attendance.ApproveRegularizationRequest;
 import com.nforce.onehr.dto.attendance.CreateOvertimeRequest;
 import com.nforce.onehr.dto.attendance.OvertimeRequestResponse;
+import com.nforce.onehr.dto.attendance.OvertimeWindowResponse;
 import com.nforce.onehr.dto.attendance.RejectRegularizationRequest;
 import com.nforce.onehr.service.OvertimeRequestService;
 import jakarta.validation.Valid;
@@ -30,9 +31,21 @@ public class OvertimeRequestController {
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 
+    /** The days the caller can request overtime for right now. */
+    @GetMapping("/window")
+    public OvertimeWindowResponse window(Principal principal) {
+        return overtimeRequestService.window(principal.getName());
+    }
+
     @GetMapping("/mine")
     public List<OvertimeRequestResponse> mine(Principal principal) {
         return overtimeRequestService.listMine(principal.getName());
+    }
+
+    @GetMapping("/team")
+    @PreAuthorize("hasAuthority('overtime:APPROVE:TEAM')")
+    public List<OvertimeRequestResponse> team(Principal principal) {
+        return overtimeRequestService.listForApprover(principal.getName());
     }
 
     @GetMapping("/pending")

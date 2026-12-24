@@ -9,7 +9,9 @@ import com.nforce.onehr.dto.ManagerDashboardDto;
 import com.nforce.onehr.dto.UpdateEmployeeRequest;
 import com.nforce.onehr.entity.*;
 import com.nforce.onehr.repository.*;
+import com.nforce.onehr.security.EffectivePermissionService;
 import com.nforce.onehr.util.RoleUtils;
+import com.nforce.onehr.util.TemporaryPassword;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -17,7 +19,6 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.security.SecureRandom;
 import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -35,7 +36,7 @@ public class EmployeeService {
     private final RoleRepository roleRepository;
     private final EmployeeRepository employeeRepository;
     private final EmployeeManagerHistoryRepository historyRepository;
-    private final ManagerRoleSyncService managerRoleSyncService;
+    private final EffectivePermissionService effectivePermissionService;
     private final BusinessUnitRepository businessUnitRepository;
     private final DepartmentRepository departmentRepository;
     private final DesignationRepository designationRepository;
@@ -46,6 +47,7 @@ public class EmployeeService {
     private final AuditSnapshotSerializer auditSnapshot;
     private final EmailService emailService;
     private final LeaveService leaveService;
+    private final ProbationService probationService;
     private final EmployeeCodeGenerator employeeCodeGenerator;
     // Only for createEmployee's initial EmployeeShiftAssignment (effective the admin's own chosen
     // Effective From date, when a Shift is explicitly chosen at creation) — mirrors
@@ -55,11 +57,13 @@ public class EmployeeService {
     // Only for the "Effective From cannot be in the past" check below — the org-wide business-day
     // clock (see AttendanceProperties.zone's own Javadoc), never the JVM default (UTC on Railway).
     private final AttendanceProperties attendanceProperties;
+    private final org.springframework.context.ApplicationEventPublisher applicationEventPublisher; // PN-04
+    private final com.nforce.onehr.service.revert.RevertJournal revertJournal;
+    private final NotificationService notificationService;
 
-    private static final SecureRandom RANDOM = new SecureRandom();
 
     /**
-     * HR Admin + Super Admin. Role is ALWAYS forced to EMPLOYEE regardless of caller.
+     * HR Admin + Super Admin. The new account is a plain employee: no role is assigned, whoever the caller is.
      */
     @Transactional
     public EmployeeResponse createEmployee(CreateEmployeeRequest req, String actorEmail) {
@@ -70,16 +74,31 @@ public class EmployeeService {
             throw new IllegalArgumentException("A user with this email already exists");
         }
 
-        String tempPassword = generateTempPassword();
-        Role employeeRole = roleRepository.findByCode("EMPLOYEE")
-                .orElseThrow(() -> new IllegalStateException("EMPLOYEE role not found"));
+        // Validated up front (before the employee code sequence is consumed or anything is saved):
+        // a reporting manager must hold explicit team responsibility. Assigning one only records the
+        // reporting line below — it never grants or changes any role or permission.
+        if (req.getManagerId() != null) {
+            User manager = userRepository.findById(req.getManagerId())
+                    .orElseThrow(() -> new IllegalArgumentException("Selected manager not found"));
+            if (!effectivePermissionService.isEligibleReportingManager(manager)) {
+                throw new IllegalArgumentException(
+                        "This user can't be a reporting manager: none of their roles grants team responsibility "
+                                + "(" + EffectivePermissionService.REPORTING_MANAGER_AUTHORITY + "). "
+                                + "Assign them the Manager role, or grant that permission to a role they hold, first.");
+            }
+        }
 
+        String tempPassword = TemporaryPassword.generate();
+
+        // A new employee gets NO role row: baseline employee access is not a role grant, and the
+        // default "Employee" category is derived (see RoleCategorization). Anything beyond baseline
+        // is assigned explicitly through Roles & Permissions.
         User newUser = User.builder()
                 .email(req.getEmail().toLowerCase().trim())
                 .passwordHash(passwordEncoder.encode(tempPassword))
                 .mustChangePassword(true)
                 .active(true)
-                .roles(new HashSet<>(Set.of(employeeRole)))
+                .roles(new HashSet<>())
                 .build();
         newUser = userRepository.save(newUser);
 
@@ -162,7 +181,10 @@ public class EmployeeService {
             emp.setShift(shift);
             selectedShift = shift;
         }
+        probationService.applyOnCreate(emp, req.getProbationEndDate(), req.getNoProbation());
         emp = employeeRepository.save(emp);
+        probationService.recordCreated(emp, actor.getId());
+        applicationEventPublisher.publishEvent(new com.nforce.onehr.service.assignment.EmployeeAttributesChangedEvent(emp.getUserId())); // PN-04
         leaveService.initializeDefaultBalances(newUser.getId());
 
         if (selectedShift != null) {
@@ -181,7 +203,6 @@ public class EmployeeService {
                     .changedBy(actor.getId())
                     .build();
             historyRepository.save(history);
-            managerRoleSyncService.grantIfNewManager(req.getManagerId(), actor.getId());
         }
 
         auditService.log(actor.getId(), "EMPLOYEE_CREATED", newUser.getId());
@@ -199,18 +220,30 @@ public class EmployeeService {
     }
 
     /**
-     * HR Admin + Super Admin. Returns all employees (role=EMPLOYEE users).
+     * HR Admin + Super Admin. Returns EVERY employee — administrators and managers included. This is
+     * the Employee Master, not a role list: whether someone also holds an admin or custom role (or
+     * any EMPLOYEE role row) has no bearing on appearing here. Role-based grouping lives in
+     * {@link com.nforce.onehr.util.RoleCategorization}.
      */
     @Transactional(readOnly = true)
     public List<EmployeeResponse> listEmployees() {
-        List<Employee> emps = employeeRepository.findAllWithDetails();
-        List<Employee> staff = emps.stream()
-                .filter(e -> e.getUser().getRoles().stream().anyMatch(r -> r.getCode().equals("EMPLOYEE")))
-                .toList();
+        List<Employee> staff = employeeRepository.findAllWithDetails();
         Map<UUID, EmployeeResponse.ManagerRef> managersByEmployeeId =
                 findCurrentManagersBulk(staff.stream().map(Employee::getUserId).toList());
         return staff.stream()
                 .map(e -> toResponse(e, managersByEmployeeId.get(e.getUserId()), e.getUser(), null))
+                .collect(Collectors.toList());
+    }
+
+    /** As {@link #listEmployees()}, limited to {@code userIds} (callers resolve the ids from the actor's scope first). */
+    @Transactional(readOnly = true)
+    public List<EmployeeResponse> listEmployees(java.util.Collection<UUID> userIds) {
+        if (userIds.isEmpty()) return List.of();
+        List<Employee> staff = employeeRepository.findAllById(userIds).stream()
+                .filter(e -> e.getUser() == null || e.getUser().getDeletedAt() == null).toList();
+        Map<UUID, EmployeeResponse.ManagerRef> managers =
+                findCurrentManagersBulk(staff.stream().map(Employee::getUserId).toList());
+        return staff.stream().map(e -> toResponse(e, managers.get(e.getUserId()), e.getUser(), null))
                 .collect(Collectors.toList());
     }
 
@@ -260,6 +293,11 @@ public class EmployeeService {
         }
 
         String before = auditSnapshot.toJson(employeeSnapshot(emp));
+        UUID managerId = historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(userId)
+                .map(EmployeeManagerHistory::getManagerUserId).orElse(null);
+        Map<String, Object> revertBefore = com.nforce.onehr.service.revert.EmployeeRevertHandler.fields(emp, emp.getUser(), managerId);
+        // The manager cannot be changed here, so the notice needs no name for it.
+        var noticeBefore = ProfileChangeNotice.snapshot(emp, emp.getUser(), managerId, () -> null);
 
         if (req.getFullName() != null && !req.getFullName().isBlank())
             emp.setFullName(req.getFullName().trim());
@@ -267,7 +305,9 @@ public class EmployeeService {
             emp.setEmploymentType(req.getEmploymentType());
         if (req.getWorkMode() != null && !req.getWorkMode().isBlank())
             emp.setWorkMode(req.getWorkMode());
-        if (req.getBusinessUnitId() != null)
+        if (req.isClearBusinessUnit())
+            emp.setBusinessUnit(null);
+        else if (req.getBusinessUnitId() != null)
             emp.setBusinessUnit(businessUnitRepository.findById(req.getBusinessUnitId()).orElse(null));
         // Only a genuine CHANGE of department/designation/location is checked against the
         // active/inactive rule — an employee already sitting on a since-deactivated master row
@@ -314,8 +354,21 @@ public class EmployeeService {
         }
 
         emp = employeeRepository.save(emp);
+        applicationEventPublisher.publishEvent(new com.nforce.onehr.service.assignment.EmployeeAttributesChangedEvent(emp.getUserId())); // PN-04
         String after = auditSnapshot.toJson(employeeSnapshot(emp));
         auditService.log(actor.getId(), "EMPLOYEE_UPDATED", userId, before, after);
+        // HR Revert (employees:REVERT): the fields this edit actually changed, with their prior values.
+        List<Map<String, Object>> diff = com.nforce.onehr.service.revert.EmployeeRevertHandler.changed(revertBefore,
+                com.nforce.onehr.service.revert.EmployeeRevertHandler.fields(emp, emp.getUser(), managerId));
+        if (!diff.get(0).isEmpty()) {
+            revertJournal.record(com.nforce.onehr.service.revert.RevertJournal.entry("employees",
+                            com.nforce.onehr.service.revert.EmployeeRevertHandler.FIELDS_UPDATED, "EMPLOYEE", userId)
+                    .subject(userId).actor(actor.getId())
+                    .summary(emp.getFullName() + ": " + String.join(", ", diff.get(1).keySet()) + " changed")
+                    .before(diff.get(0)).after(diff.get(1)).redoable(true));
+        }
+        ProfileChangeNotice.send(notificationService, actor.getId(), userId, noticeBefore,
+                ProfileChangeNotice.snapshot(emp, emp.getUser(), managerId, () -> null));
         return toResponse(emp, findCurrentManager(userId), emp.getUser(), null);
     }
 
@@ -392,7 +445,11 @@ public class EmployeeService {
     }
 
     /**
-     * Returns users eligible to be assigned as managers (Manager, HR Admin, Super Admin roles).
+     * Returns users eligible to be selected as reporting managers: those whose active roles grant
+     * team responsibility ({@link EffectivePermissionService#REPORTING_MANAGER_AUTHORITY}) — Manager,
+     * HR Admin, Super Admin, or any custom role granted it. A custom role without it (e.g. one that
+     * only administers Roles & Permissions) never qualifies. The returned {@code role} is the
+     * candidate's hierarchy tier: their built-in admin role, or MANAGER for a custom-role team lead.
      */
     @Transactional(readOnly = true)
     public List<EmployeeResponse> listPotentialManagers() {
@@ -405,8 +462,7 @@ public class EmployeeService {
         // always sets both deletedAt and active=false together) is excluded outright, since that
         // account no longer exists as a real reporting-line candidate at all.
         List<User> eligible = userRepository.findAllWithRoles().stream()
-                .filter(u -> u.getDeletedAt() == null && u.getRoles().stream()
-                        .anyMatch(r -> Set.of("MANAGER", "HR_ADMIN", "SUPER_ADMIN").contains(r.getCode())))
+                .filter(u -> u.getDeletedAt() == null && effectivePermissionService.isEligibleReportingManager(u))
                 .toList();
         if (eligible.isEmpty()) {
             return List.of();
@@ -431,10 +487,19 @@ public class EmployeeService {
                         .userId(u.getId())
                         .email(u.getEmail())
                         .fullName(namesByUserId.getOrDefault(u.getId(), u.getEmail()))
-                        .role(RoleUtils.primaryRoleCode(u.getRoles(), ""))
+                        .role(managerTier(u))
+                        .canApproveRequests(effectivePermissionService.hasAuthority(u, "leave:APPROVE:TEAM"))
                         .active(u.isActive())
                         .build())
                 .collect(Collectors.toList());
+    }
+
+    private static final Set<String> MANAGER_TIER_ROLES = Set.of("MANAGER", "HR_ADMIN", "SUPER_ADMIN");
+
+    /** Hierarchy tier of a reporting-manager candidate: a built-in admin role as-is, else MANAGER (custom-role team lead). */
+    private static String managerTier(User u) {
+        String primary = RoleUtils.primaryRoleCode(u.getRoles(), "");
+        return MANAGER_TIER_ROLES.contains(primary) ? primary : "MANAGER";
     }
 
     /**
@@ -789,6 +854,7 @@ public class EmployeeService {
                 .fullName(emp.getFullName())
                 .email(user.getEmail())
                 .role(role)
+                .categories(com.nforce.onehr.util.RoleCategorization.categoriesOf(user.getRoles()))
                 .businessUnitId(emp.getBusinessUnit() != null ? emp.getBusinessUnit().getId().toString() : null)
                 .businessUnitName(emp.getBusinessUnit() != null ? emp.getBusinessUnit().getName() : null)
                 .departmentId(emp.getDepartment() != null ? emp.getDepartment().getId().toString() : null)
@@ -804,10 +870,5 @@ public class EmployeeService {
                 .currentManager(manager)
                 .tempPassword(tempPassword)
                 .build();
-    }
-
-    private String generateTempPassword() {
-        int digits = 100000 + RANDOM.nextInt(900000);
-        return "OneHR@" + digits;
     }
 }

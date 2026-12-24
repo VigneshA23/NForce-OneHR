@@ -3,13 +3,16 @@ import { EmpCode } from '../components/EmpCode';
 import { usePaged } from '../components/usePaged';
 import { TablePagination } from '../components/TablePagination';
 import PageTitleBlock from '../components/PageTitleBlock';
-import { useNavigate } from 'react-router-dom';
-import { Archive, Check, ExternalLink, Paperclip, Plus, Package, Repeat, Search, Trash2, Undo2, UserPlus } from 'lucide-react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Archive, Check, ExternalLink, FileSpreadsheet, Paperclip, Pencil, Plus, Package, Repeat, Search, Trash2, Undo2, UserPlus, Wrench } from 'lucide-react';
 import { PersonAvatar } from '../components/PersonCell';
 import { ActionDock } from '../components/ActionDock';
-import { TabBar } from '../components/TabBar';
+import { ChipGroup, TabBar } from '../components/TabBar';
+import { RecentChangesButton, useRecordRevert } from '../components/revert/RevertActions';
 import { useAuthStore } from '../store/authStore';
 import { assetsExpensesView } from '../lib/permissions';
+import { useCan } from '../lib/access';
+import { canWithdrawAssetRequest, dailyLimitLabel, personalAssetsTab, receiptRuleLabel, secondApprovalLabel, showsPersonalAssets } from '../lib/assetsExpenses';
 import { useToast } from '../context/ToastContext';
 import {
   assetsApi,
@@ -37,6 +40,7 @@ import {
 } from './assets/shared';
 import { useEmployeeAssetsData } from './assets/useEmployeeAssetsData';
 import { RequestAssetModal } from './assets/RequestAssetModal';
+import { BulkAddAssetsModal } from './assets/BulkAddAssetsModal';
 
 export function todayIsoDate(): string {
   const d = new Date();
@@ -51,6 +55,19 @@ export function isExpenseDateInFuture(dateStr: string, todayStr: string = todayI
   return dateStr > todayStr;
 }
 
+/** Oldest claimable expense date — 1 year back; mirrors ExpenseService.MAX_CLAIM_AGE_DAYS. */
+export const EXPENSE_MAX_AGE_DAYS = 365;
+export function minExpenseIsoDate(todayStr: string = todayIsoDate()): string {
+  const d = new Date(`${todayStr}T00:00:00`);
+  d.setDate(d.getDate() - EXPENSE_MAX_AGE_DAYS);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+/** Also catches malformed years (e.g. 1380, or a 5-digit year typed into the picker). */
+export function isExpenseDateTooOld(dateStr: string, todayStr: string = todayIsoDate()): boolean {
+  if (!dateStr) return false;
+  return !/^\d{4}-\d{2}-\d{2}$/.test(dateStr) || dateStr < minExpenseIsoDate(todayStr);
+}
+
 // ══════════════════════════════════════════════════════════
 // EMPLOYEE VIEW
 // ══════════════════════════════════════════════════════════
@@ -63,7 +80,11 @@ function EmployeeView({ token }: { token: string }) {
   const [expCategories, setExpCategories] = useState<ExpenseCategory[]>([]);
   const [showRequestModal, setShowRequestModal] = useState(false);
   const [showExpModal, setShowExpModal] = useState(false);
-  const [activeTab, setActiveTab] = useState<'assets' | 'requests' | 'claims'>('assets');
+  const [searchParams] = useSearchParams();
+  const tabParam = personalAssetsTab(searchParams.get('tab'));
+  const [activeTab, setActiveTab] = useState<'assets' | 'requests' | 'claims'>(tabParam ?? 'assets');
+  // Notification links (/assets?tab=claims) can land while this page is already mounted.
+  useEffect(() => { if (tabParam) setActiveTab(tabParam); }, [tabParam]);
   const [ackConfirmId, setAckConfirmId] = useState<number | null>(null);
   const [assetCatFilter, setAssetCatFilter] = useState('');
   const [reqStatusFilter, setReqStatusFilter] = useState('');
@@ -83,6 +104,23 @@ function EmployeeView({ token }: { token: string }) {
     expensesApi.categories(token).then(setExpCategories).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
+
+  const [withdrawing, setWithdrawing] = useState<number | null>(null);
+
+  async function handleWithdraw(r: AssetRequestResponse) {
+    if (!window.confirm(`Withdraw your ${r.categoryName} request?`)) return;
+    setWithdrawing(r.id);
+    try {
+      const updated = await assetsApi.withdrawRequest(r.id, token);
+      setRequests(prev => prev.map(x => x.id === updated.id ? updated : x));
+      reload();
+      showToast('success', 'Request withdrawn');
+    } catch (e) {
+      showToast('error', e instanceof Error ? e.message : 'Withdraw failed');
+    } finally {
+      setWithdrawing(null);
+    }
+  }
 
   async function handleAcknowledge(id: number) {
     try {
@@ -194,10 +232,10 @@ function EmployeeView({ token }: { token: string }) {
             <div style={{ overflowX: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                 <thead>
-                  <tr>{['Category', 'Reason', 'Status', 'Submitted', 'Manager Decision', 'Fulfilled By'].map(h => <th key={h} style={thStyle}>{h}</th>)}</tr>
+                  <tr>{['Category', 'Reason', 'Status', 'Submitted', 'Decision', 'Fulfilled By', ''].map(h => <th key={h} style={thStyle}>{h}</th>)}</tr>
                 </thead>
                 <tbody>
-                  {filteredRequests.length === 0 ? <EmptyRow cols={6} msg="No asset requests yet." /> : filteredRequests.map(r => (
+                  {filteredRequests.length === 0 ? <EmptyRow cols={7} msg="No asset requests yet." /> : filteredRequests.map(r => (
                     <tr key={r.id}>
                       <td style={{ ...tdStyle, fontWeight: 600, color: 'var(--txt)' }}>{r.categoryName}</td>
                       <td style={{ ...tdStyle, maxWidth: 200 }}><div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 200 }} title={r.reason}>{r.reason}</div></td>
@@ -215,6 +253,13 @@ function EmployeeView({ token }: { token: string }) {
                         {r.fulfilledByName
                           ? <div><div style={{ color: 'var(--txt)', fontSize: 12, fontWeight: 600 }}>{r.fulfilledByName}</div><div style={{ color: 'var(--txt-dim)', fontSize: 10 }}>{fmtDate(r.fulfilledAt)}</div></div>
                           : <span style={{ color: 'var(--txt-dim)', fontSize: 12 }}>{r.status === 'APPROVED' ? 'Awaiting HR' : '–'}</span>}
+                      </td>
+                      <td style={{ ...tdStyle, padding: '8px 12px' }}>
+                        {canWithdrawAssetRequest(r.status) && (
+                          <button type="button" className="nf-act-btn" disabled={withdrawing === r.id} onClick={() => handleWithdraw(r)}>
+                            {withdrawing === r.id ? 'Withdrawing…' : 'Withdraw'}
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -326,7 +371,7 @@ function EmployeeView({ token }: { token: string }) {
           categories={categories}
           token={token}
           onClose={() => setShowRequestModal(false)}
-          onCreated={r => { setRequests(prev => [r, ...prev]); reload(); showToast('success', 'Asset request submitted - pending manager approval'); }}
+          onCreated={r => { setRequests(prev => [r, ...prev]); reload(); showToast('success', 'Asset request submitted for approval'); }}
         />
       )}
       {showExpModal && (
@@ -373,11 +418,17 @@ export function SubmitExpenseModal({ categories: propCategories, token, onClose,
   const receiptRequired = selectedCat != null && amountNum > selectedCat.requiresReceiptAbove;
   const maxDate = todayIsoDate();
   const isFutureDate = isExpenseDateInFuture(expenseDate, maxDate);
+  const minDate = minExpenseIsoDate(maxDate);
+  const isTooOld = isExpenseDateTooOld(expenseDate, maxDate);
 
   async function submit() {
     if (!categoryId || !amount || !expenseDate || !businessPurpose.trim()) return;
     if (isFutureDate) {
       showToast('error', 'Expense date cannot be in the future');
+      return;
+    }
+    if (isTooOld) {
+      showToast('error', `Expense date must be on or after ${fmtDate(minDate)}`);
       return;
     }
     if (receiptRequired && !receiptFile) { showToast('error', `Receipt required for ${selectedCat!.name} amounts above ${fmtCurrency(selectedCat!.requiresReceiptAbove)}`); return; }
@@ -416,17 +467,23 @@ export function SubmitExpenseModal({ categories: propCategories, token, onClose,
         <label style={labelStyle}>Expense Date *</label>
         <input
           type="date"
+          min={minDate}
           max={maxDate}
           value={expenseDate}
           onChange={e => setExpenseDate(e.target.value)}
           style={{
             ...inputStyle,
-            borderColor: isFutureDate ? '#E4373D' : undefined,
+            borderColor: isFutureDate || isTooOld ? '#E4373D' : undefined,
           }}
         />
         {isFutureDate && (
           <div style={{ fontSize: 11, color: '#E4373D', marginTop: 4 }}>
             Expense date cannot be in the future.
+          </div>
+        )}
+        {isTooOld && (
+          <div style={{ fontSize: 11, color: '#E4373D', marginTop: 4 }}>
+            Expense date must be on or after {fmtDate(minDate)}.
           </div>
         )}
       </FormRow>
@@ -445,7 +502,7 @@ export function SubmitExpenseModal({ categories: propCategories, token, onClose,
       </FormRow>
       <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
         <BtnGhost onClick={onClose}>Cancel</BtnGhost>
-        <BtnPrimary onClick={submit} disabled={!categoryId || !amount || !expenseDate || isFutureDate || !businessPurpose.trim() || (receiptRequired && !receiptFile) || submitting}>{submitting ? 'Submitting…' : 'Submit Claim'}</BtnPrimary>
+        <BtnPrimary onClick={submit} disabled={!categoryId || !amount || !expenseDate || isFutureDate || isTooOld || !businessPurpose.trim() || (receiptRequired && !receiptFile) || submitting}>{submitting ? 'Submitting…' : 'Submit Claim'}</BtnPrimary>
       </div>
     </Modal>
   );
@@ -662,6 +719,12 @@ export function HRView({ token, hideTiles }: { token: string; hideTiles?: boolea
   const navigate = useNavigate();
   const { showToast } = useToast();
   const assetRequestsRef = useRef<HTMLDivElement>(null);
+  const can = useCan();
+  const canCreateAsset = can('assets', 'CREATE');
+  const canEditAsset = can('assets', 'EDIT');
+  const canDecideRequests = can('assets', 'APPROVE');
+  const canConfigExpenses = can('expenses', 'CONFIGURE');
+  const canPayExpenses = can('expenses', 'APPROVE');
 
   const [hrTiles, setHrTiles] = useState<AssetTileHR | null>(null);
   const [hrExpTiles, setHrExpTiles] = useState<ExpenseTileHR | null>(null);
@@ -677,6 +740,10 @@ export function HRView({ token, hideTiles }: { token: string; hideTiles?: boolea
   const [activeTab, setActiveTab] = useState<'inventory' | 'requests' | 'categories' | 'payroll'>('inventory');
 
   const [showAddAsset, setShowAddAsset] = useState(false);
+  const [showBulkAdd, setShowBulkAdd] = useState(false);
+  const [showEditModal, setShowEditModal] = useState<AssetResponse | null>(null);
+  const [showRepairModal, setShowRepairModal] = useState<AssetResponse | null>(null);
+  const [showRejectModal, setShowRejectModal] = useState<AssetRequestResponse | null>(null);
   const [showAssignModal, setShowAssignModal] = useState<AssetResponse | null>(null);
   const [showReassignModal, setShowReassignModal] = useState<AssetResponse | null>(null);
   const [showReturnModal, setShowReturnModal] = useState<AssetResponse | null>(null);
@@ -707,10 +774,16 @@ export function HRView({ token, hideTiles }: { token: string; hideTiles?: boolea
   const catPaged = usePaged(expCategories);
   const filteredPayroll = payrollClaims.filter(c => !payrollSearch || c.employeeName.toLowerCase().includes(payrollSearch.toLowerCase()));
   const payPaged = usePaged(filteredPayroll, [payrollSearch]);
+  // HR Revert (expenses:REVERT:ALL): a cleared claim's final decision can go back to its approval stage.
+  const claimRevert = useRecordRevert('expenses', 'EXPENSE_CLAIM', payPaged.pageRows.map(c => c.id), reload);
 
-  async function handleRetire(assetId: number) {
+  async function handleRetire(asset: AssetResponse) {
+    const holder = asset.currentCustodianName ? ` It will be taken off ${asset.currentCustodianName}.` : '';
+    if (!window.confirm(`Retire asset ${asset.assetTag}?
+
+It leaves the inventory in use and can't be brought back.${holder}`)) return;
     try {
-      const updated = await assetsApi.retireAsset(assetId, token);
+      const updated = await assetsApi.retireAsset(asset.id, token);
       setInventory(prev => prev.map(a => a.id === updated.id ? updated : a));
       reload();
       showToast('success', 'Asset retired');
@@ -769,11 +842,16 @@ This can only be done for an asset that was never assigned. An asset with assign
       {activeTab === 'inventory' && (<div>
         <SectionHead
           title="Company Asset Inventory"
-          action={
-            <button onClick={() => setShowAddAsset(true)} style={{ display: 'flex', alignItems: 'center', gap: 5, background: 'linear-gradient(135deg, var(--brand), color-mix(in srgb, var(--brand) 70%, #000))', boxShadow: '0 6px 14px color-mix(in srgb, var(--brand) 30%, transparent)', color: '#fff', border: 'none', borderRadius: 10, padding: '9px 18px', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
-              <Plus size={13} /> Add Asset
-            </button>
-          }
+          action={!canCreateAsset ? undefined : (
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button onClick={() => setShowBulkAdd(true)} style={{ display: 'flex', alignItems: 'center', gap: 5, background: 'var(--panel)', color: 'var(--brand)', border: '1px solid color-mix(in srgb, var(--brand) 40%, var(--line2))', borderRadius: 10, padding: '9px 16px', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
+                <FileSpreadsheet size={13} /> Bulk Add
+              </button>
+              <button onClick={() => setShowAddAsset(true)} style={{ display: 'flex', alignItems: 'center', gap: 5, background: 'linear-gradient(135deg, var(--brand), color-mix(in srgb, var(--brand) 70%, #000))', boxShadow: '0 6px 14px color-mix(in srgb, var(--brand) 30%, transparent)', color: '#fff', border: 'none', borderRadius: 10, padding: '9px 18px', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
+                <Plus size={13} /> Add Asset
+              </button>
+            </div>
+          )}
         />
         <div className="nf-filterbar">
           <label className="nf-filter-search">
@@ -814,15 +892,17 @@ This can only be done for an asset that was never assigned. An asset with assign
                       )}
                     </td>
                     <td style={{ ...tdStyle, padding: '8px 12px' }}>
-                      <ActionDock items={[
+                      {canEditAsset && <ActionDock items={[
                         ...(a.status === 'AVAILABLE' ? [{ label: 'Assign', icon: UserPlus, onClick: () => setShowAssignModal(a) }] : []),
                         ...(a.status === 'ASSIGNED' ? [
                           { label: 'Reassign', icon: Repeat, onClick: () => setShowReassignModal(a) },
                           { label: 'Mark Returned', icon: Undo2, onClick: () => setShowReturnModal(a) },
                         ] : []),
-                        ...(a.status !== 'RETIRED' ? [{ label: 'Retire', icon: Archive, onClick: () => handleRetire(a.id), danger: true }] : []),
+                        ...(a.status === 'IN_REPAIR' ? [{ label: 'Repair Done', icon: Wrench, onClick: () => setShowRepairModal(a) }] : []),
+                        ...(a.status !== 'RETIRED' ? [{ label: 'Edit', icon: Pencil, onClick: () => setShowEditModal(a) }] : []),
+                        ...(a.status !== 'RETIRED' ? [{ label: 'Retire', icon: Archive, onClick: () => handleRetire(a), danger: true }] : []),
                         { label: 'Delete', icon: Trash2, onClick: () => handleDeleteAsset(a), danger: true },
-                      ]} />
+                      ]} />}
                     </td>
                   </tr>
                 ))}
@@ -836,7 +916,7 @@ This can only be done for an asset that was never assigned. An asset with assign
       {/* Asset Requests tab */}
       {activeTab === 'requests' && (<div ref={assetRequestsRef}>
         <div style={{ fontSize: 12, color: 'var(--txt-dim)', marginBottom: 8, padding: '8px 12px', background: 'var(--raised)', borderRadius: 6, border: '1px solid var(--line2)' }}>
-          Manager-approved requests ready for fulfillment. Approval decisions are made in the <button onClick={() => navigate('/approvals?type=ASSET_REQUEST')} style={{ background: 'none', border: 'none', color: 'var(--brand)', cursor: 'pointer', padding: 0, fontSize: 12 }}>Approval Center</button>.
+          Approved requests ready for fulfillment. One that is no longer needed can be rejected here. Pending requests are decided in the <button onClick={() => navigate('/approvals?type=ASSET_REQUEST')} style={{ background: 'none', border: 'none', color: 'var(--brand)', cursor: 'pointer', padding: 0, fontSize: 12 }}>Approval Center</button>.
         </div>
         <div style={{ marginBottom: 10 }}>
           <select value={reqStatusFilter} onChange={e => setReqStatusFilter(e.target.value)} style={{ ...inputStyle, width: 'auto', fontSize: 12, padding: '6px 10px' }}>
@@ -848,7 +928,7 @@ This can only be done for an asset that was never assigned. An asset with assign
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead>
-                <tr>{['Employee', 'Category', 'Reason', 'Status', 'Submitted', 'Fulfill'].map(h => <th key={h} style={thStyle}>{h}</th>)}</tr>
+                <tr>{['Employee', 'Category', 'Reason', 'Status', 'Submitted', 'Actions'].map(h => <th key={h} style={thStyle}>{h}</th>)}</tr>
               </thead>
               <tbody>
                 {filteredAssetRequests.length === 0 ? <EmptyRow cols={6} msg="No asset requests." /> : reqPaged.pageRows.map(r => (
@@ -859,11 +939,18 @@ This can only be done for an asset that was never assigned. An asset with assign
                     <td style={tdStyle}><StatusBadge status={r.status} /></td>
                     <td style={tdStyle}>{fmtDate(r.createdAt)}</td>
                     <td style={{ ...tdStyle, padding: '8px 10px' }}>
-                      {r.status === 'APPROVED' && (
-                        <button type="button" className="nf-act-btn nf-act-btn--primary" onClick={() => setShowFulfillModal(r)}>
-                          Fulfill
-                        </button>
-                      )}
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        {canEditAsset && r.status === 'APPROVED' && (
+                          <button type="button" className="nf-act-btn nf-act-btn--primary" onClick={() => setShowFulfillModal(r)}>
+                            Fulfill
+                          </button>
+                        )}
+                        {canDecideRequests && r.status === 'APPROVED' && !r.own && (
+                          <button type="button" className="nf-act-btn" onClick={() => setShowRejectModal(r)}>
+                            Reject
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -876,9 +963,9 @@ This can only be done for an asset that was never assigned. An asset with assign
 
       {/* Categories tab */}
       {activeTab === 'categories' && (<div>
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 10 }}>
+        {canConfigExpenses && <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 10 }}>
           <button onClick={() => setShowCatModal('new')} style={{ display: 'flex', alignItems: 'center', gap: 5, background: 'var(--brand)', color: '#fff', border: 'none', borderRadius: 7, padding: '7px 14px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}><Plus size={13} /> Add Category</button>
-        </div>
+        </div>}
         <div style={panelStyle}>
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
@@ -889,11 +976,11 @@ This can only be done for an asset that was never assigned. An asset with assign
                 {expCategories.length === 0 ? <EmptyRow cols={5} msg="No expense categories configured." /> : catPaged.pageRows.map(c => (
                   <tr key={c.id}>
                     <td style={{ ...tdStyle, fontWeight: 600, color: 'var(--txt)' }}>{c.name}</td>
-                    <td style={tdStyle}>{c.requiresReceiptAbove > 0 ? fmtCurrency(c.requiresReceiptAbove) : 'Not required'}</td>
-                    <td style={tdStyle}>{c.dailyLimit ? fmtCurrency(c.dailyLimit) : '–'}</td>
-                    <td style={tdStyle}>{c.secondApprovalAbove ? fmtCurrency(c.secondApprovalAbove) : '–'}</td>
+                    <td style={tdStyle}>{receiptRuleLabel(c.requiresReceiptAbove, fmtCurrency)}</td>
+                    <td style={tdStyle}>{dailyLimitLabel(c.dailyLimit, fmtCurrency)}</td>
+                    <td style={tdStyle}>{secondApprovalLabel(c.secondApprovalAbove, fmtCurrency)}</td>
                     <td style={{ ...tdStyle, padding: '8px 10px' }}>
-                      <button type="button" className="nf-act-btn" onClick={() => setShowCatModal(c)}>Edit</button>
+                      {canConfigExpenses && <button type="button" className="nf-act-btn" onClick={() => setShowCatModal(c)}>Edit</button>}
                     </td>
                   </tr>
                 ))}
@@ -906,8 +993,9 @@ This can only be done for an asset that was never assigned. An asset with assign
 
       {/* Payroll-Ready Claims tab */}
       {activeTab === 'payroll' && (<div>
-        <div style={{ marginBottom: 10 }}>
+        <div style={{ marginBottom: 10, display: 'flex', gap: 10, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
           <input value={payrollSearch} onChange={e => setPayrollSearch(e.target.value)} placeholder="Search employee…" style={{ ...inputStyle, width: 200, fontSize: 12, padding: '6px 10px' }} />
+          <RecentChangesButton module="expenses" title="Recent expense decisions" onChanged={reload} />
         </div>
         <div style={{ ...panelStyle, padding: '14px 18px', marginBottom: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
           <div style={{ fontSize: 13, color: 'var(--txt-dim)' }}>
@@ -949,9 +1037,18 @@ This can only be done for an asset that was never assigned. An asset with assign
                       )}
                     </td>
                     <td style={{ ...tdStyle, padding: '8px 10px' }}>
-                      <button type="button" className="nf-act-btn nf-act-btn--primary" onClick={() => handleMarkPaid(c.id)}>
-                        Mark as Paid
-                      </button>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        {canPayExpenses && (
+                          <button type="button" className="nf-act-btn nf-act-btn--primary" onClick={() => handleMarkPaid(c.id)}>
+                            Mark as Paid
+                          </button>
+                        )}
+                        {claimRevert.has(c.id) && (
+                          <button type="button" className="nf-act-btn" onClick={() => claimRevert.open(c.id, `${c.employeeName} · ${c.categoryName} · ${fmtCurrency(c.amount)}`)}>
+                            <Undo2 size={12} style={{ verticalAlign: -2, marginRight: 4 }} />Revert…
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -960,10 +1057,15 @@ This can only be done for an asset that was never assigned. An asset with assign
           </div>
           <TablePagination {...payPaged.pagerProps} noun="claims" />
         </div>
+        {claimRevert.modal}
       </div>)}
 
       {/* Modals — always rendered regardless of active tab */}
-      {showAddAsset && <AddAssetModal token={token} onClose={() => setShowAddAsset(false)} onCreated={a => { setInventory(prev => [a, ...prev]); showToast('success', 'Asset added'); }} />}
+      {showEditModal && <AddAssetModal asset={showEditModal} token={token} onClose={() => setShowEditModal(null)} onSaved={a => { setInventory(prev => prev.map(x => x.id === a.id ? a : x)); reload(); showToast('success', 'Asset updated'); }} />}
+      {showRepairModal && <RepairDoneModal asset={showRepairModal} token={token} onClose={() => setShowRepairModal(null)} onDone={a => { setInventory(prev => prev.map(x => x.id === a.id ? a : x)); reload(); setShowRepairModal(null); showToast('success', 'Asset is available again'); }} />}
+      {showRejectModal && <RejectApprovedRequestModal request={showRejectModal} token={token} onClose={() => setShowRejectModal(null)} onDone={() => { reload(); setShowRejectModal(null); showToast('success', 'Request rejected'); }} />}
+      {showAddAsset && <AddAssetModal token={token} onClose={() => setShowAddAsset(false)} onSaved={a => { setInventory(prev => [a, ...prev]); showToast('success', 'Asset added'); }} />}
+      {showBulkAdd && <BulkAddAssetsModal token={token} onClose={() => setShowBulkAdd(false)} onImported={() => reload()} />}
       {showAssignModal && <AssignAssetModal asset={showAssignModal} token={token} mode="assign" onClose={() => setShowAssignModal(null)} onDone={a => { setInventory(prev => prev.map(x => x.id === a.id ? a : x)); reload(); showToast('success', 'Asset assigned'); setShowAssignModal(null); }} />}
       {showReassignModal && <AssignAssetModal asset={showReassignModal} token={token} mode="reassign" onClose={() => setShowReassignModal(null)} onDone={a => { setInventory(prev => prev.map(x => x.id === a.id ? a : x)); reload(); showToast('success', 'Asset reassigned'); setShowReassignModal(null); }} />}
       {showReturnModal && <MarkReturnedModal asset={showReturnModal} token={token} onClose={() => setShowReturnModal(null)} onDone={a => { setInventory(prev => prev.map(x => x.id === a.id ? a : x)); reload(); setShowReturnModal(null); showToast('success', 'Asset marked returned'); }} />}
@@ -977,10 +1079,15 @@ This can only be done for an asset that was never assigned. An asset with assign
 
 // ── HR Modals ─────────────────────────────────────────────
 
-function AddAssetModal({ token, onClose, onCreated }: { token: string; onClose: () => void; onCreated: (a: AssetResponse) => void }) {
+/** Adds an asset, or edits the one given. */
+function AddAssetModal({ asset, token, onClose, onSaved }: { asset?: AssetResponse; token: string; onClose: () => void; onSaved: (a: AssetResponse) => void }) {
   const { showToast } = useToast();
   const [categories, setCategories] = useState<AssetCategory[]>([]);
-  const [form, setForm] = useState({ assetTag: '', categoryId: '', brand: '', model: '', serialNumber: '', purchaseDate: '', purchaseCost: '', condition: 'GOOD' });
+  const [form, setForm] = useState({
+    assetTag: asset?.assetTag ?? '', categoryId: asset ? String(asset.categoryId) : '', brand: asset?.brand ?? '', model: asset?.model ?? '',
+    serialNumber: asset?.serialNumber ?? '', purchaseDate: asset?.purchaseDate ?? '', purchaseCost: asset?.purchaseCost != null ? String(asset.purchaseCost) : '',
+    warrantyExpiry: asset?.warrantyExpiry ?? '', condition: asset?.condition ?? 'GOOD',
+  });
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => { assetsApi.categories(token).then(setCategories).catch(() => {}); }, [token]);
@@ -991,14 +1098,16 @@ function AddAssetModal({ token, onClose, onCreated }: { token: string; onClose: 
     if (!form.assetTag || !form.categoryId) return;
     setSubmitting(true);
     try {
-      const result = await assetsApi.createAsset({ assetTag: form.assetTag, categoryId: Number(form.categoryId), brand: form.brand || undefined, model: form.model || undefined, serialNumber: form.serialNumber || undefined, purchaseDate: form.purchaseDate || undefined, purchaseCost: form.purchaseCost ? Number(form.purchaseCost) : undefined, condition: form.condition }, token);
-      onCreated(result);
+      // The location is not on this form: an edit sends back the one it has.
+      const payload = { assetTag: form.assetTag, categoryId: Number(form.categoryId), brand: form.brand || undefined, model: form.model || undefined, serialNumber: form.serialNumber || undefined, purchaseDate: form.purchaseDate || undefined, purchaseCost: form.purchaseCost ? Number(form.purchaseCost) : undefined, warrantyExpiry: form.warrantyExpiry || undefined, condition: form.condition, locationId: asset?.locationId ?? undefined };
+      const result = asset ? await assetsApi.updateAsset(asset.id, payload, token) : await assetsApi.createAsset(payload, token);
+      onSaved(result);
       onClose();
     } catch (e) { showToast('error', e instanceof Error ? e.message : 'Failed'); setSubmitting(false); }
   }
 
   return (
-    <Modal title="Add Asset" onClose={onClose}>
+    <Modal title={asset ? `Edit ${asset.assetTag}` : 'Add Asset'} onClose={onClose}>
       <div className="nf-grid-2col-collapse" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 12px' }}>
         <FormRow><label style={labelStyle}>Asset Tag *</label><input style={inputStyle} value={form.assetTag} onChange={e => set('assetTag', e.target.value)} placeholder="e.g. LT-2024-001" /></FormRow>
         <FormRow><label style={labelStyle}>Category *</label><select style={inputStyle} value={form.categoryId} onChange={e => set('categoryId', e.target.value)}><option value="">Select…</option>{categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></FormRow>
@@ -1008,10 +1117,11 @@ function AddAssetModal({ token, onClose, onCreated }: { token: string; onClose: 
         <FormRow><label style={labelStyle}>Condition</label><select style={inputStyle} value={form.condition} onChange={e => set('condition', e.target.value)}><option>GOOD</option><option>FAIR</option><option>DAMAGED</option></select></FormRow>
         <FormRow><label style={labelStyle}>Purchase Date</label><input type="date" style={inputStyle} value={form.purchaseDate} onChange={e => set('purchaseDate', e.target.value)} /></FormRow>
         <FormRow><label style={labelStyle}>Purchase Cost (₹)</label><input type="number" min="0" step="0.01" style={inputStyle} value={form.purchaseCost} onChange={e => set('purchaseCost', e.target.value)} /></FormRow>
+        <FormRow><label style={labelStyle}>Warranty Expiry</label><input type="date" style={inputStyle} value={form.warrantyExpiry} onChange={e => set('warrantyExpiry', e.target.value)} /></FormRow>
       </div>
       <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 4 }}>
         <BtnGhost onClick={onClose}>Cancel</BtnGhost>
-        <BtnPrimary onClick={submit} disabled={!form.assetTag || !form.categoryId || submitting}>{submitting ? 'Adding…' : 'Add Asset'}</BtnPrimary>
+        <BtnPrimary onClick={submit} disabled={!form.assetTag || !form.categoryId || submitting}>{submitting ? 'Saving…' : asset ? 'Save Changes' : 'Add Asset'}</BtnPrimary>
       </div>
     </Modal>
   );
@@ -1030,7 +1140,7 @@ function AssignAssetModal({ asset, token, mode, onClose, onDone }: { asset: Asse
         if (cancelled) return;
         setEmployees(
           data
-            .filter(e => e.active !== false && e.role !== 'SUPER_ADMIN')
+            .filter(e => e.active !== false)
             .map(e => ({ id: e.userId, name: e.fullName }))
         );
       })
@@ -1092,6 +1202,66 @@ function MarkReturnedModal({ asset, token, onClose, onDone }: { asset: AssetResp
       <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
         <BtnGhost onClick={onClose}>Cancel</BtnGhost>
         <BtnPrimary onClick={submit} disabled={submitting}>{submitting ? 'Saving…' : 'Mark Returned'}</BtnPrimary>
+      </div>
+    </Modal>
+  );
+}
+
+function RepairDoneModal({ asset, token, onClose, onDone }: { asset: AssetResponse; token: string; onClose: () => void; onDone: (a: AssetResponse) => void }) {
+  const { showToast } = useToast();
+  const [condition, setCondition] = useState('GOOD');
+  const [submitting, setSubmitting] = useState(false);
+
+  async function submit() {
+    setSubmitting(true);
+    try {
+      onDone(await assetsApi.completeRepair(asset.id, condition, token));
+    } catch (e) { showToast('error', e instanceof Error ? e.message : 'Failed'); setSubmitting(false); }
+  }
+
+  return (
+    <Modal title={`Repair Done - ${asset.assetTag}`} onClose={onClose}>
+      <FormRow>
+        <label style={labelStyle}>Condition After Repair</label>
+        <select value={condition} onChange={e => setCondition(e.target.value)} style={inputStyle}>
+          <option value="GOOD">Good</option>
+          <option value="FAIR">Fair</option>
+        </select>
+        <div style={{ fontSize: 11, color: 'var(--txt-dim)', marginTop: 3 }}>The asset becomes available to assign again. If it can't be repaired, retire it instead.</div>
+      </FormRow>
+      <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+        <BtnGhost onClick={onClose}>Cancel</BtnGhost>
+        <BtnPrimary onClick={submit} disabled={submitting}>{submitting ? 'Saving…' : 'Make Available'}</BtnPrimary>
+      </div>
+    </Modal>
+  );
+}
+
+function RejectApprovedRequestModal({ request, token, onClose, onDone }: { request: AssetRequestResponse; token: string; onClose: () => void; onDone: (r: AssetRequestResponse) => void }) {
+  const { showToast } = useToast();
+  const [reason, setReason] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  async function submit() {
+    if (!reason.trim()) return;
+    setSubmitting(true);
+    try {
+      onDone(await assetsApi.rejectRequest(request.id, reason.trim(), token));
+    } catch (e) { showToast('error', e instanceof Error ? e.message : 'Failed'); setSubmitting(false); }
+  }
+
+  return (
+    <Modal title={`Reject Request - ${request.employeeName}`} onClose={onClose}>
+      <div style={{ marginBottom: 14, padding: '10px 12px', background: 'var(--raised)', borderRadius: 6, fontSize: 13, color: 'var(--txt-mut)' }}>
+        This {request.categoryName} request was already approved. {request.employeeName} will be told it was rejected, with your reason.
+      </div>
+      <FormRow>
+        <label style={labelStyle}>Reason *</label>
+        <textarea value={reason} onChange={e => setReason(e.target.value)} style={{ ...inputStyle, minHeight: 70, resize: 'vertical', fontFamily: 'inherit' }} />
+      </FormRow>
+      <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+        <BtnGhost onClick={onClose}>Cancel</BtnGhost>
+        <BtnPrimary onClick={submit} disabled={!reason.trim() || submitting}>{submitting ? 'Rejecting…' : 'Reject Request'}</BtnPrimary>
       </div>
     </Modal>
   );
@@ -1209,9 +1379,9 @@ function ExpenseCategoryModal({ category, token, onClose, onSaved }: { category:
   return (
     <Modal title={category ? `Edit - ${category.name}` : 'Add Expense Category'} onClose={onClose}>
       <FormRow><label style={labelStyle}>Name *</label><input style={inputStyle} value={form.name} onChange={e => set('name', e.target.value)} /></FormRow>
-      <FormRow><label style={labelStyle}>Receipt Required Above (₹)</label><input type="number" min="0" step="0.01" style={inputStyle} value={form.requiresReceiptAbove} onChange={e => set('requiresReceiptAbove', e.target.value)} /><div style={{ fontSize: 11, color: 'var(--txt-dim)', marginTop: 3 }}>Set to 0 to never require a receipt.</div></FormRow>
-      <FormRow><label style={labelStyle}>Daily Limit (₹, optional)</label><input type="text" inputMode="decimal" style={inputStyle} value={form.dailyLimit} onChange={e => setPositiveDecimal('dailyLimit', e.target.value)} placeholder="No limit" /></FormRow>
-      <FormRow><label style={labelStyle}>Second Approval Above (₹, optional)</label><input type="text" inputMode="decimal" style={inputStyle} value={form.secondApprovalAbove} onChange={e => setPositiveDecimal('secondApprovalAbove', e.target.value)} placeholder="No second approval" /></FormRow>
+      <FormRow><label style={labelStyle}>Receipt Required Above (₹)</label><input type="number" min="0" step="0.01" style={inputStyle} value={form.requiresReceiptAbove} onChange={e => set('requiresReceiptAbove', e.target.value)} /><div style={{ fontSize: 11, color: 'var(--txt-dim)', marginTop: 3 }}>0 = every claim needs a receipt. To rarely ask for one, enter a high amount.</div></FormRow>
+      <FormRow><label style={labelStyle}>Daily Limit (₹, optional)</label><input type="text" inputMode="decimal" style={inputStyle} value={form.dailyLimit} onChange={e => setPositiveDecimal('dailyLimit', e.target.value)} placeholder="No limit" /><div style={{ fontSize: 11, color: 'var(--txt-dim)', marginTop: 3 }}>The most one person can claim in this category for one expense date. Blank or 0 = no limit.</div></FormRow>
+      <FormRow><label style={labelStyle}>Second Approval Above (₹, optional)</label><input type="text" inputMode="decimal" style={inputStyle} value={form.secondApprovalAbove} onChange={e => setPositiveDecimal('secondApprovalAbove', e.target.value)} placeholder="As per approval rules" /><div style={{ fontSize: 11, color: 'var(--txt-dim)', marginTop: 3 }}>Claims above this always get a second approval, even when an approval rule would skip it. Blank = approval rules decide.</div></FormRow>
       <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
         <BtnGhost onClick={onClose}>Cancel</BtnGhost>
         <BtnPrimary onClick={submit} disabled={!form.name.trim() || submitting}>{submitting ? 'Saving…' : 'Save'}</BtnPrimary>
@@ -1227,7 +1397,11 @@ function ExpenseCategoryModal({ category, token, onClose, onSaved }: { category:
 export default function AssetsExpensesPage() {
   const token = useAuthStore(s => s.token)!;
   const user = useAuthStore(s => s.user);
-  const view = assetsExpensesView(useAuthStore(s => s.permissions), user?.role);
+  const roleView = assetsExpensesView(useAuthStore(s => s.permissions), user?.role);
+  // Managers and HR also have their own assets, requests and claims: a switch beside the team / company view.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const mine = showsPersonalAssets(roleView, { view: searchParams.get('view'), tab: searchParams.get('tab') });
+  const view = mine ? 'employee' : roleView;
 
   const pageTitle = view === 'manager' ? 'Team Assets & Expenses'
     : view === 'hr' ? 'Assets & Expense Management'
@@ -1243,6 +1417,19 @@ export default function AssetsExpensesPage() {
             : 'Track your assigned assets and submit expense claims.'}
         </p>
       </PageTitleBlock>
+
+      {roleView !== 'employee' && (
+        <ChipGroup
+          ariaLabel="Whose assets and expenses"
+          style={{ marginBottom: 18 }}
+          options={[
+            { key: 'others' as const, label: roleView === 'hr' ? 'Company' : 'My Team' },
+            { key: 'mine' as const, label: 'My Own' },
+          ]}
+          value={mine ? 'mine' : 'others'}
+          onChange={k => setSearchParams(k === 'mine' ? { view: 'mine' } : {}, { replace: true })}
+        />
+      )}
 
       {view === 'employee' && <EmployeeView token={token} />}
       {view === 'manager' && <ManagerView token={token} />}

@@ -17,11 +17,21 @@ public final class BenchDtos {
 
     private BenchDtos() {}
 
-    /** One benched employee as HR sees them: aging, skill match, and the skills themselves for export. */
+    /**
+     * One benched employee as HR sees them: aging, skill match, and the skills themselves for export.
+     * {@code employeeActive} false = the account was deactivated or deleted while the episode was open: shown so HR can
+     * end it, but not counted as on bench.
+     */
     public record BenchListRow(UUID id, UUID employeeId, String employeeName, BenchReasonCode reasonCode,
                                LocalDate startDate, long daysOnBench, String agingBucket,
-                               int matchScore, List<String> skills) {}
+                               int matchScore, List<String> skills, boolean employeeActive) {}
 
+    /** One ended bench episode, kept for reporting (US-A06 AC-2). projectName is set when it ended by allocation. */
+    public record BenchHistoryRow(UUID id, UUID employeeId, String employeeName, BenchReasonCode reasonCode,
+                                  LocalDate startDate, LocalDate endDate, long durationDays,
+                                  com.nforce.onehr.entity.BenchCloseReason closeReason, String closeNote, String projectName) {}
+
+    public record EligibleEmployee(UUID userId, String fullName, String employeeCode, LocalDate joiningDate) {}
     public record DashboardPoint(LocalDate date, int benchedCount, int totalHeadcount) {}
 
     public record BucketCount(String bucket, long count) {}

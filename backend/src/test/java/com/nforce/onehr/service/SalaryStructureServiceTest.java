@@ -43,6 +43,8 @@ class SalaryStructureServiceTest {
     @Mock private UserRepository userRepository;
     @Mock private AuditService auditService;
     @Mock private AuditSnapshotSerializer auditSnapshot;
+    @Mock private com.nforce.onehr.repository.EmployeeCompensationRepository employeeCompensationRepository;
+    @org.mockito.Spy private SalaryStructureResolutionService resolutionService = new SalaryStructureResolutionService();
 
     @InjectMocks private SalaryStructureService salaryStructureService;
 
@@ -354,5 +356,91 @@ class SalaryStructureServiceTest {
         when(salaryStructureRepository.findById(missing)).thenReturn(Optional.empty());
 
         assertThrows(NoSuchElementException.class, () -> salaryStructureService.get(missing));
+    }
+
+    @Test
+    void update_unknownId_throwsNoSuchElement() {
+        UUID missing = UUID.randomUUID();
+        when(salaryStructureRepository.findById(missing)).thenReturn(Optional.empty());
+        catalog("Basic", "EARNING");
+        CreateSalaryStructureRequest req = createReq("New Name", null, fixed("Basic", "1"));
+
+        assertThrows(NoSuchElementException.class, () -> salaryStructureService.update(missing, req, actorEmail));
+        verify(salaryStructureComponentRepository, never()).deleteByStructureId(any());
+    }
+
+    @Test
+    void update_replacesComponentsAndUpdatesFieldsAndAudits() {
+        UUID structureId = UUID.randomUUID();
+        SalaryStructure existing = SalaryStructure.builder().id(structureId).name("Old Name").grade("L1").build();
+        when(salaryStructureRepository.findById(structureId)).thenReturn(Optional.of(existing));
+        SalaryComponent oldBasicCatalog = catalog("Basic", "EARNING");
+        SalaryStructureComponent oldComponent = SalaryStructureComponent.builder().id(UUID.randomUUID())
+                .structure(existing).component(oldBasicCatalog).calcType("FIXED").value(new BigDecimal("40000")).build();
+        when(salaryStructureComponentRepository.findByStructureId(structureId)).thenReturn(List.of(oldComponent));
+
+        catalog("HRA", "EARNING");
+        CreateSalaryStructureRequest req = createReq("New Name", "L2",
+                percentOfGross("Basic", "60"), percentOfComponent("HRA", "40", "Basic"));
+        req.setFinancialYear("2027-28");
+
+        SalaryStructureResponse resp = salaryStructureService.update(structureId, req, actorEmail);
+
+        assertEquals("New Name", resp.getName());
+        assertEquals("L2", resp.getGrade());
+        assertEquals("2027-28", resp.getFinancialYear());
+        assertEquals(2, resp.getComponents().size());
+        var hra = resp.getComponents().stream().filter(c -> c.getComponentName().equals("HRA")).findFirst().orElseThrow();
+        assertEquals("Basic", hra.getReferenceComponentName());
+        verify(salaryStructureComponentRepository).deleteByStructureId(structureId);
+        verify(auditService).log(eq(actorId), eq("SALARY_STRUCTURE_UPDATED"), eq(structureId), any(), any());
+    }
+
+    @Test
+    void update_invalidComponent_isRejectedBeforeDeletingExisting() {
+        UUID structureId = UUID.randomUUID();
+        SalaryStructure existing = SalaryStructure.builder().id(structureId).name("Old Name").build();
+        when(salaryStructureRepository.findById(structureId)).thenReturn(Optional.of(existing));
+        lenient().when(salaryStructureComponentRepository.findByStructureId(structureId)).thenReturn(List.of());
+
+        CreateSalaryStructureRequest req = createReq("New Name", null, fixed("NoSuchComponent", "1"));
+
+        assertThrows(IllegalArgumentException.class, () -> salaryStructureService.update(structureId, req, actorEmail));
+        verify(salaryStructureComponentRepository, never()).deleteByStructureId(any());
+    }
+
+    @Test
+    void create_percentagesAboveTheWholeSalary_rejectedInsteadOfANegativeBalancingComponent() {
+        catalog("Basic", "EARNING");
+        catalog("HRA", "EARNING");
+        catalog("Special Allowance", "EARNING");
+        // 70% + 50% of 70% = 105% of gross
+        CreateSalaryStructureRequest req = createReq("Too much", null, percentOfGross("Basic", "70"),
+                percentOfComponent("HRA", "50", "Basic"), balancingRemainder("Special Allowance"));
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> salaryStructureService.create(req, actorEmail));
+
+        assertTrue(e.getMessage().contains("Special Allowance"), e.getMessage());
+        verify(salaryStructureRepository, never()).save(any());
+    }
+
+    @Test
+    void update_fixedAmountTooHighForSomeoneOnTheStructure_rejectedWithTheirCtc() {
+        UUID structureId = UUID.randomUUID();
+        SalaryStructure existing = SalaryStructure.builder().id(structureId).name("Grade A").build();
+        when(salaryStructureRepository.findById(structureId)).thenReturn(Optional.of(existing));
+        SalaryComponent special = catalog("Special Allowance", "EARNING");
+        catalog("Conveyance", "EARNING");
+        when(salaryStructureComponentRepository.findByStructureId(structureId)).thenReturn(List.of(SalaryStructureComponent.builder()
+                .id(UUID.randomUUID()).structure(existing).component(special).calcType("BALANCING_REMAINDER").build()));
+        when(employeeCompensationRepository.findCurrentByStructureId(structureId)).thenReturn(List.of(
+                com.nforce.onehr.entity.EmployeeCompensation.builder().ctc(new BigDecimal("300000")).build(),
+                com.nforce.onehr.entity.EmployeeCompensation.builder().ctc(new BigDecimal("900000")).build()));
+        CreateSalaryStructureRequest req = createReq("Grade A", null, fixed("Conveyance", "360000"), balancingRemainder("Special Allowance"));
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> salaryStructureService.update(structureId, req, actorEmail));
+
+        assertTrue(e.getMessage().contains("1 employee(s)") && e.getMessage().contains("300000"), e.getMessage());
+        verify(salaryStructureComponentRepository, never()).deleteByStructureId(any());
     }
 }

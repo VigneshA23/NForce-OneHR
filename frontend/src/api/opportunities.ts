@@ -21,11 +21,15 @@ export interface Opportunity {
   durationWeeks: number;
   status: 'OPEN' | 'CLOSED';
   requiredSkills: string[];
+  /** The same skills in the employee skill list, where they are linked to it. */
+  requiredSkillMasterIds: string[];
   postedBy: string | null;
   createdAt: string;
   interestCount: number;
   interested: boolean;
   assignedEmployee: string | null;
+  /** Only on an assignment that was not saved because the employee would go over 100%. */
+  warning: string | null;
 }
 
 export interface InterestedEmployee { employeeId: string; employeeName: string; expressedAt: string }
@@ -36,6 +40,8 @@ export interface CloseOpportunityPayload {
   capacityPercent: number;
   startDate: string;
   endDate: string;
+  /** Assign even though the employee would go over 100%. */
+  confirm?: boolean;
 }
 
 export const opportunitiesApi = {
