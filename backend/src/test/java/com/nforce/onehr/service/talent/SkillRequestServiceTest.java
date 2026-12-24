@@ -30,6 +30,8 @@ class SkillRequestServiceTest {
     @Mock private SkillRequestRepository skillRequestRepo;
     @Mock private SkillMasterRepository skillMasterRepo;
     @Mock private EmployeeSkillRepository employeeSkillRepo;
+    @Mock private com.nforce.onehr.repository.SkillAliasRepository skillAliasRepo;
+    @Mock private com.nforce.onehr.repository.SkillTaxonomyRepository taxonomyRepo;
     @Mock private ProficiencyLevelRepository proficiencyLevelRepo;
     @Mock private EmployeeRepository employeeRepo;
     @Mock private UserRepository userRepository;
@@ -128,7 +130,7 @@ class SkillRequestServiceTest {
     void approve_createsNewSkillAndAttachesToRequesterAtLowestActiveLevel() {
         SkillRequest request = pendingRequest("Kubernetes");
         when(skillRequestRepo.findById(request.getId())).thenReturn(Optional.of(request));
-        when(skillMasterRepo.save(any())).thenAnswer(inv -> {
+        when(skillMasterRepo.saveAndFlush(any())).thenAnswer(inv -> {
             SkillMaster s = inv.getArgument(0);
             s.setId(UUID.randomUUID());
             return s;
@@ -204,5 +206,54 @@ class SkillRequestServiceTest {
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> service.approve(request.getId(), "hr@test.com"));
         assertTrue(ex.getMessage().contains("already been reviewed"));
+    }
+
+    @Test
+    void approve_aSkillAlreadyOnTheList_saysSoAndPointsToMapToExisting() {
+        SkillRequest request = pendingRequest("java");
+        when(skillRequestRepo.findById(request.getId())).thenReturn(Optional.of(request));
+        when(userRepository.findByEmail("hr@test.com")).thenReturn(Optional.of(User.builder().id(REVIEWER_ID).build()));
+        when(skillMasterRepo.findFirstByNameIgnoreCase("java"))
+                .thenReturn(Optional.of(SkillMaster.builder().id(UUID.randomUUID()).name("Java").build()));
+
+        IllegalStateException ex = assertThrows(IllegalStateException.class, () -> service.approve(request.getId(), "hr@test.com"));
+
+        assertTrue(ex.getMessage().contains("already in the skill list") && ex.getMessage().contains("Map to existing"), ex.getMessage());
+        assertEquals("Pending", request.getStatus());
+        verify(skillMasterRepo, never()).saveAndFlush(any());
+        verifyNoInteractions(notificationService);
+    }
+
+    @Test
+    void approve_anAlternateSpelling_namesTheListedSkill() {
+        SkillRequest request = pendingRequest("JS");
+        UUID javascript = UUID.randomUUID();
+        when(skillRequestRepo.findById(request.getId())).thenReturn(Optional.of(request));
+        when(userRepository.findByEmail("hr@test.com")).thenReturn(Optional.of(User.builder().id(REVIEWER_ID).build()));
+        when(skillAliasRepo.findByNormalizedAlias("js"))
+                .thenReturn(Optional.of(com.nforce.onehr.entity.SkillAlias.builder().skillId(javascript).alias("JS").build()));
+        when(skillMasterRepo.findById(javascript)).thenReturn(Optional.of(SkillMaster.builder().id(javascript).name("JavaScript").build()));
+
+        IllegalStateException ex = assertThrows(IllegalStateException.class, () -> service.approve(request.getId(), "hr@test.com"));
+        assertTrue(ex.getMessage().contains("JavaScript"), ex.getMessage());
+    }
+
+    @Test
+    void everyDecision_tellsTheRequesterOnce() {
+        SkillRequest request = pendingRequest("Nonsense Skill");
+        when(skillRequestRepo.findById(request.getId())).thenReturn(Optional.of(request));
+        stubReviewerAndNaming();
+        service.reject(request.getId(), "hr@test.com");
+        verify(notificationService, times(1)).send(eq(REQUESTER_ID), eq("SKILL_REQUEST_REJECTED"), any(), contains("Nonsense Skill"), eq("/my-skills"));
+
+        SkillRequest mapped = pendingRequest("Core Java");
+        SkillMaster existing = SkillMaster.builder().id(UUID.randomUUID()).name("Java").build();
+        when(skillRequestRepo.findById(mapped.getId())).thenReturn(Optional.of(mapped));
+        when(skillMasterRepo.findById(existing.getId())).thenReturn(Optional.of(existing));
+        when(employeeSkillRepo.findByEmployeeUserIdOrderByCreatedAtAsc(REQUESTER_ID))
+                .thenReturn(List.of(EmployeeSkill.builder().skillId(existing.getId()).build()));
+        service.mapToExisting(mapped.getId(), existing.getId(), "hr@test.com");
+        verify(notificationService, times(1)).send(eq(REQUESTER_ID), eq("SKILL_REQUEST_MAPPED"), any(), contains("Java"), eq("/my-skills"));
+        verifyNoMoreInteractions(notificationService);
     }
 }
