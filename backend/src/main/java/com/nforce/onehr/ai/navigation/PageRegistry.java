@@ -114,7 +114,6 @@ public class PageRegistry {
                 throw new IllegalStateException("Duplicate pageId " + pageId + " in " + path);
             }
         }
-        // Declaration order is kept: reachable() breaks ties between same-requirement pages by it.
         return Collections.unmodifiableMap(parsed);
     }
 
@@ -169,14 +168,9 @@ public class PageRegistry {
 
     /**
      * Every page variant this caller's sidebar actually offers - the server-side mirror of
-     * {@code Shell.tsx}: their shell role's nav narrowed by their permissions
-     * ({@code permissions.ts#isNavItemVisible}), plus the gated pages outside it that their custom
-     * roles grant ({@code customRoleNavItems}). Labels stay per shell role; a custom-granted page
-     * uses the variant of the highest role that has it, as {@code ALL_NAV_ITEMS} does, and only the
-     * first of several pages sharing one requirement is added (organization / masters).
-     *
-     * <p>With the default roles this is exactly {@link #forRole}: every gated page in a role's nav
-     * is one its seeded permissions grant, and system roles contribute no custom authorities.
+     * {@code access.ts#visibleNavItems}: their shell role's pages narrowed by their permissions, plus the
+     * gated pages outside it that their custom roles grant. Labels stay per shell role; a
+     * custom-granted page uses the variant of the highest role that has it.
      */
     public List<PageReference> reachable(AssistantRequestContext context) {
         if (context == null || context.getShellRole() == null) return List.of();
@@ -188,17 +182,13 @@ public class PageRegistry {
         if (custom.isEmpty()) return result;
 
         Set<String> have = new HashSet<>();
-        Set<Set<String>> seen = new HashSet<>();
-        for (PageReference ref : own) {
-            have.add(ref.getPageId());
-            if (!ref.getPermissions().isEmpty()) seen.add(ref.getPermissions());
-        }
+        for (PageReference ref : own) have.add(ref.getPageId());
         for (List<PageReference> variants : byPageId.values()) {
             PageReference ref = variants.stream()
                     .max(Comparator.comparingInt(v -> v.getRoles().stream().mapToInt(Enum::ordinal).max().orElse(-1)))
                     .orElseThrow();
             if (have.contains(ref.getPageId()) || ref.isPlaceholder() || ref.getPermissions().isEmpty()
-                    || !grants(ref, custom) || !seen.add(ref.getPermissions())) continue;
+                    || !grants(ref, custom)) continue;
             result.add(ref);
         }
         return result;

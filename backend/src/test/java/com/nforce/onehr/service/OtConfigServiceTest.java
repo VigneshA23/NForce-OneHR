@@ -32,6 +32,18 @@ class OtConfigServiceTest {
     }
 
     @Test
+    void aShiftOrDepartmentRuleAppliesOnlyToThatShiftOrDepartment() {
+        LocalDate from = LocalDate.of(2026, 1, 1);
+        LocalDate day = LocalDate.of(2026, 5, 5);
+        List<OtRateRule> rules = List.of(rule("WEEKDAY", null, null, "1.5", from, null),
+                rule("WEEKDAY", null, shift, "1.8", from, null), rule("WEEKDAY", dept, null, "2.0", from, null));
+        UUID other = UUID.randomUUID();
+        assertEquals(new BigDecimal("1.8"), service.resolveRule(rules, "WEEKDAY", other, shift, day).orElseThrow().getMultiplier());
+        assertEquals(new BigDecimal("2.0"), service.resolveRule(rules, "WEEKDAY", dept, shift, day).orElseThrow().getMultiplier());
+        assertEquals(new BigDecimal("1.5"), service.resolveRule(rules, "WEEKDAY", other, other, day).orElseThrow().getMultiplier());
+    }
+
+    @Test
     void respectsEffectiveDates() {
         OtRateRule old = rule("ANY", null, null, "1.5", LocalDate.of(2026, 1, 1), LocalDate.of(2026, 5, 31));
         OtRateRule updated = rule("ANY", null, null, "2.0", LocalDate.of(2026, 6, 1), null);

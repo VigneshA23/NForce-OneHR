@@ -40,17 +40,15 @@ export function BankCard({ profile, onRequestChange }: { profile: ProfileData; o
         <ReadField label="Bank Name" value={profile.bankName} />
         <ReadField label="Account Number" value={profile.bankAccountNumber} />
         <ReadField label="IFSC" value={profile.bankIfsc} />
-        <ReadField label="Name on Account" value={profile.fullName} />
-        {/* ponytail: branch isn't stored anywhere yet, so it is always N/A; add a column + request field when needed */}
-        <ReadField label="Branch" value="N/A" />
+        <ReadField label="Name on Account" value={profile.accountHolderName} />
       </div>
     </Card>
   );
 }
 
-/** US-F04 — PF is "Enabled" when a UAN is on file; ESI eligibility compares monthly CTC to the current ESI wage ceiling. */
+/** US-F04 — PF is "Enabled" when it is switched on or a UAN is on file; ESI eligibility compares monthly CTC to the current ESI wage ceiling. */
 export function StatutoryCard({ profile, current, esiCeiling }: { profile: ProfileData; current: EmployeeCompensationResponse | null; esiCeiling: number | null }) {
-  const pfOn = !!profile.uanNumber;
+  const pfOn = profile.pfEnabled || !!profile.uanNumber;
   // ponytail: CTC/12 stands in for monthly gross; switch to the structure's gross once My Finances exposes it
   const notEligible = esiCeiling != null && current != null && current.ctc / 12 > esiCeiling;
   return (
@@ -59,10 +57,10 @@ export function StatutoryCard({ profile, current, esiCeiling }: { profile: Profi
       <div style={{ ...grid, marginBottom: 18 }}>
         <ReadField label="Status" value={pfOn ? 'Enabled' : 'Disabled'} />
         {pfOn && <>
-          <ReadField label="PF Number" value="N/A" />
+          <ReadField label="PF Number" value={profile.pfNumber} />
           <ReadField label="UAN" value={profile.uanNumber} />
-          <ReadField label="PF Join Date" value={fmtDate(profile.joiningDate)} />
-          <ReadField label="Name on Account" value={profile.fullName} />
+          <ReadField label="PF Join Date" value={profile.pfRegistrationDate ? fmtDate(profile.pfRegistrationDate) : null} />
+          <ReadField label="Name as per PF" value={profile.nameAsPerPf} />
         </>}
       </div>
       <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 8, color: 'var(--txt)' }}>Employee State Insurance (ESI)</div>

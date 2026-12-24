@@ -13,7 +13,7 @@ import com.nforce.onehr.repository.EmployeeManagerHistoryRepository;
 import com.nforce.onehr.repository.EmployeeRepository;
 import com.nforce.onehr.repository.UserRepository;
 import com.nforce.onehr.security.EffectivePermissionService;
-import com.nforce.onehr.security.SensitiveDataMasker;
+import com.nforce.onehr.util.DateOfBirthRule;
 import com.nforce.onehr.util.RoleUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
@@ -69,7 +69,7 @@ public class ProfileService {
     // Read-only "View Profile" from the People Directory — any authenticated employee can look up
     // any other employee's safe/public-facing fields (About + Job), same exposure level the
     // directory listing itself already has (EmployeeController#directory, no role restriction).
-    // Sensitive self-service fields (DOB, personal email, address, emergency contact, passport,
+    // Sensitive self-service fields (DOB, gender, personal email, address, emergency contact, passport,
     // bank details) are nulled out here unless the viewer holds HR_ADMIN/SUPER_ADMIN — those
     // roles already see this detail elsewhere (e.g. onboarding, offboarding), everyone else never
     // should just by clicking a directory row.
@@ -82,7 +82,7 @@ public class ProfileService {
         ProfileResponse response = emp != null ? toResponse(target, emp) : toMinimalResponse(target);
 
         if (!hasSensitiveProfileAccess(viewer)) {
-            restrictSensitive(response, emp);
+            restrictSensitive(response);
         } else {
             // Holders of employee_sensitive:VIEW see these two in full (the person's own profile masks them behind an eye button).
             if (emp != null) {
@@ -117,11 +117,12 @@ public class ProfileService {
         return new OwnSensitiveProfileResponse(emp.getBankAccountNumber(), emp.getNationalId(), emp.getPassportNumber(), emp.getBankIfsc());
     }
 
-    /** Masks identifier-like values (last 4 kept) and removes the rest; the raw values come from the entity, never the already-masked response.
+    /** Removes every sensitive value, last-4 masks included: the screen shows this viewer none of them, so none are sent.
      * {@code phone} is deliberately left alone: the directory shows it to every colleague as "Work Phone". */
-    private void restrictSensitive(ProfileResponse response, Employee emp) {
+    private void restrictSensitive(ProfileResponse response) {
         response.setSensitiveRestricted(true);
         response.setDateOfBirth(null);
+        response.setGender(null);
         response.setPersonalEmail(null);
         response.setAddress(null);
         response.setPermanentAddress(null);
@@ -132,9 +133,9 @@ public class ProfileService {
         response.setPassportExpiry(null);
         response.setBankName(null);
         response.setBankIfsc(null);
-        response.setPassportNumber(emp != null ? SensitiveDataMasker.maskId(emp.getPassportNumber()) : null);
-        response.setBankAccountNumber(emp != null ? SensitiveDataMasker.maskId(emp.getBankAccountNumber()) : null);
-        response.setNationalId(emp != null ? SensitiveDataMasker.maskId(emp.getNationalId()) : null);
+        response.setPassportNumber(null);
+        response.setBankAccountNumber(null);
+        response.setNationalId(null);
         response.setPanNumber(null);
         response.setUanNumber(null);
         response.setEsiNumber(null);
@@ -143,6 +144,8 @@ public class ProfileService {
         response.setPfRegistrationDate(null);
         response.setNameAsPerPf(null);
         response.setProfessionalTaxNumber(null);
+        response.setPfEnabled(false);
+        response.setEsiEnabled(false);
     }
 
     /** Field names only — the audit trail must never hold the sensitive values themselves. */
@@ -233,7 +236,7 @@ public class ProfileService {
 
         if (req.getPhone() != null)                   emp.setPhone(req.getPhone().trim());
         if (req.isClearDateOfBirth())                  emp.setDateOfBirth(null);
-        else if (req.getDateOfBirth() != null)          emp.setDateOfBirth(req.getDateOfBirth());
+        else if (req.getDateOfBirth() != null)          { checkNewDateOfBirth(req.getDateOfBirth(), emp); emp.setDateOfBirth(req.getDateOfBirth()); }
         if (req.getGender() != null)                   emp.setGender(req.getGender().trim());
         if (req.getPersonalEmail() != null)            emp.setPersonalEmail(req.getPersonalEmail().trim());
         if (req.getAddress() != null)                  emp.setAddress(req.getAddress().trim());
@@ -273,9 +276,9 @@ public class ProfileService {
         queueIfChanged(sensitiveOld, sensitiveNew, "bankName", emp.getBankName(), req.getBankName());
         queueIfChanged(sensitiveOld, sensitiveNew, "bankIfsc", emp.getBankIfsc(), req.getBankIfsc());
         queueIfChanged(sensitiveOld, sensitiveNew, "nationalId", emp.getNationalId(), req.getNationalId());
-        // PAN isn't wired into ProfileChangeRequestService's approval-apply switch, so it stays direct-write.
-        if (req.getPanNumber() != null)        emp.setPanNumber(req.getPanNumber().trim().toUpperCase());
-        if (req.getAccountHolderName() != null) emp.setAccountHolderName(req.getAccountHolderName().trim());
+        queueIfChanged(sensitiveOld, sensitiveNew, "accountHolderName", emp.getAccountHolderName(), req.getAccountHolderName());
+        queueIfChanged(sensitiveOld, sensitiveNew, "panNumber", emp.getPanNumber(),
+                req.getPanNumber() == null ? null : req.getPanNumber().toUpperCase());
         // Statutory details (UAN, PF, ESI, PT and their enablement flags) are view-only for the employee: any such
         // value in a self-service request is ignored. They are maintained by an admin through
         // EmployeeFinancialDetailsService, never from My Profile.
@@ -307,9 +310,7 @@ public class ProfileService {
                 .orElseThrow(() -> new IllegalArgumentException("This user has no employee record to edit."));
         String gender = allowedValue(req.getGender(), emp.getGender(), GENDERS, "Gender");
         String marital = allowedValue(req.getMaritalStatus(), emp.getMaritalStatus(), MARITAL_STATUSES, "Marital status");
-        if (req.getDateOfBirth() != null && req.getDateOfBirth().isAfter(java.time.LocalDate.now())) {
-            throw new IllegalArgumentException("Date of birth can't be in the future.");
-        }
+        checkNewDateOfBirth(req.getDateOfBirth(), emp);
         String first = req.getFirstName().trim(), last = req.getLastName().trim(), middle = blankToNull(req.getMiddleName());
 
         Map<String, String> labels = new LinkedHashMap<>();
@@ -354,6 +355,12 @@ public class ProfileService {
         for (String a : allowed) if (a.equalsIgnoreCase(v)) return a;
         if (v.equals(blankToNull(current))) return v;
         throw new IllegalArgumentException(label + " must be one of: " + String.join(", ", allowed) + ".");
+    }
+
+    /** The rules a new employee's date of birth meets. The one already on record passes, since the forms resend it with other edits. */
+    private static void checkNewDateOfBirth(java.time.LocalDate submitted, Employee emp) {
+        if (submitted == null || submitted.equals(emp.getDateOfBirth())) return;
+        DateOfBirthRule.check(submitted, java.time.LocalDate.now());
     }
 
     private static boolean sameIgnoringCase(String a, String b) {

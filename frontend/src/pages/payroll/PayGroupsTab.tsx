@@ -11,8 +11,8 @@ import {
 
 const FAQ_ITEMS: FaqItem[] = [
   { q: 'What is a pay group, and do I need more than one?', a: 'A pay group defines a pay cycle (start/end/processing day), currency and legal entity that a set of employees is paid under. Most companies need just one - add more only for separate legal entities or genuinely different pay cycles/currencies.' },
-  { q: 'What do Cycle Start/End Day and Processing Day control?', a: 'Cycle Start/End define the pay period window (e.g. 26 to 25 means the 26th of the previous month through the 25th of this one). Processing Day is when payroll is actually run for that cycle - they don’t have to be the same day.' },
-  { q: 'What happens if I deactivate a pay group?', a: 'It stops appearing as an option for new assignments, but existing employees, runs and payslips already tied to it are untouched. Reactivate it any time with the same action.' },
+  { q: 'What do Cycle Start/End Day and Processing Day control?', a: 'Cycle Start/End define the pay period window (e.g. 26 to 25 means the 26th of the previous month through the 25th of this one). Processing Day is when payroll is actually run for that cycle - they don’t have to be the same day. Cycle Start/End can’t be changed while a month is open or processed but not locked: lock that month first.' },
+  { q: 'What happens if I deactivate a pay group?', a: 'It can’t be chosen for new assignments, but existing employees, runs and payslips already tied to it are untouched. Reactivate it any time with the same action.' },
   { q: 'Can I change Legal Entity or Currency later?', a: 'No - the drawer shows them as a read-only reference once a pay group exists, since changing currency or entity after payslips have been generated under it would be misleading. Create a new pay group instead. Address is the exception - it’s just letterhead text, so it stays editable any time.' },
 ];
 
@@ -36,7 +36,7 @@ function fromExisting(pg: PayGroupResponse): PayGroupForm {
  * than editable fields on the day-to-day screen - mirrored here as the drawer's grey read-only
  * block when editing an existing pay group (both stay editable while creating a new one). */
 function PayGroupDrawer({ title, initial, isNew, onClose, onSubmit }: {
-  title: string; initial: PayGroupForm; isNew: boolean; onClose: () => void; onSubmit: (form: PayGroupForm) => Promise<void>;
+  title: string; initial: PayGroupForm; isNew: boolean; onClose: () => void; onSubmit: (form: PayGroupForm) => Promise<boolean>;
 }) {
   const [form, setForm] = useState(initial);
   const [submitting, setSubmitting] = useState(false);
@@ -46,7 +46,7 @@ function PayGroupDrawer({ title, initial, isNew, onClose, onSubmit }: {
   async function submit() {
     if (!valid) return;
     setSubmitting(true);
-    try { await onSubmit(form); onClose(); } finally { setSubmitting(false); }
+    try { if (await onSubmit(form)) onClose(); } finally { setSubmitting(false); }
   }
 
   return (
@@ -139,8 +139,10 @@ export function PayGroupsTab({ payGroups, onChanged }: { payGroups: PayGroupResp
       await payrollApi.createPayGroup({ ...form, legalEntity: form.legalEntity.trim() || undefined }, token);
       showToast('success', 'Pay group created');
       onChanged();
+      return true;
     } catch (e) {
       showToast('error', e instanceof Error ? e.message : 'Failed to create pay group');
+      return false;
     }
   }
 
@@ -149,8 +151,10 @@ export function PayGroupsTab({ payGroups, onChanged }: { payGroups: PayGroupResp
       await payrollApi.updatePayGroup(id, { ...form, legalEntity: form.legalEntity.trim() || undefined }, token);
       showToast('success', 'Pay group updated');
       onChanged();
+      return true;
     } catch (e) {
       showToast('error', e instanceof Error ? e.message : 'Failed to update pay group');
+      return false;
     }
   }
 

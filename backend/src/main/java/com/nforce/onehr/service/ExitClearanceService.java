@@ -277,6 +277,12 @@ public class ExitClearanceService {
                             employeeName(c.getEmployeeUserId()) + " has cleared every department.", "/exit/org/" + c.getId());
                 }
             }
+            if (c.getExitedAt() != null) { // the last working day has passed and access is already removed: nothing is left to do
+                c.setStatus(ExitCase.COMPLETED);
+                c.setClosedAt(LocalDateTime.now());
+                caseRepository.save(c);
+                event(c, "COMPLETED", "Clearance finished after the last working day", actorId);
+            }
         } else if (!allCleared && ExitCase.CLEARANCE_COMPLETED.equals(c.getStatus())) {
             c.setStatus(ExitCase.APPROVED);
             c.setClearanceCompletedAt(null);

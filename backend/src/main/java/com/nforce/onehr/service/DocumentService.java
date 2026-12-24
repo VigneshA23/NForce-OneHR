@@ -28,6 +28,10 @@ public class DocumentService {
     // Seeded to exactly HR_ADMIN + SUPER_ADMIN (V225) — the set the old ADMIN_ROLES check named.
     private static final String VIEW_ALL = "documents:VIEW:ALL";
     private static final String APPROVE_ALL = "documents:APPROVE:ALL";
+    /** The page every employee can open; /documents is the administrators' screen. */
+    private static final String MY_DOCUMENTS = "/my-documents";
+    /** Days before expiry at which the owner is reminded, nearest first. */
+    private static final int[] EXPIRY_THRESHOLDS = {7, 30, 60};
 
     private final EmployeeDocumentRepository docRepo;
     private final DocumentTypeRepository docTypeRepo;
@@ -50,7 +54,6 @@ public class DocumentService {
     @Transactional(readOnly = true)
     public List<EmployeeDocumentResponse> myDocuments(String actorEmail) {
         UUID actorId = requireUser(actorEmail).getId();
-        checkExpiryReminders(actorId);
         return docRepo.findByEmployeeUserIdAndSupersededFalseOrderByUploadedAtDesc(actorId).stream()
                 .map(EmployeeDocumentResponse::from)
                 .collect(Collectors.toList());
@@ -279,7 +282,7 @@ public class DocumentService {
             notificationService.send(doc.getEmployeeUserId(), "DOCUMENT_VERIFIED",
                     "Document Verified",
                     "Your " + doc.getDocumentType().getName() + " has been verified.",
-                    "/documents");
+                    MY_DOCUMENTS);
         } else if ("REJECT".equalsIgnoreCase(req.getAction())) {
             String reason = req.getRejectionReason() == null ? "" : req.getRejectionReason().trim();
             if (reason.isEmpty()) {
@@ -292,7 +295,7 @@ public class DocumentService {
             notificationService.send(doc.getEmployeeUserId(), "DOCUMENT_REJECTED",
                     "Document Rejected",
                     "Your " + doc.getDocumentType().getName() + " was rejected: " + reason,
-                    "/documents");
+                    MY_DOCUMENTS);
         } else {
             throw new IllegalArgumentException("Invalid action: " + req.getAction());
         }
@@ -377,7 +380,44 @@ public class DocumentService {
         notificationService.send(employeeUserId, "DOCUMENT_REMINDER",
                 "Document Required: " + dt.getName(),
                 "Please upload your " + dt.getName() + " document to complete your compliance profile.",
-                "/documents");
+                MY_DOCUMENTS);
+    }
+
+    // ── Daily: expiry reminders (DocumentExpiryReminderScheduler) ──
+
+    /**
+     * Reminds owners of verified documents that are about to expire, once per threshold (60, 30 and 7 days before). The
+     * link carries the document and the threshold, so what was already sent is known without a table of its own, and a
+     * missed night is made up on the next run. Returns how many were sent.
+     */
+    @Transactional
+    public int sendExpiryReminders(LocalDate today) {
+        record Due(UUID userId, String typeName, long days, String link, String oldLink, int threshold) {}
+        List<Due> due = new ArrayList<>();
+        for (Object[] r : docRepo.findExpiringBetween(today, today.plusDays(60))) {
+            long days = ChronoUnit.DAYS.between(today, (LocalDate) r[3]);
+            int threshold = Arrays.stream(EXPIRY_THRESHOLDS).filter(t -> days <= t).findFirst().orElse(60);
+            due.add(new Due((UUID) r[1], (String) r[2], days, MY_DOCUMENTS + "?expiry=" + r[0] + "&within=" + threshold,
+                    "/documents?expiry=" + r[0], threshold));
+        }
+        if (due.isEmpty()) return 0;
+        Set<String> links = new HashSet<>();
+        due.forEach(d -> { links.add(d.link()); links.add(d.oldLink()); });
+        Set<String> sent = new HashSet<>();
+        List<String> all = new ArrayList<>(links);
+        for (int i = 0; i < all.size(); i += 500) {
+            sent.addAll(notificationRepo.findSentLinks("DOCUMENT_EXPIRY", all.subList(i, Math.min(i + 500, all.size()))));
+        }
+        int count = 0;
+        for (Due d : due) {
+            // The old single reminder (sent when the page was opened) counts as the first, 60-day one.
+            if (sent.contains(d.link()) || (d.threshold() == 60 && sent.contains(d.oldLink()))) continue;
+            String when = d.days() == 0 ? "today" : "in " + d.days() + (d.days() == 1 ? " day" : " days");
+            notificationService.send(d.userId(), "DOCUMENT_EXPIRY", "Document Expiring Soon",
+                    d.typeName() + " expires " + when + ". Please renew.", d.link());
+            count++;
+        }
+        return count;
     }
 
     // ── HR KPIs ──
@@ -479,26 +519,6 @@ public class DocumentService {
             if (locs.stream().noneMatch(l -> l.trim().equalsIgnoreCase(locName))) return false;
         }
         return true;
-    }
-
-    private void checkExpiryReminders(UUID userId) {
-        docRepo.findByEmployeeUserIdAndSupersededFalseOrderByUploadedAtDesc(userId).forEach(doc -> {
-            if (doc.getExpiryDate() == null || !"VERIFIED".equals(doc.getStatus())) return;
-            long days = ChronoUnit.DAYS.between(LocalDate.now(), doc.getExpiryDate());
-            if (days < 0) return;
-            for (int threshold : new int[]{60, 30, 7}) {
-                if (days <= threshold) {
-                    String linkPath = "/documents?expiry=" + doc.getId();
-                    if (!notificationRepo.existsByUserIdAndLinkPath(userId, linkPath)) {
-                        notificationService.send(userId, "DOCUMENT_EXPIRY",
-                                "Document Expiring Soon",
-                                doc.getDocumentType().getName() + " expires in " + days + " day(s). Please renew.",
-                                linkPath);
-                    }
-                    break;
-                }
-            }
-        });
     }
 
     private Map<UUID, String> nameMapFor(Set<UUID> ids) {

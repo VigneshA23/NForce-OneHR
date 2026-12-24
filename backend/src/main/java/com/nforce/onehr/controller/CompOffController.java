@@ -19,9 +19,9 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Comp-Off. Employee self-service (any signed-in user), credit approval (leave:APPROVE), reports
- * (leave:VIEW), rules/adjustments/detection (leave_configuration:CONFIGURE:ALL) and the company OT / Comp-Off
- * switch (compensation_policy:CONFIGURE:ALL, Super Admin). Leave requests themselves go through
+ * Comp-Off. Employee self-service (any signed-in user), credit approval (leave:APPROVE: managers for their direct
+ * reports, ALL holders for everyone, never one's own - CompOffService checks each credit), reports (leave:VIEW) and
+ * the company OT / Comp-Off switch, rules, detection and adjustments (compensation_policy:CONFIGURE:ALL, Super Admin). Leave requests themselves go through
  * /api/leave with leave type COMP_OFF.
  */
 @RestController
@@ -29,12 +29,12 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class CompOffController {
 
-    // Comp-Off Management is view-only for Managers and HR; every change is Super Admin only (roles:VIEW:ALL is held by Super Admin alone).
-    private static final String SUPER_ADMIN = "hasAuthority('roles:VIEW:ALL')";
+    // Policy, rules, detection and adjustments: seeded to Super Admin alone and never grantable to a custom role.
+    private static final String COMPENSATION_POLICY = "hasAuthority('compensation_policy:CONFIGURE:ALL')";
     private static final String VIEW = "hasAuthority('leave:VIEW:TEAM')";
-    private static final String APPROVE = SUPER_ADMIN;
-    private static final String CONFIGURE = SUPER_ADMIN;
-    private static final String POLICY = SUPER_ADMIN;
+    private static final String APPROVE = "hasAuthority('leave:APPROVE:TEAM')";
+    private static final String CONFIGURE = COMPENSATION_POLICY;
+    private static final String POLICY = COMPENSATION_POLICY;
     private static final String XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
     private final CompOffService compOffService;
@@ -64,7 +64,7 @@ public class CompOffController {
         return compOffService.choose(id, req.choice(), principal.getName());
     }
 
-    // ---- company policy (Super Admin) and rules (HR)
+    // ---- company policy and rules (Super Admin)
     @GetMapping("/settings")
     @PreAuthorize(VIEW)
     public SettingsDto settings() {
@@ -114,6 +114,13 @@ public class CompOffController {
     @PreAuthorize(CONFIGURE)
     public CreditDto adjust(@Valid @RequestBody AdjustRequest req, Principal principal) {
         return compOffService.adjust(req, principal.getName());
+    }
+
+    /** Who a balance can be adjusted for: every active employee, with or without Comp-Off yet. */
+    @GetMapping("/employees")
+    @PreAuthorize(CONFIGURE)
+    public List<EmployeeOption> adjustableEmployees() {
+        return compOffService.adjustableEmployees();
     }
 
     @GetMapping("/employees/{employeeId}/history")

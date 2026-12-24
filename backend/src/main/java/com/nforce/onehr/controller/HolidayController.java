@@ -60,20 +60,21 @@ public class HolidayController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("hasAuthority('holidays:CREATE:ALL')")
-    public HolidayResponse createHoliday(@Valid @RequestBody CreateHolidayRequest req) {
-        return holidayService.createHoliday(req);
+    public HolidayResponse createHoliday(@Valid @RequestBody CreateHolidayRequest req, Authentication authentication) {
+        return holidayService.createHoliday(req, authentication.getName());
     }
 
     @PatchMapping("/{id}")
     @PreAuthorize("hasAuthority('holidays:EDIT:ALL')")
-    public HolidayResponse updateHoliday(@PathVariable UUID id, @Valid @RequestBody CreateHolidayRequest req) {
-        return holidayService.updateHoliday(id, req);
+    public HolidayResponse updateHoliday(@PathVariable UUID id, @Valid @RequestBody CreateHolidayRequest req,
+                                         Authentication authentication) {
+        return holidayService.updateHoliday(id, req, authentication.getName());
     }
 
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasAuthority('holidays:DELETE:ALL')")
-    public void deleteHoliday(@PathVariable UUID id) {
-        holidayService.deleteHoliday(id);
+    public void deleteHoliday(@PathVariable UUID id, Authentication authentication) {
+        holidayService.deleteHoliday(id, authentication.getName());
     }
 }

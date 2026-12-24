@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { useToast } from '../../context/ToastContext';
 import { profileApi, type ProfileData } from '../../api/profile';
+import { changedDateOfBirthError } from '../../lib/dateOfBirth';
+import { businessTodayIsoDate } from '../../utils/businessDate';
 import {
   EditModal, EditField, SelectField, GENDERS, MARITAL_STATUSES, validateName, validateRequiredName, nameCharsOnly,
 } from './shared';
@@ -28,13 +30,12 @@ export function HrPersonalDetailsModal({ profile, userId, token, onClose, onSave
   const [gender, setGender] = useState(asOption(profile.gender, GENDERS));
   const [maritalStatus, setMaritalStatus] = useState(asOption(profile.maritalStatus, MARITAL_STATUSES));
   const [saving, setSaving] = useState(false);
-  const today = new Date().toLocaleDateString('en-CA');
 
   const errors = {
     firstName: validateRequiredName(firstName, 'First name'),
     middleName: validateName(middleName, 'Middle name'),
     lastName: validateRequiredName(lastName, 'Last name'),
-    dateOfBirth: dateOfBirth && dateOfBirth > today ? "Date of birth can't be in the future" : null,
+    dateOfBirth: changedDateOfBirthError(dateOfBirth, profile.dateOfBirth, businessTodayIsoDate()),
   };
   const hasErrors = Object.values(errors).some(Boolean);
 
@@ -56,7 +57,7 @@ export function HrPersonalDetailsModal({ profile, userId, token, onClose, onSave
   }
 
   return (
-    <EditModal title="Edit Primary Details" onClose={onClose} onSave={handleSave} saving={saving} saveDisabled={hasErrors} width={640}>
+    <EditModal title="Edit Primary Details" subtitle="Changes are saved to the employee's profile right away." onClose={onClose} onSave={handleSave} saving={saving} saveDisabled={hasErrors} width={640}>
       <p style={{ margin: '0 0 14px', fontSize: 12.5, color: 'var(--txt-mut)' }}>
         Correcting {profile.fullName ?? 'this employee'}'s record. They'll be told which details HR changed.
       </p>

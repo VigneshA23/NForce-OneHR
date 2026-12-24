@@ -55,7 +55,8 @@ export function IdentityStatutoryModal({ profile, token, onClose, onSaved }: {
   }
 
   return (
-    <EditModal title="Edit Identity & Statutory" onClose={onClose} onSave={handleSave} saving={saving} width={640}>
+    <EditModal title="Edit Identity & Statutory" subtitle="Bank and ID changes go to HR for approval before they take effect. Any other change is saved right away."
+      onClose={onClose} onSave={handleSave} saving={saving} width={640}>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }} className="nf-grid-2col-collapse">
         <div>
           <ReadField label="National ID (current)" value={profile.nationalId} />

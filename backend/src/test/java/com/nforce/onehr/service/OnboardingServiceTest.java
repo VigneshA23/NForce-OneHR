@@ -378,7 +378,7 @@ class OnboardingServiceTest {
         // eligibleEmployees(): employeeId already has a checklist (excluded); pendingEmployeeId doesn't.
         when(checklistRepo.findAll()).thenReturn(List.of(inProgress, completedChecklist));
         when(employeeService.listEmployees()).thenReturn(List.of(
-                EmployeeResponse.builder().userId(pendingEmployeeId).fullName("Pending Person").build(),
+                EmployeeResponse.builder().userId(pendingEmployeeId).fullName("Pending Person").active(true).build(),
                 EmployeeResponse.builder().userId(employeeId).fullName("Jane Doe").build(),
                 EmployeeResponse.builder().userId(completedEmployeeId).fullName("Completed Person").build()
         ));
@@ -555,19 +555,21 @@ class OnboardingServiceTest {
     // ── eligibleEmployees: preserve existing exclusion behavior ─────────────
 
     @Test
-    void eligibleEmployees_excludesEmployeesWithAnyChecklistRegardlessOfStatus() {
+    void eligibleEmployees_excludesDeactivatedEmployeesAndAnyoneWithAChecklist() {
         UUID pendingEmployeeId = UUID.randomUUID();
         UUID startedEmployeeId = UUID.randomUUID();
         UUID completedEmployeeId = UUID.randomUUID();
+        UUID inactiveEmployeeId = UUID.randomUUID();
 
         when(checklistRepo.findAll()).thenReturn(List.of(
                 OnboardingChecklist.builder().id(UUID.randomUUID()).employeeUserId(startedEmployeeId).status("IN_PROGRESS").build(),
                 OnboardingChecklist.builder().id(UUID.randomUUID()).employeeUserId(completedEmployeeId).status("COMPLETED").build()
         ));
         when(employeeService.listEmployees()).thenReturn(List.of(
-                EmployeeResponse.builder().userId(pendingEmployeeId).fullName("Pending Employee").build(),
-                EmployeeResponse.builder().userId(startedEmployeeId).fullName("Started Employee").build(),
-                EmployeeResponse.builder().userId(completedEmployeeId).fullName("Completed Employee").build()
+                EmployeeResponse.builder().userId(pendingEmployeeId).fullName("Pending Employee").active(true).build(),
+                EmployeeResponse.builder().userId(inactiveEmployeeId).fullName("Deactivated Employee").active(false).build(),
+                EmployeeResponse.builder().userId(startedEmployeeId).fullName("Started Employee").active(true).build(),
+                EmployeeResponse.builder().userId(completedEmployeeId).fullName("Completed Employee").active(true).build()
         ));
 
         List<EmployeeResponse> eligible = onboardingService.eligibleEmployees(ADMIN_EMAIL);

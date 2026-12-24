@@ -1,4 +1,7 @@
-import type { CSSProperties, ReactNode } from 'react';
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { exitApi } from '../../api/exit';
+import { useAuthStore } from '../../store/authStore';
+import { localToday, reasonCodeOptions } from '../../lib/exitRules';
 import type { ExitCase, ExitCaseDetail, ExitStatus, ExitType, ReasonCategory, ShortfallDecision } from '../../api/exit';
 
 export const input: CSSProperties = { background: 'var(--shell)', border: '1px solid var(--line2)', borderRadius: 6, padding: '8px 10px', color: 'var(--txt)', fontSize: 13, boxSizing: 'border-box', outline: 'none', width: '100%' };
@@ -33,7 +36,7 @@ export const EXIT_TYPE_LABEL: Record<ExitType, string> = {
   RESIGNATION: 'Resignation', TERMINATION: 'Termination', ABSCONDING: 'Absconding', RETIREMENT: 'Retirement',
   CONTRACT_END: 'Contract end', DEATH: 'Death',
 };
-export const SHORTFALL_LABEL: Record<ShortfallDecision, string> = { WAIVE: 'Waive', RECOVER: 'Recover', BUYOUT: 'Buyout' };
+export const SHORTFALL_LABEL: Record<ShortfallDecision, string> = { WAIVE: 'Waive', RECOVER: 'Recover from settlement' };
 const EVENT_LABEL: Record<string, string> = {
   SUBMITTED: 'Resignation submitted', ROUTED_TO_HR: 'Routed to HR', MANAGER_APPROVED: 'Manager approved',
   MANAGER_HOLD: 'Manager started a retention discussion', MANAGER_REJECTED: 'Manager rejected', HR_APPROVED: 'HR approved',
@@ -43,12 +46,15 @@ const EVENT_LABEL: Record<string, string> = {
   WITHDRAWAL_APPROVED: 'Withdrawal approved by HR', WITHDRAWAL_HR_REJECTED: 'Withdrawal rejected by HR', INITIATED: 'Exit initiated by HR',
   NOTICE_CALCULATED: 'Notice calculated', SHORTFALL_WAIVED: 'Notice shortfall waived',
   FNF_HOLD: 'F&F put on hold', FNF_RELEASED: 'F&F released', ACCESS_REVOKE_SCHEDULED: 'System access revocation scheduled',
+  FNF_CALCULATED: 'F&F calculated', FNF_FINALIZED: 'F&F finalized', FNF_REOPENED: 'F&F reopened',
+  FNF_LINE_ADDED: 'F&F line added', FNF_LINE_REMOVED: 'F&F line removed', LETTERS_GENERATED: 'Exit letters generated',
+  EXITED: 'Employee exited', COMPLETED: 'Exit completed',
   CLEARANCE_CLEARED: 'Clearance task cleared', CLEARANCE_DUES_FOUND: 'Dues found', CLEARANCE_REOPENED: 'Clearance task re-opened',
   CLEARANCE_COMPLETED: 'Clearance completed', ASSET_RETURNED: 'Asset returned', ASSET_LOST: 'Asset lost', ASSET_DAMAGED: 'Asset damaged',
   INTERVIEW_SUBMITTED: 'Exit interview submitted',
 };
 
-export const today = () => new Date().toISOString().slice(0, 10);
+export const today = () => localToday();
 export const fmt = (d: string | null | undefined) =>
   d ? new Date(`${d.slice(0, 10)}T00:00:00`).toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
 export const fmtTime = (d: string) => new Date(d).toLocaleString(undefined, { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -78,6 +84,22 @@ export function Field({ label, children, error }: { label: string; children: Rea
       {children}
       {error && <div style={errText}>{error}</div>}
     </div>
+  );
+}
+
+/** The reason codes HR configured under Settings; free text is not accepted once a list exists. */
+export function ReasonCodeField({ value, current, onChange }: { value: string; current?: string | null; onChange: (code: string) => void }) {
+  const token = useAuthStore((s) => s.token)!;
+  const [codes, setCodes] = useState<string[] | null>(null);
+  useEffect(() => { exitApi.settings(token).then((s) => setCodes(s.reasonCodes)).catch(() => setCodes([])); }, [token]);
+  return (
+    <Field label="Reason code">
+      <select style={input} value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">Not specified</option>
+        {reasonCodeOptions(codes ?? [], current).map((code) => <option key={code} value={code}>{code}</option>)}
+      </select>
+      {codes?.length === 0 && <div style={{ fontSize: 12, color: 'var(--txt-mut)', marginTop: 4 }}>No reason codes are set up yet. Add them under Settings.</div>}
+    </Field>
   );
 }
 
@@ -122,16 +144,18 @@ export function CaseSummary({ detail, hideClearance }: { detail: ExitCaseDetail;
       </div>
       {c.shortfallDays > 0 && (
         <div style={{ ...card, fontSize: 13 }}>
-          The last working day is {c.shortfallDays} day{c.shortfallDays === 1 ? '' : 's'} before the end of the notice period. The shortfall may be recovered or need a buyout
+          The notice served is {c.shortfallDays} day{c.shortfallDays === 1 ? '' : 's'} short of the notice period. HR can waive the shortfall or recover it from the final settlement
           {c.shortfallRecommendation ? ` (manager recommends: ${SHORTFALL_LABEL[c.shortfallRecommendation]})` : ''}
           {c.shortfallDecision ? ` – HR decision: ${SHORTFALL_LABEL[c.shortfallDecision]}` : ''}.
         </div>
       )}
-      <div style={card}>
-        <div style={labelStyle}>Reason</div>
-        <div style={{ fontSize: 13 }}>{REASON_LABEL[c.reasonCategory]}{c.reasonCode ? ` · ${c.reasonCode}` : ''}</div>
-        {c.reasonDetail && <div style={{ fontSize: 13, color: 'var(--txt-mut)', marginTop: 6, whiteSpace: 'pre-wrap' }}>{c.reasonDetail}</div>}
-      </div>
+      {c.reasonCategory && (
+        <div style={card}>
+          <div style={labelStyle}>Reason</div>
+          <div style={{ fontSize: 13 }}>{REASON_LABEL[c.reasonCategory]}{c.reasonCode ? ` · ${c.reasonCode}` : ''}</div>
+          {c.reasonDetail && <div style={{ fontSize: 13, color: 'var(--txt-mut)', marginTop: 6, whiteSpace: 'pre-wrap' }}>{c.reasonDetail}</div>}
+        </div>
+      )}
       {(c.managerDecision || c.hrComment) && (
         <div style={card}>
           {c.managerDecision && (

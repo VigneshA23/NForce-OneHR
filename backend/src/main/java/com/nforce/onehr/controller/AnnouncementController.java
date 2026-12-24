@@ -19,8 +19,8 @@ public class AnnouncementController {
     private final AnnouncementService service;
 
     @GetMapping("/published")
-    public List<AnnouncementResponse> published() {
-        return service.listPublished();
+    public List<AnnouncementResponse> published(Principal principal) {
+        return service.listPublished(principal.getName());
     }
 
     @GetMapping

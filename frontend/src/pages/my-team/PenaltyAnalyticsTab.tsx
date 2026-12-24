@@ -24,7 +24,7 @@ export const RULE_OPTIONS: { value: string; label: string }[] = [
 
 export const STATUS_OPTIONS: { value: string; label: string }[] = [
   { value: '', label: 'All statuses' },
-  { value: 'PENDING_REVIEW', label: 'In force' },
+  { value: 'PENDING_REVIEW', label: 'Applied' },
   { value: 'CANCELLED', label: 'Cancelled' },
   { value: 'REVERSED', label: 'Reversed' },
 ];
@@ -59,7 +59,7 @@ function BarList({ rows, testId }: { rows: PenaltyAnalyticsBucket[]; testId: str
             <span style={{ color: 'var(--txt-mut)', whiteSpace: 'nowrap' }}>{r.total} penalt{r.total === 1 ? 'y' : 'ies'} · <b style={{ color: 'var(--txt)' }}>{days(r.deductionDays)}</b> day{r.deductionDays === 1 ? '' : 's'}</span>
           </div>
           <div style={{ height: 8, borderRadius: 6, background: 'var(--raised)', border: '1px solid var(--line2)', overflow: 'hidden', display: 'flex' }}>
-            <div title={`${r.standing} in force`} style={{ width: (r.standing / max) * 100 + '%', background: 'var(--brand)' }} />
+            <div title={`${r.standing} applied`} style={{ width: (r.standing / max) * 100 + '%', background: 'var(--brand)' }} />
             <div title={`${r.cancelled} cancelled`} style={{ width: (r.cancelled / max) * 100 + '%', background: 'var(--txt-dim)' }} />
             <div title={`${r.reversed} reversed`} style={{ width: (r.reversed / max) * 100 + '%', background: 'var(--info)' }} />
           </div>
@@ -73,22 +73,22 @@ function downloadWorkbook(data: PenaltyAnalytics, filename: string) {
   // Loaded on demand: SheetJS is large and only needed when someone exports.
   return import('xlsx').then((XLSX) => {
     const bucketRows = (rows: PenaltyAnalyticsBucket[], first: string) => rows.map((r) => ({
-      [first]: r.label, 'Penalties': r.total, 'In force': r.standing, 'Cancelled': r.cancelled, 'Reversed': r.reversed, 'Deduction days (in force)': r.deductionDays,
+      [first]: r.label, 'Penalties': r.total, 'Applied': r.standing, 'Cancelled': r.cancelled, 'Reversed': r.reversed, 'Deduction days (applied)': r.deductionDays,
     }));
     const sheets: { name: string; rows: Record<string, unknown>[] }[] = [
       { name: 'Summary', rows: [
         { Measure: 'Scope', Value: data.scope === 'ORGANISATION' ? 'Whole organisation' : 'My team' },
         { Measure: 'From', Value: data.from }, { Measure: 'To', Value: data.to },
-        { Measure: 'Penalties', Value: data.summary.total }, { Measure: 'In force', Value: data.summary.standing },
+        { Measure: 'Penalties', Value: data.summary.total }, { Measure: 'Applied', Value: data.summary.standing },
         { Measure: 'Cancelled', Value: data.summary.cancelled }, { Measure: 'Reversed', Value: data.summary.reversed },
-        { Measure: 'Deduction days (in force)', Value: data.summary.deductionDays }, { Measure: 'Employees affected', Value: data.summary.employeesAffected },
+        { Measure: 'Deduction days (applied)', Value: data.summary.deductionDays }, { Measure: 'Employees affected', Value: data.summary.employeesAffected },
       ] },
       { name: 'By rule', rows: bucketRows(data.byRule, 'Rule') },
       { name: 'By department', rows: bucketRows(data.byDepartment, 'Department') },
       { name: 'By month', rows: bucketRows(data.byMonth.map((b) => ({ ...b, label: monthLabel(b.key) })), 'Month') },
       { name: 'By employee', rows: data.byEmployee.map((e) => ({
-        'Employee': e.fullName, 'Code': e.employeeCode ?? '', 'Department': e.department, 'Penalties': e.total, 'In force': e.standing,
-        'Cancelled': e.cancelled, 'Reversed': e.reversed, 'Deduction days (in force)': e.deductionDays, 'Main rule': e.topRule ?? '',
+        'Employee': e.fullName, 'Code': e.employeeCode ?? '', 'Department': e.department, 'Penalties': e.total, 'Applied': e.standing,
+        'Cancelled': e.cancelled, 'Reversed': e.reversed, 'Deduction days (applied)': e.deductionDays, 'Main rule': e.topRule ?? '',
       })) },
     ];
     const wb = XLSX.utils.book_new();
@@ -128,7 +128,7 @@ export default function PenaltyAnalyticsTab({ token }: { token: string }) {
   }, [token, from, to, rule, department, status]);
 
   const trend = useMemo(() => (data?.byMonth ?? []).map((b) => ({
-    month: monthLabel(b.key), 'In force': b.standing, Cancelled: b.cancelled, Reversed: b.reversed, 'Deduction days': b.deductionDays,
+    month: monthLabel(b.key), 'Applied': b.standing, Cancelled: b.cancelled, Reversed: b.reversed, 'Deduction days': b.deductionDays,
   })), [data]);
   const top = (data?.byEmployee ?? []).slice(0, 10);
   const s = data?.summary;
@@ -199,8 +199,8 @@ export default function PenaltyAnalyticsTab({ token }: { token: string }) {
         <>
           <div className="nf-dash-row" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12, opacity: loading ? 0.6 : 1 }}>
             <DashTile icon={<Gavel size={18} />} label="Penalties" value={String(s.total)} sub="For these filters" accent="var(--brand)" />
-            <DashTile icon={<ShieldAlert size={18} />} label="In force" value={String(s.standing)} sub="Still deducting" accent="var(--risk)" />
-            <DashTile icon={<Ban size={18} />} label="Deduction days" value={days(s.deductionDays)} sub="In-force penalties only" accent="var(--warn)" />
+            <DashTile icon={<ShieldAlert size={18} />} label="Applied" value={String(s.standing)} sub="Still deducting" accent="var(--risk)" />
+            <DashTile icon={<Ban size={18} />} label="Deduction days" value={days(s.deductionDays)} sub="Applied penalties only" accent="var(--warn)" />
             <DashTile icon={<Undo2 size={18} />} label="Cancelled / reversed" value={String(s.cancelled + s.reversed)} sub={`${s.cancelled} cancelled, ${s.reversed} reversed`} accent="var(--ok)" />
             <DashTile icon={<Users size={18} />} label="Employees affected" value={String(s.employeesAffected)} sub="With a penalty" accent="var(--info)" />
           </div>
@@ -222,7 +222,7 @@ export default function PenaltyAnalyticsTab({ token }: { token: string }) {
                       <YAxis yAxisId="days" orientation="right" tick={{ fontSize: 11, fill: 'var(--txt-dim)' }} tickLine={false} axisLine={false} width={34} />
                       <Tooltip contentStyle={{ background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 8, fontSize: 12 }} />
                       <Legend wrapperStyle={{ fontSize: 12 }} />
-                      <Bar yAxisId="count" dataKey="In force" stackId="s" fill="var(--brand)" radius={[0, 0, 0, 0]} />
+                      <Bar yAxisId="count" dataKey="Applied" stackId="s" fill="var(--brand)" radius={[0, 0, 0, 0]} />
                       <Bar yAxisId="count" dataKey="Cancelled" stackId="s" fill="var(--txt-dim)" />
                       <Bar yAxisId="count" dataKey="Reversed" stackId="s" fill="var(--info)" radius={[4, 4, 0, 0]} />
                       <Line yAxisId="days" type="monotone" dataKey="Deduction days" stroke="var(--warn)" strokeWidth={2.5} dot={{ r: 3 }} />
@@ -250,7 +250,7 @@ export default function PenaltyAnalyticsTab({ token }: { token: string }) {
                 <div className="nf-req-wrap" style={{ padding: '4px 10px 10px' }}>
                   <table className="nf-req-table" data-testid="top-offenders" style={{ width: '100%', borderCollapse: 'collapse' }}>
                     <thead>
-                      <tr>{['#', 'Employee', 'Department', 'Penalties', 'In force', 'Cancelled / reversed', 'Days deducted', 'Main rule'].map((h) => <th key={h} style={th}>{h}</th>)}</tr>
+                      <tr>{['#', 'Employee', 'Department', 'Penalties', 'Applied', 'Cancelled / reversed', 'Days deducted', 'Main rule'].map((h) => <th key={h} style={th}>{h}</th>)}</tr>
                     </thead>
                     <tbody>
                       {top.map((e, i) => (
@@ -259,7 +259,7 @@ export default function PenaltyAnalyticsTab({ token }: { token: string }) {
                           <td data-label="Employee" style={{ ...td, color: 'var(--txt)', fontWeight: 600 }}>{e.fullName}{e.employeeCode && <span style={{ color: 'var(--txt-dim)', fontWeight: 500 }}> · {e.employeeCode}</span>}</td>
                           <td data-label="Department" style={td}>{e.department}</td>
                           <td data-label="Penalties" style={td}>{e.total}</td>
-                          <td data-label="In force" style={td}>{e.standing}</td>
+                          <td data-label="Applied" style={td}>{e.standing}</td>
                           <td data-label="Cancelled / reversed" style={td}>{e.cancelled + e.reversed}</td>
                           <td data-label="Days deducted" style={{ ...td, color: 'var(--txt)', fontWeight: 700 }}>{days(e.deductionDays)}</td>
                           <td data-label="Main rule" style={td}>{e.topRule ?? '-'}</td>

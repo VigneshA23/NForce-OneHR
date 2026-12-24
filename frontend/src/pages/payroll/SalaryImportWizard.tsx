@@ -3,6 +3,7 @@ import * as XLSX from 'xlsx';
 import { Download, Upload, AlertTriangle } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
 import { useToast } from '../../context/ToastContext';
+import { assignablePayGroups, initialPayGroupId } from '../../lib/payGroups';
 import { payrollApi, type PayGroupResponse, type SalaryStructureResponse } from '../../api/payroll';
 import {
   panelStyle, thStyle, tdStyle, fmtCurrency, fmtDate, EmptyRow, FormRow, labelStyle, inputStyle,
@@ -38,7 +39,7 @@ export function SalaryImportWizard({ payGroups, structures, onClose, onImported 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [step, setStep] = useState(0);
-  const [payGroupId, setPayGroupId] = useState(payGroups[0]?.id ?? '');
+  const [payGroupId, setPayGroupId] = useState(initialPayGroupId(assignablePayGroups(payGroups)));
   const [structureId, setStructureId] = useState(structures[0]?.id ?? '');
   const [fileName, setFileName] = useState('');
   const [headers, setHeaders] = useState<string[]>([]);
@@ -121,7 +122,7 @@ export function SalaryImportWizard({ payGroups, structures, onClose, onImported 
             <FormRow>
               <label style={labelStyle}>Pay Group</label>
               <select value={payGroupId} onChange={e => setPayGroupId(e.target.value)} style={inputStyle}>
-                {payGroups.map(pg => <option key={pg.id} value={pg.id}>{pg.name}</option>)}
+                {assignablePayGroups(payGroups).map(pg => <option key={pg.id} value={pg.id}>{pg.name}</option>)}
               </select>
             </FormRow>
             <FormRow>

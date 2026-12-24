@@ -44,6 +44,9 @@ export function canAccessPath(
   if (isOwnerOnlyPath(pathname)) return !!permissions?.accountOwner;
   const route = matchRoute(pathname, catalogue);
   if (!route) return true;
+  // A custom role named as an expense approval stage has claims to decide without holding an approve permission.
+  // The server lists only the claims waiting at that stage.
+  if (route.path === '/approvals' && permissions?.expenseStageApprover) return true;
   return hasAnyPermission(permissions, route.requires.map(parseAuthority));
 }
 
@@ -69,7 +72,8 @@ export function navLabel(key: string, fallback: string, permissions: MyPermissio
     case 'attendance':
       return has('attendance', 'VIEW', 'ALL') ? 'Attendance Administration' : has('attendance', 'VIEW', 'TEAM') ? 'Team Attendance' : 'My Attendance';
     case 'leave':
-      return has('leave', 'VIEW', 'ALL') ? 'Leave Administration' : has('leave', 'VIEW', 'TEAM') ? 'Team Leave & Holidays' : 'Leave & Holidays';
+      // One's own leave and the holidays for everyone; other people's leave is on My Team, Home and Reports.
+      return 'Leave & Holidays';
     case 'requests':
       return has('helpdesk', 'VIEW', 'ALL') ? 'HR Service Requests' : 'My Requests';
     case 'assets':
@@ -100,6 +104,9 @@ export function visibleNavItems(
 ): NavItem[] {
   return ALL_NAV_ITEMS
     .filter((i) => !isNavItemDisabled(i) && !NAV_SKIPPED.has(i.key) && canAccessPath(i.path, permissions, catalogue))
+    // /requests already is "My Requests" for everyone except the people who answer HR service requests there
+    // (App.tsx RequestsRouter); only they need the second entry to reach their own.
+    .filter((i) => i.key !== 'my-requests' || hasPermission(permissions, 'helpdesk', 'VIEW', 'ALL'))
     .map((i) => ({ ...i, label: navLabel(i.key, i.label, permissions) }));
 }
 

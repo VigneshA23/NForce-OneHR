@@ -20,4 +20,8 @@ public class SkillTaxonomy {
 
     @Column(nullable = false, length = 100)
     private String category;
+
+    /** The same skill in the employee skill list (skill_master); null when it has no counterpart there. */
+    @Column(name = "skill_master_id")
+    private UUID skillMasterId;
 }

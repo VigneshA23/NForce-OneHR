@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { Timer, Tags, Wallet, Plus, X } from 'lucide-react';
 import { employeesApi, type EmployeeRecord } from '../../api/employees';
 import { benchApi, type BandAssignment, type BucketInput, type CompensationBand } from '../../api/bench';
+import { useAuthStore } from '../../store/authStore';
+import { benchSettings } from '../../lib/benchAccess';
 import { skillsApi, type Skill } from '../../api/skills';
 import { usePaged } from '../../components/usePaged';
 import { TablePagination } from '../../components/TablePagination';
@@ -116,7 +118,7 @@ function TaxonomyCard({ token }: { token: string }) {
 }
 
 /** US-A13: average-CTC bands and each employee's band label (never an individual salary). */
-function BandsCard({ token }: { token: string }) {
+function BandsCard({ token, canAdd, canAssign }: { token: string; canAdd: boolean; canAssign: boolean }) {
   const [bands, setBands] = useState<CompensationBand[]>([]);
   const [assignments, setAssignments] = useState<BandAssignment[]>([]);
   const assignmentsPaged = usePaged(assignments);
@@ -133,7 +135,7 @@ function BandsCard({ token }: { token: string }) {
   };
   useEffect(() => {
     reload();
-    employeesApi.list(token).then(l => setEmployees(l.filter(e => e.active))).catch(() => undefined);
+    if (canAssign) employeesApi.list(token).then(l => setEmployees(l.filter(e => e.active))).catch(() => undefined);
   }, [token]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function addBand() {
@@ -151,11 +153,11 @@ function BandsCard({ token }: { token: string }) {
   return (
     <div style={card}>
       <CardTitle icon={<Wallet size={16} />}>Compensation bands (for the bench cost view)</CardTitle>
-      <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
+      {canAdd && <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
         <input placeholder="Band label (e.g. B2)" value={label} onChange={e => setLabel(e.target.value)} style={inputStyle} />
         <input type="number" min={0} placeholder="Average CTC" value={avgCtc} onChange={e => setAvgCtc(e.target.value)} style={inputStyle} />
         <button type="button" style={primaryBtn(!label.trim() || avgCtc === '')} disabled={!label.trim() || avgCtc === ''} onClick={addBand}>Add band</button>
-      </div>
+      </div>}
       {bands.length > 0 && (
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
           {bands.map(b => (
@@ -165,7 +167,7 @@ function BandsCard({ token }: { token: string }) {
           ))}
         </div>
       )}
-      <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
+      {canAssign && <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
         <select value={employeeId} onChange={e => setEmployeeId(e.target.value)} style={inputStyle}>
           <option value="">Select an employee</option>
           {employees.map(e => <option key={e.userId} value={e.userId}>{e.fullName} ({e.employeeCode})</option>)}
@@ -175,7 +177,7 @@ function BandsCard({ token }: { token: string }) {
           {bands.map(b => <option key={b.id} value={b.id}>{b.bandLabel}</option>)}
         </select>
         <button type="button" style={primaryBtn(!employeeId)} disabled={!employeeId} onClick={assign}>Assign</button>
-      </div>
+      </div>}
       <ErrorBox message={error} />
       {assignments.length > 0 && (
         <>
@@ -191,12 +193,13 @@ function BandsCard({ token }: { token: string }) {
 }
 
 export default function SettingsSection({ token }: { token: string }) {
+  const allowed = benchSettings(useAuthStore(s => s.permissions));
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(380px, 1fr))', gap: 16, alignItems: 'start' }}>
-      <AgingConfigCard token={token} />
+      {allowed.aging && <AgingConfigCard token={token} />}
       <div style={{ display: 'grid', gap: 16 }}>
-        <TaxonomyCard token={token} />
-        <BandsCard token={token} />
+        {allowed.skills && <TaxonomyCard token={token} />}
+        {allowed.bands && <BandsCard token={token} canAdd={allowed.addBand} canAssign={allowed.assignBand} />}
       </div>
     </div>
   );

@@ -27,12 +27,8 @@ public interface PayrollRunReviewItemRepository extends JpaRepository<PayrollRun
             + "AND i.sourceType = 'LEAVE_UNPAID' AND i.decision = 'REJECTED'")
     Set<UUID> findRejectedLeaveRequestIds(@Param("runId") UUID runId, @Param("employeeId") UUID employeeId);
 
-    // How many of this employee's NO_ATTENDANCE items this run were explicitly marked LOP — each
-    // adds one day to PayrollLopCalculationService's computed LOP, on top of the existing
-    // no-available-balance auto-LOP shortcut (untouched by this story).
-    @Query("SELECT COUNT(i) FROM PayrollRunReviewItem i WHERE i.payrollRun.id = :runId AND i.employeeId = :employeeId "
-            + "AND i.stepType = 'NO_ATTENDANCE' AND i.decision = 'MARK_LOP'")
-    long countMarkLopDecisions(@Param("runId") UUID runId, @Param("employeeId") UUID employeeId);
+    @Query("SELECT i FROM PayrollRunReviewItem i WHERE i.payrollRun.id = :runId AND i.employeeId = :employeeId")
+    List<PayrollRunReviewItem> findByPayrollRunIdAndEmployeeId(@Param("runId") UUID runId, @Param("employeeId") UUID employeeId);
 
     // Explicit bulk @Modifying delete, not a derived deleteBy... method — same reasoning
     // documented on PayslipRepository#deleteByPayrollRunId: these rows are deleted and recreated
@@ -46,6 +42,11 @@ public interface PayrollRunReviewItemRepository extends JpaRepository<PayrollRun
     @Modifying
     @Query("DELETE FROM PayrollRunReviewItem i WHERE i.payrollRun.id = :runId AND i.employeeId = :employeeId")
     void deleteByPayrollRunIdAndEmployeeId(@Param("runId") UUID runId, @Param("employeeId") UUID employeeId);
+
+    @Modifying
+    @Query("DELETE FROM PayrollRunReviewItem i WHERE i.payrollRun.id = :runId AND i.decision = 'PENDING' "
+            + "AND i.employeeId NOT IN :employeeIds")
+    void deletePendingExcept(@Param("runId") UUID runId, @Param("employeeIds") java.util.Collection<UUID> employeeIds);
 
     List<PayrollRunReviewItem> findByIdIn(List<UUID> ids);
 

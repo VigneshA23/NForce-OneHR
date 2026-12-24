@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Camera, Mail, Phone as PhoneIcon, MapPin, Hash, UserRound, IdCard, Briefcase, TrendingUp, FileText, Package } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
+import { Camera, Mail, Phone as PhoneIcon, MapPin, Hash, UserRound, IdCard, Briefcase, TrendingUp, FileText, Package, Heart } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { profileApi, profileEducationApi, type ProfileData } from '../api/profile';
 import { useAuthStore } from '../store/authStore';
@@ -20,9 +21,10 @@ import { JobTab } from './profile/tabs/JobTab';
 import { DocumentsTab } from './profile/tabs/DocumentsTab';
 import { AssetsTab } from './profile/tabs/AssetsTab';
 import { GrowthTab } from './profile/tabs/GrowthTab';
+import { KudosTab } from './profile/tabs/KudosTab';
 import { TabBar } from '../components/TabBar';
 
-type TabKey = 'about' | 'profile' | 'job' | 'growth' | 'documents' | 'assets';
+type TabKey = 'about' | 'profile' | 'job' | 'growth' | 'documents' | 'assets' | 'kudos';
 const TABS: { key: TabKey; label: string; icon: LucideIcon }[] = [
   { key: 'about', label: 'About', icon: UserRound },
   { key: 'profile', label: 'Profile', icon: IdCard },
@@ -30,6 +32,7 @@ const TABS: { key: TabKey; label: string; icon: LucideIcon }[] = [
   { key: 'growth', label: 'Skills', icon: TrendingUp },
   { key: 'documents', label: 'Documents', icon: FileText },
   { key: 'assets', label: 'Assets', icon: Package },
+  { key: 'kudos', label: 'Kudos', icon: Heart },
 ];
 
 export default function ProfilePage() {
@@ -49,7 +52,11 @@ export default function ProfilePage() {
   const [settingAvatar, setSettingAvatar] = useState<string | null>(null);
   const [coverUploading, setCoverUploading] = useState(false);
   const [coverRemoving, setCoverRemoving] = useState(false);
-  const [activeTab, setActiveTab] = useState<TabKey>('about');
+  // ?tab=kudos lets a kudos notification land straight on that tab, also when this page is already open.
+  const [searchParams] = useSearchParams();
+  const requestedTab = searchParams.get('tab') === 'kudos' ? 'kudos' : null;
+  const [activeTab, setActiveTab] = useState<TabKey>(requestedTab ?? 'about');
+  useEffect(() => { if (requestedTab) setActiveTab(requestedTab); }, [requestedTab]);
   const [dayStatus, setDayStatus] = useState<ProfileDayStatus>(null);
   // Profile Completion counts "has logged at least one Education entry" as one of its items —
   // Education itself lives in ProfileTab/EducationCard, not on `profile`, so it needs its own
@@ -348,6 +355,7 @@ export default function ProfilePage() {
       {activeTab === 'growth' && <GrowthTab token={token} />}
       {activeTab === 'documents' && <DocumentsTab token={token} />}
       {activeTab === 'assets' && <AssetsTab token={token} />}
+      {activeTab === 'kudos' && <KudosTab token={token} />}
 
       {showPhotoModal && profile.hasEmployeeRecord && (
         <PhotoModal

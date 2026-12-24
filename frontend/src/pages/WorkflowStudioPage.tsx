@@ -16,6 +16,9 @@ import {
   EMPTY_LEAVE_RULE, levelsFromForm, levelsSummary, validateLeaveRule, type LeaveRuleFormValues,
 } from '../utils/leaveApprovalChain';
 import { LeaveRuleLevels, LeaveRuleScope } from './workflow/LeaveRuleFields';
+import {
+  PAYROLL_NO_APPROVAL_STEP, PAYROLL_RULE_NOTE, defaultExtraStages, defaultRouting, extraStageOptions, firstStage, unmatchedClaimsWarning,
+} from '../lib/approvalRuleForm';
 
 const card: React.CSSProperties = { background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 14, boxShadow: '0 6px 22px rgba(16, 24, 40, .07)', overflow: 'hidden' };
 // Percentage widths for every column so headers and cells stay
@@ -51,7 +54,7 @@ export interface RuleFormValues {
   conditionField: string;
   operator: string;
   conditionValue: string;
-  secondApprovalRoles: string[]; // roles beyond MANAGER, e.g. ['HR_ADMIN']
+  secondApprovalRoles: string[]; // roles beyond the first stage, e.g. ['HR_ADMIN']
 }
 
 export const EMPTY_FORM: RuleFormValues = {
@@ -59,7 +62,7 @@ export const EMPTY_FORM: RuleFormValues = {
   secondApprovalRoles: ['HR_ADMIN'],
 };
 
-/** MANAGER is always stage one (structural, not configurable — see backend's own validation)
+/** MANAGER is always stage one (HR_ADMIN for a payroll run; structural, not configurable — see backend's own validation)
  *  followed by whichever roles the admin picked for the "second approval" branch. */
 // Stages run in this order (see ExpenseService#finalApprove), so they're saved in hierarchy
 // order rather than the order the checkboxes happened to be ticked — ticking Super Admin before
@@ -68,7 +71,8 @@ const SECOND_APPROVAL_ORDER = ['HR_ADMIN', 'SUPER_ADMIN'];
 
 export function stagesFromForm(values: RuleFormValues): string[] {
   const rank = (r: string) => { const i = SECOND_APPROVAL_ORDER.indexOf(r); return i === -1 ? SECOND_APPROVAL_ORDER.length : i; };
-  return ['MANAGER', ...values.secondApprovalRoles.filter(r => r !== 'MANAGER').sort((a, b) => rank(a) - rank(b))];
+  const first = firstStage(values.requestType);
+  return [first, ...values.secondApprovalRoles.filter(r => r !== first && r !== 'MANAGER').sort((a, b) => rank(a) - rank(b))];
 }
 
 /** Client-side validation mirroring the backend's ApprovalRuleService#validateCore — backend
@@ -104,6 +108,8 @@ export function validateRuleForm(values: RuleFormValues, metadata: ApprovalRuleM
   }
   if (values.secondApprovalRoles.some(r => r === 'MANAGER')) {
     errors.push('MANAGER is always included automatically and cannot be selected as a second-approval role');
+  } else if (values.requestType === 'PAYROLL_RUN') {
+    if (values.secondApprovalRoles.some(r => r !== 'SUPER_ADMIN')) errors.push('A payroll rule can only add Super Admin after HR Admin');
   } else if (values.secondApprovalRoles.length === 0) {
     errors.push('At least one second-approval role (HR Admin or Super Admin) is required');
   }
@@ -162,7 +168,10 @@ function RuleFormModal({ initial, metadata, onClose, onSaved }: {
   const [previewing, setPreviewing] = useState(false);
 
   const conditionFields = metadata.conditionFieldsByRequestType[values.requestType] ?? [];
-  const secondApprovalOptions = metadata.approvalRoles.filter(r => r !== 'MANAGER');
+  const secondApprovalOptions = extraStageOptions(values.requestType, metadata.approvalRoles);
+  const roleLabel = (role: string) => metadata.approvalRoleLabels?.[role] ?? role.replace('_', ' ');
+  const payrollRule = values.requestType === 'PAYROLL_RUN';
+  const lowerAmountWarning = unmatchedClaimsWarning(values.requestType, values.operator, values.conditionValue);
 
   function toggleSecondApprovalRole(role: string) {
     setValues(v => ({
@@ -300,7 +309,7 @@ function RuleFormModal({ initial, metadata, onClose, onSaved }: {
               style={inputStyle}
               value={values.ruleName}
               onChange={e => setValues(v => ({ ...v, ruleName: e.target.value }))}
-              placeholder="e.g. Second approval above $500"
+              placeholder="e.g. Second approval above 50000"
             />
           </section>
 
@@ -312,7 +321,7 @@ function RuleFormModal({ initial, metadata, onClose, onSaved }: {
                 <select
                   style={inputStyle}
                   value={values.requestType}
-                  onChange={e => setValues(v => ({ ...v, requestType: e.target.value, conditionField: metadata.conditionFieldsByRequestType[e.target.value]?.[0] ?? '' }))}
+                  onChange={e => setValues(v => ({ ...v, requestType: e.target.value, conditionField: metadata.conditionFieldsByRequestType[e.target.value]?.[0] ?? '', secondApprovalRoles: defaultExtraStages(e.target.value) }))}
                 >
                   {metadata.requestTypes.map(t => <option key={t} value={t}>{t}</option>)}
                 </select>
@@ -357,8 +366,8 @@ function RuleFormModal({ initial, metadata, onClose, onSaved }: {
 
             <div className="nf-wf-then">
               <span className="nf-wf-tag then">Then</span>
-              <span className="nf-wf-chip locked" title="Manager approval always applies - this cannot be turned off">
-                <Lock size={11} /> Manager Approval (always required)
+              <span className="nf-wf-chip locked" title={`${payrollRule ? 'HR Admin' : 'Manager'} approval always applies - this cannot be turned off`}>
+                <Lock size={11} /> {payrollRule ? 'HR Admin' : 'Manager'} Approval (always required)
               </span>
               {secondApprovalOptions.map(role => {
                 const checked = values.secondApprovalRoles.includes(role);
@@ -369,21 +378,26 @@ function RuleFormModal({ initial, metadata, onClose, onSaved }: {
                     onClick={() => toggleSecondApprovalRole(role)}
                     className={`nf-wf-chip opt${checked ? ' on' : ''}`}
                   >
-                    {checked ? '+ ' : ''}{metadata.approvalRoleLabels?.[role] ?? role.replace('_', ' ')} Approval
+                    {checked ? '+ ' : ''}{roleLabel(role)} Approval
                   </button>
                 );
               })}
             </div>
             <div className="nf-wf-note">
-              Applies only when the condition above is TRUE. When FALSE, Manager approval alone is required.
+              Applies only when the condition above is TRUE. When FALSE, {payrollRule ? 'HR Admin' : 'Manager'} approval alone is required.
             </div>
+            {(lowerAmountWarning || payrollRule) && (
+              <div className="nf-wf-note" role="note" style={{ color: 'var(--warn, #b45309)', fontWeight: 600 }}>
+                {payrollRule ? PAYROLL_RULE_NOTE : lowerAmountWarning}
+              </div>
+            )}
             </>}
           </section>
 
           <section className="nf-wf-sec">
             <div className="nf-wf-sec-hd"><span className="nf-wf-step">4</span><span className="nf-wf-sec-title">Preview</span></div>
             <div className="nf-wf-prev">
-              <label style={labelStyle} className="nf-wf-lbl">{leaveRule ? 'Preview with sample days' : 'Preview with sample amount'}</label>
+              <label style={labelStyle} className="nf-wf-lbl">{leaveRule ? 'Preview with sample days' : payrollRule ? 'Preview with sample total net pay' : 'Preview with sample amount'}</label>
               <input
                 style={{ ...inputStyle, width: 120 }}
                 value={sampleValue}
@@ -503,7 +517,7 @@ export default function WorkflowStudioPage() {
         conditionField: rule.conditionField,
         operator: rule.operator,
         conditionValue: rule.conditionValue,
-        secondApprovalRoles: rule.approvalStages.filter(s => s !== 'MANAGER'),
+        secondApprovalRoles: rule.approvalStages.filter(s => s !== firstStage(rule.requestType)),
       },
     });
   }
@@ -525,7 +539,7 @@ export default function WorkflowStudioPage() {
       </div>
 
       {/* Approval Center's own routing never goes unconfigured — ApprovalRuleEvaluationService
-       * falls back to Manager -> HR Admin, unconditionally, whenever a request type has no active
+       * falls back to Manager -> HR Admin (a leave: the manager), unconditionally, whenever a request type has no active
        * rule (see its legacyDefault()). That fallback is otherwise invisible here: this page only
        * ever showed configured rules, never the routing new requests actually get without one. */}
       {metadata && !loading && !loadError && metadata.requestTypes
@@ -539,7 +553,9 @@ export default function WorkflowStudioPage() {
             <span style={{ fontSize: 12.5, color: 'var(--txt)', lineHeight: 1.5 }}>
               {isLeave(rt)
                 ? <>No active rule for <b>LEAVE</b> – leave requests are approved by the <b>reporting manager</b> alone until a leave rule is activated.</>
-                : <>No active rule for <b>{rt}</b> – new {rt.toLowerCase()} requests default to <b>Manager → HR Admin</b> approval until a rule is activated.</>}
+                : rt === 'PAYROLL_RUN'
+                  ? <>No active rule for <b>PAYROLL_RUN</b>. {PAYROLL_NO_APPROVAL_STEP}</>
+                  : <>No active rule for <b>{rt}</b> – new {rt.toLowerCase()} requests default to <b>{defaultRouting(rt)}</b> approval until a rule is activated.</>}
             </span>
           </div>
         ))}
@@ -635,10 +651,14 @@ export default function WorkflowStudioPage() {
             confirmTarget.action === 'activate'
               ? (isLeave(confirmTarget.rule.requestType)
                 ? `"${confirmTarget.rule.ruleName}" will route new matching leave requests immediately. Other active leave rules stay active; when several match, the lowest priority wins. Requests already in flight are not affected.`
-                : `"${confirmTarget.rule.ruleName}" will start governing new ${confirmTarget.rule.requestType} requests immediately. Any other active rule for ${confirmTarget.rule.requestType} will be automatically deactivated. Requests already in flight are not affected.`)
+                : confirmTarget.rule.requestType === 'PAYROLL_RUN'
+                  ? `Any other active payroll rule will be automatically deactivated. ${PAYROLL_RULE_NOTE}`
+                  : `"${confirmTarget.rule.ruleName}" will start governing new ${confirmTarget.rule.requestType} requests immediately. ${unmatchedClaimsWarning(confirmTarget.rule.requestType, confirmTarget.rule.operator, confirmTarget.rule.conditionValue) ?? ''} Any other active rule for ${confirmTarget.rule.requestType} will be automatically deactivated. Requests already in flight are not affected.`)
               : confirmTarget.action === 'deactivate'
                 ? (isLeave(confirmTarget.rule.requestType)
                   ? 'New leave requests this rule would have routed go to the next matching leave rule, or to the reporting manager alone. Requests already in flight are not affected.'
+                  : confirmTarget.rule.requestType === 'PAYROLL_RUN'
+                    ? 'The rule stays in the list and can be activated again.'
                   : `New ${confirmTarget.rule.requestType} requests will fall back to the default routing (both Manager and HR approval required) until another rule is activated. Requests already in flight are not affected.`)
                 : 'This cannot be undone. Only inactive rules can be deleted.'
           }

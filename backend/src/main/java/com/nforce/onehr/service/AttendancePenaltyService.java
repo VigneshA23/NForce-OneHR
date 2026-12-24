@@ -268,7 +268,7 @@ public class AttendancePenaltyService {
             throw new AccessDeniedException("Employee is no longer your direct report");
         }
         if (!CANCELLABLE_STATUSES.contains(penalty.getStatus())) {
-            throw new IllegalStateException("Only a pending-review penalty can be cancelled");
+            throw new IllegalStateException("Only an applied penalty can be cancelled");
         }
         boolean hasActiveRegularization = regularizationRequestRepository
                 .findByEmployeeUserIdInAndAttendanceDateBetween(

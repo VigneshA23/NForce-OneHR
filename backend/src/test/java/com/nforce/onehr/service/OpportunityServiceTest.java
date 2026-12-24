@@ -242,7 +242,7 @@ class OpportunityServiceTest {
 
     private CloseOpportunityRequest closeRequest() {
         return new CloseOpportunityRequest(benchedEmployee.getId(), UUID.randomUUID(), 100,
-                LocalDate.now(), LocalDate.now().plusWeeks(6));
+                LocalDate.now(), LocalDate.now().plusWeeks(6), false);
     }
 
     @Test
@@ -321,5 +321,48 @@ class OpportunityServiceTest {
             assertEquals(OpportunityStatus.CLOSED, service.close(email, openOpportunity().getId(), closeRequest()).status(), email);
         }
         assertThrows(AccessDeniedException.class, () -> service.close("poster@t", openOpportunity().getId(), closeRequest()));
+    }
+
+    @Test
+    void close_over100Percent_returnsTheWarningAndChangesNothing_thenAssignsOnceConfirmed() {
+        InternalOpportunity opp = openOpportunity();
+        when(allocationService.allocate(anyString(), any(ProjectAllocationRequest.class))).thenAnswer(inv -> {
+            ProjectAllocationRequest r = inv.getArgument(1);
+            return ProjectAllocationResponse.builder().id(r.isConfirm() ? UUID.randomUUID() : null)
+                    .warning("Employee would be allocated 150% for this date range (over 100%)").build();
+        });
+
+        OpportunityResponse held = service.close("hr@t", opp.getId(), closeRequest());
+        assertTrue(held.warning().contains("150%"), held.warning());
+        assertEquals(OpportunityStatus.OPEN, held.status());
+        assertNull(opp.getAssignedEmployeeUserId());
+        verifyNoInteractions(benchStatusService, notificationService, auditService);
+        verify(opportunityRepository, never()).save(any());
+
+        CloseOpportunityRequest r = closeRequest();
+        OpportunityResponse done = service.close("hr@t", opp.getId(), new CloseOpportunityRequest(r.employeeId(), r.projectId(),
+                r.capacityPercent(), r.startDate(), r.endDate(), true));
+        assertEquals(OpportunityStatus.CLOSED, done.status());
+        assertNull(done.warning());
+    }
+
+    @Test
+    void close_tellsTheAssigneeOnce_notAlsoAboutTheAllocation() {
+        InternalOpportunity opp = openOpportunity();
+        when(allocationService.allocate(anyString(), argThat(ProjectAllocationRequest::isSkipNotification)))
+                .thenReturn(ProjectAllocationResponse.builder().id(UUID.randomUUID()).build());
+        service.close("hr@t", opp.getId(), closeRequest());
+        verify(notificationService, times(1)).send(eq(benchedEmployee.getId()), eq("OPPORTUNITY_ASSIGNED"), any(), contains("Backend help"), any());
+        verifyNoMoreInteractions(notificationService);
+    }
+
+    @Test
+    void list_carriesTheLinkedMasterSkillIds() {
+        UUID masterId = UUID.randomUUID();
+        when(taxonomyRepository.findAll()).thenReturn(List.of(
+                SkillTaxonomy.builder().id(skillId).skill("Java").category("Eng").skillMasterId(masterId).build()));
+        InternalOpportunity opp = openOpportunity();
+        when(opportunityRepository.findAllByOrderByCreatedAtDesc()).thenReturn(List.of(opp));
+        assertEquals(List.of(masterId), service.list("hr@t").get(0).requiredSkillMasterIds());
     }
 }

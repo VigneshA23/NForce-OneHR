@@ -57,6 +57,7 @@ public class BenchStatusService {
     private final AuditService auditService;
     private final AuditSnapshotSerializer snapshotSerializer;
     private final BenchAgingService agingService;
+    private final NotificationService notificationService;
 
     @Transactional
     public BenchStatusResponse start(String actorEmail, BenchStatusRequest req) {
@@ -76,6 +77,9 @@ public class BenchStatusService {
         AuditService.afterCommit(() -> auditService.log(actor.getId(), AUDIT_ACTION, saved.getEmployeeUserId(), null, after));
         // ONEHR-729: a start date back-dated past the threshold notifies the manager now, not at 00:15.
         agingService.notifyThresholdCrossings(List.of(saved), LocalDate.now());
+        notificationService.send(saved.getEmployeeUserId(), "BENCH_STARTED", "You are on bench",
+                "You have been marked as on bench from " + start + ". You can now see and express interest in internal opportunities.",
+                "/bench-opportunities");
         return toResponse(saved, employee);
     }
 

@@ -57,6 +57,8 @@ export interface LopReversalEvent {
 export interface LopReversalDetail {
   summary: LopReversalSummary; perDayAmount: number; cycleStart: string | null; cycleEnd: string | null;
   processedByName: string | null; processedAt: string | null; processingComments: string | null;
+  /** Set when payroll pays this reversal as arrears; null when it does not. */
+  arrearsStatus: 'PENDING' | 'APPLIED' | null;
   documents: LopReversalDocument[]; history: LopReversalEvent[];
 }
 

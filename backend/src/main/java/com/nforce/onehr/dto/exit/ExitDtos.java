@@ -29,18 +29,19 @@ public final class ExitDtos {
             @NotBlank(message = "Phone is required")
             @Pattern(regexp = "^[0-9+()\\-\\s]{7,20}$", message = "Enter a valid phone number") String personalPhone) {}
 
+    // BUYOUT is an older name for RECOVER: still accepted, and stored as RECOVER.
     public record ManagerDecisionRequest(
             @NotBlank @Pattern(regexp = "APPROVE|HOLD|REJECT", message = "Action must be APPROVE, HOLD or REJECT") String action,
             @Size(max = 4000) String comment,
             LocalDate lwd,
             Boolean rehireEligible,
-            @Pattern(regexp = "WAIVE|RECOVER|BUYOUT", message = "Shortfall must be WAIVE, RECOVER or BUYOUT") String shortfallRecommendation) {}
+            @Pattern(regexp = "WAIVE|RECOVER|BUYOUT", message = "Shortfall must be WAIVE or RECOVER") String shortfallRecommendation) {}
 
     public record HrApproveRequest(
             LocalDate finalLwd,
             @Pattern(regexp = "RESIGNATION|TERMINATION|ABSCONDING|RETIREMENT|CONTRACT_END|DEATH", message = "Unknown exit type") String exitType,
             @Size(max = 60) String reasonCode,
-            @Pattern(regexp = "WAIVE|RECOVER|BUYOUT", message = "Shortfall must be WAIVE, RECOVER or BUYOUT") String shortfallDecision,
+            @Pattern(regexp = "WAIVE|RECOVER|BUYOUT", message = "Shortfall must be WAIVE or RECOVER") String shortfallDecision,
             @Size(max = 4000) String comment,
             boolean confirmPastLwd,
             @Size(max = 1000) String waiverReason,
@@ -48,7 +49,7 @@ public final class ExitDtos {
 
     /** HR revisits the shortfall after approval: waive (with a reason), or recover; leave adjustment on or off. */
     public record ShortfallRequest(
-            @NotBlank @Pattern(regexp = "WAIVE|RECOVER|BUYOUT", message = "Shortfall must be WAIVE, RECOVER or BUYOUT") String decision,
+            @NotBlank @Pattern(regexp = "WAIVE|RECOVER|BUYOUT", message = "Shortfall must be WAIVE or RECOVER") String decision,
             @Size(max = 1000) String waiverReason,
             Boolean adjustLeave) {}
 
@@ -101,7 +102,7 @@ public final class ExitDtos {
                               int gratuityDays, BigDecimal gratuityCap, int fnfPaymentDays, int exAccessDays,
                               List<String> reasonCodes, LocalDateTime updatedAt) {}
 
-    /** Notice served, shortfall and the buyout / recovery that goes to Final Settlement (US-E06). */
+    /** Notice served, shortfall and the recovery that goes to Final Settlement (US-E06). */
     public record NoticeSettlementDto(int servedDays, int policyNoticeDays, int shortfallDays, BigDecimal leaveAdjustedDays,
                                       BigDecimal netShortfallDays, String basis, BigDecimal perDayPay, BigDecimal recoveryAmount,
                                       boolean waived, String waiverReason, String waivedBy, LocalDateTime waivedAt,
@@ -132,7 +133,8 @@ public final class ExitDtos {
             NoticeSettlementDto notice,
             boolean initiatedByHr, boolean immediate, boolean immediateEffect, LocalDate absentSince,
             List<LocalDate> noticesSentDates, boolean fnfHold, String fnfHoldReason, LocalDateTime fnfReleasedAt,
-            String fnfReleaseComment, LocalDate accessRevokeOn, LocalDateTime clearanceCompletedAt) {}
+            String fnfReleaseComment, LocalDate accessRevokeOn, LocalDateTime clearanceCompletedAt,
+            boolean ownCase) {}
 
     public record ExitCaseDetail(ExitCaseDto exitCase, List<EventDto> timeline, List<ClearanceTaskDto> clearance,
                                  List<LeaveBalanceDto> leaveBalances) {}

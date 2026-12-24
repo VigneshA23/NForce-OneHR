@@ -1855,6 +1855,8 @@ class LeaveServiceTest {
         when(leaveBalanceRepository.findByEmployeeUserIdAndLeaveTypeIdAndYear(eq(employeeId), eq(annual.getId()), any()))
                 .thenReturn(Optional.of(balanceOf(new BigDecimal("20"), BigDecimal.ZERO)));
         when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(employeeId)).thenReturn(Optional.of(
+                EmployeeManagerHistory.builder().employeeUserId(employeeId).managerUserId(managerId).build()));
 
         // Anchored to the next Monday (not raw plusDays offsets) so this 3-day range never lands
         // on the Saturday/Sunday the Weekly Off Policy default fallback now gates (Phase 4).
@@ -1868,6 +1870,7 @@ class LeaveServiceTest {
         assertEquals(new BigDecimal("3"), resp.getTotalDays());
         assertEquals("PENDING", resp.getStatus());
         assertNotNull(resp.getEditedAt(), "the lists show the edit date with an \"Updated\" tag");
+        verify(notificationService, times(1)).send(eq(managerId), eq("LEAVE_REQUEST_UPDATED"), any(), contains("has updated their"), any());
         verify(auditService).log(eq(employeeId), eq("LEAVE_REQUEST_UPDATED"), eq(existing.getId()), any(), any());
     }
 
@@ -1886,6 +1889,24 @@ class LeaveServiceTest {
                 request(start, start.plusDays(1), false, "  Original reason "), employeeEmail);
 
         assertNull(resp.getEditedAt(), "nothing changed, so the list keeps showing the submission date only");
+        verifyNoInteractions(notificationService);
+    }
+
+    @Test
+    void update_ofAMultiLevelRequest_leavesTellingTheApproverToTheChain_soTheyHearOnce() {
+        LocalDate start = weekInOneYear(TemporalAdjusters.next(DayOfWeek.MONDAY));
+        LeaveRequest existing = pendingRequest(start, start.plusDays(1), new BigDecimal("2"));
+        when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
+        when(leaveRequestRepository.findById(existing.getId())).thenReturn(Optional.of(existing));
+        when(leaveTypeRepository.findByCode("ANNUAL")).thenReturn(Optional.of(annual));
+        when(leaveBalanceRepository.findByEmployeeUserIdAndLeaveTypeIdAndYear(eq(employeeId), eq(annual.getId()), any()))
+                .thenReturn(Optional.of(balanceOf(new BigDecimal("20"), BigDecimal.ZERO)));
+        when(leaveRequestRepository.save(any(LeaveRequest.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(approvalChain.route(any(), any(), eq(true))).thenReturn(true);
+
+        leaveService.update(existing.getId(), request(start, start.plusDays(1), false, "New reason"), employeeEmail);
+
+        verifyNoInteractions(notificationService);
     }
 
     @Test

@@ -12,6 +12,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * Bank-details ticket (Keka-walkthrough amendments) — the "Bank bulk-upload sheet": bank details
@@ -27,7 +28,10 @@ public class BankTransferExcelService {
     /** One row per employee who is actually getting paid this cycle and has bank details on file. */
     public record BankTransferRow(String accountHolderName, String accountNumber, String ifsc, BigDecimal netPay) {}
 
-    public record Model(List<BankTransferRow> rows) {}
+    /** An employee of the run who is not in the file, and why. */
+    public record LeftOutRow(UUID employeeId, String employeeName, String employeeCode, BigDecimal netPay, String reason) {}
+
+    public record Model(List<BankTransferRow> rows, List<LeftOutRow> leftOut) {}
 
     public byte[] render(Model m) {
         try (XSSFWorkbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
@@ -53,6 +57,29 @@ public class BankTransferExcelService {
                 Cell netCell = sheetRow.createCell(3);
                 netCell.setCellValue(row.netPay().doubleValue());
                 netCell.setCellStyle(money);
+            }
+
+            // The first sheet stays the bank's upload format; who is missing from it is on a second one.
+            if (!m.leftOut().isEmpty()) {
+                Sheet leftOut = wb.createSheet("Not included");
+                List<String> columns = List.of("Employee Number", "Employee Name", "Net Pay", "Reason");
+                Row head = leftOut.createRow(0);
+                for (int i = 0; i < columns.size(); i++) {
+                    Cell c = head.createCell(i);
+                    c.setCellValue(columns.get(i));
+                    c.setCellStyle(bold);
+                    leftOut.setColumnWidth(i, Math.max(18, columns.get(i).length() + 4) * 256);
+                }
+                int n = 1;
+                for (LeftOutRow row : m.leftOut()) {
+                    Row sheetRow = leftOut.createRow(n++);
+                    sheetRow.createCell(0).setCellValue(row.employeeCode() == null ? "" : row.employeeCode());
+                    sheetRow.createCell(1).setCellValue(row.employeeName());
+                    Cell netCell = sheetRow.createCell(2);
+                    netCell.setCellValue(row.netPay().doubleValue());
+                    netCell.setCellStyle(money);
+                    sheetRow.createCell(3).setCellValue(row.reason());
+                }
             }
 
             wb.write(out);

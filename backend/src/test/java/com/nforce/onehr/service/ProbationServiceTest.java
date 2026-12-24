@@ -147,6 +147,20 @@ class ProbationServiceTest {
     }
 
     @Test
+    void extensionReasonIsSharedWithTheEmployeeButNotTheirManager() {
+        Employee e = emp(TODAY.minusMonths(5), "FULL_TIME");
+        e.setProbationEndDate(TODAY.plusDays(5));
+        UUID managerId = UUID.randomUUID();
+        when(historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(e.getUserId())).thenReturn(Optional.of(
+                com.nforce.onehr.entity.EmployeeManagerHistory.builder().employeeUserId(e.getUserId()).managerUserId(managerId).build()));
+
+        service.extend(e.getUserId(), new ExtendRequest(TODAY.plusDays(65), "Needs more time on module X"), "hr@x.com");
+
+        verify(notificationService).send(eq(e.getUserId()), eq("PROBATION_EXTENDED"), any(), contains("Reason: Needs more time on module X"), any());
+        verify(notificationService).send(eq(managerId), eq("PROBATION_EXTENDED"), any(), argThat((String m) -> !m.contains("module X")), any());
+    }
+
+    @Test
     void extendRespectsTheCapAndMustMoveForward() {
         Employee e = emp(TODAY.minusMonths(5), "FULL_TIME");
         e.setProbationEndDate(TODAY.plusDays(5));

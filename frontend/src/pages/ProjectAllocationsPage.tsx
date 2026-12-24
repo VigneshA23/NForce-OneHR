@@ -9,6 +9,7 @@ import type { EmployeeRecord } from '../api/employees';
 import { usePaged } from '../components/usePaged';
 import { TablePagination } from '../components/TablePagination';
 import { projectsApi, projectAllocationsApi, type ProjectRecord, type AllocationResult, type BulkAllocationPayload } from '../api/projectAllocations';
+import AllocationsPanel from './allocations/AllocationsPanel';
 import ProjectsPanel from './allocations/ProjectsPanel';
 import './allocations/allocations.css';
 
@@ -86,7 +87,7 @@ export default function ProjectAllocationsPage() {
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
-  const [tab, setTab] = useState<'allocate' | 'projects'>('allocate');
+  const [tab, setTab] = useState<'allocate' | 'allocations' | 'projects'>('allocate');
 
   const [employeeSearch, setEmployeeSearch] = useState('');
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -213,9 +214,12 @@ export default function ProjectAllocationsPage() {
         onChange={setTab}
         tabs={[
           { key: 'allocate', label: 'Allocate' },
+          ...(can('project_allocations', 'VIEW', 'TEAM') ? [{ key: 'allocations' as const, label: 'Allocations' }] : []),
           { key: 'projects', label: 'Projects', count: projects.length },
         ]}
       />
+
+      {tab === 'allocations' && <AllocationsPanel token={token} />}
 
       {tab === 'projects' && (
         <ProjectsPanel token={token} projects={projects} onSaved={handleProjectSaved} />

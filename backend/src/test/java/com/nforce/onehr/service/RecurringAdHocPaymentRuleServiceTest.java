@@ -82,6 +82,19 @@ class RecurringAdHocPaymentRuleServiceTest {
     }
 
     @Test
+    void create_forADeactivatedPayGroup_isRefused() {
+        when(payGroupRepository.existsById(payGroupId)).thenReturn(true);
+        when(payGroupRepository.findById(payGroupId)).thenReturn(Optional.of(
+                PayGroup.builder().id(payGroupId).name("Old group").active(false).build()));
+        CreateRecurringAdHocPaymentRuleRequest req = new CreateRecurringAdHocPaymentRuleRequest();
+        req.setPayGroupId(payGroupId);
+        req.setComponentName("Bonus");
+
+        assertThrows(IllegalArgumentException.class, () -> service.create(req, actorEmail));
+        verify(recurringAdHocPaymentRuleRepository, never()).save(any());
+    }
+
+    @Test
     void create_scopedToPayGroup_resolvesPayGroupName() {
         when(payGroupRepository.existsById(payGroupId)).thenReturn(true);
         when(salaryComponentRepository.findByNameIgnoreCase("Food Allowance")).thenReturn(Optional.of(adHocEarningCatalog()));

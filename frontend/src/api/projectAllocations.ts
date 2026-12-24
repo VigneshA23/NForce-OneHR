@@ -106,9 +106,28 @@ export interface EmployeeCapacity {
   employeeName: string;
   departmentId: string | null;
   departmentName: string | null;
+  /** Allocations running today only. */
   totalCapacityPercent: number;
-  allocations: { projectId: string; projectName: string | null; capacityPercent: number; startDate: string; endDate: string }[];
+  allocations: {
+    id: string; projectId: string; projectName: string | null; capacityPercent: number; startDate: string; endDate: string;
+    /** Set when released before the planned end. */
+    actualEndDate: string | null;
+    /** The server lets this viewer edit, release and remove the row. */
+    editable: boolean;
+  }[];
 }
+
+/** Omitted fields stay unchanged. `actualEndDate` releases the employee early. */
+export interface AllocationChange {
+  capacityPercent?: number;
+  endDate?: string;
+  actualEndDate?: string;
+  /** Resubmit with true to save a change that takes the employee over 100%. */
+  confirm?: boolean;
+}
+
+/** `id` is null when nothing was saved because of `warning`. */
+export interface AllocationChangeResult { id: string | null; warning: string | null }
 
 /** US-B08: one of the caller's own allocations — mirrors dto/allocation/MyAllocationResponse (read-only). */
 export type MyAllocationStatus = 'CURRENT' | 'UPCOMING';
@@ -143,6 +162,13 @@ export const projectAllocationsApi = {
     return fetch(`${API_ORIGIN}/api/allocations/capacity${qs ? `?${qs}` : ''}`, { headers: authHeaders(token) })
       .then(handle<EmployeeCapacity[]>);
   },
+
+  update: (token: string, id: string, change: AllocationChange): Promise<AllocationChangeResult> =>
+    fetch(`${API_ORIGIN}/api/allocations/${id}`, { method: 'PATCH', headers: authHeaders(token), body: JSON.stringify(change) })
+      .then(handle<AllocationChangeResult>),
+
+  remove: (token: string, id: string): Promise<unknown> =>
+    fetch(`${API_ORIGIN}/api/allocations/${id}`, { method: 'DELETE', headers: authHeaders(token) }).then(handle),
 
   bulkAllocate: (token: string, payload: BulkAllocationPayload): Promise<BulkAllocationResponse> =>
     fetch(`${API_ORIGIN}/api/allocations/bulk`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify(payload) })

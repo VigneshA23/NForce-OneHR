@@ -17,7 +17,7 @@ async function handle<T>(res: Response): Promise<T> {
 // WebClockInService's own class Javadoc) and can never appear in this queue.
 export type RequestType =
   | 'LEAVE' | 'REGULARIZATION' | 'EXPENSE' | 'ASSET_REQUEST'
-  | 'WFH' | 'PARTIAL_DAY' | 'OVERTIME' | 'HELP_CONTENT' | 'PROFILE_CHANGE';
+  | 'WFH' | 'PARTIAL_DAY' | 'OVERTIME' | 'HELP_CONTENT' | 'PROFILE_CHANGE' | 'COMP_OFF_CREDIT';
 
 /** One changed field of an employee's bank / government-ID edit. Identifier-like values arrive masked
  *  (XXXX-1234); the full values come from the audited detail call in profileChangeRequests.ts. */
@@ -75,6 +75,11 @@ export interface ApprovalItem {
   leaveApprovalSteps?: LeaveApprovalStep[] | null;
   /** LV-12: whose approval the viewer gives here as their delegate (null = their own). */
   leaveApprovingFor?: string | null;
+
+  // Comp-Off credit waiting to be added to the employee's balance
+  compOffWorkDate?: string | null;
+  compOffDays?: number | null;
+  compOffReason?: string | null;
 
   // Regularization / WFH / Partial Day / Overtime (shared — see backend ApprovalItemDto)
   attendanceDate?: string;

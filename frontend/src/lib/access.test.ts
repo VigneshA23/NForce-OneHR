@@ -85,7 +85,7 @@ describe('sidebar is decided by permissions alone', () => {
 
   it('HR Admin defaults match the old HR menu (plus the baseline items every user has)', () => {
     expect(keys(perms(HR))).toEqual([...BASELINE, 'approvals', 'exceptions', 'reports', 'audit', 'bench', 'employees',
-      'onboarding', 'documents', 'policies', 'organization', 'allocations', 'talent-performance', 'overtime-management', 'comp-off-management'].sort());
+      'onboarding', 'documents', 'policies', 'organization', 'allocations', 'talent-performance', 'overtime-management', 'comp-off-management', 'my-requests'].sort());
   });
 
   it('Super Admin defaults add the administration modules', () => {
@@ -120,6 +120,22 @@ describe('sidebar is decided by permissions alone', () => {
   });
 });
 
+describe('My Requests in the menu', () => {
+  const requestEntries = (g: Grants) => visibleNavItems(perms(g), catalogue)
+    .filter((i) => i.key === 'requests' || i.key === 'my-requests').map((i) => `${i.label} ${i.path}`);
+
+  it('someone who answers HR service requests gets their own requests as a second entry', () => {
+    const both = ['HR Service Requests /requests', 'My Requests /my-requests'];
+    expect(requestEntries(HR)).toEqual(expect.arrayContaining(both));
+    expect(requestEntries(SA)).toEqual(expect.arrayContaining(both));
+  });
+
+  it('everyone else has My Requests once', () => {
+    expect(requestEntries({})).toEqual(['My Requests /requests']);
+    expect(requestEntries(MANAGER)).toEqual(['My Requests /requests']);
+  });
+});
+
 describe('route guard', () => {
   it('denies a direct URL to a restricted page without the permission, allows baseline pages', () => {
     const employee = perms({});
@@ -143,6 +159,14 @@ describe('route guard', () => {
     expect(canAccessPath('/attendance/regularization/all', none, catalogue)).toBe(false);
     expect(canAccessPath('/attendance/regularization/all', perms(SA), catalogue)).toBe(true);
     expect(canAccessPath('/attendance', none, catalogue)).toBe(true);
+  });
+
+  it('opens the Approval Center, and nothing else, for a custom role used as an expense stage', () => {
+    expect(canAccessPath('/approvals', perms({}), catalogue)).toBe(false);
+    const stage = { ...perms({}), expenseStageApprover: true };
+    expect(canAccessPath('/approvals', stage, catalogue)).toBe(true);
+    expect(canAccessPath('/documents', stage, catalogue)).toBe(false);
+    expect(canAccessPath('/roles', stage, catalogue)).toBe(false);
   });
 
   it('fails closed for a listed page until permissions load, and reports not-ready', () => {

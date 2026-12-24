@@ -242,8 +242,11 @@ public class ProbationService {
         save(e);
         event(userId, ProbationEvent.EXTENDED, old, req.newEndDate(), null, req.reason().trim(), actor.getId());
         audit(actor, "PROBATION_EXTENDED", e, old, req.reason().trim());
-        notifyEmployeeAndManager(e, "PROBATION_EXTENDED", "Probation extended",
-                "Probation for " + e.getFullName() + " has been extended to " + FMT.format(req.newEndDate()) + ".");
+        // The reason goes to the employee, as the form tells HR. Not to the manager, who was never promised it.
+        String message = "Probation for " + e.getFullName() + " has been extended to " + FMT.format(req.newEndDate()) + ".";
+        notificationService.send(userId, "PROBATION_EXTENDED", "Probation extended",
+                message + " Reason: " + req.reason().trim(), "/profile");
+        notifyManager(e, "PROBATION_EXTENDED", "Probation extended", message);
         return detail(userId);
     }
 
@@ -355,6 +358,10 @@ public class ProbationService {
 
     private void notifyEmployeeAndManager(Employee e, String type, String title, String message) {
         notificationService.send(e.getUserId(), type, title, message, "/profile");
+        notifyManager(e, type, title, message);
+    }
+
+    private void notifyManager(Employee e, String type, String title, String message) {
         managerId(e.getUserId()).ifPresent(m -> notificationService.send(m, type, title, message, "/profile/" + e.getUserId()));
     }
 

@@ -45,7 +45,9 @@ public final class LopReversalDtos {
                                   String requestedByName, LocalDateTime requestedAt, String decidedByName,
                                   LocalDateTime decidedAt, String decisionComments) {}
 
+    /** {@code arrearsStatus}: PENDING / APPLIED when payroll pays this reversal as arrears; null when it does not. */
     public record ReversalDetail(ReversalSummary summary, BigDecimal perDayAmount, LocalDate cycleStart,
                                  LocalDate cycleEnd, String processedByName, LocalDateTime processedAt,
-                                 String processingComments, List<DocumentDto> documents, List<EventDto> history) {}
+                                 String processingComments, String arrearsStatus, List<DocumentDto> documents,
+                                 List<EventDto> history) {}
 }

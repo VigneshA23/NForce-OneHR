@@ -11,6 +11,7 @@ import com.nforce.onehr.entity.*;
 import com.nforce.onehr.repository.*;
 import com.nforce.onehr.security.EffectivePermissionService;
 import com.nforce.onehr.util.RoleUtils;
+import com.nforce.onehr.util.TemporaryPassword;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -18,7 +19,6 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.security.SecureRandom;
 import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -60,7 +60,6 @@ public class EmployeeService {
     private final org.springframework.context.ApplicationEventPublisher applicationEventPublisher; // PN-04
     private final com.nforce.onehr.service.revert.RevertJournal revertJournal;
 
-    private static final SecureRandom RANDOM = new SecureRandom();
 
     /**
      * HR Admin + Super Admin. The new account is a plain employee: no role is assigned, whoever the caller is.
@@ -88,7 +87,7 @@ public class EmployeeService {
             }
         }
 
-        String tempPassword = generateTempPassword();
+        String tempPassword = TemporaryPassword.generate();
 
         // A new employee gets NO role row: baseline employee access is not a role grant, and the
         // default "Employee" category is derived (see RoleCategorization). Anything beyond baseline
@@ -303,7 +302,9 @@ public class EmployeeService {
             emp.setEmploymentType(req.getEmploymentType());
         if (req.getWorkMode() != null && !req.getWorkMode().isBlank())
             emp.setWorkMode(req.getWorkMode());
-        if (req.getBusinessUnitId() != null)
+        if (req.isClearBusinessUnit())
+            emp.setBusinessUnit(null);
+        else if (req.getBusinessUnitId() != null)
             emp.setBusinessUnit(businessUnitRepository.findById(req.getBusinessUnitId()).orElse(null));
         // Only a genuine CHANGE of department/designation/location is checked against the
         // active/inactive rule — an employee already sitting on a since-deactivated master row
@@ -864,10 +865,5 @@ public class EmployeeService {
                 .currentManager(manager)
                 .tempPassword(tempPassword)
                 .build();
-    }
-
-    private String generateTempPassword() {
-        int digits = 100000 + RANDOM.nextInt(900000);
-        return "OneHR@" + digits;
     }
 }

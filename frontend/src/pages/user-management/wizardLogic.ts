@@ -1,4 +1,5 @@
 import type { CreateUserPayload } from '../../api/employees';
+import { dateOfBirthError } from '../../lib/dateOfBirth';
 
 // Mirrors the backend's CreateUserRequest @Pattern checks (see UserManagementPage.tsx's own
 // NAME_PATTERN/EMAIL_PATTERN comment) so both sides reject the same inputs.
@@ -15,9 +16,6 @@ export function composeFullName(firstName: string, middleName: string, lastName:
   if (nameTouched) return current;
   return [firstName, middleName, lastName].map(s => s.trim()).filter(Boolean).join(' ');
 }
-
-/** Youngest age an employee can be added at (the server enforces the same). */
-export const MINIMUM_WORKING_AGE = 18;
 
 export type Step1FieldErrors = Partial<Record<'email' | 'phone' | 'emergencyContactPhone' | 'personalEmail' | 'dateOfBirth', string>>;
 
@@ -43,13 +41,8 @@ export function step1FieldErrors(
     if (!EMAIL_PATTERN.test(personal)) errors.personalEmail = 'Enter a valid email address (e.g. name@example.com).';
     else if (personal.toLowerCase() === (form.email ?? '').trim().toLowerCase()) errors.personalEmail = 'Personal email must be different from the company email.';
   }
-  const dob = form.dateOfBirth;
-  if (dob) {
-    const [y, m, d] = todayIso.split('-');
-    const youngest = `${Number(y) - MINIMUM_WORKING_AGE}-${m}-${d}`;
-    if (dob > todayIso) errors.dateOfBirth = 'Date of birth cannot be in the future.';
-    else if (dob > youngest) errors.dateOfBirth = `The employee must be at least ${MINIMUM_WORKING_AGE} years old.`;
-  }
+  const dob = dateOfBirthError(form.dateOfBirth, todayIso);
+  if (dob) errors.dateOfBirth = dob;
   return errors;
 }
 
@@ -72,8 +65,10 @@ export function validateStep1(
   return null;
 }
 
-/** Step 2 — Employment & Job Details. Same required-field rules AddModal already enforced. */
-export function validateStep2(form: Pick<CreateUserPayload, 'departmentId' | 'designationId' | 'locationId' | 'joiningDate' | 'probationEndDate' | 'noProbation'>): string | null {
+/** Step 2 — Employment & Job Details, including Role and Reporting Manager, which are chosen on this step. */
+export function validateStep2(form: Pick<CreateUserPayload, 'role' | 'managerId' | 'departmentId' | 'designationId' | 'locationId' | 'joiningDate' | 'probationEndDate' | 'noProbation'>): string | null {
+  if (!form.role) return 'Role is required.';
+  if (form.role !== 'SUPER_ADMIN' && !form.managerId) return 'Reporting Manager is required for this role.';
   if (!form.locationId) return 'Location is required - Leave & Holidays depends on it.';
   if (!form.departmentId) return 'Department is required.';
   if (!form.designationId) return 'Designation is required.';
@@ -90,11 +85,9 @@ export function validateStep2(form: Pick<CreateUserPayload, 'departmentId' | 'de
  * caller supplies it via businessTodayIsoDate(), exactly as AddModal's todayIso() already does.
  */
 export function validateStep3(
-  form: Pick<CreateUserPayload, 'role' | 'managerId' | 'shiftId' | 'effectiveFrom' | 'weeklyOffPolicyId' | 'weeklyOffEffectiveFrom' | 'penalisationPolicyId' | 'penalisationEffectiveFrom'>,
+  form: Pick<CreateUserPayload, 'shiftId' | 'effectiveFrom' | 'weeklyOffPolicyId' | 'weeklyOffEffectiveFrom' | 'penalisationPolicyId' | 'penalisationEffectiveFrom'>,
   todayIso: string,
 ): string | null {
-  if (!form.role) return 'Role is required.';
-  if (form.role !== 'SUPER_ADMIN' && !form.managerId) return 'Reporting Manager is required for this role.';
   if (form.shiftId && (!form.effectiveFrom || form.effectiveFrom < todayIso)) {
     return 'Shift Effective From is required and cannot be in the past.';
   }

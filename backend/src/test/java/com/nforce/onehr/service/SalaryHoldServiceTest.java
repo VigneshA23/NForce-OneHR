@@ -10,6 +10,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.Optional;
@@ -31,6 +33,9 @@ class SalaryHoldServiceTest {
     @Mock private AuditService auditService;
     @Mock private PayrollRunStepService stepService;
     @Mock private AuditSnapshotSerializer auditSnapshot;
+    @Mock private PayrollRunEligibilityService eligibilityService;
+    @Mock private ArrearsService arrearsService;
+    @Mock private PayrollRunService payrollRunService;
 
     private SalaryHoldService service;
 
@@ -38,10 +43,13 @@ class SalaryHoldServiceTest {
     private final String actorEmail = "hr.admin@test.com";
     private final UUID runId = UUID.randomUUID();
     private final UUID employeeId = UUID.randomUUID();
+    private final UUID payGroupId = UUID.randomUUID();
 
     @BeforeEach
     void setUp() {
-        service = new SalaryHoldService(salaryHoldRepository, payrollRunRepository, payslipRepository, employeeRepository, userRepository, auditService, stepService, auditSnapshot);
+        service = new SalaryHoldService(salaryHoldRepository, payrollRunRepository, payslipRepository, employeeRepository, userRepository, auditService, stepService, auditSnapshot,
+                eligibilityService, arrearsService, payrollRunService);
+        lenient().when(eligibilityService.eligibleEmployeeIds(any())).thenReturn(List.of(employeeId));
 
         User actor = User.builder().id(actorId).email(actorEmail).build();
         lenient().when(userRepository.findByEmail(actorEmail)).thenReturn(Optional.of(actor));
@@ -144,16 +152,57 @@ class SalaryHoldServiceTest {
         verify(auditService).log(eq(actorId), eq("PAYROLL_SALARY_HOLD_RELEASED"), any(), any(), any());
     }
 
-    @Test
-    void release_processingHold_runNotDraft_rejected() {
-        PayrollRun approved = run(PayrollRunStatus.LOCKED);
-        when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(approved));
-        UUID holdId = UUID.randomUUID();
-        SalaryHold hold = SalaryHold.builder().id(holdId).payrollRun(approved).employeeId(employeeId)
+    private SalaryHold processingHoldOnLockedJune() {
+        PayrollRun locked = PayrollRun.builder().id(runId).payGroupId(payGroupId).status(PayrollRunStatus.LOCKED)
+                .cycleStart(LocalDate.of(2026, 6, 1)).cycleEnd(LocalDate.of(2026, 6, 30)).build();
+        when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(locked));
+        SalaryHold hold = SalaryHold.builder().id(UUID.randomUUID()).payrollRun(locked).employeeId(employeeId)
                 .reason("test").status(SalaryHoldStatus.ACTIVE).holdType(SalaryHoldType.PROCESSING).createdBy(actorId).build();
-        when(salaryHoldRepository.findById(holdId)).thenReturn(Optional.of(hold));
+        when(salaryHoldRepository.findById(hold.getId())).thenReturn(Optional.of(hold));
+        return hold;
+    }
 
-        assertThrows(IllegalStateException.class, () -> service.release(runId, holdId, actorEmail));
+    @Test
+    void release_processingHold_afterLock_owesTheHeldPayAsArrears() {
+        SalaryHold hold = processingHoldOnLockedJune();
+        when(payrollRunService.heldNetPay(any(), eq(employeeId), eq(actorEmail))).thenReturn(new BigDecimal("48200.00"));
+
+        SalaryHoldResponse resp = service.release(runId, hold.getId(), actorEmail);
+
+        assertEquals(SalaryHoldStatus.RELEASED, resp.getStatus());
+        verify(arrearsService).createPending(eq(employeeId), eq(payGroupId), eq(new BigDecimal("48200.00")), any(),
+                eq(ArrearsSourceType.HOLD_RELEASE), eq(LocalDate.of(2026, 6, 1)), eq(LocalDate.of(2026, 6, 30)), eq(actorEmail));
+    }
+
+    @Test
+    void release_processingHold_afterLock_ofSomeoneWhoLeftInTheCycle_refused() {
+        SalaryHold hold = processingHoldOnLockedJune();
+        when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(
+                Employee.builder().userId(employeeId).lastWorkingDay(LocalDate.of(2026, 6, 20)).build()));
+
+        assertThrows(IllegalStateException.class, () -> service.release(runId, hold.getId(), actorEmail));
+        assertEquals(SalaryHoldStatus.ACTIVE, hold.getStatus());
+        verifyNoInteractions(arrearsService);
+    }
+
+    @Test
+    void release_processingHold_beforeLock_raisesNoArrears() {
+        when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(run(PayrollRunStatus.PROCESSED)));
+        SalaryHold hold = SalaryHold.builder().id(UUID.randomUUID()).payrollRun(run(PayrollRunStatus.PROCESSED)).employeeId(employeeId)
+                .reason("test").status(SalaryHoldStatus.ACTIVE).holdType(SalaryHoldType.PROCESSING).createdBy(actorId).build();
+        when(salaryHoldRepository.findById(hold.getId())).thenReturn(Optional.of(hold));
+
+        service.release(runId, hold.getId(), actorEmail);
+
+        verifyNoInteractions(arrearsService);
+    }
+
+    @Test
+    void create_employeeOfAnotherPayGroup_rejected() {
+        when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(draftRun()));
+        when(eligibilityService.eligibleEmployeeIds(any())).thenReturn(List.of());
+
+        assertThrows(IllegalArgumentException.class, () -> service.create(runId, req(), actorEmail));
     }
 
     @Test

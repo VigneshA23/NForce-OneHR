@@ -11,7 +11,7 @@ import { DocumentsCard, FnfCard, ReporteesCard } from './FnfViews';
 import { CaseInterviewCard } from './InterviewViews';
 import { NoticeCard, NoticeRows, useNoticePreview } from './NoticeCard';
 import {
-  btn, btnDanger, btnGhost, card, CaseSummary, EXIT_TYPE_LABEL, Field, fmt, input, labelStyle, SHORTFALL_LABEL, Timeline, today,
+  btn, btnDanger, btnGhost, card, CaseSummary, EXIT_TYPE_LABEL, Field, fmt, input, labelStyle, ReasonCodeField, SHORTFALL_LABEL, Timeline, today,
   effectiveLwd,
 } from './shared';
 
@@ -58,6 +58,7 @@ function ManagerPanel({ detail, onDone }: { detail: ExitCaseDetail; onDone: (d: 
   return (
     <div style={{ ...card, display: 'grid', gap: 12 }}>
       <div style={labelStyle}>Your decision</div>
+      <div style={{ fontSize: 12, color: 'var(--txt-mut)' }}>If you hold or reject, your note is sent to the employee. A comment you add when approving is seen by management and HR only.</div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 14 }}>
         <Field label="Approved last working day">
           <input type="date" style={input} value={lwd} min={c.resignationDate} onChange={(e) => setLwd(e.target.value)} />
@@ -186,9 +187,7 @@ function HrPanel(
             {(Object.keys(EXIT_TYPE_LABEL) as ExitType[]).map((k) => <option key={k} value={k}>{EXIT_TYPE_LABEL[k]}</option>)}
           </select>
         </Field>
-        <Field label="Reason code">
-          <input style={input} maxLength={60} value={reasonCode} onChange={(e) => setReasonCode(e.target.value)} />
-        </Field>
+        <ReasonCodeField value={reasonCode} current={c.reasonCode} onChange={setReasonCode} />
         <Field label="Notice shortfall">
           <select style={input} value={shortfall} onChange={(e) => setShortfall(e.target.value as ShortfallDecision | '')}>
             <option value="">No decision</option>
@@ -242,7 +241,8 @@ export default function CaseDetailView({ mode }: { mode: Mode }) {
   if (!detail) return <div style={{ color: 'var(--txt-mut)' }}>Loading…</div>;
   const c = detail.exitCase;
   const has = (a: string) => c.actions.includes(a as never);
-  const canApprove = can('exit_management', 'APPROVE');
+  // What the server accepts: HR with approve rights, and never on their own exit.
+  const canApprove = can('exit_management', 'APPROVE') && !c.ownCase;
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
@@ -272,9 +272,9 @@ export default function CaseDetailView({ mode }: { mode: Mode }) {
       <CaseSummary detail={detail} hideClearance={mode === 'org'} />
       {mode === 'org' && <NoticeCard detail={detail} editable={canApprove && c.status === 'APPROVED'} onDone={setDetail} />}
       {mode === 'org' && <ReporteesCard detail={detail} />}
-      {mode === 'org' && <ClearancePanel detail={detail} onChanged={load} />}
-      {mode === 'org' && ['APPROVED', 'CLEARANCE_COMPLETED', 'COMPLETED'].includes(c.status) && <FnfCard caseId={c.id} onChanged={load} />}
-      {mode === 'org' && ['CLEARANCE_COMPLETED', 'COMPLETED'].includes(c.status) && <DocumentsCard caseId={c.id} refreshKey={detail.timeline.length} />}
+      {mode === 'org' && <ClearancePanel detail={detail} editable={canApprove} onChanged={load} />}
+      {mode === 'org' && ['APPROVED', 'CLEARANCE_COMPLETED', 'COMPLETED'].includes(c.status) && <FnfCard caseId={c.id} editable={canApprove} onChanged={load} />}
+      {mode === 'org' && ['CLEARANCE_COMPLETED', 'COMPLETED'].includes(c.status) && <DocumentsCard caseId={c.id} editable={canApprove} refreshKey={detail.timeline.length} />}
       {mode === 'org' && ['APPROVED', 'CLEARANCE_COMPLETED', 'COMPLETED'].includes(c.status) && <CaseInterviewCard caseId={c.id} />}
       {mode === 'org' && (
         <div style={card}>

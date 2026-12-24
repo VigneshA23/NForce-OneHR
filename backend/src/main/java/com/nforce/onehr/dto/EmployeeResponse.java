@@ -37,6 +37,8 @@ public class EmployeeResponse {
     private String workMode;
     private LocalDate joiningDate;
     private boolean active;
+    // Set only while wrong passwords keep the account from signing in, and only by User Management.
+    private java.time.Instant lockedUntil;
     private ManagerRef currentManager;
     private String tempPassword;
 

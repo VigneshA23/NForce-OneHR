@@ -21,6 +21,17 @@ public interface UserRepository extends JpaRepository<User, UUID> {
     @Query("SELECT u FROM User u WHERE u.email = :email AND u.active = true AND u.deletedAt IS NULL")
     Optional<User> findActiveByEmail(String email);
 
+    /** Everyone currently working here with a usable account (active, not deleted, not exited). */
+    @Query("SELECT u.id FROM User u WHERE u.active = true AND u.deletedAt IS NULL "
+         + "AND u.id NOT IN (SELECT e.userId FROM Employee e WHERE e.exitedAt IS NOT NULL)")
+    List<UUID> findCurrentUserIds();
+
+    /** {@link #findCurrentUserIds}, only those holding one of these roles. */
+    @Query("SELECT u.id FROM User u WHERE u.active = true AND u.deletedAt IS NULL "
+         + "AND u.id NOT IN (SELECT e.userId FROM Employee e WHERE e.exitedAt IS NOT NULL) "
+         + "AND u.id IN (SELECT u2.id FROM User u2 JOIN u2.roles r WHERE r.code IN :roleCodes)")
+    List<UUID> findCurrentUserIdsByRoleCodes(@org.springframework.data.repository.query.Param("roleCodes") Set<String> roleCodes);
+
     boolean existsByEmail(String email);
 
     boolean existsByEmailAndDeletedAtIsNull(String email);

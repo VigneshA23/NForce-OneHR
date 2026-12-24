@@ -141,6 +141,23 @@ class LeaveYearEndNoticeServiceTest {
                 eq("/leave"));
     }
 
+    @Test
+    void aLeaveYearSpanningTwoCalendarYears_isNamedWithBoth() {
+        com.nforce.onehr.service.LeaveYear.setStartMonth(4);
+        try {
+            when(balances.balancesFor(any(), eq(2027))).thenReturn(List.of(LeaveBalanceResponse.builder().leaveTypeName("Paid Leave")
+                    .entitlementBasis(LeaveType.BASIS_ANNUAL).year(2027).totalDays(new BigDecimal("15")).annualQuotaDays(new BigDecimal("15")).build()));
+
+            new LeaveYearEndNoticeService(balances, plans.service(), employeeRepo, historyRepo, notifications, email, audit,
+                    new AuditSnapshotSerializer(new ObjectMapper()), auditLogRepo, true, true, "AUTO", "AUTO", "AUTO", new BigDecimal("5"))
+                    .runFor(LocalDate.of(2027, 4, 1));
+
+            verify(notifications).send(eq(alice), eq("LEAVE_NEW_YEAR_BALANCE"), eq("Your FY 2027-28 leave balance"), any(), eq("/leave"));
+        } finally {
+            com.nforce.onehr.service.LeaveYear.setStartMonth(1);
+        }
+    }
+
     // ── YE-06: AUTO dates follow the leave year ──
 
     @Test

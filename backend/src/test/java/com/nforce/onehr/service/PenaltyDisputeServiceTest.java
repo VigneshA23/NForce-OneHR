@@ -58,6 +58,7 @@ class PenaltyDisputeServiceTest {
     @Mock private AuditService auditService;
     @Spy private AuditSnapshotSerializer auditSnapshot = new AuditSnapshotSerializer(new com.fasterxml.jackson.databind.ObjectMapper());
     @Mock private EffectivePermissionService effectivePermissionService;
+    @Mock private com.nforce.onehr.repository.UserRepository userRepository;
     @InjectMocks private PenaltyDisputeService service;
 
     private final UUID empId = UUID.randomUUID();
@@ -126,6 +127,44 @@ class PenaltyDisputeServiceTest {
         assertEquals(AttendancePenaltyDispute.PENDING_HR, service.raise("emp@x.com", penaltyId, raiseReq()).getStatus());
     }
 
+    /** The people holding the deciding permission: an HR Admin, a Super Admin and, here, the employee too. */
+    private final UUID superAdminId = UUID.randomUUID();
+
+    private void deciders(java.util.Set<UUID> hrAdmins) {
+        when(effectivePermissionService.activeUserIdsWithAuthority("attendance", "EDIT", "ALL"))
+                .thenReturn(java.util.Set.of(hrId, superAdminId, empId));
+        when(userRepository.findActiveHrAdminUserIds()).thenReturn(hrAdmins);
+    }
+
+    private void verifyToldToDecide(UUID userId, int times) {
+        verify(notificationService, org.mockito.Mockito.times(times))
+                .send(eq(userId), eq("ATTENDANCE_PENALTY_DISPUTE_RAISED"), anyString(), anyString(), eq("/my-team?tab=penalties"));
+    }
+
+    @Test
+    void hrIsToldOnceWhenADisputeWithNoManagerReachesThem() {
+        managerExists(false);
+        deciders(java.util.Set.of(hrId, empId));
+
+        service.raise("emp@x.com", penaltyId, raiseReq());
+
+        verifyToldToDecide(hrId, 1);
+        verifyToldToDecide(empId, 0); // cannot decide their own dispute
+        verifyToldToDecide(superAdminId, 0);
+    }
+
+    @Test
+    void everyoneWhoCanDecideIsToldWhenNoHrAdminCan() {
+        managerExists(false);
+        deciders(java.util.Set.of());
+
+        service.raise("emp@x.com", penaltyId, raiseReq());
+
+        verifyToldToDecide(hrId, 1);
+        verifyToldToDecide(superAdminId, 1);
+        verifyToldToDecide(empId, 0);
+    }
+
     @Test
     void raiseIsRefusedOnceThePenaltyIsNoLongerPendingReview() {
         penalty.setStatus(AttendancePenaltyStatus.CANCELLED);
@@ -169,11 +208,14 @@ class PenaltyDisputeServiceTest {
         ForwardPenaltyDisputeRequest req = new ForwardPenaltyDisputeRequest();
         req.setRecommendation("REVERSE");
         req.setComment("Device outage confirmed");
+        deciders(java.util.Set.of(hrId));
 
         PenaltyDisputeResponse res = service.forward("mgr@x.com", d.getId(), req);
 
         assertEquals(AttendancePenaltyDispute.PENDING_HR, res.getStatus());
         assertEquals("REVERSE", res.getManagerRecommendation());
+        verifyToldToDecide(hrId, 1);
+        verify(notificationService).send(eq(empId), eq("ATTENDANCE_PENALTY_DISPUTE_FORWARDED"), anyString(), anyString(), anyString());
     }
 
     @Test

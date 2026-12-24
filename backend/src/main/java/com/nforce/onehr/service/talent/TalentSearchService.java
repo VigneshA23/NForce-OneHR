@@ -90,7 +90,7 @@ public class TalentSearchService {
             if (req.getCertified() != null && req.getCertified() != !certs.isEmpty()) continue;
 
             if (req.getLearningStatus() != null
-                    && learning.stream().noneMatch(l -> req.getLearningStatus().equals(l.getStatus()))) {
+                    && learning.stream().noneMatch(l -> storedLearningStatus(req.getLearningStatus()).equals(l.getStatus()))) {
                 continue;
             }
 
@@ -196,5 +196,10 @@ public class TalentSearchService {
         } catch (Exception e) {
             return new TalentSearchRequest();
         }
+    }
+
+    /** Learning entries are stored as Planned; "Not Started" is the label older saved searches used for it. */
+    private static String storedLearningStatus(String status) {
+        return "Not Started".equals(status) ? "Planned" : status;
     }
 }

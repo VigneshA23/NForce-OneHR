@@ -1,13 +1,9 @@
-# Leave and Holidays.
+# Leave and Holidays, as employees, managers and approvers use them.
 #
-# Authored from LeaveService, LeaveBalanceService, LeaveAccrualService, LeaveEligibilityService,
-# LeaveController and migrations V19/V140/V153/V310/V314.
-# Stated plainly because a plausible wrong answer about someone's leave is worse than no answer:
-#   1. There is no cancel or withdraw path. LeaveService has no CANCELLED status.
-#   2. Since V314 the built-in types are Paid Leave and Unpaid Leave (Annual, Sick and Casual were merged
-#      into Paid Leave); HR may add more. Each paid type has its OWN balance with a yearly quota credited
-#      all at once or monthly; unpaid leave is unlimited; Maternity is granted per eligible occurrence.
-#      A type can be limited to some employees (e.g. Maternity to female employees).
+# Authored from LeaveService, LeaveRuleValidator, LeaveDayCalculator, LeaveBalanceService,
+# LeaveCancellationService, LeaveApprovalChainService, ApprovalDelegationService, LeaveEligibilityService,
+# OptionalHolidayService, HolidayService, and the Leave, Holidays, Approval Center and My Team screens.
+# How HR configures plans, crediting, year-end and adjustments lives with the leave configuration units.
 
 knowledge:
 
@@ -16,204 +12,754 @@ knowledge:
     module: leave
     pageId: leave
     actionId: leave.apply
-    version: 2
+    version: 4
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Applying for leave
     synonyms:
       - apply for leave
       - request leave
       - book time off
-      - take a holiday
       - request vacation
       - put in for leave
-      - apply leave
       - I want a day off
       - annual leave request
       - sick leave
-      - unpaid leave
       - apply leave for tomorrow
+      - how do I take leave
+      - submit a leave request
+      - what happens after I apply for leave
     body: |
-      Open Leave and Holidays from the sidebar, then use Request Leave.
+      You apply for leave on Leave & Holidays, with the Request Leave button on the Leave tab.
 
       Steps:
-      1. Open Leave and Holidays.
+      1. Open Leave & Holidays and stay on the Leave tab.
       2. Click Request Leave.
-      3. Choose the leave type from the dropdown. Leave types are configured by an HR Admin under
-         Organization Masters and each is either Paid or Unpaid; an Unpaid type is labelled
-         "(Unpaid)" in the list. Your available balance is shown next to a Paid type only — Unpaid
-         leave does not draw from any balance.
-      4. Pick the start date and end date. There is no separate "duration" field: leaving Half day
-         unchecked and choosing a start/end range requests a full day for every date in that range
-         (a single day if start and end are the same); checking Half day requests 0.5 day for just
-         the start date and locks the end date to match it.
-      5. Enter a reason.
-      6. Submit.
+      3. Choose the Leave Type. You only see types that apply to you. An unpaid type is marked
+         "(Unpaid)". The rules for the type appear under it.
+      4. Choose the Start Date and End Date. For part of a day, use Half day, By the hour or Quarter
+         day; By the hour and Quarter day are only offered where your leave plan allows them. For
+         several dates, Custom lets you start in the second half of the first day or finish after
+         the first half of the last day.
+      5. Check the day count the form shows. It says how many days will be used and which dates are
+         not counted.
+      6. Add an Attachment if you have one. It is marked with * when it is required.
+      7. Enter the Reason. It is required.
+      8. Click Submit Request.
 
-      The request is created with status PENDING and goes to your approver. You can track it from
-      Requests, and you are notified when it is decided.
+      You can also start from My Attendance: open a day's details and choose Request Leave, and the
+      form opens with that date filled in.
 
-      Rules that will stop a submission:
+      What happens next:
+      - The request is Pending. Your approver is notified and sees it in the Approval Center.
+        Normally that is your reporting manager; some organisations use several approval levels.
+      - The days are held from your balance while the request is pending.
+      - You are notified when it is approved or rejected, with the reason for a rejection.
+      - You can follow it in Leave History on the same page, or on My Requests.
+
+      If your balance does not cover all the days, the form can offer to raise two requests instead.
+      If the form refuses the request, the message names the rule that blocked it.
+
+      The assistant cannot submit leave for you.
+
+  - knowledgeId: action.leave.duration
+    type: FAQ
+    module: leave
+    pageId: leave
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Half day, quarter day and hourly leave
+    synonyms:
+      - half day leave
+      - apply for half day
+      - first half or second half
+      - leave for a few hours
+      - hourly leave
+      - quarter day leave
+      - short leave
+      - why can't I see the by the hour option
+      - leave from afternoon to next day
+      - how many hours is one day of leave
+    body: |
+      In the Request Leave form, leave can be a full day, a half day, a quarter day, some hours, or a
+      range of dates that starts or ends with a half day.
+
+      Half day
+      - Tick Half day, then choose First Half or Second Half. It is for one date and counts as 0.5
+        day.
+      - You can hold two requests on the same date if they are opposite halves.
+
+      By the hour
+      - Tick By the hour and enter the Hours, in steps of half an hour, for one date.
+      - The hours must be more than 0 and less than your shift for that day. To take the whole shift,
+        apply for a full day.
+      - Hours are turned into days using your own shift: your shift's working hours, without the
+        break, equal 1 day. With no shift assigned, 8 hours equal 1 day.
+      - Your leave plan sets a minimum number of hours.
+
+      Quarter day
+      - Tick Quarter day. It takes a quarter of your shift on one date and counts as 0.25 day.
+
+      By the hour and Quarter day appear only when your organisation's leave plan allows hourly leave
+      for that type, and Quarter day only when a quarter of your shift reaches the minimum hours. If
+      you do not see them, the type does not allow them. The same goes for Half day, which a plan can
+      also switch off.
+
+      Several dates with a half day at the start or end
+      - Choose your Start Date and End Date, then pick Custom instead of Full days.
+      - You can start in the Second Half of the first date, end after the First Half of the last date,
+        or both. Each of those dates counts as half a day.
+      - This needs more than one date. For a single date, use Half day.
+
+      Only one of Half day, By the hour and Quarter day can be used in a request. Leave counted in
+      whole calendar days, such as maternity leave, cannot be split this way.
+
+      An hourly or quarter-day request blocks its whole date for other leave requests.
+
+  - knowledgeId: action.leave.day-count
+    type: FAQ
+    module: leave
+    pageId: leave
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: How leave days are counted (weekends, holidays and the sandwich rule)
+    synonyms:
+      - are weekends counted in leave
+      - sandwich leave rule
+      - does leave include saturday and sunday
+      - is a holiday counted as leave
+      - why was my weekend counted as leave
+      - why is my leave more days than I applied for
+      - how many days will be deducted
+      - leave cannot be applied for weekly off
+      - incl sandwiched
+      - friday and monday leave
+    body: |
+      Leave is normally counted in working days. Your weekly offs and your location's holidays that
+      fall inside the dates are not deducted.
+
+      Sandwich rule
+      Your organisation can choose, per leave plan and leave type, to count weekly offs, holidays or
+      both when they fall between days of leave. For example, leave on Friday and Monday would then
+      also use Saturday and Sunday.
+      - Only days between your first and last working day of leave can be counted. Weekly offs before
+        or after your leave are not.
+      - The rule can apply only from a certain length of leave.
+      - It can also cover two separate requests of the same type on either side of a weekend or
+        holiday.
+
+      How to see it before you submit
+      The Request Leave form shows the day count as you choose the dates. "Counted as leave
+      (sandwich)" lists the off days that will be charged, and "Not counted" lists the ones that will
+      not. In Leave History the request carries a tag such as "incl. 2 sandwiched".
+
+      Dates you cannot apply for
+      - A single date that is your weekly off or a holiday is refused, because there is no working day
+        to take off.
+      - A range with no working day in it is refused. Include at least one working day.
+
+      Exceptions
+      - Maternity-style leave is counted in calendar days, so weekends and holidays are included.
+      - Comp-Off and other types follow the same working-day count unless the plan says otherwise.
+
+      If a request covers two leave years, each part is charged to the year its dates fall in.
+
+      If you think a day was wrongly treated as working or non-working, check your weekly off and your
+      work location with HR: both decide which days count.
+
+  - knowledgeId: action.leave.blocked
+    type: ERROR
+    module: leave
+    pageId: leave
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Why a leave request is refused
+    synonyms:
+      - why can't I apply for leave
+      - leave request not going through
+      - leave error
+      - overlaps these dates
+      - leave needs notice
+      - leave needs an attachment
+      - too many leave requests this month
+      - can't be taken next to
+      - at most days in a row
+      - leave during probation
+      - leave type not showing
+      - leave does not apply to me
+    body: |
+      The Request Leave form checks every rule before it saves. The limits are set by your
+      organisation in your leave plan, and the message names the one that was broken.
+
+      Dates
       - The end date cannot be before the start date.
-      - A half-day request must use the same date for start and end.
-      - The start date cannot be before today. Today itself, tomorrow, and any later date are all
-        valid — only a date that has already passed is rejected. Do not describe tomorrow as
-        blocked or as needing to be "at least one day in the future"; same-day and next-day leave
-        are both allowed exactly like any other future date.
-      - You cannot have two overlapping requests. If you already have a pending or approved request
-        covering any of those dates, the new one is refused.
-      - For a Paid leave type, the request cannot exceed your available balance for that type.
-      - You cannot apply for an Unpaid-classified leave type while you still have an available paid
-        leave balance — use your paid leave first.
+      - You cannot have two pending or approved requests on the same dates. Withdraw or cancel the
+        first one, or edit it while it is pending. Opposite halves of one day are allowed.
+      - Leave can never start before your joining date.
+      - Past dates are refused unless your plan allows back-dated leave.
+      - A date that is only a weekly off or holiday is refused.
 
-      Once submitted you cannot change or cancel it yourself. See "Cancelling or changing a leave
-      request" for what to do instead.
+      Limits of the leave type
+      - Half days, or leave by the hour, may not be allowed.
+      - There can be a minimum and maximum number of days per request.
+      - There can be a maximum number of days in a row. Leave of the same type right next to the new
+        request is added in.
+      - There can be a maximum number of requests per month.
+      - Notice may be needed, sometimes only for longer leave. The message says by when you should
+        have applied. Notice is not asked for back-dated leave.
+      - Some types cannot be taken next to certain other types.
+      - An attachment may be required, sometimes only above a number of days. The form shows the
+        accepted file types; a file can be at most 10 MB.
+
+      Whether the type is open to you
+      - Types can be limited by things such as gender, department, location, grade, employment type
+        or marital status. Types that do not apply to you are not listed.
+      - A type can need a minimum length of service or be closed during probation. It is then listed
+        with the date it becomes available. You can already apply for leave that starts on or after
+        that date.
+      - A type that HR has deactivated cannot be used for new requests.
+
+      Balance
+      - Paid leave needs enough balance on the leave dates.
+      - Unpaid leave is blocked while you still have paid leave left.
+      - Comp-Off needs enough valid Comp-Off credit, and an optional holiday needs allowance left.
+
+      If a rule stops a genuine need, talk to your manager or raise a ticket with HR from Help &
+      Guidance. Managers cannot switch a rule off for one request.
+
+  - knowledgeId: action.leave.backdated
+    type: FAQ
+    module: leave
+    pageId: leave
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Applying for leave on a past date
+    synonyms:
+      - back dated leave
+      - apply leave for yesterday
+      - leave for past dates
+      - I was sick yesterday
+      - forgot to apply for leave
+      - regularise past leave
+      - can be applied for up to days back
+      - leave cannot be requested for a date before today
+      - leave before joining date
+      - how far back can I apply
+    body: |
+      You can apply for a past date only if your organisation's leave plan allows it for that leave
+      type, and only within the number of days it sets. Today and future dates do not need this.
+
+      How it works
+      - Use Request Leave as usual and choose the past date. The form shows how far back you can go.
+      - The window is counted from today to the start of your leave. The rule used is the one in your
+        current leave plan, even if the leave falls in an earlier period with different rules.
+      - If the type allows no back-dating, you see "Leave cannot be requested for a date before
+        today".
+      - If it is allowed but the date is too old, the message gives the earliest start date you can
+        still use.
+      - Leave can never start before your joining date, whatever the window.
+      - Notice is not checked for back-dated leave. The other rules, such as balance, limits and
+        attachments, still apply.
+
+      The request carries a Back-dated tag so your approver can see it.
+
+      If you edit a pending request, the window is still counted from the day you first applied, so
+      waiting for a decision does not make it too old.
+
+      Payroll
+      If payroll for those days has already been processed, your manager cannot approve the leave.
+      Only HR can.
+
+      Attendance penalties
+      When back-dated leave is approved, attendance penalties for those days are checked again, so a
+      penalty for a day you were on leave can be removed or reduced.
+
+      If the date is outside the window, you cannot apply for it yourself. Raise a ticket with HR from
+      Help & Guidance. If you did work that day but your check-in is missing, ask for an attendance
+      regularization instead of leave.
+
+  - knowledgeId: action.leave.split
+    type: FAQ
+    module: leave
+    pageId: leave
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Not enough leave balance - raising two requests
+    synonyms:
+      - not enough leave balance
+      - insufficient leave balance
+      - leave more than my balance
+      - split leave
+      - part paid part unpaid leave
+      - raise 2 requests
+      - I have 2 days but need 5
+      - rest as unpaid leave
+      - combine two leave types
+      - remaining days unpaid
+    body: |
+      If your balance covers only some of the days you ask for, OneHR can raise two separate leave
+      requests: one for the days the balance covers and one for the rest, as another leave type.
+
+      Steps:
+      1. Fill in the Request Leave form for all the dates and submit.
+      2. A window opens, titled "Not enough" with the leave type.
+      3. It shows Request 1, the days your balance covers, and Request 2, the remaining days.
+      4. Under "Take these days as", choose the type for the remaining days. Unpaid Leave comes first.
+         Most other types you may apply for are listed too; one you cannot use shows why.
+      5. Click "Yes, raise 2 requests". Cancel request goes back without saving anything.
+
+      Good to know
+      - Either both requests are saved or neither is.
+      - After that they are independent. Each can be approved, rejected, edited, withdrawn or
+        cancelled on its own. If one is rejected, the other still stands.
+      - Each request must follow its own leave type's rules.
+      - Unpaid leave for the remaining days works only when no other paid leave is left. If you still
+        have days in another paid type, use that type.
+
+      When it is not offered
+      - It works for paid leave with a yearly balance, taken as whole or half days over dates. It is
+        not offered for a single half day, a quarter day, leave by the hour, maternity leave, Comp-Off
+        or optional holidays.
+      - It is for new requests, not when you edit an existing one.
+      - If your balance covers none of the days, apply for a different type instead.
+
+      The message you see otherwise names the leave year and the numbers, for example "Not enough
+      2026 Paid Leave: 2 days available, 3 requested". Days in your pending requests are already set
+      aside, so they are not available.
+
+  - knowledgeId: action.leave.advance
+    type: FAQ
+    module: leave
+    pageId: leave
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Taking leave in advance (negative or below-zero balance)
+    synonyms:
+      - advance leave
+      - negative leave balance
+      - leave balance below zero
+      - why is my leave balance minus
+      - can I take leave I have not earned yet
+      - borrow leave
+      - leave before it is credited
+      - you will go into advance leave
+      - what if I leave with a negative balance
+      - use next month's leave now
+    body: |
+      When leave is credited through the year, for example monthly, your organisation can let you use
+      some of this year's coming credits early. Your balance then goes below zero, and the next
+      credits bring it back up.
+
+      How much you can take early
+      - Your leave plan sets how many days below zero are allowed for each leave type. It may be none.
+      - It is also never more than the credits still to come this leave year, so you cannot take more
+        than the year's total.
+      - If the whole year's leave is credited at once, there is nothing left to borrow from.
+
+      Where you see it
+      - On the balance card: "You can apply for up to" a number of days, "including up to" some of
+        them "in advance from upcoming credits".
+      - In the Request Leave form: a note that you will go into advance leave, and by how much.
+      - In Leave History, the request is tagged "(Advance)".
+
+      What to expect afterwards
+      - Your balance shows as negative until new credits cover it.
+      - If the credits never arrive, for example because you leave the company or a credit is held back
+        for loss of pay, the uncovered days are reviewed by HR and may be settled in payroll. In your
+        leave ledger that appears as "Leave debt settled in payroll".
+      - A negative balance in one paid type does not open up unpaid leave while another paid type
+        still has days.
+
+      Next year's leave cannot be borrowed for leave this year. Each leave year is checked on its own.
+
+      If you need more than your balance and the advance allow, use another leave type for the
+      remaining days; the form offers to raise two requests.
+
+  - knowledgeId: action.leave.unpaid
+    type: FAQ
+    module: leave
+    pageId: leave
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Unpaid leave and the paid-leave-first rule
+    synonyms:
+      - unpaid leave
+      - loss of pay leave
+      - why can't I apply for unpaid leave
+      - you still have paid leave available
+      - use your paid leave first
+      - lop leave
+      - leave without pay
+      - is unpaid leave limited
+      - apply for LWP
+      - do I have to use paid leave first
+    body: |
+      Unpaid leave does not use any leave balance, but the days are not paid. It is shown with
+      "(Unpaid)" in the Leave Type list.
+
+      Paid leave first
+      You cannot apply for unpaid leave while any paid leave type still has days available. The message
+      names each type and how many days it has, for example "you still have paid leave available: 1.25
+      days of Casual Leave. Use your paid leave first."
+
+      - Every paid type that applies to you is checked, one by one. Even a quarter or half day left in
+        one type blocks unpaid leave.
+      - A negative balance in one type does not cancel out days left in another.
+      - Days already held by your pending requests are not counted as available.
+      - The check uses the leave year in which the unpaid leave starts.
+      - Days you could only take in advance do not count as days left.
+
+      What to do
+      - Apply for the paid type named in the message.
+      - If the paid days cover only part of your leave, apply for the paid type over all the dates. The
+        form then offers to raise two requests, with the remaining days as Unpaid Leave.
+
+      Other points
+      - Unpaid leave still follows the plan's rules, for example on notice or length, and still needs
+        approval.
+      - Loss of pay from missing attendance or an attendance penalty is not the same thing as unpaid
+        leave you apply for.
+      - Large amounts of unpaid leave or loss of pay can hold back a later leave credit, if your
+        organisation's plan says so.
+      - If approved unpaid leave is cancelled after payroll for those days was locked, the pay is
+        returned as arrears in the next payroll.
+
+  - knowledgeId: action.leave.edit
+    type: ACTION
+    module: leave
+    pageId: leave
+    actionId: leave.edit
+    version: 2
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Editing a pending leave request
+    synonyms:
+      - edit leave request
+      - change my leave dates
+      - modify leave
+      - change leave type after applying
+      - I put the wrong date on my leave
+      - update my leave reason
+      - add an attachment to my leave request
+      - extend my leave
+      - correct a leave request
+      - change approved leave
+    body: |
+      You can edit your own leave request while it is still Pending.
+
+      Steps:
+      1. Open Leave & Holidays, Leave tab.
+      2. Find the request in Leave History.
+      3. In the Actions column, choose Edit.
+      4. Change the type, dates, half day or hours, reason or attachment. A new attachment replaces
+         the old one; a request holds one file.
+      5. Click Save Changes.
+
+      What happens
+      - Every rule and your balance are checked again, as for a new request.
+      - The request keeps its place in the list and shows an Updated tag.
+      - If your organisation uses several approval levels, approval starts again from level 1 and the
+        first approver is notified.
+      - With a single approver, that person is notified that you changed the request and sees the new
+        details in the Approval Center. Saving without a change notifies nobody.
+
+      What you cannot edit
+      - A request that is approved, rejected, withdrawn or cancelled.
+      - An optional holiday request. Withdraw it and choose the holiday again.
+      - Anyone else's request. Managers and HR cannot edit an employee's request; they can only decide
+        it.
+      - You cannot edit from My Requests. Use Leave History on Leave & Holidays.
+
+      To change leave that is already approved
+      - To drop days at the start or end, use Cancel leave and choose Some days.
+      - To move it to other dates, cancel it and apply again.
+      - To add days, submit another request for the extra days.
+
+      If the new dates need more balance than you have, saving is refused. The offer to raise two
+      requests is only available for a new request, so withdraw this one and apply again.
 
   - knowledgeId: action.leave.cancel
     type: ACTION
     module: leave
     pageId: leave
     actionId: leave.cancel
-    version: 1
+    version: 3
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
-    title: Cancelling or changing a leave request
+    title: Withdrawing or cancelling leave
     synonyms:
       - cancel leave
       - withdraw leave request
+      - take back my leave
       - delete my leave request
       - undo leave
-      - change my leave dates
-      - edit leave request
       - I applied by mistake
-      - revoke leave
+      - cancel approved leave
+      - cancel part of my leave
+      - came back early from leave
+      - keep my leave after cancelling
+      - changed my mind about leave
+      - cancel leave already taken
     body: |
-      OneHR has no cancel or withdraw action for leave. This is a genuine gap in the application,
-      not a permission you are missing: leave requests only ever have the statuses PENDING,
-      APPROVED and REJECTED, and there is no edit flow.
+      Yes, you can take leave back yourself. How depends on its status in Leave History on Leave &
+      Holidays.
 
-      If the request is still PENDING, ask your approver to reject it. A rejected request releases
-      the balance it was holding, which is the practical equivalent of cancelling. Then submit a
-      fresh request with the right details.
+      Pending: withdraw it
+      1. Find the request in Leave History and choose Withdraw in the Actions column.
+      2. Click Confirm.
+      It is withdrawn at once, without approval. The days it was holding go back to your balance and
+      your approver is told.
 
-      If the request has already been APPROVED, you cannot undo it yourself and neither can your
-      manager through the normal flow. Raise a ticket with HR from Help and Guidance and explain
-      what needs correcting.
+      Approved and starting after today: cancel it
+      1. Choose Cancel leave on the request.
+      2. For several dates, choose All days or Some days. With Some days you can drop days at the
+         start or at the end, not in the middle.
+      3. Enter the Reason. It is required.
+      4. Click Request cancellation.
+      The request goes to your manager and shows as Cancel requested. The leave stays booked until it
+      is approved. Some leave plans approve cancellations straight away.
 
-      There is no way to edit a submitted request. Changing dates or leave type means having the
-      original rejected and submitting a new one.
+      To drop days in the middle, cancel from that day to the end and apply again for the days you still
+      need. Half-day and hourly leave can only be cancelled as a whole.
+
+      Changed your mind about cancelling
+      While the cancellation is waiting, choose "Keep leave (take back cancellation)" on the request.
+      The leave stays approved, and your approver is told there is nothing left to decide.
+
+      After the decision
+      - Approved: the days go back to your balance, and you are notified. If only some days were
+        cancelled, the rest stays approved.
+      - Not approved: the approver must give a reason, and your leave stands. You are expected to be on
+        leave as planned.
+
+      Leave that has started or is over
+      You cannot cancel it yourself, even if it starts today. Ask HR: raise a ticket from Help &
+      Guidance. HR Admins and Super Admins can cancel any approved leave of another employee, including
+      past leave, and it takes effect at once. When payroll for those days is already locked, cancelled
+      unpaid leave is paid back in the next payroll.
+
+      Optional holidays and Comp-Off leave follow the same steps. Comp-Off days return to the credits
+      they came from; a credit that has expired in the meantime stays expired.
+
+      For cancelled leave, Leave History shows who cancelled it or approved the cancellation.
+      My Requests shows the status but has no withdraw or cancel for leave.
 
   - knowledgeId: action.leave.check-balance
     type: ACTION
     module: leave
     pageId: leave
     actionId: leave.balance
-    version: 4
+    version: 5
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
-    title: Checking your leave balance
+    title: Checking your leave balance and how it is worked out
     synonyms:
       - how much leave do I have
       - leave balance
+      - how is leave balance calculated
       - what leave types can I apply for
-      - which leaves are available to me
       - how many days left
       - remaining leave
       - my leave entitlement
+      - when is my next leave credit
+      - why did my leave balance go down
+      - is pending leave deducted
+      - does penalty reduce my leave
       - do I have leave left
     body: |
-      Your balances are shown on Leave and Holidays, and again in the Request Leave form next to
-      each Paid leave type. Unpaid leave types have no balance to show, since they never draw from
-      one.
+      Your balances are on Leave & Holidays, Leave tab, under Leave Balances, with one card per leave
+      type. Employees also see a Leave Balance summary on Home, and the Request Leave form shows the balance of the
+      type you choose.
 
-      How the available figure is worked out: available = days credited to you so far this year,
-      minus days already used on approved leave, minus days reserved by requests that are still
-      pending.
+      How the available figure is worked out
+      Available = days credited to you so far this leave year, minus days used, minus days held by
+      pending requests, plus carried-forward days you can still use.
+      - Pending requests are deducted straight away, so that two requests cannot use the same days. If
+        a request is rejected or withdrawn, its days come back.
+      - Used days are approved leave and any leave taken by an attendance penalty. Penalty deductions
+        appear in Leave History as Penalized.
 
-      Each paid leave type has a yearly quota that HR sets, credited in one of two ways:
-      - Monthly: a twelfth of the quota is added on the 1st of every month (for example 1.25 days a
-        month for 15 days a year). The month you join counts in full. With monthly crediting you
-        may apply for more than has been credited so far only if your leave plan allows leave
-        "below zero", and only up to that many days; the extra days are taken in advance, your
-        balance shows as negative, and the next credits cover it. You can never take more than the
-        year's quota. If credits you took in advance stop coming (for example a credit is paused for
-        loss of pay, or your plan changes), the uncovered days are reviewed in payroll and may be
-        deducted as loss of pay.
-      - All at once: the whole year's quota is added on 1 January. Someone who joins mid-year gets
-        the months left in the year, counting the joining month, rounded to half a day.
-      Credits stop after your last working month.
+      When days are credited
+      Your organisation sets a yearly number of days for each type and how it is credited: monthly, every
+      quarter, every half year, or all at once. The card shows how much has been credited this year and
+      the next credit and its date.
+      - If you join or leave during the year, you get the share for the months you are employed.
+      - A credit can be held back for too much loss of pay or unpaid leave, if your plan says so.
+      - A type that is closed during probation is credited after probation, including the earlier
+        months.
 
-      Pending requests are deducted even though they have not been approved. This is deliberate: it
-      stops two pending requests between them exceeding your entitlement. If a pending request is
-      rejected, the days it was holding come back.
+      Kinds of leave type
+      - Paid types with a yearly balance: each has its own separate balance.
+      - Unpaid leave: no balance, shown as Unlimited.
+      - Maternity-style leave: granted for each occurrence, not each year. More requests for the same
+        occurrence use the same days.
+      - Comp-Off: uses the Comp-Off credits you earned.
+      - Optional holidays: limited by a yearly allowance at your location, not by a balance.
 
-      The built-in leave types are Paid Leave and Unpaid Leave. The old Annual, Sick and Casual
-      leave types were merged into Paid Leave, adding their balances together; older requests still
-      show their original type name. HR can add more types. Every paid leave type has its own
-      separate balance, granted per leave year (January to December). Unpaid leave is unlimited and
-      never uses a paid balance, but it can only be applied for once your credited paid leave is
-      used up.
+      The leave year is January to December unless your organisation has chosen another start month. It
+      is then shown like "FY 2026-27".
 
-      HR can limit a leave type to some employees, for example by gender, department, location or
-      employment type; Maternity leave applies to female employees. You only see, and can only
-      apply for, the types that apply to you. Maternity leave is granted once per
-      eligible occurrence, not every year; further requests for the same occurrence draw on the
-      same entitlement.
+      Negative numbers mean you have taken leave in advance of later credits. To see every credit and
+      deduction, open the Leave ledger. If a figure looks wrong, raise a ticket with HR from Help &
+      Guidance.
 
-      Some leave types let unused days carry forward into the next leave year, up to a maximum set
-      by HR. Carried-forward days are used before this year's days and expire on the date shown
-      with your balance; leave dated after that date can't use them.
+      The assistant can read your own current balances and the penalties deducted from them, but not
+      another person's.
 
-      Your current balance for each leave type you hold is live data belonging to your record. The
-      leave types listed there are the ones you can apply for.
-
-  - knowledgeId: action.leave.approve
-    type: ACTION
+  - knowledgeId: action.leave.year-balances
+    type: FAQ
     module: leave
-    pageId: approvals
-    actionId: leave.approve
+    pageId: leave
     version: 1
-    audience: [MANAGER, HR, ADMIN]
-    title: Approving or rejecting a leave request
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Carried-forward leave, next year's balance and leave across two years
     synonyms:
-      - approve leave
-      - reject leave
-      - decline leave request
-      - decide leave
-      - action a leave request
-      - my team's leave requests
+      - carry forward leave
+      - when does carried forward leave expire
+      - do unused leaves lapse
+      - next year's leave balance
+      - apply for leave in january
+      - leave across december and january
+      - will I lose my leave at year end
+      - leave encashment at year end
+      - leave year end
+      - use old leave before it expires
     body: |
-      Leave requests waiting on you appear in the Approval Center, alongside every other kind of
-      request you can decide.
+      What happens to unused days when the leave year ends is set by your organisation for each leave
+      type: days can carry forward, up to a limit, be paid out, or lapse.
 
-      Steps:
-      1. Open Approval Center.
-      2. Find the leave request. The queue shows who raised it, the dates, the leave type and the
-         reason.
-      3. Choose Approve or Reject. Rejecting requires a reason, which the employee will see.
+      Carried-forward days
+      - Your balance card shows how many days were carried forward, how many are left and when they
+        expire. Some never expire.
+      - They can be used only for leave dated on or before the expiry date. Leave dated later cannot
+        use them, even if you apply before the expiry.
+      - Whether carried-forward days or this year's days are used first is set by your organisation.
+        Carried-forward first is the default.
+      - Days not used by the expiry date are lost.
 
-      Who can decide a leave request:
-      - The employee's current reporting manager.
-      - Any HR Admin or Super Admin, regardless of reporting line.
+      Next year's balance
+      - In the last two months of the leave year a year switch appears on Leave Balances, so you can
+        see next year. For a January to December year, that is from 1 November.
+      - It is an expected figure for viewing only. The final figure depends on what is credited and what
+        carries forward.
+      - You can already apply for leave dated next year. It is checked against that year's balance.
 
-      One exception: a Super Admin's own leave is routed to a specific assigned approver, and
-      holding HR Admin or Super Admin does not grant the usual override for it. This stops an
-      unrelated administrator rubber-stamping a Super Admin's leave.
+      Leave that crosses the year end
+      Make one request. Each date is charged to the leave year it falls in, and both balances are
+      checked. If one year is short, the message names it. Approvers see the split by year.
 
-      You can never decide your own submission, whatever role you hold.
+      Notices
+      If you have unused leave you get reminders before the leave year ends that say what will happen to
+      it, and a message with your new balance when the next year starts, unless your organisation has
+      switched these off.
 
-      The balance is re-checked at the moment you approve, not only when the employee applied. If
-      the employee no longer has enough balance the approval is refused, which can happen when
-      other requests were approved in between.
+      If your organisation changes its leave year, everyone is notified, and that one year can be longer
+      or shorter than twelve months.
 
-      If two approvers act at the same moment, one gets a message saying the record was just
-      updated and to refresh. Reload and check the current status before deciding again.
-
-      A request that has already been decided cannot be decided again.
-
-  - knowledgeId: action.leave.holidays
+  - knowledgeId: action.leave.history
     type: ACTION
     module: leave
     pageId: leave
-    actionId: leave.holidays
+    actionId: leave.ledger
     version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Leave history, statuses and your leave ledger
+    synonyms:
+      - leave history
+      - leave ledger
+      - my past leaves
+      - status of my leave request
+      - what does cancel requested mean
+      - penalized leave
+      - download my leave statement
+      - leave transactions
+      - export my leave
+      - who approved my leave
+      - why was my leave rejected
+    body: |
+      Leave & Holidays keeps two records of your leave: the requests you made, and every change to your
+      balance.
+
+      Leave History
+      The table on the Leave tab lists your requests with type, dates, days, status, reason, when you
+      submitted it and who decided it. Search it, or filter by type and status. The same requests are on
+      My Requests.
+
+      Statuses
+      - Pending: waiting for a decision. With several approval levels it also shows the level, who has it
+        and when it is due.
+      - Approved: the leave is booked and the days are deducted.
+      - Rejected: the reason is shown under the decision. No days are used.
+      - Withdrawn: you took it back before a decision.
+      - Cancel requested: approved leave for which you asked for a cancellation. It is still booked.
+      - Cancelled: approved leave that was cancelled. The days were returned.
+      - Penalized: not a request. An attendance penalty took these days from your paid leave.
+
+      Tags you may see: (Advance), Back-dated, Updated, and "incl. 2 sandwiched" when weekly offs or
+      holidays were counted.
+
+      Leave ledger
+      1. Click Leave ledger at the top of the Leave tab.
+      2. Choose the leave year: last year, this year or next year.
+      3. Each paid type lists its entries with date, days, running balance, a note and who made it.
+      4. Click Export to Excel to download it.
+
+      Entries include the opening balance, credits, leave availed, cancelled leave returned, penalty
+      deductions, carry-forward, lapsed days, encashment and manual adjustments by HR. Entries by System
+      were made automatically.
+
+      Use the ledger when a balance surprises you: it shows exactly which entry changed it. Only you and
+      HR can see your ledger.
+
+  - knowledgeId: action.leave.optional-holiday
+    type: ACTION
+    module: leave
+    pageId: leave
+    actionId: leave.optional-holiday
+    version: 2
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Taking an optional (restricted) holiday
+    synonyms:
+      - optional holiday
+      - restricted holiday
+      - floating holiday
+      - take an optional holiday
+      - how many optional holidays can I take
+      - choose my holidays
+      - RH leave
+      - festival holiday of my choice
+      - optional holiday allowance used
+      - cancel my optional holiday
+    body: |
+      Optional holidays are extra holidays at your location that you choose for yourself. They are not a
+      day off for everyone. You are paid for the day and it does not use your leave balance; it uses the
+      yearly allowance set for your location.
+
+      Steps:
+      1. Open Leave & Holidays and go to the Holidays tab.
+      2. Look at Optional holidays. It shows your allowance and the status of each one.
+      3. Click Take next to a holiday that is Available.
+      4. The Request Leave form opens with it chosen. Enter a reason and submit.
+      You can also choose the Optional Holiday type in Request Leave and pick the holiday there.
+
+      Statuses in the list: Available, Requested, Taken, Past, On your weekly off, and Allowance used.
+
+      Rules
+      - You can take only the optional holidays of your own work location, one whole day each, on the
+        holiday's own date.
+      - The allowance is counted per leave year, and requests that are still pending count too.
+      - Whether your manager must approve is set per location. If not, it is approved as soon as you
+        submit and your manager is simply told.
+      - You cannot edit an optional holiday request. Withdraw it and choose again.
+      - To give one back after approval, use Cancel leave before the day. That frees your allowance.
+
+      Why it may not be offered
+      - Your location does not allow optional holidays or has none left this year.
+      - You have used your allowance.
+      - You have no work location on your record. Ask HR to correct it.
+
+  - knowledgeId: action.leave.holidays
+    type: ACTION
+    module: holidays
+    pageId: leave
+    actionId: leave.holidays
+    version: 3
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Viewing the holiday calendar
     synonyms:
@@ -223,12 +769,239 @@ knowledge:
       - holiday calendar
       - company holidays
       - is monday a holiday
+      - where can I see holidays
+      - why is a holiday missing
+      - holidays at my location
+      - no holidays are showing
     body: |
-      The holiday calendar is on Leave and Holidays, on its own tab beside your leave.
+      The holiday calendar is on Leave & Holidays, on the Holidays tab.
 
-      Holidays are specific to a location, so what you see is the list for the location on your
-      employee record rather than a single company-wide list. Colleagues in other locations may
-      have a different set.
+      Steps:
+      1. Open Leave & Holidays from the menu.
+      2. Click the Holidays tab.
+      3. Upcoming Holidays shows the next few. The month calendar and the Holiday List show the rest.
 
-      HR Admins maintain the holiday list. If a holiday looks wrong or missing for your location,
-      raise it with HR from Help and Guidance.
+      What you see
+      - Holidays belong to a work location. You see the list for the location on your employee record,
+        so colleagues elsewhere can have different holidays.
+      - Optional holidays are listed separately, because they are a day off only for people who choose
+        them. One you have taken also appears on your calendar.
+      - If you see no holidays, your record may have no work location, or none have been added for it.
+        Ask HR.
+
+      A holiday inside your leave dates is normally not deducted from your balance.
+
+      Employees and managers can only view holidays. HR Admins and Super Admins add, change and remove
+      them on the same tab, and can switch between locations. If a holiday looks wrong or is missing,
+      raise a ticket with HR from Help & Guidance.
+
+      You are notified when a coming holiday at your location is changed or removed. When holidays are
+      added you get one notification for the day, not one for each.
+
+      The assistant can tell you the next holiday and the upcoming ones for your own location.
+
+  - knowledgeId: action.leave.approve
+    type: ACTION
+    module: leave
+    pageId: approvals
+    actionId: leave.approve
+    version: 2
+    audience: [MANAGER, HR, ADMIN]
+    title: Approving or rejecting leave
+    synonyms:
+      - approve leave
+      - reject leave
+      - decline leave request
+      - decide leave
+      - my team's leave requests
+      - approve a leave cancellation
+      - bulk approve leave
+      - why can't I approve this leave
+      - HR must approve this leave
+      - payroll already processed leave approval
+      - not authorized to decide on this leave
+    body: |
+      Leave waiting for you is in the Approval Center.
+
+      Steps:
+      1. Open Approval Center. Use the Leave filter; Comp-Off leave has its own Comp-Off filter.
+      2. Click the row to see the type, days, dates, reason, attachment and approval levels.
+      3. Click Approve, or Reject and give a reason. The reason is required and the employee sees it.
+      To decide several at once, tick them and use Approve Selected or Reject Selected. One rejection
+      reason then goes to all of them.
+
+      Cancellations of approved leave come to the same queue, marked Cancellation. Approving returns the
+      days to the employee. Rejecting needs a reason, and the leave stands. Decide these in the Approval
+      Center rather than in the attention list on My Team.
+
+      Who can decide
+      - The employee's current reporting manager, if their role can approve leave.
+      - Someone that manager has handed their leave approvals to, for those dates.
+      - An HR Admin or Super Admin, for anyone.
+      - With several approval levels, the person whose level it is. HR Admins and Super Admins can act at
+        any level.
+      - Nobody can decide their own leave.
+      - A Super Admin's own leave goes to their reporting manager if that person can approve leave,
+        otherwise to another Super Admin. An HR Admin cannot step in.
+
+      What can stop an approval
+      Rules are checked again when you approve, except notice.
+      - The employee no longer has enough balance.
+      - The leave no longer fits a rule, for example the type no longer applies to them.
+      - The dates are before their joining date. Reject it instead.
+      - Payroll for those days is already processed. Only HR can approve it then.
+      - Somebody else decided it first. Refresh and check the status.
+
+      Afterwards the employee is notified. A decided request cannot be decided again from the queue. To
+      correct a wrong decision, ask HR.
+
+      Balances, notice and back-dating are not decided by the approver; the leave plan sets them.
+
+  - knowledgeId: action.leave.approval-levels
+    type: WORKFLOW
+    module: approvals
+    pageId: leave
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Who approves your leave, approval levels and overdue approvals
+    synonyms:
+      - who approves my leave
+      - leave approval levels
+      - level 2 of 3
+      - my leave is still pending
+      - manager has not approved my leave
+      - leave approval escalation
+      - skip level manager approval
+      - what if my manager is on leave
+      - approval overdue
+      - who has my leave request now
+      - leave approved at level 1
+    body: |
+      By default your leave goes to one person: your current reporting manager. HR Admins and Super
+      Admins can also decide it. If your manager has handed over their approvals while away, the stand-in
+      can decide too.
+
+      Several levels
+      Your organisation can set rules that send some leave through several levels, for example longer
+      leave or certain leave types. Levels can be your reporting manager, their manager, HR or a named
+      person.
+      - Levels are decided one after another. Leave is approved only when the last level approves.
+      - One rejection at any level rejects the request.
+      - A level is skipped when it has nobody who can decide, for example no manager on record or you are
+        the approver yourself. A person who already approved an earlier level is not asked twice.
+      - In Leave History you see the level, such as "Level 2 of 3", who has it and when it is due. You
+        are notified as each level approves.
+      - Editing the request starts again at level 1.
+
+      When an approver is late
+      - With levels, each one can have a time limit set by your organisation. When it passes, the request
+        moves to the next level or to HR, who are notified. It is never approved automatically. A level
+        without a time limit waits until someone decides.
+      - With a single approver there is no time limit. Remind your manager, or raise a ticket with HR from
+        Help & Guidance.
+
+      Special cases
+      - No reporting manager: HR can decide. Nobody is notified automatically, so tell HR.
+      - A Super Admin's own leave goes to their reporting manager if that person can approve leave,
+        otherwise to the other Super Admins.
+      - Payroll already processed for those days: only HR can approve.
+      - You can never approve your own leave.
+
+      Cancelling approved leave needs one approval only, even if the leave had several levels.
+
+  - knowledgeId: action.leave.delegate
+    type: ACTION
+    module: approvals
+    pageId: approvals
+    actionId: leave.delegate
+    version: 1
+    audience: [MANAGER, HR, ADMIN]
+    title: Handing over your leave approvals while you are away
+    synonyms:
+      - delegate leave approvals
+      - someone else to approve while I am on leave
+      - approval delegation
+      - hand over approvals
+      - out of office approver
+      - stand-in approver
+      - revoke delegation
+      - backup approver
+      - who approves when I am away
+      - approvals handed to me
+    body: |
+      If you will be away, you can let someone else decide the leave requests that would come to you.
+
+      Steps:
+      1. Open Approval Center.
+      2. Click "Delegate my leave approvals" under the title.
+      3. In "Approves for me", choose the person.
+      4. Choose the From and To dates, and add a note if you like.
+      5. Click Delegate. The person is notified.
+
+      The same window lists what you have handed over and what others have handed to you, marked Active
+      or Upcoming. Click Revoke to end one early; the person is told.
+
+      Rules
+      - The person must already be able to approve leave.
+      - You cannot choose yourself, and the start cannot be in the past.
+      - It can last up to 180 days.
+      - You can have one stand-in at a time. If the dates overlap an earlier one, revoke that first.
+      - It covers only leave, including cancellations and Comp-Off leave. Attendance, expense and other
+        requests still come to you.
+      - It passes on one step only. Your stand-in cannot hand your approvals to a third person.
+      - It does not cover approvals you give as HR.
+
+      While it is active
+      - You can still decide the requests yourself.
+      - Requests your stand-in sees through you are marked with your name.
+      - Your stand-in can never decide their own leave.
+
+      There is no automatic hand-over when you go on leave: you have to set it up.
+
+  - knowledgeId: action.leave.team-view
+    type: FAQ
+    module: team-leave
+    pageId: my-team
+    version: 2
+    audience: [MANAGER, HR, ADMIN]
+    title: Seeing your team's leave and balances
+    synonyms:
+      - team leave calendar
+      - who is on leave in my team
+      - my team's leave balance
+      - see my reports' leave
+      - who is out this week
+      - team leave report
+      - leave history of my team member
+      - employee leave balance
+      - how much leave does my report have left
+      - cancel leave for my employee
+    body: |
+      The Leave & Holidays page shows only your own leave. Your team's leave is in these places.
+
+      My Team, Overview tab, Direct Reports view
+      - Who's on leave today, and Out this week.
+      - The team calendar, with leave days marked for each person.
+      - Each person's leave balance on their card. In the last two months of the leave year you can switch
+        to next year's expected balances.
+      - Pending requests, in the attention list.
+
+      Home
+      The On Leave tile shows who is on leave today: your direct reports for a Manager, everyone for HR
+      Admins and Super Admins. Click it for the list. Pending Leave Requests links to the Approval Center.
+
+      Reports
+      Approved leave for a period, with an Excel export. Managers get their direct reports, HR the whole
+      organisation.
+
+      Limits
+      - Managers see approved leave of their current direct reports only, not people lower down or in other
+        teams.
+      - Managers cannot open a team member's leave ledger or change a balance, and cannot apply for,
+        edit or cancel leave for someone. They can only decide requests.
+
+      HR
+      HR Admins and Super Admins can look up one employee's balances, ledger and leave requests in the
+      Leave section of Organization Structure, under Balances.
+      Approved leave can be cancelled there, including leave already taken. It takes effect at once, needs
+      a reason, and the employee is notified. HR cannot apply for leave on an employee's behalf.

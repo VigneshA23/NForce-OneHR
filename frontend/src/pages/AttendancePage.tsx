@@ -40,6 +40,7 @@ import { usePreviewMode } from '../lib/previewMode';
 import { webClockInApi, type WebClockInRecord } from '../api/webClockIn';
 import { directoryApi, type DirectoryEntry } from '../api/directory';
 import { AttendancePolicyModal } from '../components/AttendancePolicyModal';
+import { canRegularizeMissingDay, isAbsentDay } from '../lib/attendanceDays';
 import { WebClockInRequestModal } from '../components/WebClockInRequestModal';
 import { ChipGroup, TabBar } from '../components/TabBar';
 import { holidaysApi, type HolidayRow } from '../api/holidays';
@@ -1589,10 +1590,12 @@ type KpiKind = 'PRESENT' | 'WORKED_HOURS' | 'LATE' | 'ABSENT' | 'LEAVE_HOLIDAY';
  * listed out; no new API calls, no new business logic. In preview mode the same mock
  * monthRecords/holiday/leave maps MyAttendance already builds are passed straight through.
  */
-function KpiDetailModal({ kind, monthLabel, monthRecords, leaveHolidayEntries, config, onClose }: {
+function KpiDetailModal({ kind, monthLabel, monthRecords, absentDays, leaveHolidayEntries, config, onClose }: {
   kind: KpiKind;
   monthLabel: string;
   monthRecords: AttendanceRecord[];
+  /** Newest first; null while the calendar's leave, holidays and weekly offs are not known yet. */
+  absentDays: string[] | null;
   leaveHolidayEntries: { iso: string; label: string; kind: 'Holiday' | 'Leave' }[];
   config: AttendanceConfig | null;
   onClose: () => void;
@@ -1607,7 +1610,6 @@ function KpiDetailModal({ kind, monthLabel, monthRecords, leaveHolidayEntries, c
   const sorted = [...monthRecords].sort((a, b) => b.workDate.localeCompare(a.workDate));
   const presentRecords = sorted.filter((r) => r.checkInAt);
   const lateRecords = sorted.filter((r) => r.status === 'LATE');
-  const absentRecords = sorted.filter((r) => r.status === 'ABSENT');
   const workedTotal = presentRecords.reduce((sum, r) => sum + (r.workedMinutes ?? 0), 0);
 
   const rowStyle: React.CSSProperties = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '9px 0', borderTop: '1px solid var(--line)' };
@@ -1655,10 +1657,11 @@ function KpiDetailModal({ kind, monthLabel, monthRecords, leaveHolidayEntries, c
       </div>
     ));
   } else if (kind === 'ABSENT') {
-    body = absentRecords.length === 0 ? <div style={emptyStyle}>No absences in {monthLabel}.</div> : absentRecords.map((r) => (
-      <div key={r.workDate} style={rowStyle}>
-        <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--txt)' }}>{formatDay(r.workDate)}</div>
-        <StatusPill status={r.status} />
+    body = absentDays === null ? <div style={emptyStyle}>Absences could not be worked out right now.</div>
+      : absentDays.length === 0 ? <div style={emptyStyle}>No absences in {monthLabel}.</div> : absentDays.map((iso) => (
+      <div key={iso} style={rowStyle}>
+        <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--txt)' }}>{formatDay(iso)}</div>
+        <StatusPill status="ABSENT" />
       </div>
     ));
   } else {
@@ -1702,6 +1705,8 @@ export interface DayInfo {
   /** Only ever set when the WFH/Partial Day request is APPROVED. */
   attendanceRequest?: AttendanceRequestRecord;
   record?: AttendanceRecord;
+  /** A past working day with nothing recorded (lib/attendanceDays). Left unset until leave, holidays and weekly offs are loaded. */
+  isAbsent?: boolean;
 }
 
 const DAY_TAG_STYLE: React.CSSProperties = {
@@ -1764,6 +1769,7 @@ function dayCellIndicator(info: DayInfo, fmt: { time: (iso: string | null) => st
     const caption = rec.status === 'MISSING_CHECKOUT' ? 'No check-out' : rec.status === 'ABSENT' ? 'Absent' : workedCaption || (STATUS_LABELS[rec.status] ?? '');
     return make(STATUS_LABELS[rec.status] ?? rec.status, STATUS_COLORS[rec.status] ?? 'var(--txt-dim)', 'dot', STATUS_ICONS[rec.status] ?? CircleCheck, caption);
   }
+  if (info.isAbsent) return make('Absent', STATUS_COLORS.ABSENT, 'dot', STATUS_ICONS.ABSENT, 'Absent');
   if (rec) return null;
   if (info.isWeekend) return make('Weekly-off', '#9BA1AC', 'ring', Moon, 'Off');
   return null;
@@ -4049,7 +4055,12 @@ function DayDetailsBody({ info, config, punches, workedMinutesToday, businessTod
       ) : info.isWeekend ? (
         <div style={{ fontSize: 12, color: 'var(--txt-dim)' }}>Weekend, no attendance expected.</div>
       ) : (
-        <div style={{ fontSize: 12, color: 'var(--txt-dim)' }}>No attendance recorded for this day.</div>
+        <>
+          <div style={{ fontSize: 12, color: 'var(--txt-dim)' }}>No attendance recorded for this day.</div>
+          {canRegularizeMissingDay(info) && (
+            <DayShiftAndActions info={info} config={config} onRegularize={onRegularize} onApplyPartialDay={onApplyPartialDay} />
+          )}
+        </>
       )}
     </div>
   );
@@ -4215,6 +4226,13 @@ function DayDetailsDrawerBody({ info, config, punches, workedMinutesToday, busin
             <div style={{ fontSize: 13, color: 'var(--txt-mut)' }}>
               {info.isWeekend ? 'Weekend, no attendance expected.' : 'No attendance recorded for this day.'}
             </div>
+            {canRegularizeMissingDay(info) && (
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 12 }}>
+                <button onClick={onRegularize} style={actionBtn}><Pencil size={13} /> Regularize</button>
+                <button onClick={onApplyPartialDay} style={actionBtn}><Pencil size={13} /> Apply Partial Day</button>
+                <Link to={requestLeaveHref(info.iso)} style={{ ...actionBtn, textDecoration: 'none' }}><CalendarPlus size={13} /> Request Leave</Link>
+              </div>
+            )}
           </DrawerBlock>
         )}
       </div>
@@ -4828,6 +4846,10 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
   // Nothing before this date is ever shown (Attendance Log rows, Calendar cells) - a day
   // before the employee joined was never expected to have attendance of any kind.
   const [joiningDate, setJoiningDate] = useState<string | null>(null);
+  // Both must have loaded before a day can be called an absence: a failed leave or holiday list would
+  // otherwise turn leave days and holidays into absences.
+  const [leaveAndHolidaysLoaded, setLeaveAndHolidaysLoaded] = useState(false);
+  const [joiningDateLoaded, setJoiningDateLoaded] = useState(false);
 
   // ── Attendance Log tab: date picker + pagination (replaces the old month-shortcut pills) ──
   // The underlying data is still fetched one calendar month at a time (see refreshMonth below),
@@ -4845,17 +4867,20 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
     if (isPreviewMode) {
       setHolidays(mockHolidays()); setLeaves(mockLeaves()); setRegularizations(mockRegularizations()); setAttendanceRequests(mockAttendanceRequests());
       setJoiningDate(MOCK_JOINING_DATE);
+      setLeaveAndHolidaysLoaded(true); setJoiningDateLoaded(true);
       return;
     }
+    let complete = true;
     Promise.all([
-      holidaysApi.listForMyLocation(token).catch(() => []),
-      leaveApi.listMine(token).catch(() => []),
+      holidaysApi.listForMyLocation(token).catch(() => { complete = false; return []; }),
+      leaveApi.listMine(token).catch(() => { complete = false; return []; }),
       regularizationApi.mine(token).catch(() => []),
       attendanceRequestApi.mine(token).catch(() => []),
     ]).then(([h, l, r, ar]) => {
       setHolidays(h); setLeaves(l); setRegularizations(r); setAttendanceRequests(ar);
+      setLeaveAndHolidaysLoaded(complete);
     });
-    profileApi.get(token).then((p) => setJoiningDate(p.joiningDate)).catch(() => setJoiningDate(null));
+    profileApi.get(token).then((p) => { setJoiningDate(p.joiningDate); setJoiningDateLoaded(true); }).catch(() => setJoiningDate(null));
   }, [token, isPreviewMode]);
 
   // AttendancePage has no leave-apply UI of its own (leave is only submitted from LeavePage), so
@@ -5003,7 +5028,6 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
   // field (AttendanceRecord.status), not a new metric: every row already renders this status
   // via StatusPill, this just tallies it for the dashboard's KPI row.
   const lateCount = monthRecords.filter((r) => r.status === 'LATE').length;
-  const absentCount = monthRecords.filter((r) => r.status === 'ABSENT').length;
   // Backs both the "Leave / Holidays" KPI tile's count and its detail modal's list - one
   // derivation instead of two, so they can never disagree.
   const leaveHolidayEntries = useMemo(() => {
@@ -5080,6 +5104,7 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
     }, 60);
   }, []);
 
+  const absencesKnown = !monthLoading && leaveAndHolidaysLoaded && joiningDateLoaded && !!config;
   const getDayInfo = useCallback((day: number): DayInfo => {
     const iso = isoOf(viewYear, viewMonth, day);
     const dow = new Date(viewYear, viewMonth, day).getDay();
@@ -5092,7 +5117,7 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
     // employee's device zone differs from their assigned Location's zone. Falls back to the
     // browser date only before the first /today fetch resolves.
     const businessTodayIso = today?.workDate ?? todayIsoDate();
-    return {
+    const info: DayInfo = {
       iso,
       day,
       isFuture: iso > businessTodayIso,
@@ -5106,7 +5131,8 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
       attendanceRequest: attendanceRequestByDate.get(iso),
       record: recordByDate.get(iso),
     };
-  }, [viewYear, viewMonth, config, joiningDate, holidayByDate, leaveByDate, penaltyLeaveByDate, regularizationByDate, attendanceRequestByDate, recordByDate, today?.workDate]);
+    return { ...info, isAbsent: absencesKnown && isAbsentDay(info) };
+  }, [viewYear, viewMonth, config, joiningDate, holidayByDate, leaveByDate, penaltyLeaveByDate, regularizationByDate, attendanceRequestByDate, recordByDate, today?.workDate, absencesKnown]);
 
   function goToPrevMonth() {
     setSelectedDate(null);
@@ -5139,6 +5165,8 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
     }
     return rows.reverse();
   }, [viewYear, viewMonth, getDayInfo]);
+  // The Absent tile counts the very days the calendar marks as absent.
+  const absentDays = absencesKnown ? logRows.filter((r) => r.isAbsent).map((r) => r.iso) : null;
 
   // Reset to page 1 whenever the month changes (new row set) - mirrors RosterTable's own
   // page-reset-on-new-rows behavior.
@@ -5427,7 +5455,7 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
             icon={Turtle} accent="var(--warn)" onClick={() => setKpiModal('LATE')}
           />
           <MonthStatTile
-            label="Absent Days" value={monthLoading ? '-' : String(absentCount)} hint={calendarMonthLabel(viewYear, viewMonth)}
+            label="Absent Days" value={absentDays === null ? '-' : String(absentDays.length)} hint={calendarMonthLabel(viewYear, viewMonth)}
             icon={X} accent="var(--risk)" onClick={() => setKpiModal('ABSENT')}
           />
           <MonthStatTile
@@ -5877,6 +5905,7 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
           kind={kpiModal}
           monthLabel={calendarMonthLabel(viewYear, viewMonth)}
           monthRecords={monthRecords}
+          absentDays={absentDays}
           leaveHolidayEntries={leaveHolidayEntries}
           config={config}
           onClose={() => setKpiModal(null)}

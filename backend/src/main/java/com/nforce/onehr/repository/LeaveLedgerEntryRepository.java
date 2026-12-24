@@ -14,6 +14,9 @@ public interface LeaveLedgerEntryRepository extends JpaRepository<LeaveLedgerEnt
 
     List<LeaveLedgerEntry> findByEmployeeUserIdAndYearOrderByEntryDateAscCreatedAtAsc(UUID employeeUserId, int year);
 
+    /** Everything one cause (e.g. a payroll run) wrote, across employees. */
+    List<LeaveLedgerEntry> findBySourceTypeAndSourceId(String sourceType, UUID sourceId);
+
     /** employee, leave type, year, sum of days — every balance's ledger total for a year. */
     @Query("SELECT e.employeeUserId, e.leaveTypeId, e.year, SUM(e.days) FROM LeaveLedgerEntry e WHERE e.year = :year "
             + "GROUP BY e.employeeUserId, e.leaveTypeId, e.year")

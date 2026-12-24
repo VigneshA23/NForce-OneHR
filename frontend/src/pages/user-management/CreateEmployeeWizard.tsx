@@ -37,10 +37,13 @@ export function CreateEmployeeWizard({ onClose, onCreated, token, opts, setOpts 
   // Same initial values AddModal used — Role/Employment Type/Work Mode/Business
   // Unit/Department/Designation start unselected (ONEHR — "Add User Dropdowns Display Default
   // Values Instead of Selection Placeholders"), Joining Date defaults to today, effectiveFrom
-  // defaults to today (never auto-advanced).
+  // defaults to today (never auto-advanced). The two policy dates start at today as well, because their date boxes
+  // show today as soon as a policy is picked: what is shown has to be what is saved.
   const [form, setForm] = useState<CreateUserPayload>({
     fullName: '', email: '', role: '', joiningDate: new Date().toISOString().slice(0, 10),
     effectiveFrom: businessTodayIsoDate(),
+    weeklyOffEffectiveFrom: businessTodayIsoDate(),
+    penalisationEffectiveFrom: businessTodayIsoDate(),
   });
   const [nameTouched, setNameTouched] = useState(false);
   // Field-level messages on Step 1 appear once the admin has tried to continue, so an untouched form is not red.
@@ -194,6 +197,7 @@ export function CreateEmployeeWizard({ onClose, onCreated, token, opts, setOpts 
     return (
       <CreateEmployeeResult
         created={created}
+        compensationAssigned={compensationAssigned}
         minHeight={pageMinHeight}
         passwordVisible={passwordVisible}
         onTogglePassword={() => setPasswordVisible(v => !v)}

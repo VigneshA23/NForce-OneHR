@@ -28,10 +28,11 @@ function Fact({ icon, label, value }: { icon: React.ReactNode; label: string; va
  * passes them in (the preview page passes sample values).
  */
 export function CreateEmployeeResult({
-  created, passwordVisible, onTogglePassword, passwordCopied, onCopyPassword,
+  created, compensationAssigned, passwordVisible, onTogglePassword, passwordCopied, onCopyPassword,
   onboardingOutcome, onboardingError, retryingOnboarding, onRetryOnboarding, onDone, minHeight,
 }: {
   created: EmployeeRecord;
+  compensationAssigned: boolean;
   passwordVisible: boolean;
   onTogglePassword: () => void;
   passwordCopied: boolean;
@@ -101,7 +102,7 @@ export function CreateEmployeeResult({
 
           <div className="nf-cr-note">
             <span className="nf-cr-note-ico"><Wallet size={15} /></span>
-            <div><b>Compensation</b><span>Not configured yet, can be set up later.</span></div>
+            <div><b>Compensation</b><span>{compensationAssigned ? 'Assigned.' : 'Not configured yet, can be set up later.'}</span></div>
           </div>
 
           {onboardingOutcome === null && (

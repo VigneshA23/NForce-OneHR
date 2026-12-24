@@ -67,6 +67,7 @@ class ExpenseServiceTest {
     @InjectMocks
     private ExpenseService expenseService;
 
+    private final UUID companyApproverId = UUID.randomUUID();
     private User employeeUser;
     private ExpenseCategory category;
     private final String actorEmail = "employee@test.com";
@@ -89,8 +90,10 @@ class ExpenseServiceTest {
         // Regression default: no Workflow Studio rule active — this app's one and only original
         // behavior (both stages, unconditionally). Individual tests below override this to
         // exercise the rule-driven skip-HR-stage path.
-        lenient().when(approvalRuleEvaluationService.evaluateExpense(any()))
+        lenient().when(approvalRuleEvaluationService.evaluateExpense(any(), any()))
                 .thenReturn(new ApprovalRuleEvaluationService.Decision(true, java.util.List.of("MANAGER", "HR_ADMIN"), null));
+        // Somebody approves expenses for the whole company, so a claimant without a manager can submit.
+        approvers("expenses", companyApproverId);
     }
 
     @Test
@@ -890,5 +893,179 @@ class ExpenseServiceTest {
         when(claimRepo.findById(submitted.getId())).thenReturn(Optional.of(submitted));
         // Not at their stage and holding no expenses:APPROVE — denied on the missing permission.
         assertThrows(AccessDeniedException.class, () -> expenseService.getReceipt(submitted.getId(), holder.getEmail()));
+    }
+
+    private void approvers(String module, UUID... ids) {
+        lenient().doReturn(new java.util.LinkedHashSet<>(List.of(ids))).when(effectivePermissionService)
+                .activeUserIdsWithAuthority(module, "APPROVE", "ALL");
+    }
+
+    private SubmitExpenseClaimRequest request(String amount, LocalDate date) {
+        SubmitExpenseClaimRequest req = new SubmitExpenseClaimRequest();
+        req.setCategoryId(1);
+        req.setAmount(new BigDecimal(amount));
+        req.setExpenseDate(date);
+        req.setBusinessPurpose("Taxi");
+        return req;
+    }
+
+    private void stubSubmit() {
+        when(userRepo.findByEmail(actorEmail)).thenReturn(Optional.of(employeeUser));
+        when(categoryRepo.findById(1)).thenReturn(Optional.of(category));
+        lenient().when(claimRepo.save(any(ExpenseClaim.class))).thenAnswer(inv -> inv.getArgument(0));
+    }
+
+    private static LocalDate today() {
+        return LocalDate.now(ZoneId.of("Asia/Kolkata"));
+    }
+
+    // ── Category Daily Limit: per person, category and expense date ──
+
+    @Test
+    void submit_aboveTheDailyLimitTogetherWithEarlierClaims_isRefusedAndSaysWhatIsLeft() {
+        stubSubmit();
+        when(claimRepo.sumClaimedOnDate(eq(employeeUser.getId()), eq(1), eq(today()), any())).thenReturn(new BigDecimal("950.00"));
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> expenseService.submit(request("60.00", today()), actorEmail));
+
+        assertTrue(ex.getMessage().contains("daily limit for Travel is ₹1000.00"), ex.getMessage());
+        assertTrue(ex.getMessage().contains("at most ₹50.00 more"), ex.getMessage());
+        verify(claimRepo, never()).save(any());
+    }
+
+    @Test
+    void submit_exactlyUpToTheDailyLimit_orWithNoLimitSet_isAccepted() {
+        stubSubmit();
+        when(claimRepo.sumClaimedOnDate(any(), any(), any(), any())).thenReturn(new BigDecimal("950.00"));
+        assertEquals("SUBMITTED", expenseService.submit(request("50.00", today()), actorEmail).getStatus());
+
+        category.setDailyLimit(null);
+        category.setRequiresReceiptAbove(new BigDecimal("99999"));
+        assertEquals("SUBMITTED", expenseService.submit(request("50000.00", today()), actorEmail).getStatus());
+    }
+
+    @Test
+    void submit_dailyLimit_leavesOutRejectedClaims() {
+        stubSubmit();
+        expenseService.submit(request("50.00", today()), actorEmail);
+        verify(claimRepo).sumClaimedOnDate(any(), any(), any(),
+                argThat(s -> s.contains("MANAGER_REJECTED") && s.contains("FINAL_REJECTED") && !s.contains("SUBMITTED")));
+    }
+
+    @Test
+    void submit_expenseOlderThanAYear_isRefusedByTheServer() {
+        stubSubmit();
+        assertThrows(IllegalArgumentException.class, () -> expenseService.submit(request("50.00", today().minusDays(366)), actorEmail));
+        verify(claimRepo, never()).save(any());
+        assertEquals("SUBMITTED", expenseService.submit(request("50.00", today().minusDays(365)), actorEmail).getStatus());
+    }
+
+    @Test
+    void submit_passesTheCategorySecondApprovalAmountToTheRuleDecision() {
+        stubSubmit();
+        category.setSecondApprovalAbove(new BigDecimal("500.00"));
+        expenseService.submit(request("50.00", today()), actorEmail);
+        verify(approvalRuleEvaluationService).evaluateExpense(new BigDecimal("50.00"), new BigDecimal("500.00"));
+    }
+
+    // ── Who approves for someone without a manager ──
+
+    @Test
+    void submit_withoutAManager_goesToTheCompanyWideApprovers_neverTheClaimant() {
+        stubSubmit();
+        approvers("expenses", companyApproverId, employeeUser.getId());
+
+        expenseService.submit(request("50.00", today()), actorEmail);
+
+        verify(notificationService).send(eq(companyApproverId), eq("EXPENSE_SUBMITTED"), any(), any(), any());
+        verify(notificationService, never()).send(eq(employeeUser.getId()), any(), any(), any(), any());
+    }
+
+    @Test
+    void submit_whenOnlyTheClaimantCouldApprove_isRefusedInsteadOfWaitingForever() {
+        stubSubmit();
+        approvers("expenses", employeeUser.getId());
+        assertThrows(IllegalStateException.class, () -> expenseService.submit(request("50.00", today()), actorEmail));
+        verify(claimRepo, never()).save(any());
+    }
+
+    // ── Final stage: who is told, who may decide, who rejected ──
+
+    @Test
+    void managerApprove_tellsTheFinalApproversAClaimIsWaiting() {
+        User manager = userWith("manager@test.com", SeedMatrix.role("MANAGER"));
+        ExpenseClaim claim = claimInStatus("SUBMITTED", true);
+        claim.setApprovalStages("MANAGER,HR_ADMIN");
+        stubManagerOf(manager, claim.getEmployeeUserId());
+        stubFinalStage(manager, claim);
+
+        expenseService.managerApprove(claim.getId(), manager.getEmail());
+
+        verify(notificationService).send(eq(companyApproverId), eq("EXPENSE_SUBMITTED"), any(), contains("waiting for your approval"), contains("stage=FINAL"));
+    }
+
+    @Test
+    void finalApprove_onlySuperAdminsOwnClaimAtTheSuperAdminStage_canBeDecidedByAnotherCompanyWideApprover() {
+        User hr = hrAdminUser();
+        ExpenseClaim claim = threeStageClaimAwaiting("SUPER_ADMIN");
+        approvers("expenses_override", claim.getEmployeeUserId());
+        approvers("expenses", claim.getEmployeeUserId(), hr.getId());
+        stubFinalStage(hr, claim);
+
+        assertEquals("CLEARED_FOR_PAYROLL", expenseService.finalApprove(claim.getId(), hr.getEmail()).getStatus());
+    }
+
+    @Test
+    void finalApprove_sameApproverAsTheManagerStage_isAllowedOnlyWhenNobodyElseCould() {
+        User hr = hrAdminUser();
+        ExpenseClaim claim = claimInStatus("MANAGER_APPROVED", true);
+        claim.setManagerDecidedBy(hr.getId());
+        stubFinalStage(hr, claim);
+        approvers("expenses", hr.getId(), companyApproverId);
+        assertThrows(AccessDeniedException.class, () -> expenseService.finalApprove(claim.getId(), hr.getEmail()));
+
+        approvers("expenses", hr.getId(), claim.getEmployeeUserId());
+        assertEquals("CLEARED_FOR_PAYROLL", expenseService.finalApprove(claim.getId(), hr.getEmail()).getStatus());
+    }
+
+    @Test
+    void finalReject_byASuperAdmin_doesNotSayRejectedByHr() {
+        User sa = superAdminUser();
+        ExpenseClaim claim = threeStageClaimAwaiting("SUPER_ADMIN");
+        stubFinalStage(sa, claim);
+
+        expenseService.finalReject(claim.getId(), "Not covered", sa.getEmail());
+
+        verify(notificationService).send(eq(claim.getEmployeeUserId()), eq("EXPENSE_FINAL_REJECTED"), any(), contains("Super Admin"), any());
+    }
+
+    @Test
+    void pendingForFinalApprover_leavesOutTheCallersOwnClaims() {
+        User hr = hrAdminUser();
+        ExpenseClaim own = claimInStatus("SUBMITTED", true);
+        own.setEmployeeUserId(hr.getId());
+        ExpenseClaim someoneElses = claimInStatus("SUBMITTED", true);
+        when(userRepo.findByEmail(hr.getEmail())).thenReturn(Optional.of(hr));
+        when(claimRepo.findSummaryByStatusIn(any())).thenReturn(List.of(toSummary(own), toSummary(someoneElses)));
+
+        assertEquals(List.of(someoneElses.getId()),
+                expenseService.pendingForFinalApprover(hr.getEmail()).stream().map(ExpenseClaimResponse::getId).toList());
+    }
+
+    // ── A custom role used as an approval stage opens the Approval Center ──
+
+    @Test
+    void holdsExpenseStage_onlyForACustomRoleNamedInTheActiveRuleOrAWaitingClaim() {
+        User approver = userWith("fin@test.com", custom("CUSTOM_ROLES_ONLY"), SeedMatrix.role("EMPLOYEE"));
+        when(approvalRuleEvaluationService.activeExpenseStages()).thenReturn(List.of("MANAGER", "CUSTOM_ROLES_ONLY"));
+        assertTrue(expenseService.holdsExpenseStage(approver));
+
+        when(approvalRuleEvaluationService.activeExpenseStages()).thenReturn(List.of("MANAGER", "HR_ADMIN"));
+        assertFalse(expenseService.holdsExpenseStage(approver));
+        when(claimRepo.existsByStatusAndPendingFinalStageIn("MANAGER_APPROVED", List.of("CUSTOM_ROLES_ONLY"))).thenReturn(true);
+        assertTrue(expenseService.holdsExpenseStage(approver));
+
+        assertFalse(expenseService.holdsExpenseStage(hrAdminUser()), "a built-in role is not a custom stage");
     }
 }

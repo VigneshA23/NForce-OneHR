@@ -7,6 +7,7 @@ import { autoSizeColumns } from '../../lib/xlsxColumns';
 import { benchApi, BENCH_REASON_LABELS, CLOSE_REASON_LABELS, type AgingConfig, type AllocationOption, type BenchCloseReason, type BenchListRow } from '../../api/bench';
 import { skillsApi, type Skill } from '../../api/skills';
 import { skillMasterApi, type SkillMasterOption } from '../../api/talentMasterData';
+import { useCan } from '../../lib/access';
 import { toExportRows } from './benchExport';
 import { card, CardTitle, Empty, ErrorBox, ghostBtn, inputStyle, labelStyle, PersonCell, Pill, primaryBtn, td, th, todayLocal } from './ui';
 
@@ -75,6 +76,7 @@ function EndBenchPanel({ token, row, onDone, onCancel }: { token: string; row: B
 
 /** US-A04 aging filter + US-A08 skill search + US-A09 export of exactly what is on screen + US-A06 end. */
 export default function BenchListSection({ token }: { token: string }) {
+  const can = useCan();
   const [config, setConfig] = useState<AgingConfig | null>(null);
   const [taxonomy, setTaxonomy] = useState<Skill[]>([]);
   const [masterSkills, setMasterSkills] = useState<SkillMasterOption[]>([]);
@@ -201,7 +203,7 @@ export default function BenchListSection({ token }: { token: string }) {
                   <td style={td}>{r.agingBucket ? <Pill tone="info">{r.agingBucket}</Pill> : '-'}</td>
                   {selectedSkills.length > 0 && <td style={td}><Pill tone="ok">{r.matchScore}/{selectedSkills.length}</Pill></td>}
                   <td style={td}>{r.skills.length ? <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>{r.skills.map(sk => <span key={sk} className="nf-bn-chip is-static">{sk}</span>)}</div> : <span style={{ color: 'var(--txt-dim)' }}>-</span>}</td>
-                  <td style={{ ...td, textAlign: 'right' }}><button type="button" style={ghostBtn} onClick={() => setEnding(r)}>End bench</button></td>
+                  <td style={{ ...td, textAlign: 'right' }}>{can('bench', 'EDIT') && <button type="button" style={ghostBtn} onClick={() => setEnding(r)}>End bench</button>}</td>
                 </tr>
               ))}
             </tbody>

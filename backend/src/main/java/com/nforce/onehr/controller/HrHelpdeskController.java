@@ -82,6 +82,12 @@ public class HrHelpdeskController {
         return helpdeskService.updateStatus(id, req, principal.getName());
     }
 
+    @PutMapping("/{id}/priority")
+    @PreAuthorize("hasAuthority('helpdesk:EDIT:ALL')")
+    public TicketDetailDto updatePriority(@PathVariable UUID id, @RequestBody java.util.Map<String, String> req, Principal principal) {
+        return helpdeskService.updatePriority(id, req.get("priority"), principal.getName());
+    }
+
     @PutMapping("/{id}/assign")
     @PreAuthorize("hasAuthority('helpdesk:EDIT:ALL')")
     public TicketDetailDto assign(@PathVariable UUID id,

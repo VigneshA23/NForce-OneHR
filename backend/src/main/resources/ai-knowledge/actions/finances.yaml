@@ -1,0 +1,794 @@
+# My Finances (every employee) and Employee Finances (the admin console).
+#
+# Written from the screens MyFinancesPage, MyPayPanels, MyTaxPanels, FinanceAdminPage and the profile
+# Identity & Statutory form, and from MyFinancesService, PayslipService, MyTaxProfileService,
+# TaxDeclarationService, PreviousIncomeService, TaxFormsService, TaxConfigService,
+# EmployeeFinancialDetailsService and ProfileChangeRequestService.
+#
+# The assistant has no live pay, tax or bank data. These units say where a person sees their own figures.
+
+knowledge:
+
+  # ---------------------------------------------------------------- My Finances, everyone
+
+  - knowledgeId: action.finance.my-finances
+    type: PAGE
+    module: finance
+    pageId: myfinances
+    actionId: finance.view-own
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: My Finances and where to see your pay
+    synonyms:
+      - what is my salary
+      - how much do I earn
+      - where can I see my pay
+      - show my CTC
+      - my pay details
+      - what is my net salary this month
+      - my finances page
+      - no payroll record linked to this account
+    body: |
+      Your own pay and tax information is on My Finances, in the sidebar under Finance. The
+      assistant cannot read salary, payslip, tax or bank figures, so open the page to see the
+      numbers.
+
+      The page has three tabs:
+      - Summary: your latest payslip period, current CTC, salary structure, tax regime, bank
+        details, statutory details (PF, ESI, professional tax) and identity documents.
+      - My Pay: My Salary (current pay and every revision), Payslips, and Income Tax.
+      - Manage Tax: Declaration, Previous Income, Forms, Tax Filing and Tax Saving Investment.
+
+      It always shows your own data only, whatever your role. A manager cannot see the salary or
+      payslips of the people who report to them.
+
+      If the whole page says "No payroll record linked to this account", no salary has been set up
+      for you yet, there is no salary history and no payslip has been released. The tabs appear once
+      payroll details exist. If you think they should already be there, contact HR.
+
+      If only the Payroll Summary card says no payroll has been processed, your salary is set up but
+      no payslip has been released to you yet.
+
+      Former employees who still have a sign-in keep My Finances and their exit page, and nothing
+      else. The buttons that lead to My Profile or My Documents do not work for them.
+
+  - knowledgeId: action.finance.statutory-details
+    type: FAQ
+    module: finance
+    pageId: myfinances
+    version: 2
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: PF, ESI, UAN, PAN and identity details on My Finances
+    synonyms:
+      - my UAN number
+      - my PF number
+      - why is ESI not eligible
+      - PAN not verified
+      - no verified PAN on file
+      - update my PAN
+      - higher tax rate because of PAN
+      - correct my UAN
+    body: |
+      These details are on My Finances > Summary, in the Statutory Information and Identity
+      Information cards.
+
+      PF. The card shows whether PF is enabled, your PF number, your UAN and your PF join date. N/A
+      means the detail is not on file.
+
+      ESI. "Not Eligible" means your monthly pay is above the ESI wage limit set by your
+      organisation. Otherwise the card shows your ESI number.
+
+      You cannot change UAN, PF, ESI or professional tax details yourself. My Profile shows them as
+      view only. Ask HR or your payroll team to correct them.
+
+      PAN. The number and the document are two separate things:
+      - To enter or correct the number, go to My Profile > Profile > Identity & Statutory, edit, and
+        fill in Replace PAN. HR has to approve it before it takes effect.
+      - To have it verified, choose Upload documents in Identity Information. It opens your documents
+        page, where you upload the PAN document. HR then verifies or rejects it.
+
+      Until a PAN document is verified the card warns "No verified PAN on file. Tax may be deducted at
+      a higher rate (Section 206AA)."
+
+      The status next to an identity document is one of: not uploaded, pending verification, verified,
+      rejected or withdrawn. If it was rejected, upload a corrected document.
+
+      Your PAN also matters for downloads. Form 130 cannot be produced without it.
+
+  - knowledgeId: action.finance.salary-revisions
+    type: ACTION
+    module: finance
+    pageId: myfinances
+    actionId: finance.view-salary
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Your salary breakdown and revisions
+    synonyms:
+      - salary breakup
+      - my salary structure
+      - basic and HRA amount
+      - salary hike history
+      - when was my last increment
+      - my revised salary
+      - salary revision not showing
+    body: |
+      Open My Finances > My Pay > My Salary.
+
+      At the top you see your current compensation per year and your pay cycle (the day of the month
+      it starts and ends). Below is the Salary Timeline, with every revision on record. The one in
+      force today is marked CURRENT. A revision that already has a future date is listed too, before it
+      takes effect.
+
+      To see the components, choose View Salary Breakdown on a revision. It lists each component, such
+      as basic pay or allowances, per month and per year. It shows earnings only. Deductions for a
+      particular month are on that month's payslip.
+
+      "No salary revisions yet" means no salary has been recorded for you.
+
+      The page is read-only. You cannot ask for a correction from it. If a figure or date looks wrong,
+      raise a ticket with HR from Help & Guidance.
+
+      Your manager cannot see this page for you. The assistant cannot read these figures either.
+
+  - knowledgeId: action.finance.payslips
+    type: ACTION
+    module: finance
+    pageId: myfinances
+    actionId: finance.download-payslip
+    version: 2
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Viewing and downloading payslips
+    synonyms:
+      - download my payslip
+      - salary slip
+      - where is my payslip
+      - payslip not showing for this month
+      - payslip PDF password
+      - pay stub
+      - cannot open payslip
+      - payslips for last year
+    body: |
+      1. Open My Finances > My Pay > Payslips.
+      2. Pick the year, then the month.
+      3. Read the payslip on screen. It shows earnings, contributions, taxes and deductions, year to
+         date amounts and the net salary payable.
+      4. Choose Download Payslip to save it as a PDF.
+
+      View payslip on the Summary tab opens the latest one.
+
+      Why a month is missing. A payslip appears only after payroll for that month has been locked and
+      the payroll team has released payslips to the portal. Being paid does not by itself make it
+      appear. "No payslips available yet" means none has been released to you. OneHR does not send a
+      notification when one is released, although the payroll team may also email it.
+
+      The month name is the month in which the pay cycle ends. If your cycle runs from the 26th to the
+      25th, the days from 26 May to 25 June are on the June payslip.
+
+      If the PDF asks for a password, enter your PAN in capital letters. Your organisation chooses for
+      each pay group whether payslips are protected, so some PDFs open without a password.
+      If they are protected and your PAN is not on file, there is no PDF to download: ask HR to add your
+      PAN. You can still read the payslip on screen.
+
+      Only you and people with payroll access can open your payslip. Managers cannot see payslips of
+      their team.
+
+      If an amount looks wrong, for example loss-of-pay days you did not expect, first check your
+      attendance and leave for that pay cycle, then raise a ticket with HR from Help & Guidance.
+
+  - knowledgeId: action.finance.income-tax
+    type: FAQ
+    module: finance
+    pageId: myfinances
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Reading the Income Tax page
+    synonyms:
+      - how is my tax calculated
+      - how much tax do I have to pay
+      - remaining tax
+      - TDS this year
+      - tax projection
+      - taxable income
+      - tax slabs not set up
+      - why is my tax so high
+    body: |
+      Open My Finances > My Pay > Income Tax and choose the financial year. The current and the
+      previous year are available.
+
+      The tiles at the top show net taxable income, gross income tax, surcharge and cess, net tax
+      payable, tax paid till now and remaining tax. Below them is the working:
+      - Gross earnings, month by month. Past months are actual and later months are projected.
+      - Taxable income after the standard deduction and your deductions.
+      - Tax by slab, then rebate and cess.
+      - Tax deducted month by month, with the remaining tax spread over the months left.
+
+      It is an estimate, not a final tax bill. The projection assumes your current pay continues, so
+      it leaves out future bonuses and salary revisions.
+
+      What changes the figures:
+      - Your tax regime. Most investment deductions count only under the Old Regime.
+      - Your declarations, and later the proof decisions on them.
+      - Income from a previous employer in the same year, but only after it has been approved.
+
+      "Tax slabs for this year are not set up yet" means an administrator still has to enter the slabs
+      for that financial year and regime. No tax can be worked out until then.
+
+      The assistant cannot read or calculate your tax figures. It can only explain the page. For
+      advice on your own tax position, ask your payroll team or a tax adviser.
+
+  - knowledgeId: action.finance.tax-regime
+    type: ACTION
+    module: finance
+    pageId: myfinances
+    actionId: finance.choose-regime
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Choosing the old or new tax regime
+    synonyms:
+      - switch tax regime
+      - change to old regime
+      - new regime or old regime
+      - why can't I change my tax regime
+      - tax regime window closed
+      - opt out of new regime
+      - which regime am I in
+    body: |
+      Your regime is on My Finances > Summary, in the Change in tax regime card. If you have never
+      chosen, you are on the New Regime by default.
+
+      To change it:
+      1. Choose View & Update on the card. The button is there only while you are allowed to change.
+      2. Pick New Regime or Old Regime.
+      3. Save. It applies immediately. No approval is needed.
+
+      You can change it when any one of these is true:
+      - The organisation's tax regime window is open. The card shows the last date.
+      - You joined recently. New joiners get a limited number of days, 30 by default, and your
+        organisation can set a final cut-off date as well.
+      - An administrator has unlocked it for you. That works for one change only.
+
+      What the messages mean:
+      - "Your tax regime is set by the payroll admin. This is read-only." Your organisation does not
+        let employees choose.
+      - "The window for changing your tax regime is closed. This is read-only." You are outside the
+        dates. Ask your payroll team whether they can unlock it for you.
+
+      The regime decides what you can declare. Under the New Regime, 80C, other deductions, tax saving
+      allowances and house property show "Not applicable under the New Regime." Only income from other
+      sources can still be declared.
+
+      Which regime is better depends on your own income and investments. The assistant cannot work
+      that out for you.
+
+  - knowledgeId: action.finance.tax-declaration
+    type: ACTION
+    module: finance
+    pageId: myfinances
+    actionId: finance.declare-investments
+    version: 2
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Declaring investments and deductions for tax
+    synonyms:
+      - investment declaration
+      - declare 80C
+      - add PPF or ELSS or LIC
+      - declare rent or home loan
+      - IT declaration
+      - declaration window closed
+      - declaration waiting for approval
+      - missed the declaration deadline
+      - edit my tax declaration
+    body: |
+      1. Open My Finances > Manage Tax > Declaration and check the financial year.
+      2. Find the category: 1.5 Lac Deductions (80C), Other Deductions, Tax Saving Allowances, House
+         Property, or Income & TDS/TCS from Other Sources.
+      3. Choose + Add, enter a name (for example PPF, ELSS or LIC) and the amount, and save.
+
+      Use Edit or Delete on an entry to change it. Under the New Regime only income from other sources
+      can be declared.
+
+      When you can declare. The Investment Declaration card shows OPEN or CLOSED and the end date. You
+      can add or change entries while it is open. New joiners can also declare for a limited number of
+      days after joining, 30 by default. When it is closed you see "Window closed. Your declarations
+      are read-only."
+
+      Late declarations. Your organisation can allow them after the cut-off. The page then warns that
+      the cut-off has passed and that the declaration may need approval before it counts.
+
+      Statuses you may see:
+      - Waiting for approval: not counted in your tax yet.
+      - Change waiting for approval, or deletion waiting for approval: the old value still counts.
+      - Not approved: not counted. The reviewer's comment is shown on the entry. Edit it to send it again.
+
+      You are notified when an entry is approved or rejected.
+
+      When it affects your tax. Entries made after the monthly cut-off day count from the next month.
+      The Investment Declaration card shows the day your organisation set, and the entry shows the month it counts from.
+
+      Limits used in the calculation: up to 1.5 lakh in total for 80C and up to 2 lakh for house
+      property, even if you declare more.
+
+      After declaring, upload proof for each entry. If an entry was already accepted and you edit it,
+      the proof has to be reviewed again.
+
+  - knowledgeId: action.finance.tax-proofs
+    type: ACTION
+    module: finance
+    pageId: myfinances
+    actionId: finance.upload-proof
+    version: 2
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Uploading proof for your tax declarations
+    synonyms:
+      - upload investment proof
+      - submit rent receipts
+      - proof submission window
+      - proof rejected
+      - partly accepted proof
+      - proof pending
+      - upload LIC receipt
+      - delete a proof I uploaded
+    body: |
+      1. Open My Finances > Manage Tax > Declaration.
+      2. Check that the Proof Submission card says OPEN.
+      3. On the entry, choose Upload proof and pick the file. Each file can be up to 5 MB.
+
+      You can upload more than one file for an entry. The paperclip lists what you have uploaded. A
+      proof cannot be deleted from the page. If you picked the wrong file, upload the right one as
+      well before the window closes.
+
+      Proof statuses:
+      - No proof: nothing uploaded yet.
+      - Proof pending: uploaded and waiting for review.
+      - Accepted: the full amount counts.
+      - Partly accepted: only the accepted amount counts.
+      - Rejected: the entry counts as zero.
+
+      A reviewer has to give a comment when a proof is rejected or only partly accepted. The comment is
+      shown next to the entry, and you get a notification with the decision. After a rejection you can
+      upload another file while the window is open, and the proof goes back to pending.
+
+      How it affects your tax. While a proof is undecided, the declared amount is used. By default your
+      organisation requires proofs: once the proof window has closed, an entry that has not been
+      accepted counts as zero, which can increase the tax taken in the remaining months.
+
+      Proofs are reviewed by administrators of Employee Finances, by default Super Admins. Your manager
+      does not see them.
+
+      If your organisation does not require proofs, you can upload them even after the window has closed.
+      If proofs are required and the window has closed, you cannot upload one yourself. Contact HR or your
+      payroll team.
+
+  - knowledgeId: action.finance.previous-income
+    type: ACTION
+    module: finance
+    pageId: myfinances
+    actionId: finance.previous-income
+    version: 2
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Adding income from a previous employer
+    synonyms:
+      - previous employment income
+      - I joined mid year how do I add old salary
+      - previous employer tax
+      - form 12B details
+      - income from last company
+      - previous income pending approval
+    body: |
+      If you joined during the financial year, add what your previous employer paid and deducted, so
+      that your tax for the year is worked out on the full income.
+
+      1. Open My Finances > Manage Tax > Previous Income.
+      2. Fill in each month from April up to the month you joined: gross, basic, HRA, employee PF,
+         ESI, professional tax, income tax deducted and so on. The grid shows six months at a time.
+      3. Choose Submit for approval.
+
+      Each month then has a status:
+      - Not submitted: nothing sent yet.
+      - Pending approval: waiting for an administrator.
+      - Approved: counted in your Income Tax page.
+
+      Only approved months count. If you edit an approved month it goes back to pending approval and
+      stops counting until it is approved again. Amounts cannot be negative.
+
+      The people who manage Employee Finances are notified when you submit, and you are notified when it
+      is approved. Contact your payroll team if it stays pending.
+
+      "This section doesn't apply: you joined at the start of this financial year." means there are no
+      earlier months to enter.
+
+      There is no closing window for this section.
+
+  - knowledgeId: action.finance.tax-forms
+    type: ACTION
+    module: finance
+    pageId: myfinances
+    actionId: finance.download-tax-form
+    version: 2
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Form 130 (Form 16) and Form 124 (Form 12BB)
+    synonyms:
+      - download form 16
+      - where is my form 16
+      - form 130
+      - form 124
+      - form 12BB
+      - form 16 password
+      - form 130 not available
+      - tax certificate
+    body: |
+      Open My Finances > Manage Tax > Forms.
+
+      Form 130, formerly Form 16, is your yearly tax certificate.
+      - Pick the financial year and choose Download.
+      - It cannot be downloaded until an administrator publishes it for that year. Until then the page
+        says it isn't available yet. You are notified when it is published.
+      - The PDF is password protected. The password is your PAN in capital letters.
+      - If your PAN is missing you get "There is no PAN on file, so Form 130 cannot be locked." Add it on My
+        Profile > Profile > Identity & Statutory, under Replace PAN, and try again once HR has approved it.
+
+      Form 124, formerly Form 12BB, is the statement of the investments you have declared for the
+      current financial year. You can download it at any time. It reflects your current declarations,
+      so update those first if something is missing.
+
+      The File ITR link on this page takes you to the Tax Filing tab.
+
+      Nobody can publish Form 130 for just one person. It is published for a whole financial year at
+      once.
+
+  - knowledgeId: action.finance.tax-filing-partners
+    type: ACTION
+    module: finance
+    pageId: myfinances
+    actionId: finance.file-return
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Filing your tax return and tax saving partners
+    synonyms:
+      - file my ITR
+      - ITR due date
+      - income tax return
+      - tax filing partner
+      - tax saving investment options
+      - invest to save tax
+      - no partners are available
+    body: |
+      OneHR does not file your income tax return. It links to partner sites chosen by your
+      organisation.
+
+      - My Finances > Manage Tax > Tax Filing shows the ITR due date, or says it has not been announced,
+        and lists filing partners. File now opens the partner's site.
+      - My Finances > Manage Tax > Tax Saving Investment lists investment partners. Invest now opens the
+        partner's site.
+
+      Each partner opens in a new browser tab. OneHR does not send your details to the partner, so you
+      sign up and enter your information there yourself. Some partners show a coupon code or steps to
+      follow.
+
+      Before filing, download your Form 130 from the Forms tab once it is published.
+
+      An investment made through a partner is not added to OneHR automatically. Add it under
+      Declaration and upload the proof while those windows are open.
+
+      "No partners are available right now" means your organisation has not switched any on.
+
+  # ---------------------------------------------------------------- HR and bank details
+
+  - knowledgeId: action.finance.hr-edit-bank
+    type: FAQ
+    module: finance
+    pageId: approvals
+    version: 1
+    audience: [HR, ADMIN]
+    title: Can HR change an employee's bank details for them
+    synonyms:
+      - can HR edit an employee's bank account
+      - employee gave me their new account number
+      - fix wrong bank details for someone
+      - HR admin cannot open employee finances
+      - update bank details on behalf of employee
+      - where can I see an employee's bank details
+    body: |
+      There are two ways an employee's bank details change.
+
+      The employee does it. They edit Identity & Statutory on My Profile, and an HR Admin or Super Admin approves the
+      change in the Approval Center. This is the normal way, and the only one an HR Admin takes part in by default.
+
+      An administrator does it on Employee Finances, under Bank & Statutory. The change applies immediately, with no approval
+      step, and is recorded in the audit history. This also covers what employees cannot change themselves: UAN, PF, ESI and
+      professional tax details.
+
+      Employee Finances needs the Employee Finances permission and the Payroll permissions. By default only Super Admins hold
+      them, so an HR Admin does not see the page. If you need to correct someone's details and cannot open it, ask the
+      employee to submit the change, or ask a Super Admin.
+
+      Do not change a bank account on the strength of a message alone. Check with the employee first, because the next salary
+      goes to whatever is on record.
+
+  # ---------------------------------------------------------------- Employee Finances console
+
+  - knowledgeId: action.finance-admin.overview
+    type: PAGE
+    module: finance
+    pageId: finances
+    actionId: finance.admin
+    version: 2
+    audience: [ADMIN]
+    title: The Employee Finances console
+    synonyms:
+      - employee finances page
+      - see an employee's salary
+      - finance admin
+      - view someone's payslip
+      - who can open employee finances
+      - employee tax details admin
+    body: |
+      Employee Finances is in the sidebar under Finance. It has four tabs:
+      - Employee Finances: pick an employee and see their bank and statutory details, salary, payslips,
+        income tax, declarations, previous income and forms.
+      - Proof Queue: declarations waiting for approval, and proofs waiting for review.
+      - Configuration: tax settings, windows, Form 130, ITR due date, partners and tax slabs.
+      - Audit Log: finance changes.
+
+      Who can open it. It needs the Employee Finances configure permission. By default only Super Admins
+      hold it, not HR Admins. It can be given to a custom role on Roles & Permissions. The bank and
+      statutory details and the missing bank details list also need the Payroll permissions, so a role
+      with Employee Finances alone does not see those parts. An Account Owner can put payroll and finance
+      permissions behind a fence, and a Super Admin may then lose access.
+
+      What you can do for an employee here:
+      - Edit bank and statutory details.
+      - Set the tax regime, or unlock it for one change.
+      - Add, edit or delete declarations, even when the windows are closed.
+      - Enter or approve previous income.
+      - Download Form 130 and Form 124.
+
+      What you cannot do here:
+      - Change a salary. That is done on Payroll Setup.
+      - Release or email payslips. That is done on Payroll Runs. Payslips here are a preview only.
+      - Upload a proof for an employee. Employees upload their own.
+
+  - knowledgeId: action.finance-admin.bank-details
+    type: ACTION
+    module: finance
+    pageId: finances
+    actionId: finance.admin-edit-bank
+    version: 2
+    audience: [ADMIN]
+    title: Editing an employee's bank and statutory details
+    synonyms:
+      - missing bank details
+      - which employees have no bank account
+      - edit employee PAN
+      - update employee UAN
+      - change an employee's bank account
+      - enable PF for employee
+      - who viewed bank details
+      - unmasked bank details audit
+    body: |
+      1. Open Employee Finances and stay on the Employee Finances tab.
+      2. Pick the employee. Bank & Statutory opens first.
+      3. Edit the fields and choose Save. You see "Saved. The change is logged."
+
+      The change applies immediately. There is no approval step and the employee is not asked to
+      confirm.
+
+      Format rules:
+      - Account number: 9 to 18 digits.
+      - IFSC: 11 characters, with a zero as the fifth.
+      - PAN: five letters, four digits, one letter.
+      - UAN: 12 digits.
+      - ESI number: 10 to 17 digits. It is required when ESI is enabled.
+      - PF number: required when PF is enabled.
+
+      Finding gaps. The Missing bank details list on the same tab names every employee without an account
+      number, a bank name or an IFSC. The All employees list marks them "Bank details missing". These
+      lists show names only, not values.
+
+      What is audited. Opening Bank & Statutory shows full, unmasked values, so each opening is recorded
+      in Audit & Security as sensitive data viewed: who looked, at whom, and which fields, but never
+      the values. The Financial Information report records one entry for each employee in it. Saving a
+      change is recorded too, with account number and PAN masked.
+
+      The Audit Log tab on this page lists the changes. To see who looked, filter it by employee or by the
+      sensitive data viewed action. Views are left out of the unfiltered list. They are in Audit & Security too.
+
+  - knowledgeId: action.finance-admin.review-proofs
+    type: ACTION
+    module: finance
+    pageId: finances
+    actionId: finance.review-proofs
+    version: 1
+    audience: [ADMIN]
+    title: Reviewing tax proofs and late declarations
+    synonyms:
+      - proof queue
+      - verify investment proofs
+      - accept proof
+      - partly accept proof
+      - approve late declaration
+      - reject tax proof
+      - declarations waiting for approval
+    body: |
+      Open Employee Finances > Proof Queue.
+
+      Proofs:
+      1. Filter by employee, category or status. The list starts with pending proofs.
+      2. Open the uploaded file and compare it with the declared amount.
+      3. Choose a decision:
+         - Accept: the full declared amount counts.
+         - Accept partly: enter an amount above zero and below the declared amount. Only that counts.
+         - Reject: the entry counts as zero.
+      A comment is required for Accept partly and Reject.
+
+      Declarations waiting for approval. This card appears above the proofs only when there is something
+      in it. It holds late declarations, and changes to earlier ones, when your settings say they need
+      approval. Choose Approve or Reject. A comment is required to reject. Until you decide, a new entry
+      does not count, and for a changed entry the old value counts.
+
+      Rules:
+      - You cannot decide your own. Another Super Admin must review your proofs and declarations.
+      - If an employee edits an accepted entry, its proof decision is cleared and it needs review again.
+      - By default proofs are required, so an entry still undecided when the proof window closes counts as
+        zero. Clear the queue in time.
+
+      The employee gets a notification for each decision. Emails are sent only if reminder emails are
+      switched on in Configuration.
+
+  - knowledgeId: action.finance-admin.act-for-employee
+    type: ACTION
+    module: finance
+    pageId: finances
+    actionId: finance.admin-edit-tax
+    version: 2
+    audience: [ADMIN]
+    title: Changing an employee's regime, declarations or previous income
+    synonyms:
+      - unlock tax regime for employee
+      - set regime for employee
+      - employee missed declaration window
+      - add declaration on behalf
+      - approve previous employer income
+      - enter previous income for employee
+    body: |
+      Open Employee Finances, pick the employee, and use the tabs under their name.
+
+      Tax regime, on Bank & Statutory:
+      - Unlock tax regime change lets the employee choose once, even if the window is closed. The unlock is
+        used up as soon as they change it.
+      - Set New Regime or Set Old Regime changes it for them straight away.
+
+      Unlocking does not help if your settings do not let employees choose a regime at all. In that case set
+      it for them.
+
+      Declarations. You can add, edit and delete entries whatever the windows say. Each change is logged. You
+      cannot upload a proof for them, and their proof files are opened from the Proof Queue, not from here. An
+      employee who missed the proof window needs you to reopen the Proof Submission window for everyone, in
+      Configuration. There is no way to open it for one person.
+
+      Previous Income:
+      - Months the employee submitted show as pending. Check them and choose Approve pending months. It approves
+        all pending months for that year at once.
+      - You can also type the figures and choose Save. Your own entries are approved immediately.
+
+      You are notified when an employee submits previous income, and the employee is notified when you approve it.
+      There is no reject button. If
+      a figure is wrong, correct it yourself or ask the employee to edit it.
+
+  - knowledgeId: action.finance-admin.windows-and-settings
+    type: ACTION
+    module: finance
+    pageId: finances
+    actionId: finance.configure-tax
+    version: 1
+    audience: [ADMIN]
+    title: Tax windows and declaration settings
+    synonyms:
+      - open declaration window
+      - close proof submission
+      - set tax regime window
+      - allow late declarations
+      - monthly cut-off day for TDS
+      - new joiner declaration days
+      - require proofs setting
+      - tax reminder emails
+    body: |
+      Open Employee Finances > Configuration.
+
+      Windows. There are three: Investment Declaration, Proof Submission and Tax Regime Change. For each, set the
+      Opens and Closes dates and choose Save. The closing date cannot be before the opening date. Employees are not
+      notified just because you changed a window. The Tax Regime Change window is for existing employees; new joiners
+      have their own rule.
+
+      Tax and deduction settings, saved with Save settings. Defaults are in brackets:
+      - Monthly cut-off day, from 1 to 28 (22). Declarations made later in the month count from the next month.
+      - How many days new joiners can declare (30), and an optional final cut-off date.
+      - Require approval for changes made before the cut-off (off).
+      - Allow declarations after the cut-off (off), and require approval for them (on).
+      - Send reminder emails (off).
+      - Employees must submit proof (on). When on, anything not accepted by the end of the proof window counts as
+        zero.
+      - Allow employees to choose the regime, and how many days new joiners have to choose (30).
+      - Whether professional tax applies.
+
+      Reminders, when switched on: employees are reminded 7 days and 1 day before the declaration cut-off and 2 days
+      before the monthly cut-off. Super Admins get a daily notice while items are waiting for review.
+
+      Changes affect everyone in the organisation. Windows cannot be opened for a single employee, except the tax
+      regime, which can be unlocked from that employee's Bank & Statutory tab.
+
+  - knowledgeId: action.finance-admin.publish-form130
+    type: ACTION
+    module: finance
+    pageId: finances
+    actionId: finance.publish-form130
+    version: 2
+    audience: [ADMIN]
+    title: Publishing Form 130, the ITR due date, partners and tax slabs
+    synonyms:
+      - publish form 16
+      - release form 130
+      - set ITR due date
+      - add tax filing partner
+      - set up tax slabs
+      - change income tax slabs
+      - unpublish form 130
+      - standard deduction setting
+    body: |
+      All of these are on Employee Finances > Configuration.
+
+      Form 130 (formerly Form 16):
+      1. Pick the financial year.
+      2. Check how many employees are ready and how many have no PAN. Someone without a PAN cannot download the form
+         until one is added.
+      3. Choose Publish Form 130 and notify. Employees can download it and are notified.
+      Publish again and notify sends the notice again. It cannot be unpublished, so check pay and tax data first.
+
+      ITR due date. Enter it for the year and choose Save due date. Employees see it on Tax Filing.
+
+      Tax filing and tax saving partners:
+      1. Choose + Add partner.
+      2. Enter the name and a link that starts with https. You can add steps, a coupon and mark it as featured.
+      3. Save, then turn it on. Use Turn off, Edit or Delete later.
+      Partners open in a new tab and receive no employee data. While none is turned on, employees still see the two
+      partner tabs, with a note that no partners are available.
+
+      Tax slabs and rebate:
+      1. Pick the financial year (next, current or previous) and the regime.
+      2. Enter the standard deduction, the rebate limit and maximum, the cess and the slabs. Slabs must start at zero,
+         follow each other without gaps, and only the last one can have no upper limit.
+      3. Save. It applies to the next calculation.
+      Surcharge cannot be edited here. If slabs are missing for a year, employees see that tax slabs are not set up yet.
+
+  - knowledgeId: action.finance-admin.audit-log
+    type: FAQ
+    module: finance
+    pageId: finances
+    version: 2
+    audience: [ADMIN]
+    title: The finance Audit Log
+    synonyms:
+      - finance audit log
+      - who changed bank details
+      - who published form 130
+      - who approved previous income
+      - who changed tax slabs
+      - finance change history
+    body: |
+      Open Employee Finances > Audit Log. It shows the latest 200 finance changes and can be filtered by action and
+      by employee.
+
+      It includes:
+      - Bank and statutory details updated.
+      - Identity and other documents verified or rejected.
+      - Tax regime changed by the employee, set by an administrator, or unlocked for the employee.
+      - Declaration, proof and regime windows changed.
+      - Declarations edited by an administrator, approvals of late or changed declarations, and proof decisions.
+      - Previous income entered or approved.
+      - Form 130 published, and changes to the tax and deduction settings, partners, tax slabs and the ITR due date.
+
+      Who viewed unmasked bank or ID details is listed when you filter by an employee or by that action. Views are left
+      out of the unfiltered list, because there are many of them.
+
+      Account numbers and PAN are masked in the entries, so the log shows that a value changed, not the full value.
+      Entries cannot be edited or deleted.

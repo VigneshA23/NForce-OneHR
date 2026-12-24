@@ -228,10 +228,12 @@ public class RegularizationService {
         LocalDateTime monthStart = today.withDayOfMonth(1).atStartOfDay();
         int usedCount = (int) regularizationRepository.countByEmployeeUserIdAndStatusNotAndCreatedAtBetween(
                 actor.getId(), "REJECTED", monthStart, monthStart.plusMonths(1));
-        return new RegularizationBalance(usedCount, monthlyLimit, Math.max(0, monthlyLimit - usedCount), isSuperAdmin);
+        return new RegularizationBalance(usedCount, monthlyLimit, Math.max(0, monthlyLimit - usedCount), isSuperAdmin,
+                employeeLookbackDays);
     }
 
-    public record RegularizationBalance(int usedCount, int limitCount, int remainingCount, boolean unlimited) {}
+    /** {@code lookbackDays}: how many days back a request may go, today included; like the count, it does not apply when {@code unlimited}. */
+    public record RegularizationBalance(int usedCount, int limitCount, int remainingCount, boolean unlimited, int lookbackDays) {}
 
     /**
      * Edit a still-pending request. Only the submitting employee may edit, and only while

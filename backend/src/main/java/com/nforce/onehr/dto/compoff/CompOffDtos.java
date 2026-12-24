@@ -20,7 +20,7 @@ public final class CompOffDtos {
                               int minMinutesFullDay, int validityDays, boolean requireCreditApproval,
                               boolean allowPartialDay, int expiryNoticeDays, LocalDateTime updatedAt) {}
 
-    /** Eligibility rules, thresholds and validity - HR/Admin (leave_configuration:CONFIGURE). Never touches the OT/Comp-Off switch. */
+    /** Eligibility rules, thresholds and validity - Super Admin (compensation_policy:CONFIGURE). Never touches the OT/Comp-Off switch. */
     public record UpdateRulesRequest(
             boolean eligibleWeeklyOff,
             boolean eligibleHoliday,
@@ -44,9 +44,14 @@ public final class CompOffDtos {
 
     public record DetectResult(int created, int autoCredited, int unchanged, List<SkippedRecord> skipped) {}
 
+    /** {@code overtimeBlocked} / {@code compOffBlocked}: on an undecided day, why that option can't be chosen (null = it can). */
     public record ClaimDto(UUID id, UUID employeeUserId, String employeeCode, String employeeName, LocalDate workDate,
                            String dayType, int workedMinutes, int eligibleMinutes, BigDecimal creditDays,
-                           String choice, String creditStatus, LocalDate expiresOn) {}
+                           String choice, String creditStatus, LocalDate expiresOn,
+                           String overtimeBlocked, String compOffBlocked) {}
+
+    /** One employee in the balance-adjustment list. */
+    public record EmployeeOption(UUID employeeUserId, String employeeCode, String employeeName) {}
 
     public record ChooseRequest(@NotNull @Pattern(regexp = "OT|COMP_OFF") String choice) {}
 

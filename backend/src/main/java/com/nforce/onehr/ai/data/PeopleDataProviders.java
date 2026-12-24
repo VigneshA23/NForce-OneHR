@@ -7,10 +7,12 @@ import com.nforce.onehr.dto.EmployeeResponse;
 import com.nforce.onehr.entity.Employee;
 import com.nforce.onehr.repository.EmployeeRepository;
 import com.nforce.onehr.service.EmployeeService;
+import com.nforce.onehr.service.ProbationService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -78,6 +80,7 @@ public final class PeopleDataProviders {
             line(out, "Employment type", e.getEmploymentType());
             line(out, "Work mode", e.getWorkMode());
             line(out, "Joining date", e.getJoiningDate() != null ? e.getJoiningDate().toString() : null);
+            line(out, "Probation status", probation(ProbationService.status(e, LocalDate.now())));
             line(out, "Probation end date", e.getProbationEndDate() != null ? e.getProbationEndDate().toString() : null);
             line(out, "Confirmation date", e.getConfirmationDate() != null ? e.getConfirmationDate().toString() : null);
 
@@ -86,6 +89,16 @@ public final class PeopleDataProviders {
                     .append(manager != null ? manager.getFullName() + " (" + manager.getEmail() + ")" : "none assigned")
                     .append('\n');
             return Optional.of(out.toString().stripTrailing());
+        }
+
+        private static String probation(ProbationService.Status status) {
+            return switch (status) {
+                case NOT_APPLICABLE -> "no probation period on record";
+                case ON_PROBATION -> "on probation";
+                case EXTENDED -> "on probation (extended)";
+                case OVERDUE -> "probation end date has passed, awaiting HR's confirmation";
+                case CONFIRMED -> "confirmed";
+            };
         }
 
         private static void line(StringBuilder out, String label, String value) {
@@ -276,7 +289,7 @@ public final class PeopleDataProviders {
             List<BirthdayEntryDto> today = all.stream().filter(BirthdayEntryDto::isToday).toList();
             List<BirthdayEntryDto> soon = all.stream()
                     .filter(b -> !b.isToday() && b.getDaysUntil() <= WINDOW_DAYS)
-                    .sorted((a, b) -> Integer.compare(b.getDaysUntil(), a.getDaysUntil()))
+                    .sorted((a, b) -> Integer.compare(a.getDaysUntil(), b.getDaysUntil()))
                     .toList();
             if (today.isEmpty() && soon.isEmpty()) return Optional.of("No birthdays today or in the next 7 days.");
 

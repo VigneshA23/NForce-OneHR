@@ -7,7 +7,7 @@ import {
   CalendarDays, Wallet, FileText, HelpCircle, Star, Shield, UserPlus, KeyRound,
   ClipboardCheck, XCircle, Clock, Loader2, Users, Cake, Tag, Flag, MailOpen, CalendarClock, MousePointerClick,
 } from 'lucide-react';
-import { notificationsApi, type NotificationItem } from '../api/notifications';
+import { notificationsApi, type NotificationFilters, type NotificationItem } from '../api/notifications';
 import { useAuthStore } from '../store/authStore';
 import {
   getCategory, getPriority,
@@ -29,6 +29,7 @@ const META_BY_TYPE: Record<string, NotifMeta> = {
   LEAVE_REQUEST_SUBMITTED:           { icon: <CalendarDays size={15} />, color: 'var(--warn)',    bg: 'rgba(224,169,59,.12)' },
   LEAVE_APPROVED:                    { icon: <CalendarDays size={15} />, color: 'var(--ok)',      bg: 'rgba(47,182,124,.12)' },
   LEAVE_REJECTED:                    { icon: <XCircle size={15} />,      color: 'var(--risk)',    bg: 'rgba(228,55,61,.12)'  },
+  OVERTIME_SUBMITTED:                { icon: <Clock size={15} />,         color: 'var(--warn)',   bg: 'rgba(224,169,59,.12)' },
   ATTENDANCE:                        { icon: <ClipboardCheck size={15}/>, color: 'var(--warn)',   bg: 'rgba(224,169,59,.12)' },
   ATTENDANCE_REQUEST_APPROVED:       { icon: <ClipboardCheck size={15}/>, color: 'var(--ok)',    bg: 'rgba(47,182,124,.12)' },
   ATTENDANCE_REQUEST_REJECTED:       { icon: <XCircle size={15} />,      color: 'var(--risk)',    bg: 'rgba(228,55,61,.12)'  },
@@ -55,6 +56,7 @@ const META_BY_TYPE: Record<string, NotifMeta> = {
   DOCUMENT_EXPIRY:                   { icon: <AlertCircle size={15} />,   color: 'var(--risk)',   bg: 'rgba(228,55,61,.12)'  },
   POLICY_PUBLISHED:                  { icon: <FileText size={15} />,      color: 'var(--info)',   bg: 'rgba(76,141,214,.12)' },
   POLICY_REMINDER:                   { icon: <Clock size={15} />,         color: 'var(--warn)',   bg: 'rgba(224,169,59,.12)' },
+  ANNOUNCEMENT:                      { icon: <Bell size={15} />,          color: 'var(--info)',   bg: 'rgba(76,141,214,.12)' },
   HELP_CONTENT_SUBMITTED:            { icon: <FileText size={15} />,      color: 'var(--warn)',   bg: 'rgba(224,169,59,.12)' },
   HELP_CONTENT_APPROVED:             { icon: <FileText size={15} />,      color: 'var(--ok)',     bg: 'rgba(47,182,124,.12)' },
   HELP_CONTENT_REJECTED:             { icon: <XCircle size={15} />,       color: 'var(--risk)',   bg: 'rgba(228,55,61,.12)'  },
@@ -112,7 +114,7 @@ function timeAgo(iso: string): string {
   return new Date(iso).toLocaleDateString();
 }
 
-function groupByDate(list: NotificationItem[]): { label: string; items: NotificationItem[] }[] {
+function groupByDate(list: NotificationItem[], oldestFirst = false): { label: string; items: NotificationItem[] }[] {
   const buckets = new Map<string, NotificationItem[]>();
   for (const n of list) {
     const d = toLocalDate(n.createdAt);
@@ -120,7 +122,7 @@ function groupByDate(list: NotificationItem[]): { label: string; items: Notifica
     if (!buckets.has(label)) buckets.set(label, []);
     buckets.get(label)!.push(n);
   }
-  return ['Today', 'Yesterday', 'Earlier']
+  return (oldestFirst ? ['Earlier', 'Yesterday', 'Today'] : ['Today', 'Yesterday', 'Earlier'])
     .filter(l => buckets.has(l))
     .map(l => ({ label: l, items: buckets.get(l)! }));
 }
@@ -385,30 +387,48 @@ export default function NotificationsPage() {
   const [statusFilter, setStatus]     = useState<StatusFilter>('all');
   const [sortOrder, setSortOrder]     = useState<SortOrder>('newest');
 
+  // The server applies every filter across the whole history, not only the page on screen.
+  const [searchText, setSearchText] = useState('');
+  useEffect(() => {
+    const t = setTimeout(() => setSearchText(search.trim()), 300);
+    return () => clearTimeout(t);
+  }, [search]);
+  const filters = useMemo<NotificationFilters>(() => ({
+    search: searchText || undefined,
+    category: catFilter === 'all' ? undefined : catFilter,
+    priority: priFilter === 'all' ? undefined : priFilter,
+    read: statusFilter === 'all' ? undefined : statusFilter === 'read',
+    oldestFirst: sortOrder === 'oldest',
+  }), [searchText, catFilter, priFilter, statusFilter, sortOrder]);
+  const filtered = !!(filters.search || filters.category || filters.priority || filters.read !== undefined);
+
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const requestRef = useRef(0);
 
   const load = useCallback((p: number, silent = false) => {
+    const request = ++requestRef.current;
     if (!silent) { setLoading(true); setError(false); }
     else setFetching(true);
-    notificationsApi.list(token, p, PAGE_SIZE)
+    notificationsApi.list(token, p, PAGE_SIZE, filters)
       .then(data => {
+        if (request !== requestRef.current) return; // a newer search or page has been asked for since
         setItems(data.content);
         setTotal(data.totalElements);
         setPages(data.totalPages);
         setPage(data.number);
       })
-      .catch(() => { if (!silent) setError(true); })
-      .finally(() => { setLoading(false); setFetching(false); });
+      .catch(() => { if (!silent && request === requestRef.current) setError(true); })
+      .finally(() => { if (request === requestRef.current) { setLoading(false); setFetching(false); } });
     notificationsApi.unreadCount(token)
       .then(data => setUnreadCount(data.count))
       .catch(() => {});
-  }, [token]);
+  }, [token, filters]);
 
   useEffect(() => {
+    setPage(0);
     load(0);
-    intervalRef.current = setInterval(() => load(page, true), 15_000);
     return () => { if (intervalRef.current) clearInterval(intervalRef.current); };
-  }, [load]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [load]);
 
   // Reset interval on page change
   useEffect(() => {
@@ -439,21 +459,7 @@ export default function NotificationsPage() {
     else if (n.linkPath) navigate(n.linkPath);
   }
 
-  const visible = useMemo(() => {
-    let list = items;
-    if (statusFilter === 'unread') list = list.filter(n => !n.read);
-    if (statusFilter === 'read')   list = list.filter(n => n.read);
-    if (catFilter !== 'all')       list = list.filter(n => getCategory(n) === catFilter);
-    if (priFilter !== 'all')       list = list.filter(n => getPriority(n) === priFilter);
-    if (search.trim()) {
-      const q = search.trim().toLowerCase();
-      list = list.filter(n => n.title.toLowerCase().includes(q) || (n.message ?? '').toLowerCase().includes(q));
-    }
-    if (sortOrder === 'oldest') list = [...list].reverse();
-    return list;
-  }, [items, statusFilter, catFilter, priFilter, search, sortOrder]);
-
-  const groups   = groupByDate(visible);
+  const groups   = groupByDate(items, sortOrder === 'oldest');
   const selected = items.find(n => n.id === selectedId) ?? null;
 
   return (
@@ -483,7 +489,7 @@ export default function NotificationsPage() {
             )}
           </h1>
           <p style={{ fontSize: 12.5, color: 'var(--txt-mut)', margin: 0 }}>
-            {total > 0 ? `${total} total notification${total !== 1 ? 's' : ''}` : 'All caught up'}
+            {filtered ? `${total} matching notification${total !== 1 ? 's' : ''}` : total > 0 ? `${total} total notification${total !== 1 ? 's' : ''}` : 'All caught up'}
           </p>
         </PageTitleBlock>
 
@@ -585,7 +591,7 @@ export default function NotificationsPage() {
           <AlertCircle size={15} />
           Failed to load notifications. Please refresh.
         </div>
-      ) : items.length === 0 ? (
+      ) : items.length === 0 && !filtered ? (
         <div style={{
           padding: '64px 20px', textAlign: 'center',
           background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 10,

@@ -9,6 +9,8 @@ import java.time.Instant;
 public class NotificationDto {
     private Long id;
     private String type;
+    /** What it is filed under on the Notifications page. */
+    private String category;
     private String title;
     private String message;
     private String linkPath;

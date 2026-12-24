@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useAuthStore } from '../../store/authStore';
 import { useToast } from '../../context/ToastContext';
 import { hasPermission } from '../../lib/permissions';
+import { assignablePayGroups, initialPayGroupId } from '../../lib/payGroups';
 import { payrollApi, type EmployeeCompensationResponse, type PayGroupResponse, type SalaryStructureResponse } from '../../api/payroll';
 import { labelStyle, inputStyle, FormRow, BtnPrimary, fmtCurrency, fmtDate } from '../payroll/payrollShared';
 
@@ -32,7 +33,7 @@ export function CompensationFollowUp({ employeeId, employeeName, onAssigned }: {
 
   useEffect(() => {
     if (!canConfigure) return;
-    payrollApi.listPayGroups(token).then(gs => { setPayGroups(gs); setPayGroupId(p => p || gs[0]?.id || ''); }).catch(() => {});
+    payrollApi.listPayGroups(token).then(all => { const gs = assignablePayGroups(all); setPayGroups(gs); setPayGroupId(p => p || initialPayGroupId(gs)); }).catch(() => {});
     payrollApi.listSalaryStructures(token).then(ss => { setStructures(ss); setStructureId(s => s || ss[0]?.id || ''); }).catch(() => {});
   }, [canConfigure, token]);
 

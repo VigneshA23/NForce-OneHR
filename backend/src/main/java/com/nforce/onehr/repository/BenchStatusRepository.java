@@ -40,4 +40,7 @@ public interface BenchStatusRepository extends JpaRepository<BenchStatus, UUID> 
 
     /** Ended episodes, most recently ended first (US-A06 reporting history). */
     List<BenchStatus> findByActiveFalseOrderByEndDateDescStartDateDesc();
+
+    /** Bench history points at the allocation that ended the episode. */
+    boolean existsByAllocationId(UUID allocationId);
 }

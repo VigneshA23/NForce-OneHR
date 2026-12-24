@@ -40,11 +40,12 @@ public class ApprovalSummaryProvider implements AssistantDataProvider {
 
     /**
      * Any approver queue the caller can act on - exactly the Approval Center page's own requirement
-     * (frontend permissions.ts NAV_ITEM_REQUIREMENTS.approvals), seeded for Manager, HR Admin and
-     * Super Admin.
+     * ({@code /approvals} in permission-catalogue.yml), so someone who approves only asset requests,
+     * help content or bank and ID changes gets their count too.
      */
     static final Set<String> APPROVERS = Set.of("regularization:APPROVE:TEAM", "attendance_requests:APPROVE:TEAM",
-            "overtime:APPROVE:TEAM", "leave:APPROVE:TEAM", "expenses:APPROVE:TEAM");
+            "overtime:APPROVE:TEAM", "leave:APPROVE:TEAM", "expenses:APPROVE:TEAM", "assets:APPROVE:TEAM",
+            "hr_help_content:APPROVE:TEAM", "employee_sensitive:APPROVE:ALL");
 
     private final ApprovalCenterService approvalCenterService;
 
@@ -89,13 +90,15 @@ public class ApprovalSummaryProvider implements AssistantDataProvider {
     private static Map<String, String> labels() {
         Map<String, String> labels = new LinkedHashMap<>();
         labels.put("LEAVE", "Leave");
+        labels.put("COMP_OFF_CREDIT", "Comp-Off credit");
         labels.put("REGULARIZATION", "Regularization");
         labels.put("EXPENSE", "Expense");
         labels.put("ASSET_REQUEST", "Asset Request");
         labels.put("WFH", "Work From Home");
         labels.put("PARTIAL_DAY", "Partial Day");
         labels.put("OVERTIME", "Overtime");
-        labels.put("HELP_CONTENT", "Document Review (Help & Guidance content)");
+        labels.put("HELP_CONTENT", "Help & Guidance content");
+        labels.put("PROFILE_CHANGE", "Bank or ID change");
         return labels;
     }
 }

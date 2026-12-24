@@ -65,9 +65,11 @@ export function CreatableLocationSelect({ locations, value, onChange, disabled }
 }
 
 // ─── Shift Select (with inline "+ Add New Shift") ─────────────────────────────
-export function ShiftSelect({ shifts, value, onChange, onCreated, token, disabled }: {
+export function ShiftSelect({ shifts, value, onChange, onCreated, token, disabled, allowNone = true }: {
   shifts: ShiftRow[]; value: string | undefined; onChange: (id: string | undefined) => void;
   onCreated: (shift: ShiftRow) => void; token: string; disabled?: boolean;
+  /** False once a shift is assigned: it can be changed for another, not removed. */
+  allowNone?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
@@ -88,9 +90,9 @@ export function ShiftSelect({ shifts, value, onChange, onCreated, token, disable
       </div>
       {!disabled && open && (
         <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, marginTop: 4, background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 7, boxShadow: '0 8px 24px rgba(0,0,0,.3)', zIndex: 100, maxHeight: 220, overflowY: 'auto' }}>
-          <div onMouseDown={() => { onChange(undefined); setOpen(false); }}
+          {allowNone && <div onMouseDown={() => { onChange(undefined); setOpen(false); }}
             style={{ padding: '9px 14px', fontSize: 12, color: 'var(--txt-dim)', cursor: 'pointer' }}>
-            None</div>
+            None</div>}
           {shifts.map(s => (
             <div key={s.id} onMouseDown={() => { onChange(s.id); setOpen(false); }}
               style={{ padding: '9px 14px', fontSize: 13, color: value === s.id ? 'var(--brand-bright)' : 'var(--txt)', background: value === s.id ? 'rgba(176,17,22,.12)' : 'transparent', cursor: 'pointer' }}

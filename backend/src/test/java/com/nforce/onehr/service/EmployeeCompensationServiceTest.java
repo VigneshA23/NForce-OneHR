@@ -4,7 +4,11 @@ import com.nforce.onehr.dto.payroll.AssignCompensationRequest;
 import com.nforce.onehr.dto.payroll.CurrentSalaryStructureRowResponse;
 import com.nforce.onehr.dto.payroll.EmployeeCompensationResponse;
 import com.nforce.onehr.dto.payroll.MyCtcComponentResponse;
+import com.nforce.onehr.entity.ArrearsSourceType;
 import com.nforce.onehr.entity.EmployeeCompensation;
+import com.nforce.onehr.entity.PayrollRun;
+import com.nforce.onehr.entity.PayrollRunStatus;
+import com.nforce.onehr.entity.Payslip;
 import com.nforce.onehr.entity.SalaryCalculationType;
 import com.nforce.onehr.entity.SalaryComponent;
 import com.nforce.onehr.entity.SalaryComponentType;
@@ -171,6 +175,26 @@ class EmployeeCompensationServiceTest {
     }
 
     @Test
+    void assign_toADeactivatedPayGroup_isRefused_unlessTheEmployeeIsAlreadyOnIt() {
+        when(employeeRepository.existsById(employeeId)).thenReturn(true);
+        when(salaryStructureRepository.findById(structureId)).thenReturn(Optional.of(structure()));
+        when(salaryStructureComponentRepository.existsByStructureId(structureId)).thenReturn(true);
+        lenient().when(payGroupRepository.findById(payGroupId)).thenReturn(Optional.of(
+                com.nforce.onehr.entity.PayGroup.builder().id(payGroupId).name("Old group").active(false).build()));
+        EmployeeCompensation elsewhere = EmployeeCompensation.builder().id(UUID.randomUUID()).employeeId(employeeId)
+                .payGroupId(UUID.randomUUID()).structure(structure()).ctc(new BigDecimal("1000000"))
+                .effectiveFrom(LocalDate.of(2025, 1, 1)).build();
+        when(employeeCompensationRepository.findByEmployeeIdAndEffectiveToIsNull(employeeId)).thenReturn(Optional.of(elsewhere));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.assign(req(LocalDate.of(2026, 1, 1), "1500000"), actorEmail));
+        verify(employeeCompensationRepository, never()).save(any());
+
+        elsewhere.setPayGroupId(payGroupId); // already on the deactivated group: a salary revision still works
+        assertEquals(payGroupId, service.assign(req(LocalDate.of(2026, 1, 1), "1500000"), actorEmail).getPayGroupId());
+    }
+
+    @Test
     void assign_unknownStructure_rejected() {
         when(employeeRepository.existsById(employeeId)).thenReturn(true);
         when(salaryStructureRepository.findById(structureId)).thenReturn(Optional.empty());
@@ -284,5 +308,51 @@ class EmployeeCompensationServiceTest {
         Map<String, BigDecimal> annualByName = resp.getComponents().stream()
                 .collect(Collectors.toMap(MyCtcComponentResponse::getComponentName, MyCtcComponentResponse::getAnnualAmount));
         assertEquals(0, new BigDecimal("600000.00").compareTo(annualByName.get("Basic")));
+    }
+
+    // ── item 13: the balancing component may not go negative ──
+
+    @Test
+    void assign_ctcTooLowForTheStructuresFixedParts_rejectedInsteadOfANegativeAllowance() {
+        SalaryComponent conveyance = SalaryComponent.builder().id(UUID.randomUUID()).name("Conveyance").type(SalaryComponentType.EARNING).build();
+        SalaryComponent special = SalaryComponent.builder().id(UUID.randomUUID()).name("Special Allowance").type(SalaryComponentType.EARNING).build();
+        when(employeeRepository.existsById(employeeId)).thenReturn(true);
+        when(salaryStructureRepository.findById(structureId)).thenReturn(Optional.of(structure()));
+        when(salaryStructureComponentRepository.existsByStructureId(structureId)).thenReturn(true);
+        when(salaryStructureComponentRepository.findByStructureId(structureId)).thenReturn(List.of(
+                SalaryStructureComponent.builder().id(UUID.randomUUID()).component(conveyance).calcType(SalaryCalculationType.FIXED).value(new BigDecimal("240000")).build(),
+                SalaryStructureComponent.builder().id(UUID.randomUUID()).component(special).calcType(SalaryCalculationType.BALANCING_REMAINDER).build()));
+
+        // 180,000 less 240,000 fixed = -60,000 a year
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> service.assign(req(LocalDate.of(2026, 1, 1), "180000"), actorEmail));
+
+        assertTrue(e.getMessage().contains("Special Allowance") && e.getMessage().contains("-5000.00"), e.getMessage());
+        verify(employeeCompensationRepository, never()).save(any());
+        assertDoesNotThrow(() -> service.assign(req(LocalDate.of(2026, 1, 1), "240000"), actorEmail));
+    }
+
+    // ── item 11: a revision dated inside a locked cycle owes the difference the salary itself makes ──
+
+    @Test
+    void assign_backdatedIntoALockedCycle_owesWithTheNewSalaryLessWithoutIt() {
+        EmployeeCompensation old = EmployeeCompensation.builder().id(UUID.randomUUID()).employeeId(employeeId).payGroupId(payGroupId).structure(structure())
+                .ctc(new BigDecimal("1200000")).effectiveFrom(LocalDate.of(2025, 1, 1)).build();
+        when(employeeRepository.existsById(employeeId)).thenReturn(true);
+        when(salaryStructureRepository.findById(structureId)).thenReturn(Optional.of(structure()));
+        when(salaryStructureComponentRepository.existsByStructureId(structureId)).thenReturn(true);
+        when(employeeCompensationRepository.findByEmployeeIdAndEffectiveToIsNull(employeeId)).thenReturn(Optional.of(old));
+        when(employeeCompensationRepository.findByEmployeeIdOrderByEffectiveFromDesc(employeeId)).thenReturn(List.of(old));
+        PayrollRun june = PayrollRun.builder().id(UUID.randomUUID()).payGroupId(payGroupId).status(PayrollRunStatus.LOCKED)
+                .cycleStart(LocalDate.of(2026, 6, 1)).cycleEnd(LocalDate.of(2026, 6, 30)).build();
+        // The payslip also paid a 10,000 bonus: it must not end up in the difference.
+        Payslip paid = Payslip.builder().id(UUID.randomUUID()).payrollRun(june).employeeId(employeeId).netPay(new BigDecimal("110000.00")).build();
+        when(payslipRepository.findVisibleForEmployee(eq(employeeId), any())).thenReturn(List.of(paid));
+        when(payrollRunService.previewNetPay(List.of(old), paid)).thenReturn(new BigDecimal("100000.00"));
+        when(payrollRunService.previewNetPay(argThat(s -> s != null && s.size() == 2), eq(paid))).thenReturn(new BigDecimal("110000.00"));
+
+        service.assign(req(LocalDate.of(2026, 6, 16), "1440000"), actorEmail);
+
+        verify(arrearsService).createPending(eq(employeeId), eq(payGroupId), eq(new BigDecimal("10000.00")), any(),
+                eq(ArrearsSourceType.SALARY_REVISION), eq(june.getCycleStart()), eq(june.getCycleEnd()), eq(actorEmail));
     }
 }

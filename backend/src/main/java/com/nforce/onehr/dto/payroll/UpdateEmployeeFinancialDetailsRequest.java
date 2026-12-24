@@ -7,9 +7,8 @@ import lombok.Data;
 import java.time.LocalDate;
 
 /** Null on any field means "leave unchanged" — same convention as ProfileService#update and
- * UpdateSalaryComponentCatalogRequest. {@code pfEnabled}/{@code esiEnabled} are booleans, so they
- * can't use that null-means-unchanged convention — they're always applied when the request is
- * submitted (the edit form always knows and sends their current/intended value). */
+ * UpdateSalaryComponentCatalogRequest. {@code pfEnabled}/{@code esiEnabled} are boxed for the same reason: the
+ * bulk import sends only the columns the file has, and a missing switch must not be read as "No". */
 @Data
 public class UpdateEmployeeFinancialDetailsRequest {
 
@@ -40,7 +39,7 @@ public class UpdateEmployeeFinancialDetailsRequest {
     @Pattern(regexp = "^$|^[0-9]{10,17}$", message = "ESI number must be 10 to 17 digits")
     private String esiNumber;
 
-    private boolean pfEnabled;
+    private Boolean pfEnabled;
 
     @Size(max = 30)
     @Pattern(regexp = "^$|^[A-Za-z0-9/-]{5,30}$", message = "PF number must be 5 to 30 letters, digits, / or -")
@@ -52,7 +51,7 @@ public class UpdateEmployeeFinancialDetailsRequest {
     @Pattern(regexp = "^$|^[A-Za-z]+(?:[ '.&-][A-Za-z]+)*$", message = "Name as per PF must contain letters and spaces only")
     private String nameAsPerPf;
 
-    private boolean esiEnabled;
+    private Boolean esiEnabled;
 
     @Size(max = 30)
     @Pattern(regexp = "^$|^[A-Za-z0-9/-]{5,30}$", message = "PT number must be 5 to 30 letters, digits, / or -")

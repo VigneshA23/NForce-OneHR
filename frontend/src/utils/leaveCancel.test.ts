@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LeaveCancellation } from '../api/leave';
-import { cancellationLine, checkCancelRange, hrCanCancel, ownActions, shownStatus } from './leaveCancel';
+import { cancellationLine, cancelledBy, checkCancelRange, hrCanCancel, ownActions, shownStatus } from './leaveCancel';
 
 const base = {
   status: 'APPROVED' as const, startDate: '2026-12-07', endDate: '2026-12-11', halfDay: false, hours: null,
@@ -56,6 +56,30 @@ describe('checkCancelRange', () => {
   it('cancels a half day only as a whole', () => {
     const half = { ...base, startDate: '2026-12-07', endDate: '2026-12-07', halfDay: true };
     expect(checkCancelRange(half, '2026-12-07', '2026-12-07')).toBeNull();
+  });
+});
+
+describe('cancelledBy', () => {
+  const cancelled = (...c: ReturnType<typeof cancellation>[]) => ({ status: 'CANCELLED' as const, cancellations: c });
+
+  it('names who approved the cancellation, not who once approved the leave', () => {
+    expect(cancelledBy(cancelled(cancellation({ status: 'APPROVED', decidedByName: 'Priya', decidedAt: '2026-12-03T10:00:00Z', decisionReason: 'Fine' }))))
+      .toEqual({ label: 'Cancellation approved by', name: 'Priya', at: '2026-12-03T10:00:00Z', comment: 'Fine' });
+  });
+
+  it('names HR for a cancellation HR made, and the employee for an automatic one', () => {
+    expect(cancelledBy(cancelled(cancellation({ status: 'APPROVED', byHr: true, decidedByName: 'Hari', reason: 'Project need' }))))
+      .toMatchObject({ label: 'Cancelled by', name: 'Hari', comment: 'Project need' });
+    expect(cancelledBy(cancelled(cancellation({ status: 'APPROVED', autoApproved: true, requestedByName: 'Asha' }))))
+      .toMatchObject({ label: 'Cancelled by', name: 'Asha' });
+  });
+
+  it('uses the last approved cancellation and leaves other statuses alone', () => {
+    const early = cancellation({ status: 'APPROVED', decidedByName: 'Priya', decidedAt: '2026-12-01T10:00:00Z' });
+    const late = cancellation({ status: 'APPROVED', decidedByName: 'Ravi', decidedAt: '2026-12-02T10:00:00Z' });
+    expect(cancelledBy(cancelled(late, early))?.name).toBe('Ravi');
+    expect(cancelledBy({ status: 'APPROVED', cancellations: [early] })).toBeNull();
+    expect(cancelledBy(cancelled(cancellation({ status: 'REJECTED' })))).toBeNull();
   });
 });
 

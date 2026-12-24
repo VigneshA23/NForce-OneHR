@@ -38,10 +38,10 @@ import java.util.UUID;
  * penalty, where the employee still has an available paid leave balance — the existing "no balance
  * left, just auto-count it" shortcut is untouched by this story). {@code sourceId} is always null —
  * nothing was filed for that day. {@link NoAttendanceReviewDecision#DEDUCT_FROM_LEAVE} ({@code
- * selectedLeaveTypeId} required) and {@link NoAttendanceReviewDecision#NO_ACTION} ({@code comment}
- * required) are payroll-side decisions only — deliberately NOT built here: no real leave balance
- * is debited, no {@code LeaveRequest} is created. Only {@link NoAttendanceReviewDecision#MARK_LOP}
- * changes a number: it adds one day to that employee's computed LOP.
+ * selectedLeaveTypeId} required) pays the day and takes it from that leave balance when the run is locked (given back on
+ * unlock, see {@code PayrollAbsenceLeaveService}); no {@code LeaveRequest} is created. {@link
+ * NoAttendanceReviewDecision#NO_ACTION} ({@code comment} required) pays the day and changes nothing else. {@link
+ * NoAttendanceReviewDecision#MARK_LOP} adds one day to that employee's computed LOP.
  */
 @Entity
 @Table(name = "payroll_run_review_items")
@@ -80,6 +80,10 @@ public class PayrollRunReviewItem {
     @Column(nullable = false, length = 20)
     @Builder.Default
     private String decision = LeaveReviewDecision.PENDING;
+
+    /** The decision the employee's payslip was last calculated with; null on items from before V375. */
+    @Column(name = "applied_decision", length = 20)
+    private String appliedDecision;
 
     @Column(name = "selected_leave_type_id")
     private UUID selectedLeaveTypeId;

@@ -66,7 +66,7 @@ public class TaxFormsService {
     public Pdf form130(UUID employeeId, int fy) {
         if (!isPublished(fy)) throw new IllegalStateException("Not yet available");
         String pan = jdbc.queryForList("SELECT pan_number FROM employees WHERE user_id = ?", String.class, employeeId).stream().findFirst().orElse(null);
-        if (pan == null || pan.isBlank()) throw new IllegalStateException("Your PAN is missing, so Form 130 cannot be locked. Add it in Identity Information.");
+        if (pan == null || pan.isBlank()) throw new IllegalStateException("There is no PAN on file, so Form 130 cannot be locked. Employees add it in My Profile > Identity & Statutory, and it can be used once HR approves it.");
         IncomeTaxService.Computation c = incomeTaxService.compute(employeeId, fy);
         return new Pdf(render("Form 130 - Statement of Tax Deducted at Source", c, employeeId, null, pan.trim().toUpperCase()), "Form130-" + c.fyLabel().replace(' ', '-') + ".pdf");
     }

@@ -46,7 +46,7 @@ public class Arrears {
     @Column(nullable = false, columnDefinition = "TEXT")
     private String reason;
 
-    // SALARY_REVISION | LOP_REVERSAL | HOLD_RELEASE — see ArrearsSourceType.
+    // SALARY_REVISION | LOP_REVERSAL | HOLD_RELEASE | LEAVE_CANCEL | PAY_DEFERRED — see ArrearsSourceType.
     @Column(name = "source_type", nullable = false, length = 20)
     private String sourceType;
 
@@ -55,6 +55,14 @@ public class Arrears {
 
     @Column(name = "source_cycle_end", nullable = false)
     private LocalDate sourceCycleEnd;
+
+    /** The loss of pay reversal request this row pays back (one row per request); null for every other source. */
+    @Column(name = "source_id")
+    private UUID sourceId;
+
+    /** Loss of pay days given back, for LOP_REVERSAL and LEAVE_CANCEL rows; null on older rows and other sources. */
+    @Column(precision = 6, scale = 2)
+    private BigDecimal days;
 
     // PENDING | APPLIED — see ArrearsStatus.
     @Column(nullable = false, length = 20)

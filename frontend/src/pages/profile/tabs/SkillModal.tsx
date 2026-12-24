@@ -90,11 +90,11 @@ export function SkillModal({ token, existing, listed, onClose, onSaved, onReques
 
   if (requesting) {
     return (
-      <EditModal title="Request a New Skill" onClose={onClose} onSave={handleSubmitRequest} saving={submittingRequest}
+      <EditModal title="Request a New Skill" subtitle="HR reviews your request before the skill is added to the list." onClose={onClose} onSave={handleSubmitRequest} saving={submittingRequest}
         saveDisabled={!requestName.trim()} width={420}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <p style={{ fontSize: 12.5, color: 'var(--txt-mut)', margin: 0 }}>
-            Not in the list yet? Ask HR to add it - you'll be able to add it to your own Skills tab once it's approved.
+            Not in the list yet? Ask HR to add it. Once approved it is added to your skills automatically at the lowest level, and you can then set the right level.
           </p>
           <EditField label="Skill Name" value={requestName} onChange={setRequestName} filter={nameCharsOnly} placeholder="e.g. Rust" />
           <EditField label="Category (optional)" value={requestCategory} onChange={setRequestCategory} placeholder="e.g. Programming Language" />

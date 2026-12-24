@@ -181,8 +181,15 @@ public class PayrollRunController {
                 .body(file.data());
     }
 
-    /** Bank-details ticket — the bank bulk-upload sheet: bank details + net pay only, excluding
-     * Payout Hold and anyone missing bank details. See PayrollRunService#bankTransferExcel. */
+    /** Employees of the run who are not in the bank file, each with the reason. */
+    @GetMapping("/{runId}/bank-transfer/left-out")
+    @PreAuthorize("hasAuthority('payroll:VIEW:ALL')")
+    public ResponseEntity<List<com.nforce.onehr.service.BankTransferExcelService.LeftOutRow>> bankTransferLeftOut(@PathVariable UUID runId) {
+        return ResponseEntity.ok(payrollRunService.bankTransferLeftOut(runId));
+    }
+
+    /** Bank-details ticket — the bank bulk-upload sheet: bank details + net pay only; everyone left out is on its
+     * second sheet with the reason. See PayrollRunService#bankTransferExcel. */
     @GetMapping("/{runId}/bank-transfer")
     @PreAuthorize("hasAuthority('payroll:VIEW:ALL')")
     public ResponseEntity<byte[]> bankTransferExcel(@PathVariable UUID runId) {

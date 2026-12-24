@@ -6,6 +6,7 @@ import com.nforce.onehr.dto.asset.AssetRequestResponse;
 import com.nforce.onehr.dto.attendance.AttendanceRequestResponse;
 import com.nforce.onehr.dto.attendance.OvertimeRequestResponse;
 import com.nforce.onehr.dto.attendance.RegularizationResponse;
+import com.nforce.onehr.dto.compoff.CompOffDtos.CreditDto;
 import com.nforce.onehr.dto.expense.ExpenseClaimResponse;
 import com.nforce.onehr.dto.helpcontent.ApprovalAttemptDto;
 import com.nforce.onehr.entity.Role;
@@ -43,6 +44,7 @@ public class ApprovalCenterService {
     private final AttendanceRequestService attendanceRequestService;
     private final OvertimeRequestService overtimeRequestService;
     private final CompOffPolicyService compOffPolicyService;
+    private final CompOffService compOffService;
     private final HelpContentService helpContentService;
     private final ProfileChangeRequestService profileChangeRequestService;
     private final UserRepository userRepo;
@@ -79,6 +81,11 @@ public class ApprovalCenterService {
             leaveCancellationService.listPendingApprovals(email).stream()
                     .filter(p -> compOffOn || !"COMP_OFF".equals(p.request().getLeaveTypeCode()))
                     .map(this::cancellationToApprovalItem).forEach(items::add);
+            // Comp-Off credits waiting to be added to a balance: own reports' (TEAM) or everyone's (ALL), never one's own.
+            if (compOffOn) {
+                compOffService.pendingApprovals(email).stream()
+                        .map(this::compOffCreditToApprovalItem).forEach(items::add);
+            }
         }
         // Regularization — TEAM: requests assigned to them; ALL (HR/SA): all pending
         if (granted.contains("regularization:APPROVE:TEAM")) {
@@ -199,6 +206,19 @@ public class ApprovalCenterService {
         item.setLeaveCancelDays(p.cancellation().days());
         item.setLeaveCancelReason(p.cancellation().reason());
         return item;
+    }
+
+    private ApprovalItemDto compOffCreditToApprovalItem(CreditDto c) {
+        return ApprovalItemDto.builder()
+                .id(c.id().toString())
+                .requestType("COMP_OFF_CREDIT")
+                .employeeUserId(c.employeeUserId())
+                .employeeName(c.employeeName())
+                .createdAt(c.earnedOn() != null ? c.earnedOn().atStartOfDay(ZoneId.of("UTC")).toInstant() : null)
+                .compOffWorkDate(c.workDate())
+                .compOffDays(c.creditDays())
+                .compOffReason(c.reason())
+                .build();
     }
 
     private ApprovalItemDto regularizationToApprovalItem(RegularizationResponse r) {

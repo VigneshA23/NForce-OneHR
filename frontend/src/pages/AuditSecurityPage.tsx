@@ -37,7 +37,7 @@ export default function AuditSecurityPage() {
       ) : (
         <AuditLogView config={{
           title: 'Audit & Security',
-          subtitle: 'HR-operational actions and access-control events',
+          subtitle: 'The actions you have taken yourself, including access changes you made',
           showAccessCategory: true,
           exportFilenamePrefix: 'audit-security',
         }} />

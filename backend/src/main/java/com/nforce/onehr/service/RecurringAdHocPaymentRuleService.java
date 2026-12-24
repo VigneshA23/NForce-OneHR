@@ -40,6 +40,9 @@ public class RecurringAdHocPaymentRuleService {
         if (req.getPayGroupId() != null && !payGroupRepository.existsById(req.getPayGroupId())) {
             throw new NoSuchElementException("Pay group not found: " + req.getPayGroupId());
         }
+        if (req.getPayGroupId() != null && payGroupRepository.findById(req.getPayGroupId()).filter(g -> !g.isActive()).isPresent()) {
+            throw new IllegalArgumentException("This pay group is inactive. Choose an active pay group.");
+        }
         SalaryComponent catalog = salaryComponentRepository.findByNameIgnoreCase(req.getComponentName())
                 .orElseThrow(() -> new NoSuchElementException("Unknown salary component: " + req.getComponentName()));
         if (!catalog.isActive()) {

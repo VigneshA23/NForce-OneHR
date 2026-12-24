@@ -1,7 +1,8 @@
 import { UserRound, IdCard, Phone, HeartPulse } from 'lucide-react';
 import { Field, Section, inputStyle } from '../formPrimitives';
 import { GENDERS, MARITAL_STATUSES, digitsOnly } from '../../profile/shared';
-import { composeFullName, MINIMUM_WORKING_AGE, type Step1FieldErrors } from '../wizardLogic';
+import { MINIMUM_WORKING_AGE } from '../../../lib/dateOfBirth';
+import { composeFullName, type Step1FieldErrors } from '../wizardLogic';
 import type { CreateUserPayload } from '../../../api/employees';
 
 interface BasicInfoStepProps {

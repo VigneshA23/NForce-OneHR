@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import * as XLSX from 'xlsx';
 import { autoSizeColumns } from '../lib/xlsxColumns';
-import { ChevronDown, ChevronUp, Search, Check, X, AlertTriangle, Users, CheckCircle2, Clock, Home, MapPin, Mail, Sparkles, Award, BookOpen, Target, ExternalLink, LayoutGrid, ClipboardCheck, Hourglass, Laptop, Repeat, LogIn, CalendarCheck, Timer, CalendarClock, ArrowUpRight, FileBarChart, UsersRound, Gauge, ShieldAlert, Ban, Gavel, Coffee, Turtle, Clock3, Layers } from 'lucide-react';
+import { ChevronDown, ChevronUp, Search, Check, X, AlertTriangle, Users, CheckCircle2, Clock, Home, MapPin, Mail, Sparkles, Award, BookOpen, Target, ExternalLink, LayoutGrid, ClipboardCheck, Hourglass, Repeat, LogIn, CalendarCheck, Timer, CalendarClock, ArrowUpRight, FileBarChart, UsersRound, Gauge, ShieldAlert, Ban, Gavel, Coffee, Turtle, Clock3, Layers } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import { toShellRole } from '../lib/nav.config';
@@ -50,6 +50,9 @@ import './myTeamReports.css';
 import './myTeamPanels.css';
 import PageTitleBlock from '../components/PageTitleBlock';
 import { businessTodayIsoDate } from '../utils/businessDate';
+import { splitAttention, tabCoversOrganisation, type MyTeamTab } from '../lib/myTeam';
+import { approveLeaveItem, rejectLeaveItem } from '../lib/leaveDecision';
+import { countPenalties, PENALTY_STATUS_LABEL, PENALTY_STATUS_OPTIONS } from '../lib/penaltyStatus';
 import { teamGrowthApi, type TeamGrowthSummary } from '../api/teamGrowth';
 import { DetailModalShell } from '../components/TeamGrowthModal';
 import { ChipGroup, TabBar } from '../components/TabBar';
@@ -177,6 +180,14 @@ interface RosterRow {
   leaveTypeName: string | undefined;
 }
 
+/** "Cancel 3 Dec to 4 Dec (2 days) · Casual Leave" - the days given up, which can be part of the leave. */
+function cancellationDetail(item: ApprovalItem): string {
+  const from = item.leaveCancelFrom ?? item.leaveStartDate;
+  const to = item.leaveCancelTo ?? item.leaveEndDate;
+  const days = item.leaveCancelDays ?? item.leaveTotalDays;
+  return `Cancel ${fmtDateShort(from)}${to && to !== from ? ` to ${fmtDateShort(to)}` : ''} (${days} day${days !== 1 ? 's' : ''}) · ${item.leaveTypeName}${item.leaveCancelReason ? ` · ${item.leaveCancelReason}` : ''}`;
+}
+
 /* ── Needs your attention: one queue item, with an inline reject-reason prompt ── */
 function AttentionQueueItem({ item, token, onDone }: { item: ApprovalItem; token: string; onDone: (id: string) => void }) {
   const { showToast } = useToast();
@@ -185,10 +196,12 @@ function AttentionQueueItem({ item, token, onDone }: { item: ApprovalItem; token
   const [busy, setBusy] = useState(false);
   const type = item.requestType;
 
+  const cancellation = type === 'LEAVE' && !!item.leaveCancellation;
+
   // Same per-type dispatch as ApprovalsPage.tsx's approveItem/rejectItem (expense claims route
   // through manager- vs final-stage endpoints depending on item.approvalStage).
   function approveCall() {
-    if (type === 'LEAVE') return leaveApi.approve(item.id, token);
+    if (type === 'LEAVE') return approveLeaveItem(item, token);
     if (type === 'REGULARIZATION') return regularizationApi.approve(item.id, token);
     if (type === 'EXPENSE') {
       return item.approvalStage === 'MANAGER' ? expensesApi.managerApprove(item.id, token) : expensesApi.finalApprove(item.id, token);
@@ -196,7 +209,7 @@ function AttentionQueueItem({ item, token, onDone }: { item: ApprovalItem; token
     return assetsApi.approveRequest(Number(item.id), token);
   }
   function rejectCall(trimmedReason: string) {
-    if (type === 'LEAVE') return leaveApi.reject(item.id, trimmedReason, token);
+    if (type === 'LEAVE') return rejectLeaveItem(item, trimmedReason, token);
     if (type === 'REGULARIZATION') return regularizationApi.reject(item.id, trimmedReason, token);
     if (type === 'EXPENSE') {
       return item.approvalStage === 'MANAGER' ? expensesApi.managerReject(item.id, trimmedReason, token) : expensesApi.finalReject(item.id, trimmedReason, token);
@@ -208,7 +221,7 @@ function AttentionQueueItem({ item, token, onDone }: { item: ApprovalItem; token
     setBusy(true);
     try {
       await approveCall();
-      showToast('success', `Approved: ${item.employeeName}`);
+      showToast('success', `${cancellation ? 'Cancellation approved' : 'Approved'}: ${item.employeeName}`);
       onDone(item.id);
     } catch (e) {
       showToast('error', e instanceof Error ? e.message : 'Approve failed');
@@ -221,7 +234,7 @@ function AttentionQueueItem({ item, token, onDone }: { item: ApprovalItem; token
     setBusy(true);
     try {
       await rejectCall(reason.trim());
-      showToast('success', `Rejected: ${item.employeeName}`);
+      showToast('success', `${cancellation ? 'Cancellation rejected' : 'Rejected'}: ${item.employeeName}`);
       onDone(item.id);
     } catch (e) {
       showToast('error', e instanceof Error ? e.message : 'Reject failed');
@@ -229,7 +242,9 @@ function AttentionQueueItem({ item, token, onDone }: { item: ApprovalItem; token
     }
   }
 
-  const detail = type === 'LEAVE'
+  const detail = cancellation
+    ? cancellationDetail(item)
+    : type === 'LEAVE'
     ? `${item.leaveTypeName} · ${fmtDateShort(item.leaveStartDate)}${item.leaveStartDate !== item.leaveEndDate ? ` to ${fmtDateShort(item.leaveEndDate)}` : ''} (${item.leaveTotalDays} day${item.leaveTotalDays !== 1 ? 's' : ''})`
     : type === 'EXPENSE'
     ? `${item.expenseCategoryName} · ₹${item.expenseAmount?.toFixed(2)}${item.approvalStage === 'FINAL' ? ' · awaiting final approval' : ''}`
@@ -245,7 +260,7 @@ function AttentionQueueItem({ item, token, onDone }: { item: ApprovalItem; token
           <div className="nf-att-name">{item.employeeName}</div>
           <div className="nf-att-detail">{detail}</div>
         </div>
-        <TypeBadge type={type} />
+        <TypeBadge type={type} cancellation={cancellation} />
       </div>
       {rejecting ? (
         <div className="nf-att-reject">
@@ -279,7 +294,11 @@ function AttentionQueueItem({ item, token, onDone }: { item: ApprovalItem; token
 
 /* ── Needs your attention: the pending queue. The list scrolls inside the card (so the page itself
  *  stays short), and the type chips only narrow what is shown - they never change what is pending. ── */
-export function AttentionPanel({ items, token, onDone }: { items: ApprovalItem[]; token: string; onDone: (id: string) => void }) {
+export function AttentionPanel({ items, token, onDone, others = 0 }: {
+  items: ApprovalItem[]; token: string; onDone: (id: string) => void;
+  /** Requests waiting on the viewer from people outside this team; decided in the Approval Center. */
+  others?: number;
+}) {
   const [filter, setFilter] = useState<RequestType | 'ALL'>('ALL');
   const order: RequestType[] = ['LEAVE', 'REGULARIZATION', 'EXPENSE', 'ASSET_REQUEST'];
   const counts = order.map(t => ({ type: t, count: items.filter(i => i.requestType === t).length })).filter(c => c.count > 0);
@@ -313,6 +332,11 @@ export function AttentionPanel({ items, token, onDone }: { items: ApprovalItem[]
           {visible.map(item => (
             <AttentionQueueItem key={`${item.requestType}:${item.id}`} item={item} token={token} onDone={onDone} />
           ))}
+        </div>
+      )}
+      {others > 0 && (
+        <div style={{ padding: '10px 16px', borderTop: '1px solid var(--line)', fontSize: 12, color: 'var(--txt-mut)' }}>
+          {others} more from outside your team {others === 1 ? 'is' : 'are'} in the <Link to="/approvals" style={{ color: 'var(--brand)' }}>Approval Center</Link>.
         </div>
       )}
     </div>
@@ -371,11 +395,13 @@ export function EmployeeDetailModal({ row, onClose }: { row: RosterRow; onClose:
                 {requests.map(r => (
                   <div key={`${r.requestType}:${r.id}`} className="nf-pm-req">
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                      <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--txt)' }}>{TYPE_LABELS[r.requestType]}</span>
-                      <TypeBadge type={r.requestType} />
+                      <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--txt)' }}>{r.leaveCancellation ? 'Leave Cancellation' : TYPE_LABELS[r.requestType]}</span>
+                      <TypeBadge type={r.requestType} cancellation={!!r.leaveCancellation} />
                     </div>
                     <div style={{ fontSize: 12, color: 'var(--txt-mut)' }}>
-                      {r.requestType === 'LEAVE'
+                      {r.leaveCancellation
+                        ? cancellationDetail(r)
+                        : r.requestType === 'LEAVE'
                         ? `${r.leaveTypeName} · ${fmtDateShort(r.leaveStartDate)}${r.leaveStartDate !== r.leaveEndDate ? ` to ${fmtDateShort(r.leaveEndDate)}` : ''}`
                         : r.requestType === 'EXPENSE'
                         ? `${r.expenseCategoryName} · ₹${r.expenseAmount?.toFixed(2)}`
@@ -1173,6 +1199,10 @@ interface AssignmentActionResult {
 
 export function AssignmentsTab({ token }: { token: string }) {
   const { showToast } = useToast();
+  // Same authorities as the endpoints: viewing alone must not offer the bulk updates or the import.
+  const can = useCan();
+  const canEdit = can('employee_assignments', 'EDIT', 'TEAM');
+  const canImport = can('employee_assignments', 'CREATE', 'TEAM');
   const [lookups, setLookups] = useState<AssignmentLookups | null>(null);
   const [rows, setRows] = useState<EmployeeAssignmentRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -1291,7 +1321,7 @@ export function AssignmentsTab({ token }: { token: string }) {
           { icon: <UsersRound size={18} />, label: 'Team members', value: rows.length, sub: 'Matching these filters', accent: 'var(--brand)' },
           { icon: <Clock3 size={18} />, label: 'Shift assigned', value: withShift, sub: 'Have a shift', accent: 'var(--ok)' },
           { icon: <AlertTriangle size={18} />, label: 'No shift', value: rows.length - withShift, sub: 'Need an assignment', accent: 'var(--warn)' },
-          { icon: <Layers size={18} />, label: 'Selected', value: selected.size, sub: 'For a bulk update', accent: 'var(--info)' },
+          ...(canEdit ? [{ icon: <Layers size={18} />, label: 'Selected', value: selected.size, sub: 'For a bulk update', accent: 'var(--info)' }] : []),
         ]} />
       )}
     <div style={panelStyle}>
@@ -1343,16 +1373,18 @@ export function AssignmentsTab({ token }: { token: string }) {
       </div>
 
       <div style={{ padding: '10px 18px', borderBottom: '1px solid var(--line)', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-        <BulkButton label="Update Shift" disabled={selected.size === 0} onClick={() => { setBulkModal('shift'); setBulkPickerValue(''); setBulkEffectiveFrom(businessTodayIsoDate()); }} />
-        <BulkButton label="Update Weekly Off" disabled={selected.size === 0} onClick={() => { setBulkModal('weeklyOff'); setBulkPickerValue(''); setBulkEffectiveFrom(businessTodayIsoDate()); }} />
-        <BulkButton label="Update Penalization Policy" disabled={selected.size === 0} onClick={() => { setBulkModal('penalisation'); setBulkPickerValue(''); }} />
+        {canEdit && <>
+          <BulkButton label="Update Shift" disabled={selected.size === 0} onClick={() => { setBulkModal('shift'); setBulkPickerValue(''); setBulkEffectiveFrom(businessTodayIsoDate()); }} />
+          <BulkButton label="Update Weekly Off" disabled={selected.size === 0} onClick={() => { setBulkModal('weeklyOff'); setBulkPickerValue(''); setBulkEffectiveFrom(businessTodayIsoDate()); }} />
+          <BulkButton label="Update Penalization Policy" disabled={selected.size === 0} onClick={() => { setBulkModal('penalisation'); setBulkPickerValue(''); }} />
+        </>}
         <span style={{ fontSize: 11.5, color: 'var(--txt-mut)' }}>
           Total: <b style={{ color: 'var(--txt)' }}>{rows.length}</b>{selected.size > 0 && <> · {selected.size} selected</>}
         </span>
         <div style={{ flex: 1 }} />
-        <button onClick={() => setImportOpen(true)} style={{ fontSize: 11.5, fontWeight: 600, padding: '7px 12px', borderRadius: 6, cursor: 'pointer', border: '1px solid transparent', background: 'var(--brand)', color: '#fff' }}>
+        {canImport && <button onClick={() => setImportOpen(true)} style={{ fontSize: 11.5, fontWeight: 600, padding: '7px 12px', borderRadius: 6, cursor: 'pointer', border: '1px solid transparent', background: 'var(--brand)', color: '#fff' }}>
           Import Shifts &amp; Weekly Offs
-        </button>
+        </button>}
       </div>
 
       {lastResult && (
@@ -1374,9 +1406,9 @@ export function AssignmentsTab({ token }: { token: string }) {
         <table style={{ width: '100%', borderCollapse: 'collapse' }}>
           <thead>
             <tr>
-              <th style={{ padding: '8px 12px', textAlign: 'left' }}>
+              {canEdit && <th style={{ padding: '8px 12px', textAlign: 'left' }}>
                 <input type="checkbox" checked={rows.length > 0 && selected.size === rows.length} onChange={toggleSelectAll} />
-              </th>
+              </th>}
               {['Employee', 'Employee number', 'Department', 'Location', 'Shift type', 'Weekly off', 'Penalization policy'].map(h => (
                 <th key={h} style={{ padding: '8px 12px', textAlign: 'left', fontSize: 10.5, fontWeight: 700, color: 'var(--txt-dim)', textTransform: 'uppercase', borderBottom: '1px solid var(--line)', whiteSpace: 'nowrap' }}>{h}</th>
               ))}
@@ -1389,9 +1421,9 @@ export function AssignmentsTab({ token }: { token: string }) {
               <tr><td colSpan={8} style={{ padding: '16px 18px', fontSize: 12.5, color: 'var(--txt-dim)' }}>No one matches these filters.</td></tr>
             ) : rows.map(r => (
               <tr key={r.employeeUserId}>
-                <td style={{ padding: '8px 12px', borderBottom: '1px solid var(--line)' }}>
+                {canEdit && <td style={{ padding: '8px 12px', borderBottom: '1px solid var(--line)' }}>
                   <input type="checkbox" checked={selected.has(r.employeeUserId)} onChange={() => toggleSelect(r.employeeUserId)} />
-                </td>
+                </td>}
                 <td style={{ padding: '8px 12px', borderBottom: '1px solid var(--line)' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <Avatar userId={r.employeeUserId} name={r.fullName} size={26} />
@@ -1532,7 +1564,6 @@ const REPORT_CARDS: ReportCardDef[] = [
   { key: 'mobile-location', title: 'Mobile Location Punches', description: "Details of employees' location punches along with coordinates.", blockedReason: 'Requires GPS/coordinate punch tracking, not yet built.' },
   { key: 'overtime', title: 'Overtime Requests', description: 'Summary of overtime requests made by employees.', reportType: 'OVERTIME' },
   { key: 'partial-day', title: 'Partial Day Requests', description: 'Summary of partial day requests made by employees.', reportType: 'PARTIAL_DAY' },
-  { key: 'remote-summary', title: 'Remote Clock-in Requests Summary', description: 'Summary of remote clock-ins and outs requests made by employees.', reportType: 'WEB_CLOCK_IN' },
   // Reuses Web Clock-In data (there is no separate remote/GPS punch entity), but its promised
   // lat/long coordinates don't exist anywhere in the backend - Coming Soon rather than
   // misrepresenting Web Clock-In rows as location punches.
@@ -1540,7 +1571,7 @@ const REPORT_CARDS: ReportCardDef[] = [
   { key: 'shift-weeklyoff', title: 'Shift & Weekly Off Requests', description: 'Summary of shift/weekly off requests made by employees.', blockedReason: 'Requires Shift & Weekly Off as a request workflow, not yet built (see the Employee Assignments tab for static assignments).' },
   // No IP address is ever captured for a web clock-in (see WebClockInRequest) - description kept
   // to only what the report actually contains.
-  { key: 'web-clockins', title: 'Web Clock-ins', description: "Details of employees' web clock-ins.", reportType: 'WEB_CLOCK_IN' },
+  { key: 'web-clockins', title: 'Web Clock-ins', description: "Details of employees' web (remote) clock-ins and clock-outs.", reportType: 'WEB_CLOCK_IN' },
   { key: 'web-clockins-forgot', title: 'Web Clock-ins (includes Forgot ID requests)', description: 'Summary of web clock-ins done by employees.', blockedReason: 'Requires a Forgot ID flag on web clock-ins, not yet built.' },
   // There is no "OD" (on-duty) request type anywhere in the schema - only WFH is backed by real
   // data, distinguished per row by its Full Day / First Half / Second Half mode.
@@ -1548,18 +1579,21 @@ const REPORT_CARDS: ReportCardDef[] = [
 ];
 
 const ATTENDANCE_REPORT_CARDS: ReportCardDef[] = [
-  { key: 'attendance-summary', title: 'Team Attendance Report', description: 'Daily check-in, check-out, worked hours, and status for your direct reports.', kind: 'attendance' },
+  { key: 'attendance-summary', title: 'Team Attendance Report', description: 'Daily check-in, check-out, worked hours, and status.', kind: 'attendance' },
 ];
 
 const PUNCTUALITY_REPORT_CARDS: ReportCardDef[] = [
-  { key: 'punctuality-summary', title: 'Team Punctuality Report', description: 'On-time leaderboard for your direct reports, on-time days vs. expected working days.', kind: 'punctuality' },
+  { key: 'punctuality-summary', title: 'Team Punctuality Report', description: 'On-time leaderboard, on-time days vs. expected working days.', kind: 'punctuality' },
 ];
 
 const NEGLIGENCE_REPORT_CARDS: ReportCardDef[] = [
-  { key: 'negligence-summary', title: 'Team Negligence Report', description: 'Late arrivals, least hours worked, and frequent breaks for your direct reports.', kind: 'negligence' },
+  { key: 'negligence-summary', title: 'Team Negligence Report', description: 'Late arrivals, least hours worked, and frequent breaks.', kind: 'negligence' },
 ];
 
 const REPORT_CATEGORIES = ['Reports Home', 'Attendance Request Reports', 'Attendance Reports', 'Punctuality Reports', 'Negligence Reports', 'Scheduled reports'];
+
+/** Libraries that only ever hold the caller's own direct reports. */
+const DIRECT_REPORT_CATEGORIES = ['Attendance Reports', 'Punctuality Reports', 'Negligence Reports'];
 
 const REPORT_CATEGORY_CARDS: Record<string, ReportCardDef[]> = {
   'Reports Home': REPORT_CARDS,
@@ -2066,7 +2100,7 @@ function cardIsAvailable(c: ReportCardDef): boolean {
 
 const CARD_ICONS: Record<string, LucideIcon> = {
   'reg-summary': ClipboardCheck, 'mobile-location': MapPin, overtime: Clock, 'partial-day': Hourglass,
-  'remote-summary': Laptop, 'remote-clockins': Repeat, 'shift-weeklyoff': CalendarClock, 'web-clockins': LogIn,
+  'remote-clockins': Repeat, 'shift-weeklyoff': CalendarClock, 'web-clockins': LogIn,
   'web-clockins-forgot': LogIn, 'wfh-od': Home, 'attendance-summary': CalendarCheck, 'punctuality-summary': Timer,
   'negligence-summary': AlertTriangle,
 };
@@ -2075,7 +2109,18 @@ const CATEGORY_ICONS: Record<string, LucideIcon> = {
   'Punctuality Reports': Timer, 'Negligence Reports': AlertTriangle, 'Scheduled reports': CalendarClock,
 };
 
-export function ReportsTab({ token }: { token: string }) {
+/** Request reports cover the organisation for reports:VIEW:ALL, like the endpoint behind them; the team ones are always direct reports. */
+export function reportScopeLabel(card: Pick<ReportCardDef, 'kind'>, organisation: boolean): string {
+  return organisation && (!card.kind || card.kind === 'attendance-request') ? 'Whole organisation' : 'Your direct reports';
+}
+
+export function ReportsTab({ token, organisation = false, hasReports = true }: {
+  token: string;
+  /** The caller sees the request reports for everyone. */
+  organisation?: boolean;
+  /** False for an organisation-wide viewer with no direct reports: the direct-report libraries would always be empty. */
+  hasReports?: boolean;
+}) {
   const { showToast } = useToast();
   // ?category=… opens straight into a specific report library (ONEHR - My Team AI access), the
   // same deep-link pattern MyTeamPage's own ?tab= already uses - falls back to the original
@@ -2085,6 +2130,7 @@ export function ReportsTab({ token }: { token: string }) {
     const fromParam = searchParams.get('category');
     return fromParam && REPORT_CATEGORIES.includes(fromParam) ? fromParam : 'Attendance Request Reports';
   });
+  const categories = hasReports ? REPORT_CATEGORIES : REPORT_CATEGORIES.filter(c => !DIRECT_REPORT_CATEGORIES.includes(c));
   const [search, setSearch] = useState('');
   const [runningCard, setRunningCard] = useState<ReportCardDef | null>(null);
 
@@ -2099,14 +2145,14 @@ export function ReportsTab({ token }: { token: string }) {
       showToast('error', card.blockedReason ?? 'Not available yet.');
       return;
     }
-    setRunningCard(card);
+    setRunningCard({ ...card, description: `${card.description} Covers: ${reportScopeLabel(card, organisation).toLowerCase()}.` });
   }
 
   return (
     <div className="nf-rp">
       <div className="nf-rp-grid nf-grid-side-collapse">
         <nav className="nf-rp-side" aria-label="Report categories">
-          {REPORT_CATEGORIES.map(cat => {
+          {categories.map(cat => {
             const Ico = CATEGORY_ICONS[cat] ?? FileBarChart;
             const n = (REPORT_CATEGORY_CARDS[cat] ?? []).length;
             return (
@@ -2150,6 +2196,7 @@ export function ReportsTab({ token }: { token: string }) {
                       </div>
                       <div className="nf-rp-card-title">{c.title}</div>
                       <div className="nf-rp-card-desc">{c.description}</div>
+                      {ok && <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--txt-mut)' }}>Covers: {reportScopeLabel(c, organisation)}</div>}
                       {ok && <div className="nf-rp-card-cta">Run report</div>}
                     </div>
                   );
@@ -2437,7 +2484,7 @@ function PeersView({ token }: { token: string }) {
                     <a href={`mailto:${row.peer.email}`} style={{ color: 'var(--txt-mut)', textDecoration: 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{row.peer.email}</a>
                   </div>
                 </>}
-                secondaryAction={row.peer.active && (
+                secondaryAction={row.peer.active && row.peer.email !== user?.email && (
                   <AppreciateButton label="Appreciate" size="small" onClick={() => setKudosTarget({ userId: row.peer.userId, name: row.peer.fullName })} />
                 )}
               />
@@ -2506,13 +2553,8 @@ function PeersView({ token }: { token: string }) {
 }
 
 /* ══ Regularize & Cancel Penalties ══ */
-const PENALTY_STATUS_OPTIONS: AttendancePenaltyStatus[] = ['PENDING_REVIEW', 'APPLIED', 'CANCELLED', 'REVERSED', 'NOT_PENALIZED'];
-const PENALTY_STATUS_LABEL: Record<AttendancePenaltyStatus, string> = {
-  PENDING_REVIEW: 'Pending Review', APPLIED: 'Applied', CANCELLED: 'Cancelled', REVERSED: 'Reversed',
-  NOT_PENALIZED: 'Not Penalized',
-};
 const PENALTY_STATUS_STYLE: Record<AttendancePenaltyStatus, { bg: string; fg: string }> = {
-  PENDING_REVIEW: { bg: 'rgba(224,169,59,.16)', fg: 'var(--warn)' },
+  PENDING_REVIEW: { bg: 'rgba(228,55,61,.15)', fg: 'var(--risk)' },
   APPLIED: { bg: 'rgba(228,55,61,.15)', fg: 'var(--risk)' },
   CANCELLED: { bg: 'var(--raised2)', fg: 'var(--txt-dim)' },
   REVERSED: { bg: 'rgba(76,141,214,.16)', fg: 'var(--info)' },
@@ -2681,16 +2723,16 @@ export function PenaltiesTab({ token }: { token: string }) {
     }
   }
 
-  const cntBy = (st: AttendancePenaltyStatus) => rows.filter(r => r.status === st).length;
+  const counts = countPenalties(rows);
   return (
     <div className="nf-mt-tab" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <PenaltyDisputesPanel />
       {!loading && (
         <TabTiles items={[
           { icon: <Gavel size={18} />, label: 'Total records', value: rows.length, sub: 'For these filters', accent: 'var(--brand)' },
-          { icon: <Hourglass size={18} />, label: 'Pending review', value: cntBy('PENDING_REVIEW'), sub: 'Awaiting action', accent: 'var(--warn)' },
-          { icon: <ShieldAlert size={18} />, label: 'Applied', value: cntBy('APPLIED'), sub: 'Penalty deducted', accent: 'var(--risk)' },
-          { icon: <Ban size={18} />, label: 'Cancelled', value: cntBy('CANCELLED') + cntBy('REVERSED'), sub: 'Cancelled or reversed', accent: 'var(--ok)' },
+          { icon: <ShieldAlert size={18} />, label: 'Applied', value: counts.applied, sub: 'Penalty deducted', accent: 'var(--risk)' },
+          { icon: <Ban size={18} />, label: 'Cancelled', value: counts.waived, sub: 'Cancelled or reversed', accent: 'var(--ok)' },
+          { icon: <Hourglass size={18} />, label: 'Not penalized', value: counts.notPenalized, sub: 'Incident only, nothing deducted', accent: 'var(--warn)' },
         ]} />
       )}
     <div style={panelStyle}>
@@ -3164,7 +3206,6 @@ export function SkillsGrowthTab({ token }: { token: string }) {
   );
 }
 
-type MyTeamTab = 'overview' | 'effort' | 'negligence' | 'penalties' | 'penalty-analytics' | 'assignments' | 'reports' | 'growth' | 'capacity' | 'hybrid';
 const ALL_MY_TEAM_TABS: readonly MyTeamTab[] = ['overview', 'effort', 'negligence', 'penalties', 'penalty-analytics', 'assignments', 'growth', 'capacity', 'hybrid', 'reports'];
 
 export default function MyTeamPage() {
@@ -3184,7 +3225,14 @@ export default function MyTeamPage() {
   const canReports = can('reports', 'VIEW', 'TEAM');
   // WFH-05: the hybrid roster is for whoever approves attendance requests for a team.
   const canHybrid = can('attendance_requests', 'APPROVE', 'TEAM');
+  const [directReportCount, setDirectReportCount] = useState(0);
+  const [teamLoaded, setTeamLoaded] = useState(false);
+  // Nobody reports to this person, but their permissions cover the whole organisation: they get the tabs
+  // that answer organisation-wide, not the ones that only ever show direct reports.
+  const orgOnly = teamLoaded && directReportCount === 0;
+  const orgTabs = useMemo<readonly MyTeamTab[]>(() => ALL_MY_TEAM_TABS.filter(t => tabCoversOrganisation(t, can)), [can]);
   const allowedTabs = useMemo<readonly MyTeamTab[]>(() => ALL_MY_TEAM_TABS.filter(t => {
+    if (orgOnly && orgTabs.length > 0 && !orgTabs.includes(t)) return false;
     switch (t) {
       // Same permission as the endpoint behind it (attendance:VIEW:TEAM); the server picks org or team scope.
       case 'effort': case 'negligence': case 'penalty-analytics': return canAtt;
@@ -3196,7 +3244,7 @@ export default function MyTeamPage() {
       case 'hybrid': return canHybrid;
       default: return true;
     }
-  }), [canAtt, canAttEdit, canAssign, canPerf, canCap, canReports, canHybrid]);
+  }), [orgOnly, orgTabs, canAtt, canAttEdit, canAssign, canPerf, canCap, canReports, canHybrid]);
 
   // Business-zone date (not the UTC-derived todayIsoDate) - the backend roster is keyed on the
   // org business day, and a UTC date is still "yesterday" before 05:30 IST.
@@ -3217,7 +3265,7 @@ export default function MyTeamPage() {
   });
   // A ?tab= link or a tab remembered from another role's session can name a tab this role
   // doesn't get - fall back to Overview rather than render a hidden tab's content.
-  const tab: MyTeamTab = allowedTabs.includes(tabState) ? tabState : 'overview';
+  const tab: MyTeamTab = allowedTabs.includes(tabState) ? tabState : allowedTabs[0] ?? 'overview';
 
   const setTab = useCallback((newTab: MyTeamTab) => {
     setTabState(newTab);
@@ -3225,7 +3273,6 @@ export default function MyTeamPage() {
   }, []);
 
   const [directReports, setDirectReports] = useState<DirectReport[]>([]);
-  const [directReportCount, setDirectReportCount] = useState(0);
   const [todayRecords, setTodayRecords] = useState<AttendanceRecord[]>([]);
   const [todayLeave, setTodayLeave] = useState<LeaveRequestRecord[]>([]);
   const [weekLeave, setWeekLeave] = useState<LeaveRequestRecord[]>([]);
@@ -3300,14 +3347,19 @@ export default function MyTeamPage() {
         // active" rather than simply vanishing from the manager's team.
         setDirectReports(d.directReports);
         setDirectReportCount(d.directReportCount);
+        setTeamLoaded(true);
         const savedViewMode = sessionStorage.getItem('onehr:myteam:viewMode');
-        if (d.directReportCount === 0 && !savedViewMode && !autoSwitched.current) {
+        // A link straight to a tab that covers the organisation is honoured even without direct reports.
+        const linkedTab = searchParams.get('tab') as MyTeamTab | null;
+        const linkedToOrgTab = linkedTab !== null && orgTabs.includes(linkedTab);
+        if (d.directReportCount === 0 && !linkedToOrgTab && (!savedViewMode || orgTabs.length === 0) && !autoSwitched.current) {
           autoSwitched.current = true;
           setViewMode('peers');
         }
       })
       .catch(() => {});
-  }, [token, isEmployee, setViewMode]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the tab link is only read on arrival
+  }, [token, isEmployee, setViewMode, orgTabs]);
 
   // Re-fetched whenever the tab regains focus, not only on mount - a manager who keeps My Team
   // open would otherwise keep seeing a report as "Not in yet" long after they checked in.
@@ -3412,7 +3464,11 @@ export default function MyTeamPage() {
     return m;
   }, [teamBalances]);
   const ATTENTION_TYPES: RequestType[] = ['LEAVE', 'REGULARIZATION', 'EXPENSE', 'ASSET_REQUEST'];
-  const attentionItems = useMemo(() => pendingItems.filter(i => ATTENTION_TYPES.includes(i.requestType)), [pendingItems]);
+  // The queue behind this is the caller's whole Approval Center (org-wide for HR), so it is cut down to
+  // the direct reports this page is about; the rest is only counted, with a link to where it is decided.
+  const { team: attentionItems, others: otherAttention } = useMemo(() => splitAttention(
+    pendingItems.filter(i => ATTENTION_TYPES.includes(i.requestType)), new Set(directReports.map(d => d.userId)),
+  ), [pendingItems, directReports]);
   const requestsByEmployee = useMemo(() => {
     const m = new Map<string, ApprovalItem[]>();
     attentionItems.forEach(i => { const arr = m.get(i.employeeUserId) ?? []; arr.push(i); m.set(i.employeeUserId, arr); });
@@ -3456,7 +3512,7 @@ export default function MyTeamPage() {
     userId: item.employeeUserId,
     fullName: item.employeeName,
     active: directReportsById.get(item.employeeUserId)?.active ?? true,
-    badge: <TypeBadge type={item.requestType} />,
+    badge: <TypeBadge type={item.requestType} cancellation={!!item.leaveCancellation} />,
   })), [attentionItems, directReportsById]);
 
   const filteredRoster = rosterRows.filter(r => {
@@ -3514,11 +3570,15 @@ export default function MyTeamPage() {
           <PageTitleBlock icon={Users}>
             <h1 style={{ fontFamily: 'Inter, sans-serif', fontSize: 22, fontWeight: 700, color: 'var(--txt)', margin: '0 0 4px' }}>My Team</h1>
             <p style={{ fontSize: 13, color: 'var(--txt-mut)', margin: 0, maxWidth: '62ch' }}>
-              Attendance, leave, and open requests for your direct reports, in one place, so you don't have to check four separate pages to know how your team is doing today.
+              {tabCoversOrganisation(tab, can)
+                ? (tab === 'reports'
+                  ? 'Request reports cover the whole organisation. Attendance, punctuality and negligence reports cover your direct reports.'
+                  : 'This tab covers the whole organisation, because your role does.')
+                : "Attendance, leave, and open requests for your direct reports, in one place, so you don't have to check four separate pages to know how your team is doing today."}
             </p>
           </PageTitleBlock>
         ) : <span />}
-        {!isEmployee && directReportCount > 0 && (
+        {!isEmployee && (directReportCount > 0 || (orgOnly && orgTabs.length > 0)) && (
           // A view toggle (whose team), not page navigation - so a chip group, not tabs.
           <ChipGroup
             ariaLabel="My Team view"
@@ -3526,7 +3586,7 @@ export default function MyTeamPage() {
             value={viewMode}
             onChange={setViewMode}
             options={[
-              { key: 'direct', label: 'Direct Reports', icon: <Users size={13} /> },
+              { key: 'direct', label: orgOnly ? 'Organisation' : 'Direct Reports', icon: <Users size={13} /> },
               { key: 'peers', label: 'Project Team', icon: <Sparkles size={13} /> },
             ]}
           />
@@ -3648,7 +3708,7 @@ export default function MyTeamPage() {
 
         {/* Right column */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <AttentionPanel items={attentionItems} token={token} onDone={removeAttentionItem} />
+          <AttentionPanel items={attentionItems} token={token} onDone={removeAttentionItem} others={otherAttention} />
 
           <div style={panelStyle}>
             <div style={panelHeadStyle}>
@@ -3770,7 +3830,7 @@ export default function MyTeamPage() {
       {tab === 'growth' && <SkillsGrowthTab token={token} />}
       {tab === 'capacity' && <TeamCapacityTab token={token} />}
       {tab === 'hybrid' && <WfhRosterTab token={token} />}
-      {tab === 'reports' && <ReportsTab token={token} />}
+      {tab === 'reports' && <ReportsTab token={token} organisation={tabCoversOrganisation('reports', can)} hasReports={!orgOnly} />}
       </>
       )}
     </div>

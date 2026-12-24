@@ -11,6 +11,7 @@ import com.nforce.onehr.entity.User;
 import com.nforce.onehr.repository.EmployeeSkillRepository;
 import com.nforce.onehr.repository.SkillAliasRepository;
 import com.nforce.onehr.repository.SkillMasterRepository;
+import com.nforce.onehr.repository.SkillTaxonomyRepository;
 import com.nforce.onehr.repository.UserRepository;
 import com.nforce.onehr.service.AuditService;
 import com.nforce.onehr.service.AuditSnapshotSerializer;
@@ -38,6 +39,7 @@ public class SkillMasterService {
     private final SkillMasterRepository skillMasterRepo;
     private final SkillAliasRepository skillAliasRepo;
     private final EmployeeSkillRepository employeeSkillRepo;
+    private final SkillTaxonomyRepository taxonomyRepo;
     private final UserRepository userRepository;
     private final AuditService auditService;
     private final AuditSnapshotSerializer auditSnapshot;
@@ -61,6 +63,7 @@ public class SkillMasterService {
         String name = requireName(req.getName());
         SkillMaster skill = SkillMaster.builder().name(name).category(blankToNull(req.getCategory())).build();
         saveOrRejectDuplicate(skill);
+        linkTaxonomy(skill);
         if (req.getAliases() != null) {
             req.getAliases().forEach(a -> addAliasQuietly(skill.getId(), a));
         }
@@ -130,6 +133,12 @@ public class SkillMasterService {
         aliases.forEach(a -> a.setSkillId(target.getId()));
         skillAliasRepo.saveAll(aliases);
 
+        // The bench/opportunity skills linked to the source follow it, so matching keeps working.
+        taxonomyRepo.findBySkillMasterId(source.getId()).forEach(t -> {
+            t.setSkillMasterId(target.getId());
+            taxonomyRepo.save(t);
+        });
+
         addAliasQuietly(target.getId(), source.getName());
 
         source.setActive(false);
@@ -142,6 +151,14 @@ public class SkillMasterService {
     }
 
     // ── Helpers ──
+
+    /** A bench/opportunity skill of the same name that had no counterpart until now is linked to this one. */
+    private void linkTaxonomy(SkillMaster skill) {
+        taxonomyRepo.findBySkillIgnoreCaseAndSkillMasterIdIsNull(skill.getName()).forEach(t -> {
+            t.setSkillMasterId(skill.getId());
+            taxonomyRepo.save(t);
+        });
+    }
 
     private void addAliasQuietly(UUID skillId, String rawAlias) {
         String alias = rawAlias == null ? "" : rawAlias.trim();

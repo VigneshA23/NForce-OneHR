@@ -5,9 +5,12 @@ import com.nforce.onehr.dto.payroll.SalaryHoldResponse;
 import com.nforce.onehr.entity.*;
 import com.nforce.onehr.repository.*;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
@@ -18,7 +21,8 @@ import java.util.stream.Collectors;
  * US-C26 (ONEHR-579) — both "Hold processing" and "Hold payout", see {@link SalaryHold}'s own
  * Javadoc for the full split. A {@link SalaryHoldType#PROCESSING} hold only ever affects a future
  * {@code PayrollRunService#generateDraft} regenerate, so it's gated to the run's DRAFT status —
- * same guard {@code AdHocPaymentService}/{@code AdHocDeductionService} already use. A {@link
+ * same guard {@code AdHocPaymentService}/{@code AdHocDeductionService} already use. Released after the run is LOCKED, the
+ * employee has no payslip in it, so what they would have been paid becomes arrears in their next payroll. A {@link
  * SalaryHoldType#PAYOUT} hold is designed to outlive DRAFT: it can be created any time before the
  * run is DISBURSED (too late — the one moment it's meant to intercept has already happened), and
  * released any time after — releasing one against an already-DISBURSED run pays that employee now
@@ -37,6 +41,11 @@ public class SalaryHoldService {
     private final AuditService auditService;
     private final PayrollRunStepService stepService;
     private final AuditSnapshotSerializer auditSnapshot;
+    private final PayrollRunEligibilityService eligibilityService;
+    private final ArrearsService arrearsService;
+    // PayrollRunService uses this service through PayrollRunSettlementService.
+    @Lazy
+    private final PayrollRunService payrollRunService;
 
     @Transactional
     public SalaryHoldResponse create(UUID runId, CreateSalaryHoldRequest req, String actorEmail) {
@@ -51,6 +60,9 @@ public class SalaryHoldService {
 
         if (!employeeRepository.existsById(req.getEmployeeId())) {
             throw new NoSuchElementException("Employee not found: " + req.getEmployeeId());
+        }
+        if (!eligibilityService.eligibleEmployeeIds(run).contains(req.getEmployeeId())) {
+            throw new IllegalArgumentException("This payroll does not pay this employee: they are not in its pay group or were not employed in the cycle");
         }
         if (salaryHoldRepository.existsByPayrollRunIdAndEmployeeIdAndStatus(runId, req.getEmployeeId(), SalaryHoldStatus.ACTIVE)) {
             throw new IllegalArgumentException("Employee " + req.getEmployeeId() + " already has an active hold on this run");
@@ -81,13 +93,12 @@ public class SalaryHoldService {
         if (!SalaryHoldStatus.ACTIVE.equals(hold.getStatus())) {
             throw new IllegalStateException("Only an ACTIVE hold can be released (currently " + hold.getStatus() + ")");
         }
-        // PROCESSING only ever affects a future regenerate, so (like creating one) it only makes
-        // sense while the run is still DRAFT — unlike PAYOUT, which is designed to outlive DRAFT.
-        if (SalaryHoldType.PROCESSING.equals(hold.getHoldType()) && !PayrollRunStatus.isEditable(run.getStatus())) {
-            throw new IllegalStateException("A PROCESSING hold can only be released while the run is not LOCKED (currently " + run.getStatus() + ")");
-        }
+        // Until the run is locked, releasing a PROCESSING hold just brings the employee back at the next Process Payroll.
+        // After that the run has no payslip for them, so the pay it left out is owed as arrears.
+        boolean owedAsArrears = SalaryHoldType.PROCESSING.equals(hold.getHoldType()) && !PayrollRunStatus.isEditable(run.getStatus());
 
         User actor = requireActor(actorEmail);
+        if (owedAsArrears) raiseArrears(run, hold, actorEmail);
         String before = auditSnapshot.toJson(holdSnapshot(hold));
         hold.setStatus(SalaryHoldStatus.RELEASED);
         hold.setReleasedBy(actor.getId());
@@ -105,6 +116,22 @@ public class SalaryHoldService {
         stepService.touch(runId, PayrollRunStep.HOLDS_ARREARS, actor.getId());
         auditService.log(actor.getId(), "PAYROLL_SALARY_HOLD_RELEASED", hold.getId(), before, auditSnapshot.toJson(holdSnapshot(hold)));
         return toResponse(hold);
+    }
+
+    private void raiseArrears(PayrollRun run, SalaryHold hold, String actorEmail) {
+        UUID employeeId = hold.getEmployeeId();
+        LocalDate lastDay = employeeRepository.findById(employeeId).map(Employee::getLastWorkingDay).orElse(null);
+        if (lastDay != null && !lastDay.isAfter(run.getCycleEnd())) {
+            throw new IllegalStateException("This employee left in this cycle, so no later payroll can pay the arrears. "
+                    + "Unlock the run, release the hold and process the payroll again");
+        }
+        if (!eligibilityService.eligibleEmployeeIds(run).contains(employeeId)) {
+            throw new IllegalStateException("This payroll does not pay this employee: they are not in its pay group or were not employed in the cycle");
+        }
+        BigDecimal net = payrollRunService.heldNetPay(run, employeeId, actorEmail);
+        arrearsService.createPending(employeeId, run.getPayGroupId(), net,
+                "Salary hold released: pay for the cycle " + run.getCycleStart() + "-" + run.getCycleEnd(),
+                ArrearsSourceType.HOLD_RELEASE, run.getCycleStart(), run.getCycleEnd(), actorEmail);
     }
 
     @Transactional(readOnly = true)

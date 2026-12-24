@@ -174,6 +174,9 @@ export default function DocumentsPage() {
     const t = searchParams.get('tab');
     return t === 'policies' || t === 'announcements' ? t : 'docs';
   });
+  // An announcement notification links to ?tab=announcements and can land while this page is open.
+  const tabParam = searchParams.get('tab');
+  useEffect(() => { if (tabParam === 'policies' || tabParam === 'announcements') setTab(tabParam); }, [tabParam]);
   const [search, setSearch] = useState(() => searchParams.get('search') ?? '');
   const { required, myDocs, loading: docsLoading, setRequired, setMyDocs } = useMyDocumentsData(token);
   const [policies, setPolicies] = useState<Policy[]>([]);

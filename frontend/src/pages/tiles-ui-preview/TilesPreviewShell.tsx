@@ -1178,7 +1178,7 @@ function CreateEmployeeStepsPreview() {
       )}
       {step === 4 ? (
         <div style={{ border: '1px solid var(--line)', borderRadius: 18, overflow: 'hidden', background: 'var(--panel)' }}>
-          <CreateEmployeeResult created={sampleCreated} passwordVisible={pwdShown} onTogglePassword={() => setPwdShown(v => !v)} passwordCopied={copied} onCopyPassword={() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }} onboardingOutcome={outcome} onboardingError="Network error" retryingOnboarding={false} onRetryOnboarding={() => setOutcome('started')} onDone={() => setStep(0)} />
+          <CreateEmployeeResult created={sampleCreated} compensationAssigned={false} passwordVisible={pwdShown} onTogglePassword={() => setPwdShown(v => !v)} passwordCopied={copied} onCopyPassword={() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }} onboardingOutcome={outcome} onboardingError="Network error" retryingOnboarding={false} onRetryOnboarding={() => setOutcome('started')} onDone={() => setStep(0)} />
         </div>
       ) : (
       <div className="nf-um-page" style={{ border: '1px solid var(--line)', borderRadius: 18, overflow: 'hidden', background: 'var(--panel)' }}>

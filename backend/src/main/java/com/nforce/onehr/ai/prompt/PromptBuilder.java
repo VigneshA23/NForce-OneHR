@@ -111,15 +111,14 @@ public class PromptBuilder {
                         .append(" — ").append(page.getDescription()).append('\n');
             }
         }
-        // Named explicitly rather than silently omitted: the user can see these in their own
-        // sidebar, so "that does not exist" would be visibly wrong. The model needs to be able to
-        // say "it is on the roadmap" without offering to take them there.
+        // Named explicitly rather than silently omitted: people do ask about these, and the model
+        // needs to be able to say "it is planned" without offering to take them there.
         List<PageReference> placeholders = pageRegistry.reachable(context).stream()
                 .filter(PageReference::isPlaceholder)
                 .toList();
         if (!placeholders.isEmpty()) {
-            sb.append("\nNOT YET AVAILABLE (visible in the sidebar but shows a roadmap placeholder; ")
-                    .append("describe if asked, never navigate to)\n");
+            sb.append("\nNOT YET AVAILABLE (planned for a later phase and not in the sidebar; ")
+                    .append("say so if asked, never navigate to)\n");
             for (PageReference page : placeholders) {
                 sb.append("- ").append(page.getLabel()).append('\n');
             }

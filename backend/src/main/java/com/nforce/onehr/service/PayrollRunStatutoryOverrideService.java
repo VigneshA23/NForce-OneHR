@@ -40,12 +40,16 @@ public class PayrollRunStatutoryOverrideService {
     private final AuditSnapshotSerializer auditSnapshot;
     private final PayrollRunStepService stepService;
     private final TaxSettingsService taxSettings;
+    private final PayrollRunEligibilityService eligibilityService;
 
     @Transactional(readOnly = true)
     public OverridePage list(UUID runId, String ruleType, String q, int page, int size) {
         PayrollRun run = requireRun(runId);
         requireType(ruleType);
-        List<StatutoryDeductionOverride> overrides = overrideRepository.findByRuleTypeAndCycleStartAndCycleEnd(ruleType, run.getCycleStart(), run.getCycleEnd());
+        // Overrides are kept per employee and cycle; another pay group's people belong to that group's own run.
+        Set<UUID> covered = new HashSet<>(eligibilityService.eligibleEmployeeIds(run));
+        List<StatutoryDeductionOverride> overrides = overrideRepository.findByRuleTypeAndCycleStartAndCycleEnd(ruleType, run.getCycleStart(), run.getCycleEnd())
+                .stream().filter(o -> covered.contains(o.getEmployeeId())).toList();
         Map<UUID, Employee> people = employeeRepository.findAllById(overrides.stream().map(StatutoryDeductionOverride::getEmployeeId).toList()).stream()
                 .collect(Collectors.toMap(Employee::getUserId, Function.identity(), (a, b) -> a));
         String needle = q == null ? "" : q.trim().toLowerCase();
@@ -91,6 +95,9 @@ public class PayrollRunStatutoryOverrideService {
             throw new IllegalArgumentException("Amounts cannot be negative");
         }
         Employee e = employeeRepository.findById(req.getEmployeeId()).orElseThrow(() -> new NoSuchElementException("Employee not found"));
+        if (!eligibilityService.eligibleEmployeeIds(run).contains(e.getUserId())) {
+            throw new IllegalArgumentException("This payroll does not pay this employee: they are not in its pay group or were not employed in the cycle");
+        }
         if (e.getLocation() == null || e.getLocation().getCountry() == null) {
             throw new IllegalArgumentException("Employee has no Location/country set — can't key a statutory override without one");
         }

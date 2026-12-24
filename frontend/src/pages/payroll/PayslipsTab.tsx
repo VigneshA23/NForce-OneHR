@@ -67,14 +67,14 @@ export function RollbackPayslipModal({ onClose, onConfirm }: { onClose: () => vo
     try { await onConfirm(reason.trim()); onClose(); } finally { setSubmitting(false); }
   }
   return (
-    <Modal title="Rollback This Employee's Payslip" subtitle="Recomputes just this employee's payslip, leaving the rest of the run untouched." onClose={onClose}>
+    <Modal title="Recalculate This Payslip" subtitle="Recalculates just this employee's payslip, leaving the rest of the run untouched. The reason is kept in the run's activity." onClose={onClose}>
       <FormRow>
         <label style={labelStyle}>Reason</label>
         <textarea value={reason} onChange={e => setReason(e.target.value)} style={{ ...inputStyle, minHeight: 70, resize: 'vertical' }} />
       </FormRow>
       <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
         <BtnGhost onClick={onClose}>Cancel</BtnGhost>
-        <BtnPrimary onClick={submit} disabled={!reason.trim() || submitting}>{submitting ? 'Rolling back…' : 'Rollback'}</BtnPrimary>
+        <BtnPrimary onClick={submit} disabled={!reason.trim() || submitting}>{submitting ? 'Recalculating…' : 'Recalculate'}</BtnPrimary>
       </div>
     </Modal>
   );
@@ -91,7 +91,7 @@ function PayslipDetailModal({ payslip, payGroupId, cycleStart, employeeName, can
   async function recompute() {
     try {
       await payrollApi.recomputeLop({ employeeId: payslip.employeeId, payGroupId, runId: payslip.payrollRunId }, token);
-      showToast('success', 'LOP recomputed - regenerate the run to reflect it in the payslip');
+      showToast('success', 'LOP recalculated - process the payroll again to update the payslip');
     } catch (e) {
       showToast('error', e instanceof Error ? e.message : 'Recompute failed');
     }
@@ -123,7 +123,7 @@ function PayslipDetailModal({ payslip, payGroupId, cycleStart, employeeName, can
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           <BtnGhost onClick={recompute}>Recompute LOP</BtnGhost>
           <BtnGhost onClick={() => setShowOverride(true)}>Override LOP</BtnGhost>
-          <BtnGhost onClick={() => setShowRollback(true)}>Rollback This Payslip</BtnGhost>
+          <BtnGhost onClick={() => setShowRollback(true)}>Recalculate This Payslip</BtnGhost>
         </div>
       )}
       {showOverride && (
@@ -149,8 +149,8 @@ function PayslipDetailModal({ payslip, payGroupId, cycleStart, employeeName, can
 
 /** Centralized "Distribute Payslips" - one confirm for the whole run, never a per-employee send
  * button (deliberately removed from the row-level ActionDock). Publishing to the portal is what
- * actually makes a payslip appear under My Finance - a run reaching Approved/Disbursed no longer
- * does that automatically. */
+ * actually makes a payslip appear under My Finance - locking a run does not
+ * do that automatically. */
 function DistributeModal({ payslipCount, onClose, onConfirm }: {
   payslipCount: number; onClose: () => void; onConfirm: (channels: ('PORTAL' | 'EMAIL')[]) => Promise<void>;
 }) {
@@ -322,7 +322,7 @@ export function PayslipsTab({ runId, payGroupId, cycleStart, runStatus, canConfi
       />
       {!viewable && (
         <div style={{ fontSize: 12.5, color: 'var(--txt-dim)', marginBottom: 10 }}>
-          Payslip distribution unlocks once this run is Approved or Disbursed - click a row to review its figures for now.
+          Payslip distribution unlocks once this month is locked - click a row to review its figures for now.
         </div>
       )}
       <FilterBar search={search} onSearchChange={setSearch} />
@@ -347,7 +347,7 @@ export function PayslipsTab({ runId, payGroupId, cycleStart, runStatus, canConfi
               </tr>
             ))}
             {pageRows.length === 0 && (
-              <EmptyRow cols={5} msg={payslips.length === 0 ? 'No payslips yet - generate the draft first.' : 'No matches for your search.'} />
+              <EmptyRow cols={5} msg={payslips.length === 0 ? 'No payslips yet - process the payroll first.' : 'No matches for your search.'} />
             )}
           </tbody>
         </table>

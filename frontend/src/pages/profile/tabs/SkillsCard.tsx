@@ -6,6 +6,7 @@ import { useToast } from '../../../context/ToastContext';
 import { profileSkillsApi, type SkillEntry } from '../../../api/profile';
 import { skillRequestApi, type SkillRequestEntry } from '../../../api/talentMasterData';
 import { opportunitiesApi } from '../../../api/opportunities';
+import { needsMySkill } from '../../../lib/opportunityMatch';
 import { SectionHeader } from '../shared';
 import { SkillModal } from './SkillModal';
 
@@ -73,8 +74,7 @@ export function SkillsCard({ token }: { token: string }) {
   const [activeFilter, setActiveFilter] = useState<'skills' | 'pending' | 'approved' | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   // How many currently-open Internal Opportunities ask for a skill this employee already has
-  // (matched by name — Opportunities are posted against a separate org-wide skill taxonomy, not
-  // this profile skill list, so this is a best-effort name match rather than a shared ID).
+  // (by linked skill, or by name where the opportunity's skill has no link — see needsMySkill).
   // Silently stays 0 if the request fails or the account can't see any opportunities (the
   // endpoint only ever returns open ones you're eligible to express interest in) — this is a
   // bonus nudge, not something worth its own error state.
@@ -89,11 +89,8 @@ export function SkillsCard({ token }: { token: string }) {
 
   useEffect(() => {
     if (skills.length === 0) { setMatchingOpenOpportunities(0); return; }
-    const mine = new Set(skills.map(s => s.skillName.trim().toLowerCase()));
     opportunitiesApi.list(token).then(opportunities => {
-      const count = opportunities.filter(o =>
-        o.status === 'OPEN' && o.requiredSkills.some(s => mine.has(s.trim().toLowerCase()))
-      ).length;
+      const count = opportunities.filter(o => o.status === 'OPEN' && needsMySkill(o, skills)).length;
       setMatchingOpenOpportunities(count);
     }).catch(() => setMatchingOpenOpportunities(0));
   }, [token, skills]);

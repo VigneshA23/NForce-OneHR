@@ -53,6 +53,7 @@ class BenchStatusServiceTest {
     @Mock private AuditService auditService;
     @Mock private AuditSnapshotSerializer snapshotSerializer;
     @Mock private BenchAgingService agingService;
+    @Mock private NotificationService notificationService;
 
     private BenchStatusService service;
 
@@ -63,7 +64,7 @@ class BenchStatusServiceTest {
     @BeforeEach
     void setUp() {
         service = new BenchStatusService(benchRepository, employeeRepository, userRepository, allocationRepository,
-                projectRepository, directReportScopeService, auditService, snapshotSerializer, agingService);
+                projectRepository, directReportScopeService, auditService, snapshotSerializer, agingService, notificationService);
         User actor = new User();
         actor.setId(actorId);
         employee = Employee.builder().userId(employeeId).fullName("Asha Rao").build();
@@ -95,6 +96,12 @@ class BenchStatusServiceTest {
         assertEquals(BenchReasonCode.PROJECT_ENDED, res.getReasonCode());
         assertTrue(res.isActive());
         verify(auditService).log(eq(actorId), eq("BENCH_STATUS_CHANGE"), eq(employeeId), isNull(), eq("{}"));
+    }
+
+    @Test
+    void start_tellsTheEmployee() {
+        service.start(ACTOR_EMAIL, request(null));
+        verify(notificationService, times(1)).send(eq(employeeId), eq("BENCH_STARTED"), any(), any(), eq("/bench-opportunities"));
     }
 
     @Test
