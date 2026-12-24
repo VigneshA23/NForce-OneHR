@@ -69,18 +69,23 @@ function AssignPanel({ token, opp, onDone, onCancel }: { token: string; opp: Opp
   const [end, setEnd] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [warning, setWarning] = useState('');
 
   useEffect(() => {
     opportunitiesApi.interests(token, opp.id).then(setInterested).catch(() => setInterested([]));
     projectsApi.list(token).then(p => setProjects(p.filter(x => x.status === 'ACTIVE'))).catch(() => setProjects([]));
   }, [token, opp.id]);
 
+  // The over-100% warning is only true for the values it was worked out from.
+  useEffect(() => { setWarning(''); }, [employeeId, projectId, capacity, start, end]);
+
   async function submit() {
     setError('');
     if (!employeeId || !projectId || !end) { setError('Choose an employee, a project and an end date'); return; }
     setSaving(true);
     try {
-      await opportunitiesApi.close(token, opp.id, { employeeId, projectId, capacityPercent: capacity, startDate: start, endDate: end });
+      const res = await opportunitiesApi.close(token, opp.id, { employeeId, projectId, capacityPercent: capacity, startDate: start, endDate: end, confirm: !!warning });
+      if (res.warning) { setWarning(res.warning); return; }
       onDone();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to assign');
@@ -141,11 +146,14 @@ function AssignPanel({ token, opp, onDone, onCancel }: { token: string; opp: Opp
             {spanDays !== null && <span><CalendarRange size={13} />{spanDays} day{spanDays === 1 ? '' : 's'} selected</span>}
           </div>
         </div>
+        {warning && (
+          <div role="alert" className="nf-asg-warn">{warning}. Nothing has been saved yet. Lower the capacity, or assign anyway.</div>
+        )}
         <ErrorBox message={error} />
       </div>
       <div className="nf-asg-foot">
         <button type="button" style={ghostBtn} onClick={onCancel}>Cancel</button>
-        <button type="button" style={primaryBtn(saving)} disabled={saving} onClick={submit}>{saving ? 'Assigning…' : 'Assign & close'}</button>
+        <button type="button" style={primaryBtn(saving)} disabled={saving} onClick={submit}>{saving ? 'Assigning…' : warning ? 'Assign anyway' : 'Assign & close'}</button>
       </div>
     </div>
   );

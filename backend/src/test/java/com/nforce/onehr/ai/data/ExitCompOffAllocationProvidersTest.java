@@ -60,7 +60,7 @@ class ExitCompOffAllocationProvidersTest {
                 "SECRET-hr-comment", "SECRET-shortfall", false,
                 withdrawal, "SECRET-withdrawal", "SECRET-wd-manager", "SECRET-wd-hr",
                 List.of(), 3, 1, null, null, false, false, false, null,
-                List.of(), true, "SECRET-hold", null, "SECRET-release", null, null);
+                List.of(), true, "SECRET-hold", null, "SECRET-release", null, null, false);
     }
 
     private static ExitDtos.ClearanceTaskDto task(String title, String status, boolean overdue) {

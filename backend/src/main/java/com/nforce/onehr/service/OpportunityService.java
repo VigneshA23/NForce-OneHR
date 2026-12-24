@@ -161,7 +161,14 @@ public class OpportunityService {
         allocationReq.setCapacityPercent(req.capacityPercent());
         allocationReq.setStartDate(req.startDate());
         allocationReq.setEndDate(req.endDate());
+        allocationReq.setConfirm(req.confirm());
+        allocationReq.setSkipNotification(true); // the employee is told below, once, about the assignment
         ProjectAllocationResponse allocation = allocationService.allocate(actorEmail, allocationReq);
+        if (allocation.getId() == null) {
+            // Over 100% and not confirmed: nothing was allocated, so bench and the opportunity stay as they are.
+            return toResponse(opp, taxonomyById(), Map.of(), Set.of(), nameMap(Set.of(opp.getPostedByUserId())),
+                    allocation.getWarning() + ". Nothing has been saved yet.");
+        }
 
         benchStatusService.endForAllocation(actor.getId(), req.employeeId(), allocation.getId(), req.startDate());
 
@@ -175,6 +182,10 @@ public class OpportunityService {
                 "opportunityId", saved.getId(), "allocationId", allocation.getId(), "status", saved.getStatus()));
         AuditService.afterCommit(() -> auditService.log(actor.getId(), AUDIT_CLOSED, req.employeeId(), null, after));
 
+        notificationService.send(req.employeeId(), "OPPORTUNITY_ASSIGNED", "You have been assigned to an opportunity",
+                "You have been assigned to \"" + saved.getTitle() + "\" at " + req.capacityPercent() + "% from " + req.startDate()
+                        + " to " + req.endDate() + ". Your bench period has ended.", "/profile");
+
         Map<UUID, SkillTaxonomy> skills = taxonomyById();
         // HashSet, not Set.of: the poster can also be the assignee, and Set.of rejects duplicates.
         return toResponse(saved, skills, Map.of(), Set.of(),
@@ -183,11 +194,19 @@ public class OpportunityService {
 
     private OpportunityResponse toResponse(InternalOpportunity o, Map<UUID, SkillTaxonomy> skills,
                                             Map<UUID, Long> interestCounts, Set<UUID> mine, Map<UUID, String> names) {
+        return toResponse(o, skills, interestCounts, mine, names, null);
+    }
+
+    private OpportunityResponse toResponse(InternalOpportunity o, Map<UUID, SkillTaxonomy> skills,
+                                            Map<UUID, Long> interestCounts, Set<UUID> mine, Map<UUID, String> names, String warning) {
         List<String> skillNames = o.getRequiredSkillIds().stream().filter(skills::containsKey)
                 .map(id -> skills.get(id).getSkill()).sorted(String.CASE_INSENSITIVE_ORDER).toList();
+        List<UUID> masterIds = o.getRequiredSkillIds().stream().map(skills::get).filter(java.util.Objects::nonNull)
+                .map(SkillTaxonomy::getSkillMasterId).filter(java.util.Objects::nonNull).distinct().toList();
         return new OpportunityResponse(o.getId(), o.getTitle(), o.getDurationWeeks(), o.getStatus(), skillNames,
                 names.get(o.getPostedByUserId()), o.getCreatedAt(), interestCounts.getOrDefault(o.getId(), 0L),
-                mine.contains(o.getId()), o.getAssignedEmployeeUserId() == null ? null : names.get(o.getAssignedEmployeeUserId()));
+                mine.contains(o.getId()), o.getAssignedEmployeeUserId() == null ? null : names.get(o.getAssignedEmployeeUserId()),
+                masterIds, warning);
     }
 
     private Map<UUID, SkillTaxonomy> taxonomyById() {
