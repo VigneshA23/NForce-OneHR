@@ -17,7 +17,7 @@ public final class NotificationCategories {
         PREFIXES.put("Leave & Attendance", List.of("LEAVE_", "COMP_OFF_", "HOLIDAY_", "ATTENDANCE", "REGULARIZATION_", "OVERTIME_", "OT_",
                 "PENALIZATION_", "WFH_", "WEB_CLOCK_IN"));
         PREFIXES.put("Expense & Assets", List.of("EXPENSE_", "ASSET_"));
-        PREFIXES.put("Payroll & Tax", List.of("PAYROLL", "PAYSLIP", "TAX_", "LOP_", "LOAN_", "SALARY_"));
+        PREFIXES.put("Payroll & Tax", List.of("PAYROLL", "PAYSLIP", "TAX_", "PREVIOUS_INCOME", "LOP_", "LOAN_", "SALARY_"));
         PREFIXES.put("Documents & Policies", List.of("DOCUMENT_", "POLICY_", "HELP_CONTENT_", "ANNOUNCEMENT"));
         PREFIXES.put("Helpdesk", List.of("HELPDESK_"));
         PREFIXES.put("Projects & Skills", List.of("PROJECT_", "ALLOCATION_", "BENCH_", "OPPORTUNITY_", "SKILL_"));
