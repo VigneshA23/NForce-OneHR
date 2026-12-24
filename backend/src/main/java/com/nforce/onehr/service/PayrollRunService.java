@@ -421,7 +421,7 @@ public class PayrollRunService {
      * have their payment flagged as withheld at this point. LOCKED is final: every input step becomes read-only and only
      * {@link #unlock} reopens it.
      */
-    @Transactional
+    @Transactional(timeout = 600)
     public PayrollRunResponse lock(UUID runId, String actorEmail) {
         PayrollRun run = requireRun(runId);
         if (!PayrollRunStatus.PROCESSED.equals(run.getStatus())) {
@@ -467,6 +467,8 @@ public class PayrollRunService {
         run = payrollRunRepository.save(run);
         // V365: settled leave debts (loss of pay or waived) give the balances their days back.
         leaveDebtService.applySettlements(run.getId(), actor.getId());
+        // No Attendance days decided as "Deduct from leave" now leave the employees' balances.
+        payrollRunReviewService.applyLeaveDeductions(run.getId(), actor.getId());
 
         eventService.record(run.getId(), PayrollRunEvent.LOCKED, actor.getId(), null);
         auditService.log(actor.getId(), "PAYROLL_RUN_LOCKED", run.getId(), before, auditSnapshot.toJson(runSnapshot(run)));
@@ -478,7 +480,7 @@ public class PayrollRunService {
      * of the same pay group is already locked. Payslips and their ad-hoc deduction installments are left untouched;
      * Process Payroll (idempotent on installments) rebuilds them if the inputs change.
      */
-    @Transactional
+    @Transactional(timeout = 600)
     public PayrollRunResponse unlock(UUID runId, UnlockRunRequest req, String actorEmail) {
         PayrollRun run = requireRun(runId);
         if (!PayrollRunStatus.LOCKED.equals(run.getStatus())) {
@@ -494,6 +496,7 @@ public class PayrollRunService {
         run.setLockedBy(null);
         // V365: the leave debts this run settled are owed again until it is locked once more.
         leaveDebtService.reverseSettlements(run.getId(), actor.getId());
+        payrollRunReviewService.giveBackLeaveDeductions(run.getId(), actor.getId());
         run.setLastRolledBackAt(LocalDateTime.now());
         run.setLastRollbackReason(req.getReason().trim());
         run.setLastRolledBackBy(actor.getId());
@@ -540,9 +543,14 @@ public class PayrollRunService {
         // aren't tracked after generateDraft runs, so they can't be surfaced here without
         // re-running that exclusion check live.)
         Map<UUID, List<String>> needsAttentionReasons = new LinkedHashMap<>();
-        for (String stepType : List.of(PayrollRunReviewStepType.LEAVE_APPLIED, PayrollRunReviewStepType.NO_ATTENDANCE)) {
-            String reason = PayrollRunReviewStepType.LEAVE_APPLIED.equals(stepType)
-                    ? "Pending Leave Applied review" : "Pending No Attendance review";
+        // The same three reviews that lock() insists on.
+        for (String stepType : List.of(PayrollRunReviewStepType.LEAVE_APPLIED, PayrollRunReviewStepType.NO_ATTENDANCE,
+                PayrollRunReviewStepType.LEAVE_DEBT)) {
+            String reason = switch (stepType) {
+                case PayrollRunReviewStepType.LEAVE_APPLIED -> "Pending Leave Applied review";
+                case PayrollRunReviewStepType.NO_ATTENDANCE -> "Pending No Attendance review";
+                default -> "Pending Leave Debts review";
+            };
             payrollRunReviewItemRepository.findByPayrollRunIdAndStepType(runId, stepType).stream()
                     .filter(i -> LeaveReviewDecision.PENDING.equals(i.getDecision()))
                     .forEach(i -> needsAttentionReasons.computeIfAbsent(i.getEmployeeId(), k -> new ArrayList<>()).add(reason));

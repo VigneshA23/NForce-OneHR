@@ -800,10 +800,12 @@ class PayrollRunServiceTest {
 
         service.lock(processed.getId(), actorEmail);
         verify(leaveDebtService).applySettlements(processed.getId(), actorId);
+        verify(payrollRunReviewService).applyLeaveDeductions(processed.getId(), actorId);
 
         when(payrollRunRepository.findLaterLockedRuns(payGroupId, cycleStart)).thenReturn(List.of());
         service.unlock(processed.getId(), unlockReq("Wrong LOP"), actorEmail);
         verify(leaveDebtService).reverseSettlements(processed.getId(), actorId);
+        verify(payrollRunReviewService).giveBackLeaveDeductions(processed.getId(), actorId);
     }
 
     @Test
@@ -1209,6 +1211,24 @@ class PayrollRunServiceTest {
         PreApprovalSummaryResponse resp = service.getPreApprovalSummary(current.getId());
 
         assertEquals(1, resp.getNeedsAttentionCount());
+    }
+
+    // lock() refuses while a leave debt is undecided, so the summary has to name it as well.
+    @Test
+    void getPreApprovalSummary_pendingLeaveDebt_needsAttention() {
+        PayrollRun current = run(PayrollRunStatus.PROCESSED);
+        when(payrollRunRepository.findById(current.getId())).thenReturn(Optional.of(current));
+        when(payrollRunRepository.findPreviousFinalizedRun(payGroupId, cycleStart)).thenReturn(Optional.empty());
+        when(payslipLineItemRepository.sumAmountByComponentType(current.getId())).thenReturn(List.of());
+        when(salaryHoldRepository.findActiveEmployeeIdsByPayrollRunIdAndType(current.getId(), SalaryHoldType.PROCESSING)).thenReturn(Set.of());
+        when(payrollRunReviewItemRepository.findByPayrollRunIdAndStepType(eq(current.getId()), any())).thenReturn(List.of());
+        when(payrollRunReviewItemRepository.findByPayrollRunIdAndStepType(current.getId(), PayrollRunReviewStepType.LEAVE_DEBT))
+                .thenReturn(List.of(PayrollRunReviewItem.builder().employeeId(employeeId).decision("PENDING").build()));
+        when(payslipRepository.findByPayrollRunId(current.getId())).thenReturn(List.of());
+
+        PreApprovalSummaryResponse resp = service.getPreApprovalSummary(current.getId());
+
+        assertEquals(List.of("Pending Leave Debts review"), resp.getNeedsAttentionDetails().get(0).getReasons());
     }
 
     @Test

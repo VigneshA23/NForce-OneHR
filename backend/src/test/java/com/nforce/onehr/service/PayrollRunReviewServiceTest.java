@@ -41,6 +41,7 @@ class PayrollRunReviewServiceTest {
     @Mock private PayrollLopCalculationService lopCalculationService;
     @Mock private LeaveDebtService leaveDebtService;
     @Mock private com.nforce.onehr.repository.LeaveBalanceRepository leaveBalanceRepository;
+    @Mock private PayrollAbsenceLeaveService absenceLeaveService;
 
     private PayrollRunReviewService service;
 
@@ -57,7 +58,7 @@ class PayrollRunReviewServiceTest {
     void setUp() {
         service = new PayrollRunReviewService(payrollRunReviewItemRepository, payrollRunRepository,
                 attendancePenaltyService, employeeRepository, userRepository, auditService, auditSnapshot, penaltyDisputeRepository, eventService, stepService, eligibilityService, lopCalculationService,
-                leaveDebtService, leaveBalanceRepository);
+                leaveDebtService, leaveBalanceRepository, absenceLeaveService);
 
         User actor = User.builder().id(actorId).email(actorEmail).build();
         lenient().when(userRepository.findByEmail(actorEmail)).thenReturn(Optional.of(actor));
@@ -326,6 +327,45 @@ class PayrollRunReviewServiceTest {
         req.setAction("DEDUCT_FROM_LEAVE");
 
         assertThrows(IllegalArgumentException.class, () -> service.decideNoAttendance(runId, item.getId(), req, actorEmail));
+    }
+
+    private PayrollRunReviewItem absence(LocalDate date, String decision, UUID leaveTypeId) {
+        return PayrollRunReviewItem.builder().id(UUID.randomUUID()).payrollRun(run())
+                .employeeId(employeeId).stepType(PayrollRunReviewStepType.NO_ATTENDANCE)
+                .sourceType(PayrollReviewItemSourceType.NO_ATTENDANCE).itemDate(date).days(BigDecimal.ONE)
+                .decision(decision).selectedLeaveTypeId(leaveTypeId).build();
+    }
+
+    @Test
+    void decideNoAttendance_deductFromLeave_isRefusedWhenTheBalanceDoesNotCoverIt_countingDaysAlreadyDecided() {
+        when(payrollRunRepository.findById(runId)).thenReturn(Optional.of(run()));
+        LeaveType casual = LeaveType.builder().id(UUID.randomUUID()).name("Casual Leave").build();
+        PayrollRunReviewItem decided = absence(cycleStart, "DEDUCT_FROM_LEAVE", casual.getId());
+        PayrollRunReviewItem item = absence(cycleStart.plusDays(1), "PENDING", null);
+        when(payrollRunReviewItemRepository.findById(item.getId())).thenReturn(Optional.of(item));
+        when(payrollRunReviewItemRepository.findByPayrollRunIdAndStepType(runId, PayrollRunReviewStepType.NO_ATTENDANCE)).thenReturn(List.of(decided, item));
+        when(absenceLeaveService.requireDeductible(casual.getId())).thenReturn(casual);
+        when(absenceLeaveService.shortOf(casual, java.util.Map.of(employeeId, List.of(cycleStart.plusDays(1), cycleStart))))
+                .thenReturn(java.util.Set.of(employeeId));
+        DecideNoAttendanceReviewRequest req = new DecideNoAttendanceReviewRequest();
+        req.setAction("DEDUCT_FROM_LEAVE");
+        req.setSelectedLeaveTypeId(casual.getId());
+
+        assertThrows(IllegalArgumentException.class, () -> service.decideNoAttendance(runId, item.getId(), req, actorEmail));
+        assertEquals("PENDING", item.getDecision());
+    }
+
+    @Test
+    void lockingTheRun_takesOnlyTheDaysDecidedAsDeductFromLeave_andStopsWhenTheBalanceIsShort() {
+        UUID casual = UUID.randomUUID();
+        when(payrollRunReviewItemRepository.findByPayrollRunIdAndStepType(runId, PayrollRunReviewStepType.NO_ATTENDANCE)).thenReturn(List.of(
+                absence(cycleStart, "DEDUCT_FROM_LEAVE", casual), absence(cycleStart.plusDays(1), "MARK_LOP", null),
+                absence(cycleStart.plusDays(2), "DEDUCT_FROM_LEAVE", casual)));
+        when(absenceLeaveService.debit(employeeId, casual, List.of(cycleStart, cycleStart.plusDays(2)), runId, actorId)).thenReturn(true, false);
+
+        service.applyLeaveDeductions(runId, actorId);
+
+        assertThrows(IllegalStateException.class, () -> service.applyLeaveDeductions(runId, actorId));
     }
 
     @Test

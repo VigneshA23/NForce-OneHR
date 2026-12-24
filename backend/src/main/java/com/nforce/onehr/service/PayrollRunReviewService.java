@@ -57,6 +57,7 @@ public class PayrollRunReviewService {
     private final PayrollLopCalculationService lopCalculationService;
     private final LeaveDebtService leaveDebtService;
     private final LeaveBalanceRepository leaveBalanceRepository;
+    private final PayrollAbsenceLeaveService absenceLeaveService;
 
     @Transactional
     public void generateItemsForEmployee(PayrollRun run, UUID employeeId, PayCycleWindow window,
@@ -297,6 +298,7 @@ public class PayrollRunReviewService {
         if (NoAttendanceReviewDecision.NO_ACTION.equals(req.getAction()) && (req.getComment() == null || req.getComment().isBlank())) {
             throw new IllegalArgumentException("comment is required for NO_ACTION");
         }
+        if (NoAttendanceReviewDecision.DEDUCT_FROM_LEAVE.equals(req.getAction())) requireLeaveFor(runId, List.of(item), req.getSelectedLeaveTypeId());
 
         User actor = requireActor(actorEmail);
         String before = auditSnapshot.toJson(itemSnapshot(item));
@@ -347,6 +349,7 @@ public class PayrollRunReviewService {
         if (items.stream().anyMatch(i -> !PayrollRunReviewStepType.NO_ATTENDANCE.equals(i.getStepType()))) {
             throw new IllegalArgumentException("One or more items are not NO_ATTENDANCE items");
         }
+        if (NoAttendanceReviewDecision.DEDUCT_FROM_LEAVE.equals(req.getAction())) requireLeaveFor(runId, items, req.getSelectedLeaveTypeId());
 
         User actor = requireActor(actorEmail);
         LocalDateTime decidedAt = LocalDateTime.now();
@@ -359,6 +362,52 @@ public class PayrollRunReviewService {
         stepService.touch(runId, PayrollRunStep.LEAVE_ATTENDANCE, actor.getId());
         recordStepIfComplete(runId, PayrollRunReviewStepType.NO_ATTENDANCE, actor.getId());
         return toResponses(payrollRunReviewItemRepository.findByIdIn(req.getItemIds()));
+    }
+
+    /** "Deduct from leave" is only accepted for days the balance covers, counting the days already decided that way in this run. */
+    private void requireLeaveFor(UUID runId, List<PayrollRunReviewItem> deciding, UUID leaveTypeId) {
+        LeaveType type = absenceLeaveService.requireDeductible(leaveTypeId);
+        Set<UUID> decidingIds = deciding.stream().map(PayrollRunReviewItem::getId).collect(Collectors.toSet());
+        Map<UUID, List<LocalDate>> dates = new LinkedHashMap<>();
+        deciding.forEach(i -> dates.computeIfAbsent(i.getEmployeeId(), k -> new ArrayList<>()).add(i.getItemDate()));
+        for (PayrollRunReviewItem i : payrollRunReviewItemRepository.findByPayrollRunIdAndStepType(runId, PayrollRunReviewStepType.NO_ATTENDANCE)) {
+            if (!decidingIds.contains(i.getId()) && dates.containsKey(i.getEmployeeId()) && leaveTypeId.equals(i.getSelectedLeaveTypeId())
+                    && NoAttendanceReviewDecision.DEDUCT_FROM_LEAVE.equals(i.getDecision())) dates.get(i.getEmployeeId()).add(i.getItemDate());
+        }
+        Set<UUID> shortOf = absenceLeaveService.shortOf(type, dates);
+        if (!shortOf.isEmpty()) {
+            throw new IllegalArgumentException("Not enough " + type.getName() + " for these days: " + namesOf(shortOf)
+                    + ". Choose another leave type or mark the days as LOP.");
+        }
+    }
+
+    /** Run locked: the days decided as "Deduct from leave" leave the balances. Stops the lock when a balance no longer covers them. */
+    @Transactional
+    public void applyLeaveDeductions(UUID runId, UUID actorId) {
+        record Key(UUID employee, UUID type) {}
+        Map<Key, List<LocalDate>> days = new LinkedHashMap<>();
+        for (PayrollRunReviewItem i : payrollRunReviewItemRepository.findByPayrollRunIdAndStepType(runId, PayrollRunReviewStepType.NO_ATTENDANCE)) {
+            if (!NoAttendanceReviewDecision.DEDUCT_FROM_LEAVE.equals(i.getDecision()) || i.getSelectedLeaveTypeId() == null) continue;
+            days.computeIfAbsent(new Key(i.getEmployeeId(), i.getSelectedLeaveTypeId()), k -> new ArrayList<>()).add(i.getItemDate());
+        }
+        Set<UUID> shortOf = new LinkedHashSet<>();
+        days.forEach((k, dates) -> {
+            if (!absenceLeaveService.debit(k.employee(), k.type(), dates, runId, actorId)) shortOf.add(k.employee());
+        });
+        if (!shortOf.isEmpty()) {
+            throw new IllegalStateException("Cannot lock — there is no longer enough leave for the days deducted on the \"No Attendance\" step: "
+                    + namesOf(shortOf) + ". Decide those days again.");
+        }
+    }
+
+    /** Run unlocked: the balances get those days back until the run is locked again. */
+    @Transactional
+    public void giveBackLeaveDeductions(UUID runId, UUID actorId) {
+        absenceLeaveService.giveBack(runId, actorId);
+    }
+
+    private String namesOf(Set<UUID> employeeIds) {
+        return employeeRepository.findAllById(employeeIds).stream().map(Employee::getFullName).sorted().collect(Collectors.joining(", "));
     }
 
     /** PRK-01 Activity panel: log once when a review step has no pending items left. */
