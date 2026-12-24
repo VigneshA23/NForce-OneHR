@@ -207,7 +207,7 @@ knowledge:
     module: payroll
     pageId: payroll-runs
     actionId: payroll.lock
-    version: 1
+    version: 2
     audience: [ADMIN]
     title: Locking payroll, and why it will not lock
     synonyms:
@@ -240,6 +240,7 @@ knowledge:
         waive it.
       - "Leave debt decisions changed after the payroll was processed" or "A leave debt changed since
         the payroll was processed": process the payroll again.
+      - "there is no longer enough leave for the days deducted": choose another leave type or mark LOP.
       - "Reconciliation mismatch": process the payroll again.
 
       Tip: decide the leave debts, process, then decide the No Attendance days and penalties again
@@ -258,7 +259,7 @@ knowledge:
     module: payroll
     pageId: payroll-runs
     actionId: payroll.unlock
-    version: 1
+    version: 2
     audience: [ADMIN]
     title: Unlocking or correcting a locked month
     synonyms:
@@ -284,6 +285,7 @@ knowledge:
       What unlocking does:
       - Every unlock, with its reason and who did it, stays in the Activity panel.
       - Leave days that were given back when leave debts were settled are owed again until you lock.
+      - Leave taken for days marked Deduct From Leave goes back to the balances until you lock again.
       - While the run is unlocked, employees cannot see that month's payslip.
       - Processing again rebuilds every payslip, so release the payslips and mark the payments as
         paid again after the new lock. Note who was already paid before you unlock.
@@ -350,7 +352,7 @@ knowledge:
     module: payroll
     pageId: payroll-runs
     actionId: payroll.review-attendance
-    version: 1
+    version: 2
     audience: [ADMIN]
     title: Reviewing Leave Applied and No Attendance in payroll
     synonyms:
@@ -378,9 +380,9 @@ knowledge:
       No Attendance lists working days with neither attendance nor leave, for people who still have
       paid leave available. Click Decide (or tick several and use Decide Selected):
       - Mark LOP: the day is not paid.
-      - Deduct From Leave: choose the leave type. The day is paid, but this is only a note in payroll:
-        it does not reduce the employee's leave balance. If the balance should go down, the leave has
-        to be applied for or adjusted in Leave.
+      - Deduct From Leave: choose the leave type. The day is paid and comes off that leave balance
+        when you lock the payroll. Unlocking gives it back. Only paid leave with a yearly balance can be
+        chosen, and the balance must cover the days.
       - No Action: the day is paid. A comment is required.
 
       People with no paid leave left do not appear in this list: their absent days count as loss of
@@ -1089,7 +1091,7 @@ knowledge:
     module: payroll
     pageId: payroll-setup
     actionId: payroll.pay-group
-    version: 1
+    version: 2
     audience: [ADMIN]
     title: Pay groups and pay cycle dates
     synonyms:
@@ -1116,10 +1118,10 @@ knowledge:
 
       To change one: use Edit on the row. You can change the name, address, days and whether it is active.
       - Months that were already opened keep their dates. Months you open later use the new days.
-      - Change cycle days between payrolls, not while a month is open, and check that no days fall into a gap or
-        into two cycles.
+      - The cycle start and end days cannot be changed while a month is open or not yet locked. Lock it first, and
+        check that no days fall into a gap or into two cycles.
 
-      Deactivate marks the group as Inactive. Existing people, runs and payslips stay as they are. Pay groups cannot be
+      Deactivate marks the group as Inactive. It can no longer be chosen for a salary or a recurring payment. Existing people, runs and payslips stay as they are. Pay groups cannot be
       deleted.
 
       Each pay group has its own runs, Filing Details and Payslip Settings. Before you add a second pay group, note
@@ -1281,7 +1283,7 @@ knowledge:
     module: payroll
     pageId: payroll-setup
     actionId: payroll.import
-    version: 1
+    version: 2
     audience: [ADMIN]
     title: Importing salaries and bank details from Excel
     synonyms:
@@ -1311,7 +1313,8 @@ knowledge:
       Import Financial Info (bank and statutory details):
       - Employee Code is required. Bank Account Number, Bank Name, Bank IFSC, PAN Number, UAN Number and ESI Number are
         optional.
-      - Blank cells and columns set to "Not in this file" leave the existing value alone. You cannot clear a value this way.
+      - Blank cells and columns set to "Not in this file" leave the existing value alone, and whether PF and ESI apply
+        never changes. You cannot clear a value this way.
       - The IFSC code must be 11 characters with 0 as the fifth character.
 
       In the preview, rows with a problem are skipped and the others are imported. Common messages:
@@ -1416,7 +1419,7 @@ knowledge:
     module: payroll
     pageId: statutory-compliance
     actionId: payroll.statutory-rule
-    version: 1
+    version: 2
     audience: [ADMIN]
     title: Setting PF, ESI and Professional Tax rules
     synonyms:
@@ -1458,14 +1461,13 @@ knowledge:
       Only these three types are calculated. A rule saved under another name, such as TDS or gratuity, is stored but never used.
       Enter TDS and Labour Welfare Fund for each employee in step 6 of the run.
 
-      The table shows one row per rule type, the most recently saved one. If you keep the same type for two countries, only one is
-      shown, but payroll still uses each country's own rule.
+      The table shows the current rule for each country and type. Payroll uses the rule of the country of the employee's location.
 
   - knowledgeId: error.payroll.statutory-missing
     type: ERROR
     module: payroll
     pageId: statutory-compliance
-    version: 1
+    version: 2
     audience: [ADMIN]
     title: PF, ESI or Professional Tax is not being deducted
     synonyms:
@@ -1484,7 +1486,7 @@ knowledge:
       1. The warning at the top of Statutory Compliance: "PF/ESI/Professional Tax will be silently skipped for ... employee(s)".
          It lists active locations whose Country is not set or does not match any rule. The match must be exact, including
          capitals: "India" and "IN" are different. Correct the country under Organization Structure > Locations.
-      2. The employee has no location. The warning does not cover this, so check the person's profile.
+      2. The employee has no location. The warning counts them as "No location set". Set the location in their profile.
       3. The card shows Not Set Up: add the rule.
       4. The rule starts after the end of the cycle. A run uses the version in force on the cycle's last day.
       5. The salary component is missing or inactive. PF, ESI and Professional Tax need active components named exactly "PF",

@@ -624,7 +624,7 @@ knowledge:
     module: workflows
     pageId: workflows
     workflowId: expense.approval-rules
-    version: 1
+    version: 2
     audience: [ADMIN]
     title: How amount rules decide who approves an expense
     synonyms:
@@ -644,7 +644,7 @@ knowledge:
       - Claims that match the rule follow the stages you set. The manager comes first. After that you can add HR Admin,
         Super Admin or a custom role, one after another.
       - Claims that do not match are cleared for payroll by the manager's approval alone. This is easy to miss: switching on
-        a rule for large claims also removes the second approval from small ones.
+        a rule for large claims also removes the second approval from small ones. The rule form warns you, and so does the message after activating.
 
       Only one expense rule can be active at a time.
 

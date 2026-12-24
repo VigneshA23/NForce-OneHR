@@ -301,11 +301,9 @@ knowledge:
       3. Type the new value in the matching Replace box. Leave a Replace box empty to keep what is stored.
       4. Click Save Changes.
 
-      These go to HR for approval: bank account number, bank name, IFSC code, national ID, passport number and passport
-      expiry. You see "Sent for HR approval. Your bank and ID changes take effect once approved." Until then your profile
+      These go to HR for approval: account holder name, bank account number, bank name, IFSC code, PAN (format ABCDE1234F),
+      national ID, passport number and passport expiry. You see "Sent for HR approval. Your bank and ID changes take effect once approved." Until then your profile
       keeps the old details and shows a note that the change is waiting.
-
-      These are saved at once, without approval: PAN (format ABCDE1234F) and Account Holder Name.
 
       These you can only view: UAN, ESI number, professional tax number and all PF details. An administrator maintains them.
 
@@ -510,8 +508,8 @@ knowledge:
       2. Check the old and new values.
       3. Approve, or reject with a comment. A comment is required when you reject.
 
-      What can be in the request: bank account number, bank name, IFSC code, national ID, passport number and passport
-      expiry. On approval the new values are written to the employee's record. On rejection the record stays as it is. The
+      What can be in the request: account holder name, bank account number, bank name, IFSC code, PAN, national ID,
+      passport number and passport expiry. On approval the new values are written to the employee's record. On rejection the record stays as it is. The
       employee is told either way, with your reason if you rejected.
 
       Only people with the Sensitive Employee Data approve permission can decide; HR Admins and Super Admins hold it by
@@ -519,8 +517,6 @@ knowledge:
 
       An employee has at most one waiting request. If they submit again before you decide, the new details are added to it, so
       always read the current values rather than an older message. You decide the whole request at once.
-
-      PAN and Account Holder Name do not come here: the employee's change to those is saved immediately.
 
   - knowledgeId: error.profile.no-employee-record
     type: ERROR

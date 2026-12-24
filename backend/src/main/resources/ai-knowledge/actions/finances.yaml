@@ -56,7 +56,7 @@ knowledge:
     type: FAQ
     module: finance
     pageId: myfinances
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: PF, ESI, UAN, PAN and identity details on My Finances
     synonyms:
@@ -72,8 +72,8 @@ knowledge:
       These details are on My Finances > Summary, in the Statutory Information and Identity
       Information cards.
 
-      PF. The card shows whether PF is enabled, your UAN and your PF join date. The PF Number line on
-      this card always reads N/A, so that alone does not mean something is missing.
+      PF. The card shows whether PF is enabled, your PF number, your UAN and your PF join date. N/A
+      means the detail is not on file.
 
       ESI. "Not Eligible" means your monthly pay is above the ESI wage limit set by your
       organisation. Otherwise the card shows your ESI number.
@@ -83,7 +83,7 @@ knowledge:
 
       PAN. The number and the document are two separate things:
       - To enter or correct the number, go to My Profile > Profile > Identity & Statutory, edit, and
-        fill in Replace PAN. It is saved straight away, without approval.
+        fill in Replace PAN. HR has to approve it before it takes effect.
       - To have it verified, choose Upload documents in Identity Information. It opens your documents
         page, where you upload the PAN document. HR then verifies or rejects it.
 
@@ -263,7 +263,7 @@ knowledge:
     module: finance
     pageId: myfinances
     actionId: finance.declare-investments
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Declaring investments and deductions for tax
     synonyms:
@@ -296,12 +296,12 @@ knowledge:
       Statuses you may see:
       - Waiting for approval: not counted in your tax yet.
       - Change waiting for approval, or deletion waiting for approval: the old value still counts.
-      - Not approved: not counted. Edit the entry to send it again.
+      - Not approved: not counted. The reviewer's comment is shown on the entry. Edit it to send it again.
 
       You are notified when an entry is approved or rejected.
 
-      When it affects your tax. Entries made after the monthly cut-off day, the 22nd by default, count
-      from the next month. The entry shows the month it counts from.
+      When it affects your tax. Entries made after the monthly cut-off day count from the next month.
+      The Investment Declaration card shows the day your organisation set, and the entry shows the month it counts from.
 
       Limits used in the calculation: up to 1.5 lakh in total for 80C and up to 2 lakh for house
       property, even if you declare more.
@@ -314,7 +314,7 @@ knowledge:
     module: finance
     pageId: myfinances
     actionId: finance.upload-proof
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Uploading proof for your tax declarations
     synonyms:
@@ -353,15 +353,16 @@ knowledge:
       Proofs are reviewed by administrators of Employee Finances, by default Super Admins. Your manager
       does not see them.
 
-      If the window has closed and you still have proof to give, you cannot upload it yourself. Contact
-      HR or your payroll team.
+      If your organisation does not require proofs, you can upload them even after the window has closed.
+      If proofs are required and the window has closed, you cannot upload one yourself. Contact HR or your
+      payroll team.
 
   - knowledgeId: action.finance.previous-income
     type: ACTION
     module: finance
     pageId: myfinances
     actionId: finance.previous-income
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Adding income from a previous employer
     synonyms:
@@ -388,8 +389,8 @@ knowledge:
       Only approved months count. If you edit an approved month it goes back to pending approval and
       stops counting until it is approved again. Amounts cannot be negative.
 
-      Administrators are not notified automatically when you submit, and you are not notified when it
-      is approved. Check the status on the page, and contact your payroll team if it stays pending.
+      The people who manage Employee Finances are notified when you submit, and you are notified when it
+      is approved. Contact your payroll team if it stays pending.
 
       "This section doesn't apply: you joined at the start of this financial year." means there are no
       earlier months to enter.
@@ -401,7 +402,7 @@ knowledge:
     module: finance
     pageId: myfinances
     actionId: finance.download-tax-form
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Form 130 (Form 16) and Form 124 (Form 12BB)
     synonyms:
@@ -421,8 +422,8 @@ knowledge:
       - It cannot be downloaded until an administrator publishes it for that year. Until then the page
         says it isn't available yet. You are notified when it is published.
       - The PDF is password protected. The password is your PAN in capital letters.
-      - If your PAN is missing you get "Your PAN is missing, so Form 130 cannot be locked." Add it on My
-        Profile > Profile > Identity & Statutory, under Replace PAN, and try again.
+      - If your PAN is missing you get "There is no PAN on file, so Form 130 cannot be locked." Add it on My
+        Profile > Profile > Identity & Statutory, under Replace PAN, and try again once HR has approved it.
 
       Form 124, formerly Form 12BB, is the statement of the investments you have declared for the
       current financial year. You can download it at any time. It reflects your current declarations,
@@ -509,7 +510,7 @@ knowledge:
     module: finance
     pageId: finances
     actionId: finance.admin
-    version: 1
+    version: 2
     audience: [ADMIN]
     title: The Employee Finances console
     synonyms:
@@ -530,7 +531,7 @@ knowledge:
       Who can open it. It needs the Employee Finances configure permission. By default only Super Admins
       hold it, not HR Admins. It can be given to a custom role on Roles & Permissions. The bank and
       statutory details and the missing bank details list also need the Payroll permissions, so a role
-      with Employee Finances alone sees errors there. An Account Owner can put payroll and finance
+      with Employee Finances alone does not see those parts. An Account Owner can put payroll and finance
       permissions behind a fence, and a Super Admin may then lose access.
 
       What you can do for an employee here:
@@ -550,7 +551,7 @@ knowledge:
     module: finance
     pageId: finances
     actionId: finance.admin-edit-bank
-    version: 1
+    version: 2
     audience: [ADMIN]
     title: Editing an employee's bank and statutory details
     synonyms:
@@ -587,8 +588,8 @@ knowledge:
       the values. The Financial Information report records one entry for each employee in it. Saving a
       change is recorded too, with account number and PAN masked.
 
-      The Audit Log tab on this page lists the changes but not the views. For views, open Audit
-      & Security and choose the sensitive data viewed action. It is left out of the default list there.
+      The Audit Log tab on this page lists the changes. To see who looked, filter it by employee or by the
+      sensitive data viewed action. Views are left out of the unfiltered list. They are in Audit & Security too.
 
   - knowledgeId: action.finance-admin.review-proofs
     type: ACTION
@@ -637,7 +638,7 @@ knowledge:
     module: finance
     pageId: finances
     actionId: finance.admin-edit-tax
-    version: 1
+    version: 2
     audience: [ADMIN]
     title: Changing an employee's regime, declarations or previous income
     synonyms:
@@ -668,8 +669,8 @@ knowledge:
         all pending months for that year at once.
       - You can also type the figures and choose Save. Your own entries are approved immediately.
 
-      Nobody is notified when an employee submits previous income, and the employee is not notified when you
-      approve it. Look for pending months when someone has joined during the year. There is no reject button. If
+      You are notified when an employee submits previous income, and the employee is notified when you approve it.
+      There is no reject button. If
       a figure is wrong, correct it yourself or ask the employee to edit it.
 
   - knowledgeId: action.finance-admin.windows-and-settings
@@ -719,7 +720,7 @@ knowledge:
     module: finance
     pageId: finances
     actionId: finance.publish-form130
-    version: 1
+    version: 2
     audience: [ADMIN]
     title: Publishing Form 130, the ITR due date, partners and tax slabs
     synonyms:
@@ -747,7 +748,8 @@ knowledge:
       1. Choose + Add partner.
       2. Enter the name and a link that starts with https. You can add steps, a coupon and mark it as featured.
       3. Save, then turn it on. Use Turn off, Edit or Delete later.
-      Partners open in a new tab and receive no employee data.
+      Partners open in a new tab and receive no employee data. While none is turned on, employees still see the two
+      partner tabs, with a note that no partners are available.
 
       Tax slabs and rebate:
       1. Pick the financial year (next, current or previous) and the regime.
@@ -760,7 +762,7 @@ knowledge:
     type: FAQ
     module: finance
     pageId: finances
-    version: 1
+    version: 2
     audience: [ADMIN]
     title: The finance Audit Log
     synonyms:
@@ -777,17 +779,14 @@ knowledge:
       It includes:
       - Bank and statutory details updated.
       - Identity and other documents verified or rejected.
-      - Tax regime changed by the employee, or unlocked for them.
+      - Tax regime changed by the employee, set by an administrator, or unlocked for the employee.
       - Declaration, proof and regime windows changed.
-      - Declarations edited by an administrator, and proof decisions.
+      - Declarations edited by an administrator, approvals of late or changed declarations, and proof decisions.
       - Previous income entered or approved.
-      - Form 130 published, and changes to partners, tax slabs and the ITR due date.
+      - Form 130 published, and changes to the tax and deduction settings, partners, tax slabs and the ITR due date.
 
-      Some finance activity is not in this list and has to be looked up in Audit & Security:
-      - Who viewed unmasked bank or ID details.
-      - Changes to the tax and deduction settings.
-      - Approvals of late or changed declarations.
-      - A regime set by an administrator.
+      Who viewed unmasked bank or ID details is listed when you filter by an employee or by that action. Views are left
+      out of the unfiltered list, because there are many of them.
 
       Account numbers and PAN are masked in the entries, so the log shows that a value changed, not the full value.
       Entries cannot be edited or deleted.

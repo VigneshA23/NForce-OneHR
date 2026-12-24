@@ -411,7 +411,7 @@ knowledge:
     type: PAGE
     module: workflows
     pageId: workflows
-    version: 1
+    version: 2
     audience: [ADMIN]
     title: Workflow Studio - what approval rules can and cannot do
     synonyms:
@@ -450,7 +450,8 @@ knowledge:
       - Changing, switching off or deleting a rule does not affect requests already submitted.
       - Only an inactive rule can be deleted. Deactivate it first.
 
-      Payroll Run appears as a request type, but a payroll rule cannot currently be created from this page.
+      A Payroll Run rule can be created and previewed, but payroll runs have no approval step yet, so it has no effect:
+      a run is locked by someone with payroll access.
 
       By default only Super Admins can open Workflow Studio, and an Account Owner can restrict that.
 
