@@ -4,11 +4,13 @@ import com.nforce.onehr.dto.payroll.CreateSalaryStructureRequest;
 import com.nforce.onehr.dto.payroll.SalaryComponentRequest;
 import com.nforce.onehr.dto.payroll.SalaryComponentResponse;
 import com.nforce.onehr.dto.payroll.SalaryStructureResponse;
+import com.nforce.onehr.entity.EmployeeCompensation;
 import com.nforce.onehr.entity.SalaryCalculationType;
 import com.nforce.onehr.entity.SalaryComponent;
 import com.nforce.onehr.entity.SalaryStructure;
 import com.nforce.onehr.entity.SalaryStructureComponent;
 import com.nforce.onehr.entity.User;
+import com.nforce.onehr.repository.EmployeeCompensationRepository;
 import com.nforce.onehr.repository.SalaryComponentRepository;
 import com.nforce.onehr.repository.SalaryStructureComponentRepository;
 import com.nforce.onehr.repository.SalaryStructureRepository;
@@ -17,6 +19,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -44,11 +48,17 @@ public class SalaryStructureService {
     private final UserRepository userRepository;
     private final AuditService auditService;
     private final AuditSnapshotSerializer auditSnapshot;
+    private final SalaryStructureResolutionService resolutionService;
+    private final EmployeeCompensationRepository employeeCompensationRepository;
+
+    /** High enough for fixed amounts to stop mattering: a component below zero here is below zero at every salary. */
+    private static final BigDecimal VERY_HIGH_CTC = new BigDecimal("1000000000000");
 
     @Transactional
     public SalaryStructureResponse create(CreateSalaryStructureRequest req, String actorEmail) {
         Map<String, SalaryComponent> catalogByName = resolveCatalogComponents(req.getComponents());
         validateComponents(req.getComponents(), catalogByName);
+        requireNotOverAllocated(draft(req.getComponents(), catalogByName));
 
         final SalaryStructure savedStructure = salaryStructureRepository.save(SalaryStructure.builder()
                 .name(req.getName().trim())
@@ -85,6 +95,9 @@ public class SalaryStructureService {
 
         Map<String, SalaryComponent> catalogByName = resolveCatalogComponents(req.getComponents());
         validateComponents(req.getComponents(), catalogByName);
+        List<SalaryStructureComponent> draft = draft(req.getComponents(), catalogByName);
+        requireNotOverAllocated(draft);
+        requireAssignedSalariesFit(id, before, draft);
 
         structure.setName(req.getName().trim());
         structure.setGrade(req.getGrade() != null ? req.getGrade().trim() : null);
@@ -231,6 +244,42 @@ public class SalaryStructureService {
                         + c.getReferenceComponentName().trim() + "' does not match any component in this structure");
             }
         }
+    }
+
+    /** The requested components as they would be saved, to try the salary calculation on before saving anything. */
+    private List<SalaryStructureComponent> draft(List<SalaryComponentRequest> requested, Map<String, SalaryComponent> catalogByName) {
+        Map<String, SalaryStructureComponent> byName = new LinkedHashMap<>();
+        for (SalaryComponentRequest c : requested) {
+            SalaryStructureComponent sc = toStructureComponentEntity(c, null, catalogByName.get(c.getComponentName().trim()));
+            sc.setId(UUID.randomUUID());
+            byName.put(c.getComponentName().trim(), sc);
+        }
+        for (SalaryComponentRequest c : requested) {
+            if (SalaryCalculationType.PERCENT_OF_COMPONENT.equals(c.getCalcType())) {
+                byName.get(c.getComponentName().trim()).setReferenceStructureComponentId(byName.get(c.getReferenceComponentName().trim()).getId());
+            }
+        }
+        return new ArrayList<>(byName.values());
+    }
+
+    private void requireNotOverAllocated(List<SalaryStructureComponent> components) {
+        resolutionService.negativeComponent(components, VERY_HIGH_CTC).ifPresent(n -> {
+            throw new IllegalArgumentException("The percentages in this structure add up to more than the whole salary, so \""
+                    + n.componentName() + "\" would be negative for everyone. Lower the other components");
+        });
+    }
+
+    /** An edit reaches everyone on the structure at the next payroll, so it may not push any of them below zero. */
+    private void requireAssignedSalariesFit(UUID structureId, List<SalaryStructureComponent> before, List<SalaryStructureComponent> after) {
+        List<BigDecimal> newlyNegative = employeeCompensationRepository.findCurrentByStructureId(structureId).stream()
+                .map(EmployeeCompensation::getCtc)
+                .filter(ctc -> resolutionService.negativeComponent(after, ctc).isPresent() && resolutionService.negativeComponent(before, ctc).isEmpty())
+                .sorted().toList();
+        if (newlyNegative.isEmpty()) return;
+        String component = resolutionService.negativeComponent(after, newlyNegative.get(0)).orElseThrow().componentName();
+        throw new IllegalArgumentException("With this change \"" + component + "\" would be negative for " + newlyNegative.size()
+                + " employee(s) on this structure (lowest CTC " + newlyNegative.get(0).stripTrailingZeros().toPlainString()
+                + "). Lower the other components, or move those employees to another structure first");
     }
 
     private SalaryStructureComponent toStructureComponentEntity(SalaryComponentRequest req, SalaryStructure structure, SalaryComponent catalogEntry) {

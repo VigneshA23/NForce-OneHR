@@ -67,6 +67,21 @@ public class SalaryStructureResolutionService {
         return resolved;
     }
 
+    /** An earning that would be paid as a minus amount. */
+    public record NegativeComponent(String componentName, BigDecimal monthlyAmount) {}
+
+    /** The first earning that comes out below zero at this CTC (the balancing component, when the others add up to more than the gross). */
+    public Optional<NegativeComponent> negativeComponent(List<SalaryStructureComponent> components, BigDecimal ctcAnnual) {
+        Map<UUID, BigDecimal> annual = resolveAnnualValues(components, ctcAnnual);
+        return components.stream()
+                .filter(sc -> EARNING_TYPES.contains(sc.getComponent().getType()))
+                .filter(sc -> annual.get(sc.getId()) != null)
+                // Under half a rupee a month is rounding of the employer contributions, not a shortfall.
+                .filter(sc -> annual.get(sc.getId()).divide(MONTHS, 2, RoundingMode.HALF_UP).compareTo(new BigDecimal("-0.50")) < 0)
+                .findFirst()
+                .map(sc -> new NegativeComponent(sc.getComponent().getName(), annual.get(sc.getId()).divide(MONTHS, 2, RoundingMode.HALF_UP)));
+    }
+
     private Map<UUID, BigDecimal> resolveAgainstGross(List<SalaryStructureComponent> components, BigDecimal grossAnnual) {
         Map<UUID, BigDecimal> resolved = new HashMap<>();
         List<SalaryStructureComponent> percentOfComponent = new ArrayList<>();
