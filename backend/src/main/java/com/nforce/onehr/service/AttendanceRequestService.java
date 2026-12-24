@@ -263,7 +263,7 @@ public class AttendanceRequestService {
                                 + anchorReason + ".",
                         "/approvals?type=" + type);
             } else if (autoApproved) {
-                notificationService.send(recipientId, "ATTENDANCE",
+                notificationService.send(recipientId, "ATTENDANCE_REQUEST_AUTO_APPROVED",
                         "Work From Home approved automatically",
                         requesterName + "'s Work From Home request for " + req.getRequestDate() + " was approved by the policy.",
                         "/approvals?type=" + type);
@@ -895,7 +895,7 @@ public class AttendanceRequestService {
                         name + " asked for Work From Home for " + when + ", which includes an office day for their team. Reason: "
                                 + anchorReason + ".", "/approvals?type=" + TYPE_WFH);
             } else if (auto) {
-                notificationService.send(recipient, "ATTENDANCE", "Work From Home approved automatically",
+                notificationService.send(recipient, "ATTENDANCE_REQUEST_AUTO_APPROVED", "Work From Home approved automatically",
                         name + "'s Work From Home request for " + when + " was approved by the policy.", "/approvals?type=" + TYPE_WFH);
             } else {
                 notificationService.send(recipient, "ATTENDANCE", "Attendance Request Submitted",

@@ -79,4 +79,18 @@ class EmailServiceSendTest {
         assertThat(send()).isFalse();
         assertThat(calls.get()).isEqualTo(1);
     }
+
+    @Test
+    @DisplayName("email copies follow the person's switch; a password email is always sent")
+    void emailSwitchStopsOnlyCopies() throws Exception {
+        serve(200);
+        NotificationPreferenceService prefs = org.mockito.Mockito.mock(NotificationPreferenceService.class);
+        ReflectionTestUtils.setField(service, "preferences", prefs);
+        assertThat(service.sendLeaveNoticeEmail("a@x.com", "Asha", "s", "h", List.of("l"), "/leave").join()).isTrue();
+        service.sendTaxEmail("a@x.com", "Asha", "s", "h", "m");
+        assertThat(calls.get()).isZero();
+
+        service.sendInviteEmail("a@x.com", "Asha", "temp");
+        org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(5)).until(() -> calls.get() == 1);
+    }
 }

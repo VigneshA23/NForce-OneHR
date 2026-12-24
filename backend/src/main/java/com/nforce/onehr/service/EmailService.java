@@ -73,6 +73,19 @@ public class EmailService {
     @Value("${app.cors.allowed-origins:http://localhost:5180}")
     private String allowedOriginsConfig;
 
+    /** The recipient's own switches; absent when this class is built by hand. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private NotificationPreferenceService preferences;
+
+    /**
+     * For an email that only repeats a notification the person already gets in the app: false when they switched
+     * "Email notifications" off. Never asked for account, payslip, exit, attendance-problem or penalty emails,
+     * which are always sent.
+     */
+    private boolean copyWanted(String toEmail) {
+        return preferences == null || preferences.allowsEmailCopy(toEmail);
+    }
+
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(5))
             .build();
@@ -247,6 +260,7 @@ public class EmailService {
      */
     public CompletableFuture<Boolean> sendLeaveNoticeEmail(String toEmail, String fullName, String subject, String heading,
                                                            java.util.List<String> lines, String linkPath) {
+        if (!copyWanted(toEmail)) return CompletableFuture.completedFuture(true);
         StringBuilder content = new StringBuilder();
         for (String line : lines) {
             content.append("<p style=\"margin:0 0 14px;font-size:15px;color:#334155;line-height:1.6;\">").append(esc(line)).append("</p>");
@@ -261,6 +275,7 @@ public class EmailService {
      * alternating label/value pairs shown in the details card (escaped here).
      */
     public void sendEarlyWarningEmail(String toEmail, String fullName, String heading, String message, String... rows) {
+        if (!copyWanted(toEmail)) return;
         String[] escaped = new String[rows.length];
         for (int i = 0; i < rows.length; i++) escaped[i] = esc(rows[i]);
         String html = layout(esc(heading),
@@ -282,6 +297,7 @@ public class EmailService {
 
     /** TX-03: a tax-declaration notice (cut-off reminder, pending items for the payroll admin, approved/rejected). {@code rows} are label/value pairs. */
     public void sendTaxEmail(String toEmail, String fullName, String subject, String heading, String message, String... rows) {
+        if (!copyWanted(toEmail)) return;
         String[] escaped = new String[rows.length];
         for (int i = 0; i < rows.length; i++) escaped[i] = esc(rows[i]);
         String html = layout(esc(heading), "Hi " + esc(fullName) + ", " + esc(message), details(escaped), null, null,

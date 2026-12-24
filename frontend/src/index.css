@@ -1936,3 +1936,17 @@ input[placeholder^="Search"]:not([style*="border: none"]):not(:is(.nf-filter-sea
 .nf-dock-trigger { white-space: nowrap; }
 td:has(.nf-dock) { min-width: 124px; overflow-wrap: normal !important; word-break: normal; }
 
+/* Density preference (lib/density.tsx). Comfortable is the untouched default. Pages set their paddings inline,
+   hence !important; only vertical padding changes, so no column gets narrower. */
+html[data-density="compact"] .nf-main-content table th,
+html[data-density="compact"] .nf-main-content table td { padding-top: 5px !important; padding-bottom: 5px !important; }
+html[data-density="spacious"] .nf-main-content table th,
+html[data-density="spacious"] .nf-main-content table td { padding-top: 16px !important; padding-bottom: 16px !important; }
+html[data-density="compact"] .nf-main-content .nf-dash-tile { padding-top: 9px !important; padding-bottom: 9px !important; }
+html[data-density="spacious"] .nf-main-content .nf-dash-tile { padding-top: 24px !important; padding-bottom: 24px !important; }
+html[data-density="compact"] .nf-main-content .nf-page-hdr { padding-top: 10px !important; padding-bottom: 10px !important; }
+html[data-density="spacious"] .nf-main-content .nf-page-hdr { padding-top: 28px !important; padding-bottom: 28px !important; }
+@media (min-width: 1025px) {
+  html[data-density="compact"] .nf-main-content { padding: 14px !important; }
+  html[data-density="spacious"] .nf-main-content { padding: 36px !important; }
+}

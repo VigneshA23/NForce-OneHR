@@ -163,6 +163,8 @@ MyRequestsController#myRequests | SELF - own data only (ownership checked in the
 NotificationController#list | SELF - own data only (ownership checked in the service)
 NotificationController#markAllRead | SELF - own data only (ownership checked in the service)
 NotificationController#markRead | SELF - own data only (ownership checked in the service)
+NotificationController#preferences | SELF - own data only (the caller's own switches, by signed-in user)
+NotificationController#savePreferences | SELF - own data only (the caller's own switches, by signed-in user)
 NotificationController#unread | SELF - own data only (ownership checked in the service)
 NotificationController#unreadCount | SELF - own data only (ownership checked in the service)
 OpportunityController#expressInterest | SERVICE - permission / eligibility enforced in the service
