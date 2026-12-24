@@ -201,7 +201,7 @@ class DocumentComplianceServiceTest {
 
         assertEquals("VERIFIED", res.getStatus());
         assertEquals(hrId, res.getVerifiedBy());
-        verify(notificationService).send(eq(empId), eq("DOCUMENT_VERIFIED"), anyString(), anyString(), eq("/documents"));
+        verify(notificationService).send(eq(empId), eq("DOCUMENT_VERIFIED"), anyString(), anyString(), eq("/my-documents"));
     }
 
     @Test
@@ -221,7 +221,7 @@ class DocumentComplianceServiceTest {
 
         assertEquals("REJECTED", res.getStatus());
         assertEquals("Blurry scan", res.getRejectionReason());
-        verify(notificationService).send(eq(empId), eq("DOCUMENT_REJECTED"), anyString(), contains("Blurry scan"), eq("/documents"));
+        verify(notificationService).send(eq(empId), eq("DOCUMENT_REJECTED"), anyString(), contains("Blurry scan"), eq("/my-documents"));
     }
 
     @Test
@@ -310,7 +310,7 @@ class DocumentComplianceServiceTest {
 
         service.remindMissingDocument(HR_EMAIL, empId, 3);
 
-        verify(notificationService).send(eq(empId), eq("DOCUMENT_REMINDER"), contains("Employment Contract"), anyString(), eq("/documents"));
+        verify(notificationService).send(eq(empId), eq("DOCUMENT_REMINDER"), contains("Employment Contract"), anyString(), eq("/my-documents"));
     }
 
     @Test
@@ -359,5 +359,49 @@ class DocumentComplianceServiceTest {
             assertNotNull(pa, m + " must be @PreAuthorize-protected");
             assertEquals(e.getValue(), pa.value(), m);
         }
+    }
+
+    // ── Expiry reminders: from the daily job, once per threshold ──
+
+    private Object[] expiring(UUID docId, LocalDate expiry) {
+        return new Object[]{docId, empId, "Passport", expiry};
+    }
+
+    @Test
+    void expiryReminders_areSentOncePerThreshold_andNeverByOpeningThePage() {
+        LocalDate today = LocalDate.of(2026, 12, 24);
+        UUID doc = UUID.randomUUID();
+        Set<String> sent = new HashSet<>();
+        when(notificationRepo.findSentLinks(eq("DOCUMENT_EXPIRY"), any())).thenAnswer(inv -> {
+            Set<String> hit = new HashSet<>(sent);
+            hit.retainAll(new HashSet<>((java.util.Collection<String>) inv.getArgument(1)));
+            return hit;
+        });
+        doAnswer(inv -> sent.add(inv.getArgument(4))).when(notificationService).send(any(), eq("DOCUMENT_EXPIRY"), any(), any(), any());
+        LocalDate expiry = today.plusDays(60);
+        int total = 0;
+        for (LocalDate day = today; !day.isAfter(expiry); day = day.plusDays(1)) {
+            when(docRepo.findExpiringBetween(day, day.plusDays(60))).thenReturn(List.<Object[]>of(expiring(doc, expiry)));
+            total += service.sendExpiryReminders(day);
+        }
+
+        assertEquals(3, total, "60, 30 and 7 days before");
+        verify(notificationService, times(3)).send(eq(empId), eq("DOCUMENT_EXPIRY"), any(), any(), startsWith("/my-documents?expiry=" + doc));
+
+        clearInvocations(notificationService);
+        service.myDocuments(EMP_EMAIL);
+        verifyNoInteractions(notificationService);
+    }
+
+    @Test
+    void expiryReminders_theOldPageOpenedReminderCountsAsTheFirstOne() {
+        LocalDate today = LocalDate.of(2026, 12, 24);
+        UUID doc = UUID.randomUUID();
+        when(notificationRepo.findSentLinks(any(), any())).thenReturn(Set.of("/documents?expiry=" + doc));
+
+        when(docRepo.findExpiringBetween(any(), any())).thenReturn(List.<Object[]>of(expiring(doc, today.plusDays(45))));
+        assertEquals(0, service.sendExpiryReminders(today));
+        when(docRepo.findExpiringBetween(any(), any())).thenReturn(List.<Object[]>of(expiring(doc, today.plusDays(20))));
+        assertEquals(1, service.sendExpiryReminders(today));
     }
 }

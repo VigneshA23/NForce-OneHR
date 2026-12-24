@@ -25,7 +25,10 @@ public interface NotificationRepository extends JpaRepository<Notification, Long
     @Query("UPDATE Notification n SET n.read = true WHERE n.userId = :userId AND n.read = false")
     void markAllReadByUserId(UUID userId);
 
-    boolean existsByUserIdAndLinkPath(UUID userId, String linkPath);
-
     boolean existsByUserIdAndTypeAndCreatedAtAfter(UUID userId, String type, java.time.Instant after);
+
+    /** Which of these links have already been sent as a notification of this type. */
+    @Query("SELECT n.linkPath FROM Notification n WHERE n.type = :type AND n.linkPath IN :links")
+    java.util.Set<String> findSentLinks(@org.springframework.data.repository.query.Param("type") String type,
+                                        @org.springframework.data.repository.query.Param("links") java.util.Collection<String> links);
 }

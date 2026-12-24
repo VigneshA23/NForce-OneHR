@@ -340,11 +340,12 @@ export default function DocumentsCompliancePage() {
   const token = useAuthStore(s => s.token)!;
   const { showToast } = useToast();
   const [searchParams] = useSearchParams();
-  const [tab, setTab] = useState<'pending' | 'verified' | 'missing'>('pending');
+  const [tab, setTab] = useState<'pending' | 'verified' | 'rejected' | 'missing'>('pending');
   const [search, setSearch] = useState(() => searchParams.get('search') ?? '');
   const [kpis, setKpis] = useState<DocumentAdminKpi | null>(null);
   const [pending, setPending] = useState<EmployeeDocument[]>([]);
   const [verified, setVerified] = useState<EmployeeDocument[]>([]);
+  const [rejected, setRejected] = useState<EmployeeDocument[]>([]);
   const [missing, setMissing] = useState<MissingDocument[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -362,6 +363,7 @@ export default function DocumentsCompliancePage() {
       setKpis(k);
       setPending(p);
       setVerified(all.filter(d => d.status === 'VERIFIED'));
+      setRejected(all.filter(d => d.status === 'REJECTED'));
       setMissing(m);
       setLoadError(null);
     } catch (e) {
@@ -392,8 +394,9 @@ export default function DocumentsCompliancePage() {
 
   async function doReject(doc: EmployeeDocument, reason: string) {
     try {
-      await verifyDocument(token, doc.id, 'REJECT', reason.trim());
+      const updated = await verifyDocument(token, doc.id, 'REJECT', reason.trim());
       setPending(p => p.filter(d => d.id !== doc.id));
+      setRejected(r => [updated, ...r]);
       setDetailDoc(null);
       showToast('success', 'Document rejected - the employee has been notified');
       getAdminKpis(token).then(setKpis).catch(() => {});
@@ -409,6 +412,7 @@ export default function DocumentsCompliancePage() {
   const allDocTypes = [...new Set([
     ...pending.map(d => d.documentTypeName),
     ...verified.map(d => d.documentTypeName),
+    ...rejected.map(d => d.documentTypeName),
     ...missing.map(m => m.documentTypeName),
   ])].sort();
 
@@ -420,6 +424,11 @@ export default function DocumentsCompliancePage() {
   });
 
   const filteredVerified = verified.filter(d => {
+    if (docTypeFilter && d.documentTypeName !== docTypeFilter) return false;
+    return !q || (d.employeeName ?? '').toLowerCase().includes(q) || d.documentTypeName.toLowerCase().includes(q) || d.fileName.toLowerCase().includes(q);
+  });
+
+  const filteredRejected = rejected.filter(d => {
     if (docTypeFilter && d.documentTypeName !== docTypeFilter) return false;
     return !q || (d.employeeName ?? '').toLowerCase().includes(q) || d.documentTypeName.toLowerCase().includes(q) || d.fileName.toLowerCase().includes(q);
   });
@@ -438,7 +447,7 @@ export default function DocumentsCompliancePage() {
   const [pageSize, setPageSize] = useState(10);
   useEffect(() => { setPage(1); }, [tab, q, docTypeFilter]);
 
-  const activeRows = tab === 'pending' ? filteredPending : tab === 'verified' ? filteredVerified : filteredMissing;
+  const activeRows = tab === 'pending' ? filteredPending : tab === 'verified' ? filteredVerified : tab === 'rejected' ? filteredRejected : filteredMissing;
   const safePage = clampPage(page, activeRows.length, pageSize);
   const docRevert = useRecordRevert('documents', 'DOCUMENT',
     tab === 'missing' ? [] : paginate(activeRows as EmployeeDocument[], safePage, pageSize).map(d => d.id), () => load(false));
@@ -538,6 +547,7 @@ export default function DocumentsCompliancePage() {
         tabs={[
           { key: 'pending', label: 'Pending Verification', count: pending.length },
           { key: 'verified', label: 'Verified', count: verified.length },
+          { key: 'rejected', label: 'Rejected', count: rejected.length },
           { key: 'missing', label: 'Not Submitted', count: missing.length },
         ]}
       />
@@ -589,6 +599,25 @@ export default function DocumentsCompliancePage() {
                     {filtering ? 'No results match your search or filter.' : 'No verified documents yet.'}
                   </td></tr>
                 ) : docRows(filteredVerified, 'verified', 'View Document')}
+              </tbody>
+            </table>
+          </div>
+          {pagination}
+        </div>
+      )}
+
+      {/* ── Rejected tab: waiting for the employee to upload again; the reason is in View Document ── */}
+      {tab === 'rejected' && (
+        <div className="nf-dc-card">
+          <div className="nf-doc-table-scroll">
+            <table className="nf-dc-table nf-doc-table" style={{ tableLayout: 'fixed' }}>
+              {docHead('Rejected At')}
+              <tbody>
+                {filteredRejected.length === 0 ? (
+                  <tr><td colSpan={6} className="nf-dc-cellmsg">
+                    {filtering ? 'No results match your search or filter.' : 'No rejected documents.'}
+                  </td></tr>
+                ) : docRows(filteredRejected, 'verified', 'View Document')}
               </tbody>
             </table>
           </div>

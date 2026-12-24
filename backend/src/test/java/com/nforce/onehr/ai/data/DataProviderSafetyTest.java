@@ -70,7 +70,7 @@ class DataProviderSafetyTest {
      * whatever its scope, because the assistant is read-only and the name gives no warning:
      * {@code getExceptionsForCaller} runs exception detection and can apply penalties and deduct
      * leave; {@code getToday} and {@code isClockedIn} settle a stale open session; {@code getProfile}
-     * runs in a writable transaction for the same reason; {@code myDocuments} sends expiry reminders.
+     * runs in a writable transaction for the same reason; {@code myDocuments} used to send expiry reminders and stays barred.
      */
     private static final Set<String> WRITES_AS_IT_READS = Set.of(
             "exceptionservice.getexceptionsforcaller", "attendanceservice.gettoday",

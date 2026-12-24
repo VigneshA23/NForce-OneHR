@@ -1,4 +1,6 @@
 import { API_ORIGIN } from './config';
+import { notificationLink } from '../lib/notificationLinks';
+import { useAuthStore } from '../store/authStore';
 const BASE = `${API_ORIGIN}/api/notifications`;
 
 export interface NotificationItem {
@@ -57,6 +59,12 @@ export function notificationQuery(page: number, size: number, f: NotificationFil
   return q.toString();
 }
 
+/** Every reader of notifications gets links they can open (see lib/notificationLinks). */
+function withOpenableLinks(page: PagedNotifications): PagedNotifications {
+  const { permissions } = useAuthStore.getState();
+  return { ...page, content: page.content.map(n => ({ ...n, linkPath: notificationLink(n.type, n.linkPath, permissions) })) };
+}
+
 export const notificationsApi = {
   preferences: (token: string) =>
     fetch(`${BASE}/preferences`, { headers: { Authorization: `Bearer ${token}` } }).then(handle<NotificationPreferences>),
@@ -71,12 +79,12 @@ export const notificationsApi = {
   list: (token: string, page = 0, size = 20, filters: NotificationFilters = {}) =>
     fetch(`${BASE}?${notificationQuery(page, size, filters)}`, {
       headers: { Authorization: `Bearer ${token}` },
-    }).then(handle<PagedNotifications>),
+    }).then(handle<PagedNotifications>).then(withOpenableLinks),
 
   unread: (token: string, page = 0, size = 8) =>
     fetch(`${BASE}/unread?page=${page}&size=${size}`, {
       headers: { Authorization: `Bearer ${token}` },
-    }).then(handle<PagedNotifications>),
+    }).then(handle<PagedNotifications>).then(withOpenableLinks),
 
   unreadCount: (token: string) =>
     fetch(`${BASE}/unread-count`, {
