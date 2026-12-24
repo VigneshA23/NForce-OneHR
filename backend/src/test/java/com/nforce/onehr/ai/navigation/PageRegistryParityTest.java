@@ -121,6 +121,8 @@ class PageRegistryParityTest {
                 if (role == ShellRole.SUPER_ADMIN) keys.add(key);
                 return;
             }
+            // Only who answers HR service requests on /requests needs a second entry for their own.
+            if (key.equals("my-requests") && !authorities.contains("helpdesk:VIEW:ALL")) return;
             List<String> any = requires.get(key);
             if (any == null || any.stream().anyMatch(authorities::contains)) keys.add(key);
         });

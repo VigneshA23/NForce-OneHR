@@ -80,6 +80,15 @@ pages:
         route: /requests
         description: "The HR ticket queue: tickets raised by employees, with assignment, replies, internal notes and status changes."
 
+  - pageId: my-requests
+    module: requests
+    variants:
+      # Everyone else reaches the same page as My Requests on /requests (lib/access.ts visibleNavItems).
+      - roles: [HR_ADMIN, SUPER_ADMIN]
+        label: "My Requests"
+        route: /my-requests
+        description: "Your own leave and attendance requests with their status and progress: Leave, Comp-Off, Regularization, Work From Home, Partial Day and Overtime. The tickets employees raise are on HR Service Requests."
+
   - pageId: assets
     module: assets
     variants:
@@ -224,7 +233,7 @@ pages:
       - roles: [EMPLOYEE, MANAGER, HR_ADMIN, SUPER_ADMIN]
         label: "My Team"
         route: /my-team
-        description: "Your project team (people with the same reporting manager) and, if people report to you, your direct reports: attendance, leave, calendar, waiting requests and Appreciate. Managers also get tabs for efforts, negligence, penalties, assignments, performance, capacity, hybrid roster and reports."
+        description: "Your project team (people with the same reporting manager) and, if people report to you, your direct reports: attendance, leave, calendar, waiting requests and Appreciate. Managers also get tabs for efforts, negligence, penalties, assignments, performance, capacity, hybrid roster and reports. HR Admins and Super Admins without direct reports get the tabs that cover the whole organisation."
 
   # ---------------------------------------------------------------- My Team's own sub-sections
   # (ONEHR - My Team AI access). MyTeamPage.tsx reads ?tab=… and ReportsTab reads ?category=… to

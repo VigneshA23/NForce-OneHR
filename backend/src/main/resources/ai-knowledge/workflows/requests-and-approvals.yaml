@@ -53,8 +53,8 @@ knowledge:
       - Employee documents: Documents & Compliance.
       - New skills: the Performance page.
 
-      My Team shows leave, regularization, expense and asset requests that need your attention, and you can decide some of
-      them there too.
+      My Team shows the leave, regularization, expense and asset requests of your direct reports that need your attention, and you
+      can decide them there too.
 
       If a request is missing, someone else may already have decided it, it may be waiting for another approver first, or the
       employee may report to someone else now.
@@ -100,7 +100,7 @@ knowledge:
     module: requests
     pageId: requests
     workflowId: requests.tracker
-    version: 2
+    version: 3
     audience: [EMPLOYEE, MANAGER]
     title: Tracking the requests you have raised
     synonyms:
@@ -146,8 +146,34 @@ knowledge:
       - Resignation: Exit.
       - Tickets to HR: Help & Guidance.
 
-      People who handle HR tickets see HR Service Requests in the sidebar instead of My Requests. They can follow their own leave
-      on the Leave page and their attendance requests on the Attendance page.
+      People who handle HR tickets have both in the sidebar: HR Service Requests is the ticket queue, and My Requests is their own.
+
+  - knowledgeId: page.my-requests.hr
+    type: PAGE
+    module: requests
+    pageId: my-requests
+    version: 1
+    audience: [HR, ADMIN]
+    title: My Requests for HR Admins and Super Admins - your own requests
+    synonyms:
+      - where are my own requests
+      - my work from home requests as hr
+      - withdraw my own request as an hr admin
+      - cancel my approved work from home
+      - requests opens the ticket queue
+      - difference between my requests and hr service requests
+    body: |
+      The sidebar has two entries under Requests & Approvals:
+      - HR Service Requests: the tickets employees raise with HR.
+      - My Requests: the leave and attendance requests you raised yourself.
+
+      My Requests lists your Leave, Comp-Off, Attendance Reg. (regularization), Work From Home, Partial Day and Overtime
+      requests. Choose a type tab or a tile, and click View Details for the reason, the progress and the decision.
+
+      Work From Home and Partial Day requests have Withdraw while pending, and Cancel once approved. Withdraw or cancel leave on
+      the Leave page. You cannot decide your own requests here or anywhere else.
+
+      Requests from other people that wait for your decision are in the Approval Center.
 
   - knowledgeId: workflow.helpdesk-ticket
     type: WORKFLOW

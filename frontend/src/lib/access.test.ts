@@ -85,7 +85,7 @@ describe('sidebar is decided by permissions alone', () => {
 
   it('HR Admin defaults match the old HR menu (plus the baseline items every user has)', () => {
     expect(keys(perms(HR))).toEqual([...BASELINE, 'approvals', 'exceptions', 'reports', 'audit', 'bench', 'employees',
-      'onboarding', 'documents', 'policies', 'organization', 'allocations', 'talent-performance', 'overtime-management', 'comp-off-management'].sort());
+      'onboarding', 'documents', 'policies', 'organization', 'allocations', 'talent-performance', 'overtime-management', 'comp-off-management', 'my-requests'].sort());
   });
 
   it('Super Admin defaults add the administration modules', () => {
@@ -117,6 +117,22 @@ describe('sidebar is decided by permissions alone', () => {
 
   it('a wider scope satisfies a narrower requirement (ALL covers TEAM)', () => {
     expect(keys(perms({ exceptions: { VIEW: ['ALL'] } }))).toContain('exceptions');
+  });
+});
+
+describe('My Requests in the menu', () => {
+  const requestEntries = (g: Grants) => visibleNavItems(perms(g), catalogue)
+    .filter((i) => i.key === 'requests' || i.key === 'my-requests').map((i) => `${i.label} ${i.path}`);
+
+  it('someone who answers HR service requests gets their own requests as a second entry', () => {
+    const both = ['HR Service Requests /requests', 'My Requests /my-requests'];
+    expect(requestEntries(HR)).toEqual(expect.arrayContaining(both));
+    expect(requestEntries(SA)).toEqual(expect.arrayContaining(both));
+  });
+
+  it('everyone else has My Requests once', () => {
+    expect(requestEntries({})).toEqual(['My Requests /requests']);
+    expect(requestEntries(MANAGER)).toEqual(['My Requests /requests']);
   });
 });
 

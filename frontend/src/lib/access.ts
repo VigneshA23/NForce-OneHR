@@ -101,6 +101,9 @@ export function visibleNavItems(
 ): NavItem[] {
   return ALL_NAV_ITEMS
     .filter((i) => !isNavItemDisabled(i) && !NAV_SKIPPED.has(i.key) && canAccessPath(i.path, permissions, catalogue))
+    // /requests already is "My Requests" for everyone except the people who answer HR service requests there
+    // (App.tsx RequestsRouter); only they need the second entry to reach their own.
+    .filter((i) => i.key !== 'my-requests' || hasPermission(permissions, 'helpdesk', 'VIEW', 'ALL'))
     .map((i) => ({ ...i, label: navLabel(i.key, i.label, permissions) }));
 }
 
