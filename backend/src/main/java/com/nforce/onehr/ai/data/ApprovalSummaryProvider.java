@@ -95,7 +95,8 @@ public class ApprovalSummaryProvider implements AssistantDataProvider {
         labels.put("WFH", "Work From Home");
         labels.put("PARTIAL_DAY", "Partial Day");
         labels.put("OVERTIME", "Overtime");
-        labels.put("HELP_CONTENT", "Document Review (Help & Guidance content)");
+        labels.put("HELP_CONTENT", "Help & Guidance content");
+        labels.put("PROFILE_CHANGE", "Bank or ID change");
         return labels;
     }
 }

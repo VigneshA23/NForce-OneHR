@@ -393,7 +393,7 @@ class LiveDataProvidersTest {
                 .fetch(as(ShellRole.HR_ADMIN, AudienceBucket.HR, AudienceBucket.EMPLOYEE)).orElseThrow();
 
         assertThat(out).contains("4 total awaiting your decision");
-        assertThat(out).contains("- Leave: 2").contains("- Expense: 1").contains("- Document Review");
+        assertThat(out).contains("- Leave: 2").contains("- Expense: 1").contains("- Help & Guidance content");
     }
 
     @Test
