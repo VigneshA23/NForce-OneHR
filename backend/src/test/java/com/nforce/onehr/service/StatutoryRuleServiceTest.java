@@ -173,6 +173,21 @@ class StatutoryRuleServiceTest {
     }
 
     @Test
+    void findLocationCountryMismatches_reportsEmployeesWithNoLocationAtAll() {
+        StatutoryRule pfRule = StatutoryRule.builder().id(UUID.randomUUID()).country("IN").ruleType("PF")
+                .slabConfig("{}").effectiveFrom(LocalDate.of(2026, 9, 30)).build();
+        when(statutoryRuleRepository.findByEffectiveToIsNullOrderByCountryAscRuleTypeAsc()).thenReturn(List.of(pfRule));
+        when(locationRepository.findAll()).thenReturn(List.of());
+        when(employeeRepository.countActiveWithoutLocation()).thenReturn(3L);
+
+        List<LocationCountryMismatchResponse> result = service.findLocationCountryMismatches();
+
+        assertEquals(1, result.size());
+        assertNull(result.get(0).getLocationId());
+        assertEquals(3L, result.get(0).getEmployeeCount());
+    }
+
+    @Test
     void findLocationCountryMismatches_ignoresInactiveLocations() {
         StatutoryRule pfRule = StatutoryRule.builder().id(UUID.randomUUID()).country("IN").ruleType("PF")
                 .slabConfig("{}").effectiveFrom(LocalDate.of(2026, 9, 30)).build();

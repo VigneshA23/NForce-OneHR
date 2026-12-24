@@ -87,6 +87,12 @@ public class EmployeeCompensationService {
             }
         });
 
+        // A deactivated pay group takes no new people; someone already on it can still have their pay revised there.
+        if (current.filter(c -> req.getPayGroupId().equals(c.getPayGroupId())).isEmpty()
+                && payGroupRepository.findById(req.getPayGroupId()).filter(g -> !g.isActive()).isPresent()) {
+            throw new IllegalArgumentException("This pay group is inactive. Choose an active pay group.");
+        }
+
         String before = current.map(c -> auditSnapshot.toJson(compensationSnapshot(c))).orElse(null);
 
         if (current.isPresent()) {

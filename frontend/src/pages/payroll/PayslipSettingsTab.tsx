@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Upload, Trash2, ArrowUp, ArrowDown, FileSliders } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
 import { useToast } from '../../context/ToastContext';
+import { initialPayGroupId, payGroupLabel } from '../../lib/payGroups';
 import { payrollApi, type PayGroupResponse, type PayslipSettingsResponse, type PayslipFieldKey } from '../../api/payroll';
 import {
   panelStyle, FormRow, labelStyle, inputStyle, BtnPrimary, BtnGhost, SectionHead, ToggleSwitch,
@@ -153,7 +154,7 @@ function PayslipPreview({ documentHeaderText, footerText, logoUrl, earningsHeadi
 export function PayslipSettingsTab({ payGroups }: { payGroups: PayGroupResponse[] }) {
   const token = useAuthStore(s => s.token)!;
   const { showToast } = useToast();
-  const [payGroupId, setPayGroupId] = useState(payGroups[0]?.id ?? '');
+  const [payGroupId, setPayGroupId] = useState(initialPayGroupId(payGroups));
   const [settings, setSettings] = useState<PayslipSettingsResponse | null>(null);
   const [passwordProtected, setPasswordProtected] = useState(false);
   const [documentHeaderText, setDocumentHeaderText] = useState('');
@@ -282,7 +283,7 @@ export function PayslipSettingsTab({ payGroups }: { payGroups: PayGroupResponse[
       <div className="nf-pr-pgsel">
         <label style={labelStyle}>Pay Group</label>
         <select value={payGroupId} onChange={e => setPayGroupId(e.target.value)} style={inputStyle}>
-          {payGroups.map(pg => <option key={pg.id} value={pg.id}>{pg.name}</option>)}
+          {payGroups.map(pg => <option key={pg.id} value={pg.id}>{payGroupLabel(pg)}</option>)}
         </select>
       </div>
 

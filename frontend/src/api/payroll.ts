@@ -614,7 +614,8 @@ export interface StatutoryRuleResponse {
 }
 
 export interface LocationCountryMismatchResponse {
-  locationId: string;
+  /** null = active employees with no location at all. */
+  locationId: string | null;
   locationName: string;
   country: string | null;
   employeeCount: number;

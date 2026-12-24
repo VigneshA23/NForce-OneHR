@@ -5,6 +5,7 @@ import { TabBar, type TabDef } from '../../components/TabBar';
 import { useAuthStore } from '../../store/authStore';
 import { useToast } from '../../context/ToastContext';
 import { payrollApi, type SalaryStructureResponse, type EmployeeCompensationResponse, type PayGroupResponse } from '../../api/payroll';
+import { assignablePayGroups, initialPayGroupId } from '../../lib/payGroups';
 import { auditApi, type AuditLogEntry } from '../../api/audit';
 import type { EmployeeRecord } from '../../api/employees';
 import {
@@ -27,7 +28,7 @@ export function ReviseCompensationScreen({ employee, current, structures, payGro
 }) {
   const token = useAuthStore(s => s.token)!;
   const { showToast } = useToast();
-  const [payGroupId, setPayGroupId] = useState(current?.payGroupId ?? payGroups[0]?.id ?? '');
+  const [payGroupId, setPayGroupId] = useState(current?.payGroupId ?? initialPayGroupId(assignablePayGroups(payGroups)));
   const [structureId, setStructureId] = useState(current?.structureId ?? structures[0]?.id ?? '');
   const [mode, setMode] = useState<'amount' | 'percent'>('amount');
   const [amount, setAmount] = useState(current ? String(current.ctc) : '');
@@ -103,7 +104,7 @@ export function ReviseCompensationScreen({ employee, current, structures, payGro
                 <FormRow>
                   <label style={labelStyle}>Pay group</label>
                   <select value={payGroupId} onChange={e => setPayGroupId(e.target.value)} style={inputStyle}>
-                    {payGroups.map(pg => <option key={pg.id} value={pg.id}>{pg.name}</option>)}
+                    {assignablePayGroups(payGroups, current?.payGroupId).map(pg => <option key={pg.id} value={pg.id}>{pg.name}</option>)}
                   </select>
                 </FormRow>
                 <FormRow>

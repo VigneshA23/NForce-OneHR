@@ -111,6 +111,12 @@ public class StatutoryRuleService {
                         .country(country).employeeCount(employeeCount).build());
             }
         }
+        // Someone with no location has no country either, so payroll skips these deductions for them too.
+        long withoutLocation = employeeRepository.countActiveWithoutLocation();
+        if (withoutLocation > 0) {
+            mismatches.add(LocationCountryMismatchResponse.builder()
+                    .locationName("No location set").employeeCount(withoutLocation).build());
+        }
         return mismatches;
     }
 

@@ -139,11 +139,11 @@ public class EmployeeFinancialDetailsService {
         if (req.getPanNumber() != null) employee.setPanNumber(req.getPanNumber().trim().toUpperCase());
         if (req.getUanNumber() != null) employee.setUanNumber(req.getUanNumber().trim());
         if (req.getEsiNumber() != null) employee.setEsiNumber(req.getEsiNumber().trim());
-        employee.setPfEnabled(req.isPfEnabled());
+        if (req.getPfEnabled() != null) employee.setPfEnabled(req.getPfEnabled());
         if (req.getPfNumber() != null) employee.setPfNumber(req.getPfNumber().trim());
         if (req.getPfRegistrationDate() != null) employee.setPfRegistrationDate(req.getPfRegistrationDate());
         if (req.getNameAsPerPf() != null) employee.setNameAsPerPf(req.getNameAsPerPf().trim());
-        employee.setEsiEnabled(req.isEsiEnabled());
+        if (req.getEsiEnabled() != null) employee.setEsiEnabled(req.getEsiEnabled());
         if (req.getProfessionalTaxNumber() != null) employee.setProfessionalTaxNumber(req.getProfessionalTaxNumber().trim());
         employeeRepository.save(employee);
 

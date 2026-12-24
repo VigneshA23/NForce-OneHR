@@ -8,6 +8,7 @@ import { TablePagination } from '../components/TablePagination';
 import { useAuthStore } from '../store/authStore';
 import { hasPermission } from '../lib/permissions';
 import { useToast } from '../context/ToastContext';
+import { initialPayGroupId, payGroupLabel } from '../lib/payGroups';
 import { payrollApi, type PayGroupResponse, type PayrollRunResponse } from '../api/payroll';
 import {
   panelStyle, thStyle, tdStyle, fmtCurrency, fmtDate, fmtCycle, StatusBadge, EmptyRow, SectionHead,
@@ -161,7 +162,7 @@ export default function PayrollRunsPage() {
   useEffect(() => {
     payrollApi.listPayGroups(token).then(groups => {
       setPayGroups(groups);
-      if (groups.length > 0) setPayGroupId(groups[0].id);
+      setPayGroupId(initialPayGroupId(groups));
     }).catch(() => {});
   }, [token]);
 
@@ -200,7 +201,7 @@ export default function PayrollRunsPage() {
         <div className="nf-pr-hero-select">
           <label style={labelStyle}>Pay Group</label>
           <select value={payGroupId} onChange={e => setPayGroupId(e.target.value)} style={inputStyle}>
-            {payGroups.map(pg => <option key={pg.id} value={pg.id}>{pg.name}</option>)}
+            {payGroups.map(pg => <option key={pg.id} value={pg.id}>{payGroupLabel(pg)}</option>)}
           </select>
         </div>
       </div>

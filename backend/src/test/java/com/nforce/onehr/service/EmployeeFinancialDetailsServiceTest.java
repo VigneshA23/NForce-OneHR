@@ -227,6 +227,28 @@ class EmployeeFinancialDetailsServiceTest {
         assertEquals("ABCDE1234F", resp.getPanNumber());
     }
 
+    // The bulk import sends only the columns in the file: a switch that is not sent is not a "No".
+    @Test
+    void update_leavesThePfAndEsiSwitchesAlone_unlessTheyAreSent() {
+        Employee existing = employee();
+        existing.setPfEnabled(true);
+        existing.setEsiEnabled(true);
+        when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(existing));
+        when(userRepository.findByEmail(actorEmail)).thenReturn(Optional.of(User.builder().id(actorId).email(actorEmail).build()));
+
+        UpdateEmployeeFinancialDetailsRequest bankOnly = new UpdateEmployeeFinancialDetailsRequest();
+        bankOnly.setBankName("HDFC Bank");
+        EmployeeFinancialDetailsResponse resp = service.update(employeeId, bankOnly, actorEmail);
+        assertTrue(resp.isPfEnabled());
+        assertTrue(resp.isEsiEnabled());
+
+        UpdateEmployeeFinancialDetailsRequest off = new UpdateEmployeeFinancialDetailsRequest();
+        off.setPfEnabled(false);
+        resp = service.update(employeeId, off, actorEmail);
+        assertFalse(resp.isPfEnabled()); // an explicit No still switches it off ...
+        assertTrue(resp.isEsiEnabled()); // ... and only that one
+    }
+
     @Test
     void update_setsNewStatutoryFinanceFields() {
         when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(employee()));

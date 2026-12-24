@@ -79,6 +79,10 @@ public interface EmployeeRepository extends JpaRepository<Employee, UUID>, JpaSp
     @Query("SELECT COUNT(e) FROM Employee e JOIN e.user u WHERE e.location.id = :id AND u.deletedAt IS NULL")
     long countByLocationId(@Param("id") UUID id);
 
+    /** Active people with no location at all: no country, so no statutory rule can apply to them. */
+    @Query("SELECT COUNT(e) FROM Employee e JOIN e.user u WHERE e.location IS NULL AND u.active = true AND u.deletedAt IS NULL")
+    long countActiveWithoutLocation();
+
     @Query("SELECT COUNT(e) FROM Employee e JOIN e.user u WHERE e.shift.id = :id AND u.deletedAt IS NULL")
     long countByShiftId(@Param("id") UUID id);
 

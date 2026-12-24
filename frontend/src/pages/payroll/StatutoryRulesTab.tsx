@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { rulesOfType, sortedRules } from '../../lib/statutoryRules';
 import { Plus, History, Pencil, CheckCircle2, AlertCircle, TriangleAlert } from 'lucide-react';
 import { ActionDock } from '../../components/ActionDock';
 import { useAuthStore } from '../../store/authStore';
@@ -13,7 +14,8 @@ const FAQ_ITEMS: FaqItem[] = [
   { q: 'What actually gets computed from a rule saved here?', a: 'Only PF, ESI and Professional Tax are read by payroll when building a payslip. A rule saved under any other name (e.g. a TDS or Gratuity slab) is stored but never applied - the create form warns you about this as you type.' },
   { q: 'How do I update a rate or ceiling (e.g. the PF wage ceiling)?', a: 'Click Revise on the PF/ESI/Professional Tax row and change the number that’s changing. It creates a new version effective from the date you set - the previous one is automatically closed out, not overwritten, so its full history stays visible.' },
   { q: 'Where do I see what changed and when?', a: 'Click History on any row to see every past version of that country + rule type, each with its own effective date range and values.' },
-  { q: 'Why does a Location show up in the warning banner?', a: 'Its Country text doesn’t exactly match the Country saved on any rule below (e.g. "India" vs "IN") - or it has no Country set at all. Payroll matches Country as plain text, so even a one-character difference means PF/ESI/Professional Tax get silently skipped for every employee at that Location. Fix the Location’s Country (People > Organization > Organization Structure > Locations) to match exactly.' },
+  { q: 'Why does a Location show up in the warning banner?', a: 'Its Country text doesn’t exactly match the Country saved on any rule below (e.g. "India" vs "IN") - or it has no Country set at all. Payroll matches Country as plain text, so even a one-character difference means PF/ESI/Professional Tax get silently skipped for every employee at that Location. Fix the Location’s Country (People > Organization > Organization Structure > Locations) to match exactly. "No location set" means active employees without a location: set their location in their profile.' },
+  { q: 'Can two countries have their own rules?', a: 'Yes. Each country has its own current rule per type, shown as its own row. An employee gets the rule of their Location’s Country.' },
   { q: 'Why does a card say "Not Set Up"?', a: 'No rule exists yet for that type in any country. Until one is added, payroll silently skips that deduction on every payslip - it doesn’t fail or block the run.' },
 ];
 
@@ -240,8 +242,8 @@ function ReviseRuleModal({ initial, onClose, onCreated }: {
   );
 }
 
-function HistoryModal({ country, ruleType, otherCountryRules, onClose }: {
-  country: string; ruleType: string; otherCountryRules: StatutoryRuleResponse[]; onClose: () => void;
+function HistoryModal({ country, ruleType, onClose }: {
+  country: string; ruleType: string; onClose: () => void;
 }) {
   const token = useAuthStore(s => s.token)!;
   const { showToast } = useToast();
@@ -265,22 +267,6 @@ function HistoryModal({ country, ruleType, otherCountryRules, onClose }: {
         ))}
         {history.length === 0 && <div style={{ color: 'var(--txt-dim)', fontSize: 13 }}>No history found.</div>}
       </div>
-
-      {otherCountryRules.length > 0 && (
-        <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--line)' }}>
-          <div style={{ ...labelStyle, marginBottom: 10 }}>Previously configured under a different Country</div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {otherCountryRules.map(r => (
-              <div key={r.id} style={{ border: '1px solid var(--line)', borderRadius: 8, padding: 12, opacity: 0.75 }}>
-                <div style={{ fontSize: 12, color: 'var(--txt-mut)', marginBottom: 10 }}>
-                  Country "{r.country}" - effective {fmtDate(r.effectiveFrom)} - no longer matches any Location, kept for reference only
-                </div>
-                <SlabConfigGrid slabConfig={r.slabConfig} />
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
     </Modal>
   );
 }
@@ -301,20 +287,8 @@ export function StatutoryRulesTab() {
 
   useEffect(reload, [token]);
 
-  // One row per rule type, ever - whichever was created most recently. Rules only ever get
-  // retired by creating a new one under a different Country text (e.g. "IN" -> "India"), never
-  // deleted, so a superseded row would otherwise sit in the main table forever looking like a
-  // second live rule. It's surfaced instead inside the live row's own History modal.
-  const liveRules = useMemo(() => {
-    const byType = new Map<string, StatutoryRuleResponse>();
-    for (const r of rules) {
-      const current = byType.get(r.ruleType);
-      if (!current || new Date(r.createdAt).getTime() > new Date(current.createdAt).getTime()) {
-        byType.set(r.ruleType, r);
-      }
-    }
-    return [...byType.values()];
-  }, [rules]);
+  // The server returns the current version per country + type, and payroll applies each to its own country: show them all.
+  const liveRules = useMemo(() => sortedRules(rules), [rules]);
 
   return (
     <WithFaqPanel items={FAQ_ITEMS} title="Statutory Rules Help">
@@ -326,16 +300,16 @@ export function StatutoryRulesTab() {
         }}>
           <TriangleAlert size={18} style={{ color: 'var(--warn)', flexShrink: 0, marginTop: 1 }} />
           <div style={{ fontSize: 13, color: 'var(--txt)' }}>
-            <strong>PF/ESI/Professional Tax will be silently skipped for {mismatches.reduce((n, m) => n + m.employeeCount, 0)} employee(s)</strong> - their Location's Country doesn't exactly match any rule below:
+            <strong>PF/ESI/Professional Tax will be silently skipped for {mismatches.reduce((n, m) => n + m.employeeCount, 0)} employee(s)</strong> - they have no location, or their Location's Country doesn't exactly match any rule below:
             <ul style={{ margin: '8px 0 0', paddingLeft: 18 }}>
               {mismatches.map(m => (
-                <li key={m.locationId}>
-                  <strong>{m.locationName}</strong> - Country is {m.country ? `"${m.country}"` : 'not set'} ({m.employeeCount} employee{m.employeeCount === 1 ? '' : 's'})
+                <li key={m.locationId ?? 'none'}>
+                  <strong>{m.locationName}</strong>{m.locationId && <> - Country is {m.country ? `"${m.country}"` : 'not set'}</>} ({m.employeeCount} employee{m.employeeCount === 1 ? '' : 's'})
                 </li>
               ))}
             </ul>
             <div style={{ marginTop: 8, color: 'var(--txt-mut)' }}>
-              Fix each Location's Country under People &gt; Organization &gt; Organization Structure &gt; Locations so it matches a rule's Country exactly (case-sensitive).
+              Fix each Location's Country under People &gt; Organization &gt; Organization Structure &gt; Locations so it matches a rule's Country exactly (case-sensitive). For employees with no location, set the location in their profile.
             </div>
           </div>
         </div>
@@ -345,7 +319,8 @@ export function StatutoryRulesTab() {
           wrong country/name (or just never created) is obvious without reading the table below. */}
       <div className="nf-pr-tiles" style={{ marginBottom: 22 }}>
         {RULE_TYPE_SUGGESTIONS.map(type => {
-          const rule = liveRules.find(r => r.ruleType === type);
+          const configured = rulesOfType(rules, type);
+          const rule = configured[0];
           return (
             <StatTile
               key={type}
@@ -353,7 +328,7 @@ export function StatutoryRulesTab() {
               icon={rule ? <CheckCircle2 size={20} /> : <AlertCircle size={20} />}
               label={RULE_TYPE_LABEL[type] ?? type}
               value={rule ? 'Configured' : 'Not Set Up'}
-              hint={rule ? `${rule.country} · effective ${fmtDate(rule.effectiveFrom)}` : 'No rule saved for this yet - payslips will skip this deduction'}
+              hint={configured.length > 1 ? configured.map(r => r.country).join(', ') : rule ? `${rule.country} · effective ${fmtDate(rule.effectiveFrom)}` : 'No rule saved for this yet - payslips will skip this deduction'}
             />
           );
         })}
@@ -401,7 +376,6 @@ export function StatutoryRulesTab() {
       {historyFor && (
         <HistoryModal
           country={historyFor.country} ruleType={historyFor.ruleType}
-          otherCountryRules={rules.filter(r => r.ruleType === historyFor.ruleType && r.country !== historyFor.country)}
           onClose={() => setHistoryFor(null)}
         />
       )}

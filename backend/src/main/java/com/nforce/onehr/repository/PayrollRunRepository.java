@@ -18,6 +18,9 @@ public interface PayrollRunRepository extends JpaRepository<PayrollRun, UUID> {
 
     List<PayrollRun> findByPayGroupIdOrderByCycleStartDesc(UUID payGroupId);
 
+    /** The earliest run of a pay group in one of these statuses (the open month that blocks a cycle-day change). */
+    Optional<PayrollRun> findFirstByPayGroupIdAndStatusInOrderByCycleStartAsc(UUID payGroupId, List<String> statuses);
+
     // US-C27's "rollback only allowed while the next cycle is not locked" guard — any run for the
     // same pay group with a later cycleStart that's already LOCKED blocks an unlock.
     @Query("SELECT r FROM PayrollRun r WHERE r.payGroupId = :payGroupId AND r.cycleStart > :cycleStart "

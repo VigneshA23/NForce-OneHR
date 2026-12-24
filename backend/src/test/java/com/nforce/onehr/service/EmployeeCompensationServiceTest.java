@@ -171,6 +171,26 @@ class EmployeeCompensationServiceTest {
     }
 
     @Test
+    void assign_toADeactivatedPayGroup_isRefused_unlessTheEmployeeIsAlreadyOnIt() {
+        when(employeeRepository.existsById(employeeId)).thenReturn(true);
+        when(salaryStructureRepository.findById(structureId)).thenReturn(Optional.of(structure()));
+        when(salaryStructureComponentRepository.existsByStructureId(structureId)).thenReturn(true);
+        lenient().when(payGroupRepository.findById(payGroupId)).thenReturn(Optional.of(
+                com.nforce.onehr.entity.PayGroup.builder().id(payGroupId).name("Old group").active(false).build()));
+        EmployeeCompensation elsewhere = EmployeeCompensation.builder().id(UUID.randomUUID()).employeeId(employeeId)
+                .payGroupId(UUID.randomUUID()).structure(structure()).ctc(new BigDecimal("1000000"))
+                .effectiveFrom(LocalDate.of(2025, 1, 1)).build();
+        when(employeeCompensationRepository.findByEmployeeIdAndEffectiveToIsNull(employeeId)).thenReturn(Optional.of(elsewhere));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.assign(req(LocalDate.of(2026, 1, 1), "1500000"), actorEmail));
+        verify(employeeCompensationRepository, never()).save(any());
+
+        elsewhere.setPayGroupId(payGroupId); // already on the deactivated group: a salary revision still works
+        assertEquals(payGroupId, service.assign(req(LocalDate.of(2026, 1, 1), "1500000"), actorEmail).getPayGroupId());
+    }
+
+    @Test
     void assign_unknownStructure_rejected() {
         when(employeeRepository.existsById(employeeId)).thenReturn(true);
         when(salaryStructureRepository.findById(structureId)).thenReturn(Optional.empty());
