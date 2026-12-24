@@ -207,7 +207,7 @@ public interface EmployeeRepository extends JpaRepository<Employee, UUID>, JpaSp
     // (ONEHR-488/489), server-side search + pagination instead of loading every staff
     // member into the browser to filter/paginate client-side. Same not-deleted scoping as
     // EmployeeService#listEmployees (every employee — no EMPLOYEE role row is required, baseline
-    // access never depended on one), plus excluding anyone who already
+    // access never depended on one), minus deactivated accounts and anyone who already
     // has an onboarding checklist (any status) — same exclusion listEmployees' caller
     // (OnboardingService#eligibleEmployees) applies today. `pattern` is a pre-lowercased
     // "%term%" wrapper built by the service, or "%" (matches every row) when there's no search —
@@ -216,11 +216,11 @@ public interface EmployeeRepository extends JpaRepository<Employee, UUID>, JpaSp
     // prepared statement, so the service always binds a concrete String here instead.
     @Query(
             value = "SELECT e FROM Employee e JOIN e.user u "
-                    + "WHERE u.deletedAt IS NULL "
+                    + "WHERE u.deletedAt IS NULL AND u.active = true "
                     + "AND e.userId NOT IN (SELECT c.employeeUserId FROM OnboardingChecklist c) "
                     + "AND (LOWER(e.fullName) LIKE :pattern OR LOWER(e.employeeCode) LIKE :pattern)",
             countQuery = "SELECT COUNT(e) FROM Employee e JOIN e.user u "
-                    + "WHERE u.deletedAt IS NULL "
+                    + "WHERE u.deletedAt IS NULL AND u.active = true "
                     + "AND e.userId NOT IN (SELECT c.employeeUserId FROM OnboardingChecklist c) "
                     + "AND (LOWER(e.fullName) LIKE :pattern OR LOWER(e.employeeCode) LIKE :pattern)")
     Page<Employee> findEligibleForOnboarding(@Param("pattern") String pattern, Pageable pageable);

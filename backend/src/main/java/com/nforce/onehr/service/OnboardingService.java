@@ -95,7 +95,7 @@ public class OnboardingService {
         notificationService.send(employeeUserId, "ONBOARDING_STARTED",
                 "Onboarding started",
                 "Your onboarding checklist has been created. HR will guide you through the next steps.",
-                "/documents");
+                "/my-documents");
 
         return detail(checklist.getId());
     }
@@ -125,7 +125,7 @@ public class OnboardingService {
                 .map(OnboardingChecklist::getEmployeeUserId)
                 .collect(Collectors.toSet());
         return employeeService.listEmployees().stream()
-                .filter(e -> !onboarded.contains(e.getUserId()))
+                .filter(e -> e.isActive() && !onboarded.contains(e.getUserId()))
                 .collect(Collectors.toList());
     }
 
