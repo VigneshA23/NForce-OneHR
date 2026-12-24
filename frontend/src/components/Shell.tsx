@@ -179,6 +179,9 @@ export function Shell() {
   // state never affects rendering at tablet/desktop widths.
   const [navOpen, setNavOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  // The shell mounts right after the sign-in click/Enter; a click event still in flight from that gesture
+  // must not be able to toggle the profile menu open.
+  const shellMountedAt = useRef(Date.now());
 
   // ── Global search ────────────────────────────────────────────────────────────
   const [searchQuery, setSearchQuery] = useState('');
@@ -954,7 +957,10 @@ export function Shell() {
                   aria-label="Open profile menu"
                   aria-expanded={dropdownOpen}
                   aria-haspopup="menu"
-                  onClick={() => setDropdownOpen((v) => !v)}
+                  onClick={(e) => {
+                    if (!e.isTrusted || Date.now() - shellMountedAt.current < 800) return;
+                    setDropdownOpen((v) => !v);
+                  }}
                   style={{
                     position: 'relative', background: 'transparent', border: 'none',
                     cursor: 'pointer', padding: 4, borderRadius: '50%',

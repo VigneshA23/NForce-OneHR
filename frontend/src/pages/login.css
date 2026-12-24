@@ -66,6 +66,7 @@
 .nf-lg-label { display: block; margin-bottom: 6px; font-size: 12px; font-weight: 600; color: #1E293B; }
 .nf-lg-forgot { font-size: 12px; font-weight: 500; color: #DC2626; text-decoration: none; transition: color .15s; }
 .nf-lg-forgot:hover { color: #B91C1C; }
+.nf-lg-forgot-row { margin-top: 8px; text-align: right; }
 
 .nf-lg-input { width: 100%; height: 44px; box-sizing: border-box; padding: 0 14px; font: inherit; font-size: 14px; color: #0F172A; background: #fff; border: 1px solid #CBD5E1; border-radius: 8px; outline: none; transition: all .15s; }
 .nf-lg-input::placeholder { color: #94A3B8; }
