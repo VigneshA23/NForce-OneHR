@@ -54,7 +54,7 @@ public class HelpdeskTicket {
     @Column(name = "resolved_by")
     private UUID resolvedBy;
 
-    // Set when it becomes CLOSED, cleared on reopen. Null on tickets closed before V380.
+    // Set when it becomes CLOSED, cleared on reopen. Null on tickets closed before V376.
     @Column(name = "closed_at", columnDefinition = "TIMESTAMPTZ")
     private Instant closedAt;
 
