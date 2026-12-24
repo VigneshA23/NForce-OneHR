@@ -20,11 +20,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Objects;
@@ -48,6 +50,8 @@ public class BenchStatusService {
     // the bench record's own id travels in the before/after snapshot as benchStatusId.
     static final String AUDIT_ACTION = "BENCH_STATUS_CHANGE";
 
+    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH);
+
     private final BenchStatusRepository benchRepository;
     private final EmployeeRepository employeeRepository;
     private final UserRepository userRepository;
@@ -67,6 +71,10 @@ public class BenchStatusService {
             throw new IllegalStateException("Employee is already on bench");
         }
         LocalDate start = req.getStartDate() != null ? req.getStartDate() : LocalDate.now();
+        LocalDate joined = employee.getJoiningDate();
+        if (joined != null && start.isBefore(joined)) {
+            throw new IllegalArgumentException("Bench cannot start before the employee's date of joining (" + joined.format(DAY) + ")");
+        }
         BenchStatus saved = benchRepository.save(BenchStatus.builder()
                 .employeeUserId(employee.getUserId())
                 .reasonCode(req.getReasonCode())
@@ -91,7 +99,7 @@ public class BenchStatusService {
         return employeeRepository.findAllWithDetails().stream()
                 .filter(e -> e.getUser().isActive() && !benched.contains(e.getUserId()))
                 .sorted(Comparator.comparing(Employee::getFullName, String.CASE_INSENSITIVE_ORDER))
-                .map(e -> new com.nforce.onehr.dto.bench.BenchDtos.EligibleEmployee(e.getUserId(), e.getFullName(), e.getEmployeeCode()))
+                .map(e -> new com.nforce.onehr.dto.bench.BenchDtos.EligibleEmployee(e.getUserId(), e.getFullName(), e.getEmployeeCode(), e.getJoiningDate()))
                 .toList();
     }
 
@@ -189,7 +197,7 @@ public class BenchStatusService {
         if (reportIds.isEmpty()) {
             return List.of();
         }
-        List<BenchStatus> benched = benchRepository.findByActiveTrueAndEmployeeUserIdIn(reportIds);
+        List<BenchStatus> benched = benchRepository.findActiveForActiveEmployeesIn(reportIds);
         if (benched.isEmpty()) {
             return List.of();
         }

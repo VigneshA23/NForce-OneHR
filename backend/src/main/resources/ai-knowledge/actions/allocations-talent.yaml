@@ -310,7 +310,7 @@ knowledge:
     module: bench
     pageId: bench
     actionId: bench.mark
-    version: 2
+    version: 3
     audience: [HR, ADMIN]
     title: Marking an employee on bench
     synonyms:
@@ -328,9 +328,10 @@ knowledge:
       1. Open Bench Management in the sidebar and choose "Mark on bench".
       2. Pick the Employee. Only active employees who are not already on bench can be chosen.
       3. Choose the Reason: Role ended, Project ended, New joiner unallocated, or Awaiting onboarding.
-      4. Set the Start date. It starts at today and can be earlier.
+      4. Set the Start date. It starts at today and can be earlier, but not before the date the employee joined.
       5. Click Mark On Bench.
 
+      "Bench cannot start before the employee's date of joining" means the Start date is too early; choose the joining date or later.
       "Employee is already on bench" means the current period must be ended before a new one can start.
 
       The employee is notified in the app. Their manager is notified only once they have been on bench for the number of days in Settings (30
@@ -380,7 +381,7 @@ knowledge:
     type: PAGE
     module: bench
     pageId: bench
-    version: 2
+    version: 3
     audience: [HR, ADMIN]
     title: Bench list, aging, history, overview and cost
     synonyms:
@@ -404,7 +405,9 @@ knowledge:
         individual salary. People without a band are counted separately and are not in the total.
 
       Bench list:
-      - Everyone on bench now, with days on bench.
+      - Everyone on bench now, with days on bench. Without filters the number matches On bench in the Overview.
+      - "Bench records to close" lists people who are no longer active but whose bench record is still open. They are not counted as on
+        bench or exported. Use End bench to close the record.
       - Filter by Aging bucket and by Skills. With several skills choose to match any or all of them.
       - Export Excel downloads exactly the rows you have filtered.
       - End bench closes a person's time on bench.

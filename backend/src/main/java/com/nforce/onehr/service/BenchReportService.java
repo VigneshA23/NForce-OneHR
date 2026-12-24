@@ -94,6 +94,9 @@ public class BenchReportService {
         LocalDate today = LocalDate.now();
 
         List<BenchStatus> active = benchRepository.findByActiveTrue();
+        // The dashboard's own rule for who is on bench, so its count and this list always agree.
+        Set<UUID> onBench = benchRepository.findActiveForActiveEmployees().stream()
+                .map(BenchStatus::getEmployeeUserId).collect(Collectors.toSet());
         List<UUID> employeeIds = active.stream().map(BenchStatus::getEmployeeUserId).toList();
         Map<UUID, String> names = employeeRepository.findAllById(employeeIds).stream()
                 .collect(Collectors.toMap(Employee::getUserId, Employee::getFullName));
@@ -142,7 +145,7 @@ public class BenchReportService {
             List<String> skills = skillLabels.values().stream().sorted(String.CASE_INSENSITIVE_ORDER).toList();
             rows.add(new BenchListRow(b.getId(), b.getEmployeeUserId(), names.get(b.getEmployeeUserId()),
                     b.getReasonCode(), b.getStartDate(), BenchAgingService.daysOnBench(b, today),
-                    b.getAgingBucket(), matchScore, skills));
+                    b.getAgingBucket(), matchScore, skills, onBench.contains(b.getEmployeeUserId())));
         }
         rows.sort(Comparator.comparingLong(BenchListRow::daysOnBench).reversed()
                 .thenComparing(Comparator.comparingInt(BenchListRow::matchScore).reversed()));
