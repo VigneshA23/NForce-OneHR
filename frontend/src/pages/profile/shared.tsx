@@ -560,7 +560,7 @@ export function SearchableSelectField({ label, value, onChange, options, placeho
 // max-height shrunk to whatever space the chosen side actually has so it never runs off-screen.
 // zIndex sits above EditModal's overlay (600). Only the list scrolls — it lives outside the
 // modal, so the modal body never grows a second scrollbar next to it.
-function dropdownPlacement(anchor: DOMRect): React.CSSProperties {
+export function dropdownPlacement(anchor: DOMRect): React.CSSProperties {
   const GAP = 4, MARGIN = 8, FULL_HEIGHT = 220, MIN_HEIGHT = 96;
   const below = window.innerHeight - anchor.bottom - GAP - MARGIN;
   const above = anchor.top - GAP - MARGIN;

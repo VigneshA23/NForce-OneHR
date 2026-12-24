@@ -614,7 +614,8 @@ knowledge:
       To change a level or remove a skill, use the actions on the skill and choose Edit or Delete.
 
       A skill can be listed only once. If you pick one you already have in Add Skill, the window says so and shows its current level. Click Update
-      level there to change it.
+      level there to change it. When you edit a skill, its current level is shown but cannot be picked again, so Save stays off until you choose a
+      different level.
 
       If the skill is not in the list, use "Can't find your skill? Request it" in the same window.
 

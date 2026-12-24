@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { useToast } from '../../../context/ToastContext';
 import { profileSkillsApi, type SkillEntry } from '../../../api/profile';
 import { skillMasterApi, proficiencyLevelApi, skillRequestApi, type SkillMasterOption, type ProficiencyLevelOption } from '../../../api/talentMasterData';
-import { EditModal, EditField, SelectField, SearchableSelectField, FieldLabel, INPUT_STYLE, nameCharsOnly } from '../shared';
+import { LevelSelect } from './LevelSelect';
+import { EditModal, EditField, SearchableSelectField, FieldLabel, INPUT_STYLE, nameCharsOnly } from '../shared';
 
 export function SkillModal({ token, existing, listed, onClose, onSaved, onRequestSubmitted }: {
   token: string;
@@ -46,7 +47,9 @@ export function SkillModal({ token, existing, listed, onClose, onSaved, onReques
 
   const selectedLevel = levels.find(l => l.name === levelName);
   const alreadyListed = editing || !skillId ? undefined : listed?.find(s => s.skillId === skillId);
-  const hasErrors = !skillId || !selectedLevel || !!alreadyListed;
+  // Editing the same skill has to change its level. Moving the entry to another skill may keep the level.
+  const currentLevel = editing && editing.skillId === skillId ? editing.proficiencyLevel : null;
+  const hasErrors = !skillId || !selectedLevel || !!alreadyListed || levelName === currentLevel;
 
   function editListed(entry: SkillEntry) {
     setEditing(entry);
@@ -156,7 +159,7 @@ export function SkillModal({ token, existing, listed, onClose, onSaved, onReques
             </button>
           </div>
         ) : (
-          <SelectField label="Proficiency Level" value={levelName} onChange={setLevelName} options={levels.map(l => l.name)} />
+          <LevelSelect value={levelName} onChange={setLevelName} options={levels.map(l => l.name)} current={currentLevel} />
         )}
       </div>
     </EditModal>
