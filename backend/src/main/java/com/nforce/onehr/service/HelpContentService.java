@@ -311,7 +311,8 @@ public class HelpContentService {
                 .displayOrder(original.getDisplayOrder())
                 .status("DRAFT")
                 .supersedesId(original.getId())
-                .createdBy(original.getCreatedBy())
+                // The person revising it: a draft is visible to, and submitted by, only its creator.
+                .createdBy(actor.getId())
                 .updatedBy(actor.getId())
                 .build();
         revision = repo.save(revision);
@@ -763,9 +764,10 @@ public class HelpContentService {
         }
         // Earliest-created active holder of the fallback approval authority — the same pick
         // findActiveSuperAdmins' ORDER BY createdAt made, over the same (seeded) set of users.
+        // Never the author themself while someone else could decide it.
         return userRepo.findAllById(effectivePermissionService.activeUserIdsWithAuthority("hr_help_content", "APPROVE", "ALL"))
                 .stream()
-                .min(Comparator.comparing(User::getCreatedAt))
+                .min(Comparator.comparing((User u) -> u.getId().equals(authorUserId)).thenComparing(User::getCreatedAt))
                 .map(User::getId)
                 .orElseThrow(() -> new IllegalStateException("No active fallback approver (hr_help_content:APPROVE:ALL) available"));
     }

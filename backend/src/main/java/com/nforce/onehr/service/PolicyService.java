@@ -177,10 +177,10 @@ public class PolicyService {
         Policy p = policyRepo.findById(policyId)
                 .orElseThrow(() -> new NoSuchElementException("Policy not found: " + policyId));
         AttachmentValidator.validate(file);
+        String previous = p.getAttachmentName();
         p.setAttachmentName(file.getOriginalFilename());
         p.setAttachmentType(file.getContentType());
         p.setAttachmentSize(file.getSize());
-        String previous = p.getAttachmentName();
         p.setAttachmentData(file.getBytes());
         // Not revertible: the previous file's bytes are not kept.
         audit(actorId, "POLICY_ATTACHMENT_REPLACED", p, previous == null ? null : Map.of("attachment", previous),

@@ -1593,4 +1593,40 @@ class HelpContentServiceTest {
         verify(approvalRepo).save(captor.capture());
         assertEquals(earliest.getId(), captor.getValue().getApproverId());
     }
+
+    @Test
+    void editingAnotherAdminsPublishedContent_givesTheEditorTheirOwnDraft() {
+        HelpContent published = HelpContent.builder().id(UUID.randomUUID()).type(HelpContentType.FAQ.name())
+                .title("Original").status("PUBLISHED").createdBy(hrAdminId).build();
+        when(repo.findById(published.getId())).thenReturn(Optional.of(published));
+        when(attachmentRepo.findByContentIdOrderByDisplayOrderAsc(any())).thenReturn(List.of());
+        UpdateHelpContentRequest req = new UpdateHelpContentRequest();
+        req.setTitle("Edited by another admin");
+
+        service.update(published.getId(), req, otherAdminEmail);
+
+        ArgumentCaptor<HelpContent> saved = ArgumentCaptor.forClass(HelpContent.class);
+        verify(repo, atLeastOnce()).save(saved.capture());
+        HelpContent draft = saved.getAllValues().stream().filter(c -> "DRAFT".equals(c.getStatus())).findFirst().orElseThrow();
+        assertEquals(otherAdminId, draft.getCreatedBy());
+        when(repo.findById(draft.getId())).thenReturn(Optional.of(draft));
+        assertEquals("Edited by another admin", service.getForAdmin(draft.getId(), otherAdminEmail).getTitle());
+    }
+
+    @Test
+    void submit_byTheFirstFallbackApprover_goesToAnotherOne() {
+        HelpContent content = faq();
+        hrAdminUser.setCreatedAt(java.time.LocalDateTime.of(2020, 1, 1, 0, 0));
+        superAdminUser.setCreatedAt(java.time.LocalDateTime.of(2024, 1, 1, 0, 0));
+        when(repo.findById(content.getId())).thenReturn(Optional.of(content));
+        when(attachmentRepo.findByContentIdOrderByDisplayOrderAsc(content.getId())).thenReturn(List.of());
+        when(managerHistoryRepo.findByEmployeeUserIdAndEffectiveToIsNull(hrAdminId)).thenReturn(Optional.empty());
+        stubFallbackApprovers(hrAdminUser, superAdminUser);
+
+        service.submit(content.getId(), hrAdminEmail);
+
+        ArgumentCaptor<HelpContentApproval> captor = ArgumentCaptor.forClass(HelpContentApproval.class);
+        verify(approvalRepo).save(captor.capture());
+        assertEquals(superAdminId, captor.getValue().getApproverId());
+    }
 }
