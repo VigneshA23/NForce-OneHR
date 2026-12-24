@@ -165,7 +165,60 @@ class UserManagementServiceTest {
         assertEquals(4, targetUser.getTokenVersion());
         verify(userRepository).save(targetUser);
         verify(forceLogoutBroadcaster).forceLogout(targetUserId);
-        verify(notificationService).send(eq(targetUserId), eq("ACCOUNT"), eq("Role Updated"), any(), any());
+        assertNotifiedOnce("Role: Hr admin.");
+    }
+
+    private void assertNotifiedOnce(String message) {
+        verify(notificationService).send(targetUserId, "ACCOUNT", "Your profile was updated", message, "/profile");
+        verifyNoMoreInteractions(notificationService);
+    }
+
+    @Test
+    void updateUser_severalChanges_sendOneNotificationWithTheNewValues() {
+        com.nforce.onehr.entity.BusinessUnit unit = com.nforce.onehr.entity.BusinessUnit.builder().id(UUID.randomUUID()).name("Cloud").build();
+        targetEmployee.setBusinessUnit(unit);
+        Role manager = Role.builder().id(3).code("MANAGER").displayName("Manager").build();
+        when(roleRepository.findByCode("MANAGER")).thenReturn(Optional.of(manager));
+        when(userRepository.existsByEmailAndDeletedAtIsNull("new@test.com")).thenReturn(false);
+        UpdateUserRequest req = requestWithRole("MANAGER");
+        req.setDesignationId(newDesignationId);
+        req.setDepartmentId(newDepartmentId);
+        req.setEmploymentType("PART_TIME");
+        req.setWorkMode("HYBRID");
+        req.setEmail("new@test.com");
+        req.setShiftId(activeShiftId);
+        LocalDate from = LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).plusDays(3);
+        req.setShiftEffectiveFrom(from);
+        req.setClear(Set.of(UpdateUserRequest.BUSINESS_UNIT));
+
+        userManagementService.updateUser(targetUserId, req, actorEmail);
+
+        assertNotifiedOnce("Role: Manager. Designation: Senior Analyst. Department: Finance. Business unit: none. "
+                + "Employment type: Part time. Work mode: Hybrid. Email: new@test.com. Shift: Day Shift from "
+                + from.format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy")) + ".");
+        // The new sign-in address still gets its own email.
+        verify(emailService).sendEmailUpdatedEmail("new@test.com", "Target User", "target@test.com");
+    }
+
+    @Test
+    void updateUser_editingYourOwnRecord_sendsNoNotification() {
+        when(userRepository.findByEmail("target@test.com")).thenReturn(Optional.of(targetUser));
+        UpdateUserRequest req = new UpdateUserRequest();
+        req.setWorkMode("HYBRID");
+
+        userManagementService.updateUser(targetUserId, req, "target@test.com");
+
+        verifyNoInteractions(notificationService);
+    }
+
+    @Test
+    void updateJoiningDate_tellsTheEmployee() {
+        com.nforce.onehr.dto.UpdateJoiningDateRequest req = new com.nforce.onehr.dto.UpdateJoiningDateRequest();
+        req.setNewJoiningDate(LocalDate.of(2026, 3, 2));
+
+        userManagementService.updateJoiningDate(targetUserId, req, actorEmail);
+
+        assertNotifiedOnce("Joining date: 2 Mar 2026.");
     }
 
     @Test
@@ -175,7 +228,7 @@ class UserManagementServiceTest {
 
         assertForcedLogout(req);
 
-        verify(notificationService, never()).send(eq(targetUserId), eq("ACCOUNT"), eq("Role Updated"), any(), any());
+        assertNotifiedOnce("Name: New Name.");
     }
 
     @Test
@@ -386,6 +439,8 @@ class UserManagementServiceTest {
                         .build()));
         User newManager = User.builder().id(newManagerId).email("newmanager@test.com").build();
         lenient().when(userRepository.findById(newManagerId)).thenReturn(Optional.of(newManager));
+        lenient().when(employeeRepository.findById(newManagerId)).thenReturn(Optional.of(
+                Employee.builder().userId(newManagerId).fullName("Priya Sharma").build()));
         when(effectivePermissionService.isEligibleReportingManager(newManager)).thenReturn(true);
         Set<Role> rolesBefore = new HashSet<>(targetUser.getRoles());
 
@@ -403,8 +458,7 @@ class UserManagementServiceTest {
                 targetUserId.equals(h.getEmployeeUserId())
                         && newManagerId.equals(h.getManagerUserId())
                         && actorId.equals(h.getChangedBy())));
-        verify(notificationService).send(targetUserId, "ACCOUNT", "Manager Updated", "Your manager has been updated.", "/profile");
-        verify(notificationService, never()).send(eq(targetUserId), eq("ACCOUNT"), eq("Role Updated"), any(), any());
+        assertNotifiedOnce("Reporting manager: Priya Sharma.");
     }
 
     @Test
@@ -445,7 +499,7 @@ class UserManagementServiceTest {
         verifyNoInteractions(forceLogoutBroadcaster);
         verify(historyRepository, never()).closeCurrentEntry(any(), any());
         verify(historyRepository, never()).save(any(EmployeeManagerHistory.class));
-        verify(notificationService, never()).send(eq(targetUserId), eq("ACCOUNT"), eq("Manager Updated"), any(), any());
+        verifyNoInteractions(notificationService);
     }
 
     @Test
@@ -471,18 +525,17 @@ class UserManagementServiceTest {
         assertEquals(3, targetUser.getTokenVersion());
         verify(userRepository, never()).save(any());
         verifyNoInteractions(forceLogoutBroadcaster);
-        verify(notificationService, never()).send(eq(targetUserId), eq("ACCOUNT"), eq("Role Updated"), any(), any());
-        verify(notificationService, never()).send(eq(targetUserId), eq("ACCOUNT"), eq("Manager Updated"), any(), any());
+        verifyNoInteractions(notificationService);
     }
 
     @Test
-    void updateUser_nonRoleProfileChange_doesNotSendRoleUpdatedNotification() {
+    void updateUser_nonRoleProfileChange_namesOnlyWhatChanged() {
         UpdateUserRequest req = new UpdateUserRequest();
         req.setWorkMode("HYBRID");
 
         assertForcedLogout(req);
 
-        verify(notificationService, never()).send(eq(targetUserId), eq("ACCOUNT"), eq("Role Updated"), any(), any());
+        assertNotifiedOnce("Work mode: Hybrid.");
     }
 
     @Test

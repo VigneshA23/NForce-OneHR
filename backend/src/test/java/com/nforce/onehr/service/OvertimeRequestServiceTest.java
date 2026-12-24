@@ -67,6 +67,7 @@ class OvertimeRequestServiceTest {
     @InjectMocks private OvertimeRequestService service;
 
     @Mock private com.nforce.onehr.service.revert.RevertJournal revertJournal;
+    @Mock private OvertimeWindowService overtimeWindowService;
 
 
     private final UUID employeeId = UUID.randomUUID();
@@ -112,6 +113,17 @@ class OvertimeRequestServiceTest {
 
         org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
                 () -> service.submit(overtimeRequest(date), employeeEmail)); // 2h request, 1h cap
+    }
+
+    @Test
+    void submit_isRefusedWhileTheDayIsNotOpenYet() {
+        LocalDate date = LocalDate.of(2026, 8, 10);
+        doThrow(new IllegalArgumentException("You can request overtime for today after your shift ends at 6:30 PM."))
+                .when(overtimeWindowService).assertOpen(employeeId, date);
+
+        assertThrows(IllegalArgumentException.class, () -> service.submit(overtimeRequest(date), employeeEmail));
+        verify(requestRepository, never()).save(any());
+        verifyNoInteractions(notificationService);
     }
 
     private CreateOvertimeRequest overtimeRequest(LocalDate workDate) {

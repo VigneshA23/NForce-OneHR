@@ -388,8 +388,9 @@ public class UserManagementService {
                 .orElse(null);
         // HR Revert (employees:REVERT): the revertible fields as they were, journaled below if any changed.
         Map<String, Object> revertBefore = com.nforce.onehr.service.revert.EmployeeRevertHandler.fields(emp, target, currentManagerId);
+        var noticeBefore = ProfileChangeNotice.snapshot(emp, target, currentManagerId, () -> resolveEmployeeName(currentManagerId));
+        ProfileChangeNotice.Field newShiftNotice = null;
         boolean forceLogoutRequired = false;
-        boolean roleChanged = false;
         boolean managerChanged = false;
         boolean emailChanged = false;
         String oldEmail = null;
@@ -573,6 +574,7 @@ public class UserManagementService {
                 // for that purpose only; the EmployeeShiftAssignment row above is the sole
                 // authoritative source EmployeeShiftAssignmentResolver reads.
                 emp.setShift(newShift);
+                newShiftNotice = ProfileChangeNotice.shift(newShift.getId(), newShift.getName(), req.getShiftEffectiveFrom());
                 forceLogoutRequired = true;
             }
         }
@@ -595,7 +597,6 @@ public class UserManagementService {
                 target.getRoles().clear();
                 target.getRoles().addAll(next);
                 forceLogoutRequired = true;
-                roleChanged = true;
                 // Separate, access-control-specific audit entry alongside the generic
                 // USER_UPDATED one logged below — see AuditActionCategory#ACCESS_CONTROL.
                 auditService.log(actor.getId(), "ROLE_CHANGED", userId,
@@ -639,35 +640,23 @@ public class UserManagementService {
         emp = employeeRepository.save(emp);
         applicationEventPublisher.publishEvent(new com.nforce.onehr.service.assignment.EmployeeAttributesChangedEvent(emp.getUserId())); // PN-04
 
-        if (roleChanged) {
-            notificationService.send(target.getId(), "ACCOUNT",
-                    "Role Updated",
-                    "Your role has been updated to " + RoleUtils.primaryRoleCode(target.getRoles(), "EMPLOYEE").replace("_", " ") + ".",
-                    "/profile");
-        }
-        if (managerChanged) {
-            notificationService.send(target.getId(), "ACCOUNT",
-                    "Manager Updated",
-                    "Your manager has been updated.",
-                    "/profile");
-        }
+        UUID managerAfter = managerChanged ? req.getManagerId() : currentManagerId;
+        var noticeAfter = ProfileChangeNotice.snapshot(emp, target, managerAfter, () -> resolveEmployeeName(managerAfter));
+        if (newShiftNotice != null) noticeAfter.put(ProfileChangeNotice.SHIFT, newShiftNotice);
+        ProfileChangeNotice.send(notificationService, actor.getId(), target.getId(), noticeBefore, noticeAfter);
         if (emailChanged) {
             // Sent to the NEW address — the whole point is confirming the user can actually
             // receive mail there and giving them the correct address to sign in with next time.
-            // In-app notification is a soft-effort companion, not the primary channel: the token
-            // bump above (forceLogoutRequired) already ends their session, so they won't see it
-            // until they sign back in with the new email anyway.
+            // The in-app notification above is not enough on its own: the token bump
+            // (forceLogoutRequired) already ends their session, so they won't see it until they
+            // sign back in with the new email anyway.
             emailService.sendEmailUpdatedEmail(target.getEmail(), emp.getFullName(), oldEmail);
-            notificationService.send(target.getId(), "ACCOUNT",
-                    "Email Updated",
-                    "Your account email has been updated to " + target.getEmail() + ".",
-                    "/profile");
         }
 
         String after = auditSnapshot.toJson(userSnapshot(emp, target));
         auditService.log(actor.getId(), "USER_UPDATED", userId, before, after);
         if (joiningDateChanged) auditJoiningDate(actor, emp, oldJoiningDate, req.getJoiningDateNote());
-        journalFieldChanges(emp, target, revertBefore, managerChanged ? req.getManagerId() : currentManagerId, actor);
+        journalFieldChanges(emp, target, revertBefore, managerAfter, actor);
 
         if (forceLogoutRequired) {
             forceLogoutAfterCommit(target.getId());
@@ -690,6 +679,8 @@ public class UserManagementService {
         assertCanManage(actor, target, "edit");
 
         LocalDate oldJoiningDate = emp.getJoiningDate();
+        // The manager is not part of this edit, so the notice needs no name for it.
+        var noticeBefore = ProfileChangeNotice.snapshot(emp, target, null, () -> null);
         emp.setJoiningDate(req.getNewJoiningDate());
         // A probation end date still on the policy default moves with the joining date.
         probationService.onJoiningDateChanged(emp, oldJoiningDate, actor.getId());
@@ -697,6 +688,8 @@ public class UserManagementService {
         applicationEventPublisher.publishEvent(new com.nforce.onehr.service.assignment.EmployeeAttributesChangedEvent(emp.getUserId())); // PN-04
 
         auditJoiningDate(actor, emp, oldJoiningDate, req.getNote());
+        ProfileChangeNotice.send(notificationService, actor.getId(), target.getId(), noticeBefore,
+                ProfileChangeNotice.snapshot(emp, target, null, () -> null));
         return toResponse(emp, findCurrentManager(userId), target, null);
     }
 

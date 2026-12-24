@@ -59,6 +59,7 @@ public class EmployeeService {
     private final AttendanceProperties attendanceProperties;
     private final org.springframework.context.ApplicationEventPublisher applicationEventPublisher; // PN-04
     private final com.nforce.onehr.service.revert.RevertJournal revertJournal;
+    private final NotificationService notificationService;
 
 
     /**
@@ -295,6 +296,8 @@ public class EmployeeService {
         UUID managerId = historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(userId)
                 .map(EmployeeManagerHistory::getManagerUserId).orElse(null);
         Map<String, Object> revertBefore = com.nforce.onehr.service.revert.EmployeeRevertHandler.fields(emp, emp.getUser(), managerId);
+        // The manager cannot be changed here, so the notice needs no name for it.
+        var noticeBefore = ProfileChangeNotice.snapshot(emp, emp.getUser(), managerId, () -> null);
 
         if (req.getFullName() != null && !req.getFullName().isBlank())
             emp.setFullName(req.getFullName().trim());
@@ -364,6 +367,8 @@ public class EmployeeService {
                     .summary(emp.getFullName() + ": " + String.join(", ", diff.get(1).keySet()) + " changed")
                     .before(diff.get(0)).after(diff.get(1)).redoable(true));
         }
+        ProfileChangeNotice.send(notificationService, actor.getId(), userId, noticeBefore,
+                ProfileChangeNotice.snapshot(emp, emp.getUser(), managerId, () -> null));
         return toResponse(emp, findCurrentManager(userId), emp.getUser(), null);
     }
 
