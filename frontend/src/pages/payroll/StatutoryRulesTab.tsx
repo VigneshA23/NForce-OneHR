@@ -9,6 +9,7 @@ import {
   panelStyle, thStyle, tdStyle, fmtDate, EmptyRow, Modal, FormRow, labelStyle, inputStyle,
   BtnPrimary, BtnGhost, SectionHead, StatTile, WithFaqPanel, type FaqItem,
 } from './payrollShared';
+import { buildStatutorySlab, parseSlab, toPercent, toText } from '../../lib/statutorySlab';
 
 const FAQ_ITEMS: FaqItem[] = [
   { q: 'What actually gets computed from a rule saved here?', a: 'Only PF, ESI and Professional Tax are read by payroll when building a payslip. A rule saved under any other name (e.g. a TDS or Gratuity slab) is stored but never applied - the create form warns you about this as you type.' },
@@ -73,18 +74,6 @@ function SlabConfigGrid({ slabConfig }: { slabConfig: string }) {
   );
 }
 
-/** Percentage fields are stored in slabConfig as a plain decimal (0.12), same as
- * StatutoryDeductionService reads them - this is the only place that fraction/percent
- * conversion happens, so an HR admin only ever types "12", never "0.12". */
-function pctFromSlab(slab: Record<string, unknown>, key: string): string {
-  const v = slab[key];
-  return typeof v === 'number' ? String(v * 100) : '';
-}
-function numFromSlab(slab: Record<string, unknown>, key: string): string {
-  const v = slab[key];
-  return typeof v === 'number' ? String(v) : '';
-}
-
 function ReviseRuleModal({ initial, onClose, onCreated }: {
   initial?: StatutoryRuleResponse; onClose: () => void; onCreated: (r: StatutoryRuleResponse) => void;
 }) {
@@ -93,18 +82,15 @@ function ReviseRuleModal({ initial, onClose, onCreated }: {
   const [country, setCountry] = useState(initial?.country ?? '');
   const [ruleType, setRuleType] = useState(initial?.ruleType ?? '');
 
-  const initialSlab: Record<string, unknown> = (() => {
-    if (!initial) return {};
-    try { const p = JSON.parse(initial.slabConfig); return p && typeof p === 'object' ? p : {}; } catch { return {}; }
-  })();
+  const initialSlab = parseSlab(initial?.slabConfig);
 
   // Friendly fields for the three rule types payroll actually computes - HR never sees or types
   // raw JSON for these. Rates are typed as plain percentages (e.g. "12"), converted to a decimal
   // only when building the request.
-  const [employeeRatePct, setEmployeeRatePct] = useState(() => pctFromSlab(initialSlab, 'employeeRate'));
-  const [employerRatePct, setEmployerRatePct] = useState(() => pctFromSlab(initialSlab, 'employerRate'));
-  const [wageCeiling, setWageCeiling] = useState(() => numFromSlab(initialSlab, 'wageCeiling'));
-  const [ptAmount, setPtAmount] = useState(() => numFromSlab(initialSlab, 'amount'));
+  const [employeeRatePct, setEmployeeRatePct] = useState(() => toPercent(initialSlab.employeeRate));
+  const [employerRatePct, setEmployerRatePct] = useState(() => toPercent(initialSlab.employerRate));
+  const [wageCeiling, setWageCeiling] = useState(() => toText(initialSlab.wageCeiling));
+  const [ptAmount, setPtAmount] = useState(() => toText(initialSlab.amount));
 
   // Fallback for any rule type outside the known three - same raw-JSON editor as before.
   const [rawSlabConfig, setRawSlabConfig] = useState(initial?.slabConfig ?? '{\n  \n}');
@@ -121,19 +107,9 @@ function ReviseRuleModal({ initial, onClose, onCreated }: {
   const isKnownType = RULE_TYPE_SUGGESTIONS.includes(ruleType);
 
   function buildSlabConfig(): string | null {
-    if (ruleType === 'PF') {
-      if (!employeeRatePct.trim() || !wageCeiling.trim()) return null;
-      const obj: Record<string, number> = { employeeRate: Number(employeeRatePct) / 100, wageCeiling: Number(wageCeiling) };
-      if (employerRatePct.trim()) obj.employerRate = Number(employerRatePct) / 100;
-      return JSON.stringify(obj);
-    }
-    if (ruleType === 'ESI') {
-      if (!employeeRatePct.trim() || !wageCeiling.trim()) return null;
-      return JSON.stringify({ employeeRate: Number(employeeRatePct) / 100, wageCeiling: Number(wageCeiling) });
-    }
-    if (ruleType === 'PROFESSIONAL_TAX') {
-      if (!ptAmount.trim()) return null;
-      return JSON.stringify({ amount: Number(ptAmount) });
+    if (isKnownType) {
+      const slab = buildStatutorySlab(ruleType, { employeeRatePct, employerRatePct, wageCeiling, amount: ptAmount }, initialSlab);
+      return slab && JSON.stringify(slab);
     }
     if (jsonError || !rawSlabConfig.trim()) return null;
     return rawSlabConfig.trim();
@@ -208,6 +184,10 @@ function ReviseRuleModal({ initial, onClose, onCreated }: {
           <FormRow>
             <label style={labelStyle}>Employee ESI Rate (%)</label>
             <input type="number" step="0.01" value={employeeRatePct} onChange={e => setEmployeeRatePct(e.target.value)} style={inputStyle} placeholder="e.g. 0.75" />
+          </FormRow>
+          <FormRow>
+            <label style={labelStyle}>Employer ESI Rate (%) <span style={{ fontWeight: 400, textTransform: 'none' }}>(optional - prints "Employer ESI" on the payslip)</span></label>
+            <input type="number" step="0.01" value={employerRatePct} onChange={e => setEmployerRatePct(e.target.value)} style={inputStyle} placeholder="e.g. 3.25" />
           </FormRow>
           <FormRow>
             <label style={labelStyle}>Eligibility Ceiling (₹ per month gross)</label>
