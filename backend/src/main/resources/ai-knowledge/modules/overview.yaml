@@ -103,7 +103,7 @@ knowledge:
   - knowledgeId: module.administration
     type: MODULE
     module: administration
-    version: 3
+    version: 4
     audience: [HR, ADMIN]
     title: "Administration: User Management and Organization Structure"
     synonyms: [user management, add a user, reset password, deactivate account, departments, designations, locations, shifts, master data]
@@ -111,7 +111,7 @@ knowledge:
       What you see here depends on your permissions, and a custom role can give any of it to other people. By default:
 
       Super Admins have User Management. It is where employees are created, with a four-step Create Employee wizard, and where
-      accounts are edited, roles and reporting managers changed, passwords reset, and accounts deactivated, reactivated or deleted.
+      accounts are edited, roles and reporting managers changed, passwords reset, locked accounts unlocked, and accounts deactivated, reactivated or deleted.
       They also have Roles & Permissions (what each role may do) and Workflow Studio (approval rules for leave and expenses).
       Account Governance is only for Account Owners.
 

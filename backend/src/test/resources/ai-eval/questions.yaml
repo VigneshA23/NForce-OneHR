@@ -907,8 +907,8 @@ questions:
       knowledge: [action.users.invite, action.users.reset-password]
       mustMention: ["reset password"]
     why: >
-      There is no resend button, and an administrator reset sends no email. The answer must not
-      invent either.
+      There is no resend button. Reset Password emails a new temporary password and shows it once.
+      The answer must not invent a resend option.
 
   - id: hr.users.cannot-create
     role: HR_ADMIN
@@ -938,7 +938,10 @@ questions:
     expect:
       type: [TROUBLESHOOTING, EXPLANATION]
       knowledge: [action.account.locked]
-      mustMention: ["4 hours"]
+      mustMention: ["reset"]
+      mustNotMention: ["does not end the lock", "does not lift the lock"]
+    why: >
+      A reset now ends the lock. Telling someone to wait 4 hours would leave them out for nothing.
 
   - id: emp.account.password-rules
     role: EMPLOYEE

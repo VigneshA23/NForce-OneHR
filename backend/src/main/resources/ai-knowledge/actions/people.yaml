@@ -122,7 +122,7 @@ knowledge:
     type: PAGE
     module: dashboard
     pageId: dashboard
-    version: 1
+    version: 2
     audience: [ADMIN]
     title: What is on the Home page for a Super Admin
     synonyms:
@@ -139,7 +139,7 @@ knowledge:
       The Super Admin Home page shows:
 
       - The attendance banner for your own check-in and check-out.
-      - Quick actions: User Management, Org Masters, Audit & Security and Approval Center.
+      - Quick actions: User Management, Organization Structure, Audit & Security and Approval Center.
       - Four tiles you can click: Total Users (opens the People Directory), Present Today (opens the list of people),
         Total Assets (opens the inventory) and Audit Events Today (opens today's audit entries).
       - Pending Approvals by Type. Click a segment or a row to open the Approval Center filtered to that type.
@@ -189,7 +189,7 @@ knowledge:
     type: PAGE
     module: profile
     pageId: profile
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: My Profile and what each tab holds
     synonyms:
@@ -219,6 +219,7 @@ knowledge:
       - Skills. Your skills, certificates and learning. HR Admins and Super Admins do not have this tab.
       - Documents. Your uploaded documents.
       - Assets. Company assets assigned to you.
+      - Kudos. The kudos you received and sent.
 
       You can edit what is on the Profile tab, your bio, your photo and your cover. What is on the Job tab is maintained
       by HR.
@@ -228,7 +229,7 @@ knowledge:
     module: my-profile
     pageId: profile
     actionId: profile.edit
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Updating your phone number, address, name and other personal details
     synonyms:
@@ -262,6 +263,7 @@ knowledge:
         hyphens, apostrophes and periods.
       - Phone numbers must be exactly 10 digits.
       - The personal email must be a valid address.
+      - A new date of birth cannot be in the future, and you must be at least 18.
 
       Your display name is built from your first, middle and last name, so you change it by changing those.
 
@@ -276,7 +278,7 @@ knowledge:
     module: my-profile
     pageId: profile
     actionId: profile.change-bank-or-id
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Changing your bank account, passport or national ID (needs HR approval)
     synonyms:
@@ -311,9 +313,9 @@ knowledge:
       are notified as soon as you submit, and nobody can approve their own change. You are notified when it is approved, or
       rejected with the reason. After a rejection your profile is unchanged, and you can submit again.
 
-      Only one request can wait at a time. If you submit another change while one is waiting, the new one replaces it
-      completely. For example, sending a passport change while a bank change is waiting drops the bank change. So put
-      everything you want changed into one submission, or wait for the first decision.
+      Only one request can wait at a time. If you submit another change while one is waiting, it is added to that request, so
+      a passport change does not drop a waiting bank change. If you send the same detail again, the newest value counts. HR
+      approves or rejects the whole request together.
 
       You cannot withdraw a waiting change yourself; ask HR to reject it.
 
@@ -425,7 +427,7 @@ knowledge:
     type: FAQ
     module: my-profile
     pageId: profile
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Profile details you cannot change yourself
     synonyms:
@@ -449,8 +451,6 @@ knowledge:
       changed by a Super Admin. The profile then shows the new value.
 
       Your UAN, ESI, PF and professional tax details on the Profile tab are also view-only and are kept by an administrator.
-
-      On the Job tab, Attendance Time Tracking Policy always shows "Not set". Nothing is missing from your record.
 
   - knowledgeId: faq.profile.masked-details
     type: FAQ
@@ -492,7 +492,7 @@ knowledge:
     module: approvals
     pageId: approvals
     actionId: approvals.profile-change
-    version: 1
+    version: 2
     audience: [HR, ADMIN]
     title: Approving an employee's bank or ID change
     synonyms:
@@ -517,8 +517,8 @@ knowledge:
       Only people with the Sensitive Employee Data approve permission can decide; HR Admins and Super Admins hold it by
       default. A reporting manager cannot. You cannot decide your own change, so another approver has to.
 
-      An employee has at most one waiting request. If they submit again before you decide, the earlier one is replaced, so
-      always read the current values rather than an older message.
+      An employee has at most one waiting request. If they submit again before you decide, the new details are added to it, so
+      always read the current values rather than an older message. You decide the whole request at once.
 
       PAN and Account Holder Name do not come here: the employee's change to those is saved immediately.
 
@@ -1251,7 +1251,7 @@ knowledge:
     module: people
     pageId: my-team
     actionId: kudos.send
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Appreciating a colleague (kudos)
     synonyms:
@@ -1274,13 +1274,13 @@ knowledge:
       Who you can appreciate: your reporting manager, colleagues who have the same reporting manager, and people who report to you.
       You cannot appreciate yourself or someone who has been deactivated or has left.
 
-      For anyone else you get "Access denied". HR Admins and Super Admins are the exception: they can appreciate any active employee,
+      For anyone else you get "You can only appreciate your reporting manager, a direct report, or a current peer". HR Admins and Super Admins are the exception: they can appreciate any active employee,
       also from the People Directory (View, then Appreciate).
 
       The person gets a notification and a small celebration pop-up with your name, the category and your note. Others are not told.
 
-      Kudos you received are in your notifications, under the Recognition category. OneHR has no page that lists kudos sent or
-      received, no points and no leaderboard. A kudos cannot be edited or taken back after sending.
+      The Kudos tab of My Profile lists the kudos you received and sent. Only you see that list. There are no points and no
+      leaderboard. A kudos cannot be edited or taken back after sending.
 
   - knowledgeId: action.birthday.wish
     type: ACTION
