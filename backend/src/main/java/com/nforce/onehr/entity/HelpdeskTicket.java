@@ -54,6 +54,10 @@ public class HelpdeskTicket {
     @Column(name = "resolved_by")
     private UUID resolvedBy;
 
+    // Set when it becomes CLOSED, cleared on reopen. Null on tickets closed before V380.
+    @Column(name = "closed_at", columnDefinition = "TIMESTAMPTZ")
+    private Instant closedAt;
+
     // 1-5, employee-submitted once the ticket is CLOSED — optional, and cleared on reopen (see
     // HelpdeskService#reopenTicket) so a ticket closed a second time can be rated on its own merits.
     @Column(name = "satisfaction_rating")

@@ -98,6 +98,19 @@ export interface AssignableAgent {
   userId: string;
   name: string;
   active: boolean;
+  /** Can be given a ticket now; the others are listed only so their existing tickets can be filtered. */
+  assignable: boolean;
+}
+
+export interface HelpdeskContentStat { id: string; title: string; type: string; viewCount: number }
+
+export interface HelpdeskAnalytics {
+  categoryBreakdown: { categoryName: string; ticketCount: number }[];
+  averageResolutionHours: number | null;
+  agentWorkload: { agentId: string; agentName: string; activeTicketCount: number; averageResolutionHours: number | null }[];
+  satisfaction: { averageRating: number | null; ratingCount: number; percentSatisfied: number };
+  topContent: HelpdeskContentStat[];
+  zeroViewContent: HelpdeskContentStat[];
 }
 
 function qs(params: Record<string, string | number | undefined>) {
@@ -162,6 +175,9 @@ export const hrHelpdeskApi = {
   dashboard: (token: string) =>
     fetch(`${HR_BASE}/dashboard`, { headers: authHeaders(token) }).then(handle<HelpdeskDashboard>),
 
+  analytics: (token: string) =>
+    fetch(`${HR_BASE}/analytics`, { headers: authHeaders(token) }).then(handle<HelpdeskAnalytics>),
+
   listAgents: (token: string) =>
     fetch(`${HR_BASE}/agents`, { headers: authHeaders(token) }).then(handle<AssignableAgent[]>),
 
@@ -174,6 +190,9 @@ export const hrHelpdeskApi = {
 
   updateStatus: (id: string, payload: { status: TicketStatus; comment?: string }, token: string) =>
     fetch(`${HR_BASE}/${id}/status`, { method: 'PUT', headers: authHeaders(token), body: JSON.stringify(payload) }).then(handle<TicketDetail>),
+
+  updatePriority: (id: string, priority: TicketPriority, token: string) =>
+    fetch(`${HR_BASE}/${id}/priority`, { method: 'PUT', headers: authHeaders(token), body: JSON.stringify({ priority }) }).then(handle<TicketDetail>),
 
   assign: (id: string, assigneeUserId: string, token: string) =>
     fetch(`${HR_BASE}/${id}/assign`, { method: 'PUT', headers: authHeaders(token), body: JSON.stringify({ assigneeUserId }) }).then(handle<TicketDetail>),
