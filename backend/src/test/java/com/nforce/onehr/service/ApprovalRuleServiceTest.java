@@ -93,6 +93,33 @@ class ApprovalRuleServiceTest {
     // would only be exercising Mockito, not real validation, so that case belongs to a
     // controller-level/@WebMvcTest, not here.
 
+    /** Exactly what the Workflow Studio form sends for a payroll rule: HR Admin first, optionally Super Admin. */
+    @Test
+    void payrollRule_canBeCreatedAndPreviewed_andNeverStartsWithTheManager() {
+        when(userRepository.findByEmail(actorEmail)).thenReturn(Optional.of(actor));
+        when(ruleRepository.save(any(ApprovalRule.class))).thenAnswer(inv -> inv.getArgument(0));
+        ApprovalRuleRequest req = validExpenseRuleRequest();
+        req.setRequestType("PAYROLL_RUN");
+        req.setConditionField("TOTAL_NET");
+        req.setConditionValue("5000000");
+        req.setApprovalStages(List.of("HR_ADMIN", "SUPER_ADMIN"));
+        assertEquals(List.of("HR_ADMIN", "SUPER_ADMIN"), service.create(req, actorEmail).getApprovalStages());
+
+        when(evaluationService.evaluatePayrollRun(any()))
+                .thenReturn(new ApprovalRuleEvaluationService.Decision(false, List.of("HR_ADMIN"), null));
+        ApprovalRulePreviewRequest preview = new ApprovalRulePreviewRequest();
+        preview.setRequestType("PAYROLL_RUN");
+        preview.setConditionField("TOTAL_NET");
+        preview.setOperator(">");
+        preview.setConditionValue("5000000");
+        preview.setSampleValue(new BigDecimal("6000000"));
+        preview.setApprovalStages(List.of("HR_ADMIN", "SUPER_ADMIN"));
+        assertEquals(List.of("HR_ADMIN", "SUPER_ADMIN"), service.preview(preview).getNewRouting());
+
+        req.setApprovalStages(List.of("MANAGER", "HR_ADMIN"));
+        assertThrows(IllegalArgumentException.class, () -> service.create(req, actorEmail));
+    }
+
     @Test
     void create_repeatedStage_rejected() {
         // A repeated stage made ExpenseService#finalApprove loop forever (nextFinalStage uses indexOf).

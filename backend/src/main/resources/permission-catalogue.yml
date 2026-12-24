@@ -102,7 +102,7 @@ modules:
         actions: { VIEW: ALL, CREATE: ALL, EDIT: ALL, DELETE: ALL, APPROVE: TEAM..ALL }
       - code: approval_rules
         name: Workflow Studio
-        description: Approval routing rules (who approves an expense or payroll run, by amount).
+        description: Approval rules for leave (by leave type and number of days), expense claims (by amount) and payroll runs (by total net pay).
         sensitivity: HIGH
         actions: { VIEW: ALL, CREATE: ALL, EDIT: ALL, DELETE: ALL, CONFIGURE: ALL }
       - code: approvals
@@ -233,11 +233,11 @@ modules:
 
   - code: mod.payroll
     name: Payroll & Compensation
-    description: Payroll processing. Backend only — there is no payroll page yet.
+    description: Payroll runs, pay setup, statutory compliance and payroll reports.
     children:
       - code: payroll
         name: Payroll
-        description: Pay setup, runs, holds, payslips. Not yet configurable on custom roles.
+        description: Everyone's payroll - runs, holds, payslips, reports, pay setup, statutory rules, and employees' bank and statutory details.
         sensitivity: HIGH
         actions: { VIEW: ALL, CONFIGURE: ALL }
 
@@ -247,7 +247,7 @@ modules:
     children:
       - code: finance
         name: Employee Finances
-        description: Every employee's finances - salary, payslips, declarations, proofs, previous income, Form 130/124, tax windows, partners, slabs and the finance audit log.
+        description: Every employee's finances - salary, payslips, declarations, proofs, previous income, Form 130/124, tax windows, partners, slabs and the finance audit log. Bank and statutory details also need Payroll.
         sensitivity: HIGH
         actions: { CONFIGURE: ALL }
 
