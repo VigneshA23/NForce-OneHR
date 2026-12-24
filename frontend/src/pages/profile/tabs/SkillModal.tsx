@@ -90,7 +90,7 @@ export function SkillModal({ token, existing, listed, onClose, onSaved, onReques
 
   if (requesting) {
     return (
-      <EditModal title="Request a New Skill" onClose={onClose} onSave={handleSubmitRequest} saving={submittingRequest}
+      <EditModal title="Request a New Skill" subtitle="HR reviews your request before the skill is added to the list." onClose={onClose} onSave={handleSubmitRequest} saving={submittingRequest}
         saveDisabled={!requestName.trim()} width={420}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <p style={{ fontSize: 12.5, color: 'var(--txt-mut)', margin: 0 }}>

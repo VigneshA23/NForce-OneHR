@@ -226,6 +226,33 @@ class ProfileServiceTest {
     }
 
     @Test
+    void aNewBirthDateMustMeetTheMinimumAge_forHrAndForTheEmployee_butOneOnRecordIsLeftAlone() {
+        when(userRepository.findByEmail("hr@test.com")).thenReturn(Optional.of(User.builder().id(hrId).email("hr@test.com").build()));
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user()));
+        Employee emp = asha();
+        when(employeeRepository.findById(userId)).thenReturn(Optional.of(emp));
+        java.time.LocalDate tooYoung = java.time.LocalDate.now().minusYears(17);
+
+        com.nforce.onehr.dto.HrPersonalDetailsRequest byHr = hrRequest("Single");
+        byHr.setDateOfBirth(tooYoung);
+        assertThrows(IllegalArgumentException.class, () -> service.updatePersonalDetailsByHr("hr@test.com", userId, byHr));
+
+        UpdateProfileRequest own = new UpdateProfileRequest();
+        own.setDateOfBirth(tooYoung);
+        assertThrows(IllegalArgumentException.class, () -> service.updateProfile(email, own));
+        own.setDateOfBirth(java.time.LocalDate.now().plusDays(1));
+        assertThrows(IllegalArgumentException.class, () -> service.updateProfile(email, own));
+        assertEquals(java.time.LocalDate.of(1994, 5, 2), emp.getDateOfBirth());
+
+        // The forms resend the date with every other edit, so an old record that breaks the rule must stay editable.
+        emp.setDateOfBirth(tooYoung);
+        own.setDateOfBirth(tooYoung);
+        own.setPhone("9876543210");
+        service.updateProfile(email, own);
+        assertEquals("9876543210", emp.getPhone());
+    }
+
+    @Test
     void hrUpdate_valuesMatchIgnoringCase_andAnUntouchedOldValueIsKept() {
         assertEquals("Male", ProfileService.allowedValue("MALE", null, ProfileService.GENDERS, "Gender"));
         assertEquals("Married", ProfileService.allowedValue(" married ", null, ProfileService.MARITAL_STATUSES, "Marital status"));

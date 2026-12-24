@@ -73,7 +73,6 @@ export function JobTab({ profile, token }: { profile: ProfileData; token: string
       <Card title="Employee Time" icon={Clock}>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 16 }} className="nf-grid-2col-collapse">
           <ReadField label="Shift / Work Schedule" value={profile.shiftName} />
-          <ReadField label="Attendance Time Tracking Policy" value={null} />
           <ReadField label="Attendance Penalization Policy" value={profile.attendancePenalizationPolicyName} />
         </div>
       </Card>

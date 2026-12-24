@@ -35,7 +35,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-/** What a directory viewer gets for someone else's profile: masked without employee_sensitive:VIEW, audited with it. */
+/** What a directory viewer gets for someone else's profile: nothing sensitive without employee_sensitive:VIEW, audited with it. */
 @ExtendWith(MockitoExtension.class)
 class ProfileServiceSensitiveViewTest {
 
@@ -55,7 +55,7 @@ class ProfileServiceSensitiveViewTest {
     void setUp() {
         target = User.builder().id(targetId).email("target@test.com")
                 .roles(Set.of(SeedMatrix.role("EMPLOYEE"))).build();
-        Employee emp = Employee.builder().user(target).fullName("Target Person")
+        Employee emp = Employee.builder().user(target).fullName("Target Person").gender("Female").pfEnabled(true)
                 .phone("9876543210").dateOfBirth(LocalDate.of(1990, 1, 2)).personalEmail("me@home.com")
                 .address("1 Some Street").passportNumber("P1234567").nationalId("ABCDE1234F")
                 .bankAccountNumber("123456781234").bankName("Some Bank").bankIfsc("SOME0001234").build();
@@ -71,15 +71,18 @@ class ProfileServiceSensitiveViewTest {
     }
 
     @Test
-    void withoutThePermission_idsAreMaskedAndTheRestIsRemoved_andNothingIsAudited() {
+    void withoutThePermission_everySensitiveValueIsRemoved_andNothingIsAudited() {
         User v = viewer("MANAGER");
 
         ProfileResponse r = profileService.getProfileForViewer(v.getEmail(), targetId);
 
         assertTrue(r.isSensitiveRestricted());
-        assertEquals("XXXX-1234", r.getBankAccountNumber());
-        assertEquals("XXXX-234F", r.getNationalId());
-        assertEquals("XXXX-4567", r.getPassportNumber());
+        // Not even the last 4 digits: the page shows this viewer none of it, and the response is readable in the browser.
+        assertNull(r.getBankAccountNumber());
+        assertNull(r.getNationalId());
+        assertNull(r.getPassportNumber());
+        assertNull(r.getGender());
+        assertFalse(r.isPfEnabled());
         assertEquals("9876543210", r.getPhone()); // shown to every colleague as "Work Phone", so deliberately not masked
         assertNull(r.getDateOfBirth());
         assertNull(r.getPersonalEmail());
@@ -97,6 +100,7 @@ class ProfileServiceSensitiveViewTest {
 
         assertFalse(r.isSensitiveRestricted());
         assertEquals("P1234567", r.getPassportNumber());
+        assertEquals("Female", r.getGender());
         assertEquals("SOME0001234", r.getBankIfsc()); // holders of VIEW still see both in full, unlike the person's own profile
         assertEquals(LocalDate.of(1990, 1, 2), r.getDateOfBirth());
 

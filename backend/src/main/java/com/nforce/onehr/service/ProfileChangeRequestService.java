@@ -63,13 +63,17 @@ public class ProfileChangeRequestService {
     private final EffectivePermissionService effectivePermissionService;
     private final com.nforce.onehr.service.revert.RevertJournal revertJournal;
 
-    /** Queues the change; a still-pending request for the same employee is replaced, not stacked. */
+    /**
+     * Queues the change. A still-pending request for the same employee is added to, never replaced: fields already
+     * waiting stay in it, and a field submitted again takes its newest value. So there is one request to decide and
+     * nothing the employee asked for is dropped.
+     */
     @Transactional
     public void submit(UUID employeeId, Map<String, String> oldValues, Map<String, String> newValues) {
         ProfileChangeRequest req = requestRepository.findByEmployeeUserIdAndStatus(employeeId, PENDING)
                 .orElseGet(() -> ProfileChangeRequest.builder().employeeUserId(employeeId).build());
-        req.setOldValues(new LinkedHashMap<>(oldValues));
-        req.setNewValues(new LinkedHashMap<>(newValues));
+        req.setOldValues(merged(req.getOldValues(), oldValues));
+        req.setNewValues(merged(req.getNewValues(), newValues));
         req = requestRepository.save(req);
 
         auditService.log(employeeId, "PROFILE_SENSITIVE_CHANGE_REQUESTED", employeeId, null, fieldsJson(newValues.keySet()));
@@ -81,6 +85,14 @@ public class ProfileChangeRequestService {
                     name + " changed bank or ID details and is waiting for your approval.",
                     "/approvals?type=PROFILE_CHANGE");
         }
+    }
+
+    // A new map each time: the entity's JSON columns are only written when the value itself changes.
+    private static Map<String, String> merged(Map<String, String> waiting, Map<String, String> added) {
+        Map<String, String> all = new LinkedHashMap<>();
+        if (waiting != null) all.putAll(waiting);
+        all.putAll(added);
+        return all;
     }
 
     @Transactional(readOnly = true)

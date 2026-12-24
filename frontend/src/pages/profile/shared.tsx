@@ -608,8 +608,10 @@ function editModalIcon(title: string): LucideIcon {
 // My Profile section modal (Primary Details, Contact, Addresses, Education, Identity &
 // Statutory) is built from this, following the same overlay pattern PhotoModal/AvatarPickerModal
 // already established in this file.
-export function EditModal({ title, onClose, onSave, saving, saveDisabled, children, width = 560 }: {
+export function EditModal({ title, subtitle = 'Update this section. Your changes are saved to your profile.', onClose, onSave, saving, saveDisabled, children, width = 560 }: {
   title: string;
+  /** Say it here when saving does something other than update the person's own profile at once. */
+  subtitle?: string;
   onClose: () => void;
   onSave: () => void;
   saving: boolean;
@@ -643,7 +645,7 @@ export function EditModal({ title, onClose, onSave, saving, saveDisabled, childr
           <span className="nf-pm-ico"><Icon size={20} /></span>
           <div className="nf-pm-titles">
             <div className="nf-pm-title">{title}</div>
-            <div className="nf-pm-sub">Update this section. Your changes are saved to your profile.</div>
+            <div className="nf-pm-sub">{subtitle}</div>
           </div>
           <button onClick={onClose} aria-label="Close" className="nf-pm-x"><X size={16} /></button>
         </div>

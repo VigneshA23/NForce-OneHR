@@ -102,7 +102,22 @@ class ProfileChangeRequestServiceTest {
     }
 
     @Test
-    void submit_replacesAnExistingPendingRequestInsteadOfStackingAnother() {
+    void submit_addsToTheWaitingRequest_soNothingAskedForIsLost() {
+        ProfileChangeRequest existing = ProfileChangeRequest.builder().id(UUID.randomUUID()).employeeUserId(employeeId)
+                .oldValues(map("bankAccountNumber", "1111", "bankName", "A"))
+                .newValues(map("bankAccountNumber", "9999", "bankName", "B")).status("PENDING").build();
+        when(requestRepository.findByEmployeeUserIdAndStatus(employeeId, "PENDING")).thenReturn(Optional.of(existing));
+        when(requestRepository.save(any())).thenAnswer(i -> i.getArgument(0));
+        when(effectivePermissionService.activeUserIdsWithAuthority(any(), any(), any())).thenReturn(Set.of());
+
+        service.submit(employeeId, map("passportNumber", "P1", "bankName", "A"), map("passportNumber", "P2", "bankName", "C"));
+
+        assertEquals(map("bankAccountNumber", "9999", "bankName", "C", "passportNumber", "P2"), existing.getNewValues());
+        assertEquals(map("bankAccountNumber", "1111", "bankName", "A", "passportNumber", "P1"), existing.getOldValues());
+    }
+
+    @Test
+    void submit_reusesTheWaitingRequestInsteadOfStackingAnother() {
         ProfileChangeRequest existing = ProfileChangeRequest.builder().id(UUID.randomUUID()).employeeUserId(employeeId)
                 .oldValues(map("bankName", "A")).newValues(map("bankName", "B")).status("PENDING").build();
         when(requestRepository.findByEmployeeUserIdAndStatus(employeeId, "PENDING")).thenReturn(Optional.of(existing));
