@@ -41,3 +41,6 @@ logs/
 docs/penalization-policy/
 docs/output/
 docs/penalization-policy-audit
+
+# Local-only Flyway seed migrations (dev/test data, not for shared DBs)
+backend/src/main/resources/db/migration/*seed_local_test*.sql

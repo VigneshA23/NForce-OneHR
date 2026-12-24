@@ -56,6 +56,7 @@ import SearchResultsPage from './pages/SearchResultsPage';
 import ReportsPage from './pages/ReportsPage';
 import ApiUsagePage from './pages/ApiUsagePage';
 import ProjectAllocationsPage from './pages/ProjectAllocationsPage';
+import TeamCapacityPage from './pages/TeamCapacityPage';
 import BenchPage from './pages/BenchPage';
 import BenchOpportunitiesPage from './pages/BenchOpportunitiesPage';
 import MySkillsPage from './pages/MySkillsPage';
@@ -272,6 +273,7 @@ export default function App() {
           <Route path="/exceptions"   element={<ExceptionDashboardPage />} />
           <Route path="/organization" element={<OrgSetupPage />} />
           <Route path="/allocations"  element={<ProjectAllocationsPage />} />
+          <Route path="/team-capacity" element={<TeamCapacityPage />} />
           <Route path="/bench"        element={<BenchPage />} />
           <Route path="/bench-opportunities" element={<BenchOpportunitiesPage />} />
           <Route path="/my-skills"    element={<MySkillsPage />} />

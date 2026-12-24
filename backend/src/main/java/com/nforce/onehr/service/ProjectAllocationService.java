@@ -6,7 +6,9 @@ import com.nforce.onehr.dto.allocation.BulkProjectAllocationRequest;
 import com.nforce.onehr.dto.allocation.EmployeeCapacityResponse;
 import com.nforce.onehr.dto.allocation.ProjectAllocationRequest;
 import com.nforce.onehr.dto.allocation.ProjectAllocationResponse;
+import com.nforce.onehr.dto.allocation.UtilizationReportPoint;
 import com.nforce.onehr.dto.EmployeeResponse;
+import com.nforce.onehr.entity.BenchStatus;
 import com.nforce.onehr.entity.Employee;
 import com.nforce.onehr.entity.Project;
 import com.nforce.onehr.entity.ProjectAllocation;
@@ -26,6 +28,8 @@ import org.springframework.transaction.annotation.Transactional;
 import com.nforce.onehr.dto.allocation.ProjectAllocationUpdateRequest;
 
 import java.time.LocalDate;
+import java.time.YearMonth;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -61,8 +65,8 @@ public class ProjectAllocationService {
     private final UserRepository userRepository;
     private final DirectReportScopeService directReportScopeService;
     private final EffectivePermissionService effectivePermissionService;
-    private final EmployeeService employeeService;
     private final BenchStatusRepository benchStatusRepository;
+    private final EmployeeService employeeService;
     private final NotificationService notificationService;
     private final AuditService auditService;
     private final AuditSnapshotSerializer snapshotSerializer;
@@ -307,26 +311,38 @@ public class ProjectAllocationService {
 
         List<UUID> employeeIds = employees.stream().map(Employee::getUserId).toList();
         List<ProjectAllocation> allocations = allocationRepository.findByEmployeeUserIdIn(employeeIds);
-        Map<UUID, List<ProjectAllocation>> allocationsByEmployee = allocations.stream()
-                .collect(Collectors.groupingBy(ProjectAllocation::getEmployeeUserId));
         Map<UUID, Project> projectsById = projectRepository
                 .findAllById(allocations.stream().map(ProjectAllocation::getProjectId).collect(Collectors.toSet()))
                 .stream().collect(Collectors.toMap(Project::getId, p -> p));
+
+        LocalDate today = LocalDate.now();
+        Map<UUID, List<ProjectAllocation>> allocationsByEmployee = allocations.stream()
+                .collect(Collectors.groupingBy(ProjectAllocation::getEmployeeUserId));
+
+        Set<UUID> onBenchEmployeeIds = new HashSet<>(
+                benchStatusRepository.findByActiveTrueAndEmployeeUserIdIn(employeeIds).stream()
+                        .map(BenchStatus::getEmployeeUserId)
+                        .toList());
 
         // Who may change a row: the same rule as remove(), worked out once instead of per row.
         boolean editAll = effectivePermissionService.hasAuthority(actor, "project_allocations:CREATE:ALL");
         boolean editTeam = !editAll && effectivePermissionService.hasAuthority(actor, "project_allocations:CREATE:TEAM");
         Set<UUID> reports = editTeam ? directReportScopeService.directReportIds(actorEmail) : Set.of();
-        LocalDate today = LocalDate.now();
 
         return employees.stream()
-                .map(e -> toCapacityResponse(e, allocationsByEmployee.getOrDefault(e.getUserId(), List.of()), projectsById, today,
+                .map(e -> toCapacityResponse(e, allocationsByEmployee.getOrDefault(e.getUserId(), List.of()),
+                        projectsById, today, onBenchEmployeeIds.contains(e.getUserId()),
                         p -> editAll || (editTeam && reports.contains(e.getUserId()) && p != null && actor.getId().equals(p.getOwnerEmployeeId()))))
                 .toList();
     }
 
+    private static boolean isCurrentlyActive(ProjectAllocation allocation, Project project, LocalDate today) {
+        return project != null && project.getStatus() == ProjectStatus.ACTIVE
+                && !today.isBefore(allocation.getStartDate()) && !today.isAfter(allocation.getEndDate());
+    }
+
     private EmployeeCapacityResponse toCapacityResponse(Employee e, List<ProjectAllocation> allocations,
-                                                          Map<UUID, Project> projectsById, LocalDate today,
+                                                          Map<UUID, Project> projectsById, LocalDate today, boolean onBench,
                                                           java.util.function.Predicate<Project> editable) {
         List<EmployeeCapacityResponse.AllocationSummary> summaries = allocations.stream()
                 .map(a -> EmployeeCapacityResponse.AllocationSummary.builder()
@@ -345,11 +361,127 @@ public class ProjectAllocationService {
                 .employeeName(e.getFullName())
                 .departmentId(e.getDepartment() != null ? e.getDepartment().getId() : null)
                 .departmentName(e.getDepartment() != null ? e.getDepartment().getName() : null)
+                // "Across all their active projects": today falls within the allocation's date range
+                // (allowing for early release via actualEndDate) and the project itself hasn't since
+                // gone ON_HOLD/CLOSED — a past-dated or now-closed-project row no longer reflects the
+                // employee's current load, so it's left out of the total even though it's still listed
+                // below for editing/history.
                 .totalCapacityPercent(allocations.stream()
-                        .filter(a -> !a.getStartDate().isAfter(today) && !effectiveEnd(a).isBefore(today))
+                        .filter(a -> isCurrentlyActive(a, projectsById.get(a.getProjectId()), today)
+                                && !effectiveEnd(a).isBefore(today))
                         .mapToInt(ProjectAllocation::getCapacityPercent).sum())
                 .allocations(summaries)
+                .onBench(onBench)
                 .build();
+    }
+
+    public enum UtilizationGranularity { WEEK, MONTH }
+
+    /**
+     * HR org utilization report: total committed capacity across every non-bench employee, as a
+     * time series over {@code [startDate, endDate]} bucketed by {@code granularity}. Org-wide only
+     * — unlike {@link #capacityView}, there is no Manager/direct-report variant, so visibility is
+     * a hard gate on {@code project_allocations:VIEW:ALL} rather than a narrowable scope.
+     *
+     * <p>Each period's figures are a snapshot as of that period's last day ({@code periodEnd}),
+     * reusing the same two simplifications {@link #capacityView} already makes for "today": only
+     * allocations against a currently-ACTIVE project count (this schema has no historical
+     * project-status log), and "on bench" is resolved from {@link BenchStatus}'s own date range —
+     * extended here to closed episodes too, since a past period's exclusion depends on bench
+     * status AT that date, not on whether the episode is still open today.
+     */
+    @Transactional(readOnly = true)
+    public List<UtilizationReportPoint> utilizationReport(String actorEmail, LocalDate startDate, LocalDate endDate,
+                                                            UtilizationGranularity granularity) {
+        User actor = resolveUser(actorEmail);
+        if (!effectivePermissionService.hasAuthority(actor, "project_allocations:VIEW:ALL")) {
+            throw new AccessDeniedException("Only HR can view the organization utilization report");
+        }
+        if (endDate.isBefore(startDate)) {
+            throw new IllegalArgumentException("End date cannot be before start date");
+        }
+
+        List<UUID> employeeIds = employeeRepository.findAll().stream()
+                .filter(e -> e.getUser() == null || e.getUser().getDeletedAt() == null)
+                .map(Employee::getUserId)
+                .toList();
+
+        List<ProjectAllocation> allocations = allocationRepository.findByEmployeeUserIdIn(employeeIds);
+        Map<UUID, Project> projectsById = projectRepository
+                .findAllById(allocations.stream().map(ProjectAllocation::getProjectId).collect(Collectors.toSet()))
+                .stream().collect(Collectors.toMap(Project::getId, p -> p));
+        List<ProjectAllocation> activeProjectAllocations = allocations.stream()
+                .filter(a -> {
+                    Project p = projectsById.get(a.getProjectId());
+                    return p != null && p.getStatus() == ProjectStatus.ACTIVE;
+                })
+                .toList();
+
+        List<BenchStatus> benchEpisodes = benchStatusRepository.findByEmployeeUserIdIn(employeeIds);
+
+        List<UtilizationReportPoint> points = new ArrayList<>();
+        for (LocalDate[] period : buildPeriods(startDate, endDate, granularity)) {
+            LocalDate periodEnd = period[1];
+            Set<UUID> onBenchAtPeriodEnd = benchEpisodes.stream()
+                    .filter(b -> isOnBenchAt(b, periodEnd))
+                    .map(BenchStatus::getEmployeeUserId)
+                    .collect(Collectors.toSet());
+
+            int total = activeProjectAllocations.stream()
+                    .filter(a -> !onBenchAtPeriodEnd.contains(a.getEmployeeUserId()))
+                    .filter(a -> !periodEnd.isBefore(a.getStartDate()) && !periodEnd.isAfter(a.getEndDate()))
+                    .mapToInt(ProjectAllocation::getCapacityPercent)
+                    .sum();
+            long headcount = employeeIds.stream().filter(id -> !onBenchAtPeriodEnd.contains(id)).count();
+
+            points.add(UtilizationReportPoint.builder()
+                    .periodStart(period[0])
+                    .periodEnd(periodEnd)
+                    .periodLabel(periodLabel(period[0], periodEnd, granularity))
+                    .totalAllocationPercent(total)
+                    .employeeCount((int) headcount)
+                    .averageUtilizationPercent(headcount == 0 ? 0.0 : Math.round(total * 100.0 / headcount) / 100.0)
+                    .build());
+        }
+        return points;
+    }
+
+    private static boolean isOnBenchAt(BenchStatus b, LocalDate refDate) {
+        return !refDate.isBefore(b.getStartDate()) && (b.getEndDate() == null || !refDate.isAfter(b.getEndDate()));
+    }
+
+    /** Each element is {periodStart, periodEnd}, in chronological order, clipped to [startDate, endDate]. */
+    private static List<LocalDate[]> buildPeriods(LocalDate startDate, LocalDate endDate, UtilizationGranularity granularity) {
+        List<LocalDate[]> periods = new ArrayList<>();
+        if (granularity == UtilizationGranularity.WEEK) {
+            // Rolling 7-day buckets from startDate — not aligned to the ISO calendar week, since
+            // nothing here depends on Monday being a boundary.
+            LocalDate cursor = startDate;
+            while (!cursor.isAfter(endDate)) {
+                LocalDate periodEnd = cursor.plusDays(6);
+                if (periodEnd.isAfter(endDate)) periodEnd = endDate;
+                periods.add(new LocalDate[]{cursor, periodEnd});
+                cursor = cursor.plusDays(7);
+            }
+        } else {
+            YearMonth cursor = YearMonth.from(startDate);
+            YearMonth last = YearMonth.from(endDate);
+            while (!cursor.isAfter(last)) {
+                LocalDate periodStart = cursor.atDay(1).isBefore(startDate) ? startDate : cursor.atDay(1);
+                LocalDate periodEnd = cursor.atEndOfMonth().isAfter(endDate) ? endDate : cursor.atEndOfMonth();
+                periods.add(new LocalDate[]{periodStart, periodEnd});
+                cursor = cursor.plusMonths(1);
+            }
+        }
+        return periods;
+    }
+
+    private static final DateTimeFormatter MONTH_LABEL = DateTimeFormatter.ofPattern("MMM yyyy");
+
+    private static String periodLabel(LocalDate periodStart, LocalDate periodEnd, UtilizationGranularity granularity) {
+        return granularity == UtilizationGranularity.MONTH
+                ? YearMonth.from(periodEnd).format(MONTH_LABEL)
+                : periodStart + " to " + periodEnd;
     }
 
     private static Set<UUID> intersect(Set<UUID> a, Set<UUID> b) {

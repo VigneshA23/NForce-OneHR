@@ -23,6 +23,11 @@ public interface BenchStatusRepository extends JpaRepository<BenchStatus, UUID> 
             + "(SELECT 1 FROM Employee e WHERE e.userId = b.employeeUserId AND e.user.deletedAt IS NULL AND e.user.active = true)")
     List<BenchStatus> findActiveForActiveEmployeesIn(@Param("employeeUserIds") Collection<UUID> employeeUserIds);
 
+    /** Utilization report: every bench episode (closed ones included) for these employees, since a
+     *  past period's bench exclusion depends on whether they were on bench AT that period's date,
+     *  not on whether they're on bench right now. */
+    List<BenchStatus> findByEmployeeUserIdIn(Collection<UUID> employeeUserIds);
+
     /** Every active episode: the nightly job, the HR list, the dashboard and the cost view all start here. */
     List<BenchStatus> findByActiveTrue();
 
