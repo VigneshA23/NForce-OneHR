@@ -53,7 +53,7 @@ knowledge:
   - knowledgeId: foundation.onehr.navigation
     type: FOUNDATION
     module: foundation
-    version: 2
+    version: 3
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Finding your way around OneHR
     synonyms:
@@ -82,8 +82,7 @@ knowledge:
       - Help & Guidance
       If a group would have only one page, the page is shown by itself.
 
-      Page names can differ with your access. My Attendance is Team Attendance for a manager and Attendance Administration for HR. Leave &
-      Holidays is Team Leave & Holidays or Leave Administration.
+      Page names can differ with your access. My Attendance is Team Attendance for a manager and Attendance Administration for HR.
 
       The top bar
       - "Search this workspace" finds pages, people, your documents and tickets, help articles and announcements. Type at least two

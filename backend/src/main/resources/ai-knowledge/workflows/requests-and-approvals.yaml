@@ -11,7 +11,7 @@ knowledge:
     module: approvals
     pageId: approvals
     workflowId: approvals.queue
-    version: 2
+    version: 3
     audience: [MANAGER, HR, ADMIN]
     title: The Approval Center
     synonyms:
@@ -31,7 +31,7 @@ knowledge:
 
       It has a tab for each type you may approve: Comp-Off, Leave, Attendance Reg., Expense, Asset Request, Work From
       Home, Partial Day, Overtime, FAQs & Guides, and Profile Change (bank and ID details). Requests to cancel approved
-      leave are on the leave tabs. Overtime or Comp-Off is missing if your organisation does not use it.
+      leave are on the leave tabs; the Comp-Off tab also has earned credits to approve. Overtime or Comp-Off is missing if your organisation does not use it.
 
       To decide
       1. Open Approval Center and choose a tab, or search for the employee.
@@ -50,7 +50,6 @@ knowledge:
 
       Some approvals are on other pages
       - Resignations and last working days: Exit.
-      - Comp-Off credits: Comp-Off Management, under Credit approvals.
       - Employee documents: Documents & Compliance.
       - New skills: the Performance page.
 

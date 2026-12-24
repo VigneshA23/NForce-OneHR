@@ -118,7 +118,7 @@ knowledge:
       HR Admins and Super Admins both have Organization Structure: business units, departments, designations, locations, shifts,
       weekly offs, attendance rules, penalization policy and document types. Its Leave tab holds leave types, plans, balances,
       year-end and exits. Only Super Admins can change shifts, weekly offs, attendance rules and Work From Home policies there.
-      Holidays are kept separately, on the Holidays tab of Leave Administration.
+      Holidays are kept separately, on the Holidays tab of Leave & Holidays.
 
       An entry that is in use is deactivated rather than deleted. An inactive entry cannot be chosen for anyone new.
 

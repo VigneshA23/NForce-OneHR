@@ -367,7 +367,7 @@ knowledge:
     type: FAQ
     module: approvals
     pageId: approvals
-    version: 3
+    version: 4
     audience: [MANAGER, HR, ADMIN]
     title: How many requests are waiting for your approval, by type
     synonyms:
@@ -380,7 +380,7 @@ knowledge:
       - pending items in the approval center
     body: |
       People who approve requests can ask how many are waiting for their decision and how they split by type: Leave (including
-      Comp-Off leave and cancellations), Regularization, Expense, Asset Request, Work From Home, Partial Day, Overtime, help content
+      Comp-Off leave and cancellations), Comp-Off credits, Regularization, Expense, Asset Request, Work From Home, Partial Day, Overtime, help content
       and employee bank or ID changes - the same queue, and the same total, as the Approval Center. Team approval covers direct
       reports; organisation-wide approval covers everyone.
 
@@ -943,7 +943,7 @@ knowledge:
     type: FAQ
     module: comp-off
     pageId: leave
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Your Comp-Off balance and when it expires
     synonyms:
@@ -953,8 +953,8 @@ knowledge:
       - how many comp offs have I earned
       - is my comp off credit approved
     body: |
-      The assistant can read your Comp-Off balance and your credits with their status and expiry dates. On screen, the leave request
-      form shows only the days you can use when you choose Comp-Off.
+      The assistant can read your Comp-Off balance and your credits with their status and expiry dates. On screen, they are
+      under My Comp-Off on the Leave page.
 
   - knowledgeId: data.self.allocations
     type: FAQ

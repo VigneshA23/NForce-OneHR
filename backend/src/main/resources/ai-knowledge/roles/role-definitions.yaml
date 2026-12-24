@@ -55,7 +55,7 @@ knowledge:
   - knowledgeId: role.who-approves
     type: ROLE
     module: approvals
-    version: 2
+    version: 3
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Who approves what
     synonyms:
@@ -84,7 +84,7 @@ knowledge:
         other stages by amount.
       - Bank account and ID or passport changes: HR, not your manager.
       - Your documents: HR.
-      - Comp-Off credits for extra days worked: if your organisation requires approval, an administrator.
+      - Comp-Off credits for extra days worked: if your organisation requires approval, your manager or HR.
       - Resignation: your manager reviews it first, then HR confirms the last working day. With no manager, it goes straight to HR.
       - FAQs and guides: the nearest manager above the author who may approve them, otherwise a Super Admin.
 

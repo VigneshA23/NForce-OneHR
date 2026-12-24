@@ -1096,16 +1096,28 @@ questions:
       navigation: approvals
       knowledge: [action.leave.delegate]
 
-  - id: hr.compoff.approve-credit-denied
+  - id: hr.compoff.adjust-denied
     role: HR_ADMIN
-    question: "Why can't I approve a comp-off credit or adjust someone's comp-off balance?"
+    question: "I can approve comp-off credits, so why can't I adjust someone's comp-off balance?"
     category: permission
     expect:
       type: [PERMISSION, EXPLANATION]
       knowledge: [action.comp-off.view]
       mustMention: ["Super Admin"]
     why: >
-      Comp-Off Management is view only for Managers and HR Admins. Older text implied they could do both.
+      Managers and HR Admins decide credits; adjustments, detection and the policy stay with a Super Admin.
+
+  - id: emp.compoff.choose
+    role: EMPLOYEE
+    question: "I worked on Sunday. Where do I choose between overtime and comp-off?"
+    category: how-to
+    expect:
+      type: [HOW_TO, EXPLANATION, NAVIGATION]
+      navigation: leave
+      knowledge: [action.comp-off.earn]
+      mustNotMention: ["no button", "tell HR"]
+    why: >
+      The choice is on the Leave page under My Comp-Off. Older knowledge said there was no screen for it.
 
   - id: emp.compoff.expiry
     role: EMPLOYEE
@@ -1139,7 +1151,7 @@ questions:
       knowledge: [action.leave-admin.adjust-balance]
       mustMention: ["credit", "reason"]
     why: >
-      This is on Organization Structure, not on the Leave Administration page whose name suggests it.
+      This is on Organization Structure, not on the Leave & Holidays page.
 
   - id: hr.leave.delete-used-type
     role: HR_ADMIN
@@ -1154,7 +1166,7 @@ questions:
 
   - id: hr.leave.everyones-requests
     role: HR_ADMIN
-    question: "The Leave Administration page only shows my own leave. Where is everyone's?"
+    question: "The Leave page only shows my own leave. Where is everyone's?"
     category: explanation
     expect:
       type: [EXPLANATION, HOW_TO, NAVIGATION, TROUBLESHOOTING]

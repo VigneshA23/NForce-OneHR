@@ -54,7 +54,7 @@ knowledge:
     type: PAGE
     module: leave-types
     pageId: organization
-    version: 1
+    version: 2
     audience: [HR, ADMIN]
     title: Where leave is configured and who can change it
     synonyms:
@@ -82,7 +82,7 @@ knowledge:
       - Year-End: the month the leave year starts in, and closing a leave year.
       - Exits: leave settlement for people who are leaving.
 
-      Holidays are elsewhere: Leave Administration > Holidays tab. Approval levels for leave are in
+      Holidays are elsewhere: Leave & Holidays > Holidays tab. Approval levels for leave are in
       Workflow Studio. Leave debts are decided inside a payroll run.
 
       Who can do what (names as on Roles & Permissions):
@@ -102,8 +102,8 @@ knowledge:
       also limit what Super Admins may change here (see Account Governance). A manager or employee
       cannot open these screens.
 
-      Changes to types, plans, assignments, balances, the leave year and year-end are recorded in
-      Audit History.
+      Changes to types, plans, assignments, balances, holidays, the leave year and year-end are recorded
+      in Audit History.
 
   - knowledgeId: action.leave-admin.leave-types
     type: ACTION
@@ -533,7 +533,7 @@ knowledge:
     type: ACTION
     module: leave-types
     pageId: organization
-    version: 1
+    version: 2
     audience: [HR, ADMIN]
     title: How leave is credited, and running or previewing crediting
     synonyms:
@@ -574,7 +574,8 @@ knowledge:
 
       Last run shows when it ran, who ran it, how many balances were credited and which employees
       failed. If anyone fails the others are still credited, every Super Admin gets the notification
-      "Leave job needs attention" with the employee codes, and it is tried again the next night.
+      "Leave job needs attention" with the employee codes and the button to use, and it is tried again
+      the next night.
 
       If someone did not get a credit, look them up under Employee balances and select Credits on the
       type. Then check their plan in Assignment, who the type applies to, probation, last working day
@@ -1106,7 +1107,7 @@ knowledge:
     type: ACTION
     module: org-leave
     pageId: leave
-    version: 1
+    version: 2
     audience: [HR, ADMIN]
     title: Seeing leave across the organisation
     synonyms:
@@ -1118,10 +1119,10 @@ knowledge:
       - export approved leave
       - pending leave requests of all employees
       - where is the list of all leave
-      - leave administration page shows only my leave
+      - leave page shows only my leave
       - see another employee's leave requests
     body: |
-      The Leave tab of the Leave Administration page shows your own balances and requests, even for HR.
+      The Leave tab of Leave & Holidays shows your own balances and requests, even for HR.
       There is no list of everybody's leave on it. Use these instead:
 
       - Who is away today: Home, the On Leave tile. Select it for the list.
@@ -1140,7 +1141,7 @@ knowledge:
     type: ACTION
     module: holidays
     pageId: leave
-    version: 1
+    version: 2
     audience: [HR, ADMIN]
     title: Adding, editing or deleting holidays
     synonyms:
@@ -1156,7 +1157,7 @@ knowledge:
       - same holiday for all locations
       - publish holiday calendar
     body: |
-      Open Leave Administration from the sidebar and choose the Holidays tab. HR Admins and Super Admins
+      Open Leave & Holidays from the sidebar and choose the Holidays tab. HR Admins and Super Admins
       can do this by default (the Holidays permission).
 
       Add
@@ -1178,15 +1179,17 @@ knowledge:
       Once employees have requested or taken an optional holiday, you cannot delete it or change its
       date, location or type until those requests are withdrawn or cancelled.
 
-      What employees see: the holidays of their own location, plus optional ones they have taken. They
-      are not notified when a holiday is added, changed or deleted, so publish an announcement if they
-      need to know.
+      What employees see: the holidays of their own location, plus optional ones they have taken.
+
+      Who is told: when a holiday from today on is changed or deleted, everyone active at the location (both
+      locations if it moved) is notified. When holidays are added, they get one notification a day, however
+      many you add. Past holidays notify nobody. Every change is recorded in Audit History.
 
   - knowledgeId: action.leave-admin.optional-holidays
     type: ACTION
     module: holidays
     pageId: leave
-    version: 1
+    version: 2
     audience: [HR, ADMIN]
     title: Setting up optional (floating) holidays
     synonyms:
@@ -1202,7 +1205,7 @@ knowledge:
       - turn on optional holidays
     body: |
       Optional holidays are days an employee may choose to take off, up to an allowance. Two things are
-      needed, both on Leave Administration > Holidays tab.
+      needed, both on Leave & Holidays > Holidays tab.
 
       1. Add the days: select Add Holiday and tick Optional holiday, for each location.
       2. Set the allowance: in the Optional holiday allowance panel, find the location and set

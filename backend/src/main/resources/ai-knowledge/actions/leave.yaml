@@ -12,7 +12,7 @@ knowledge:
     module: leave
     pageId: leave
     actionId: leave.apply
-    version: 3
+    version: 4
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Applying for leave
     synonyms:
@@ -30,8 +30,6 @@ knowledge:
       - what happens after I apply for leave
     body: |
       You apply for leave on Leave & Holidays, with the Request Leave button on the Leave tab.
-      (Managers see the menu entry as Team Leave & Holidays, HR Admins and Super Admins as Leave
-      Administration. It opens the same page, with your own leave.)
 
       Steps:
       1. Open Leave & Holidays and stay on the Leave tab.
@@ -430,7 +428,7 @@ knowledge:
     module: leave
     pageId: leave
     actionId: leave.edit
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Editing a pending leave request
     synonyms:
@@ -460,8 +458,8 @@ knowledge:
       - The request keeps its place in the list and shows an Updated tag.
       - If your organisation uses several approval levels, approval starts again from level 1 and the
         first approver is notified.
-      - With a single approver, no new notification is sent about the change. The approver sees the new
-        details in the Approval Center. Tell them if it is urgent.
+      - With a single approver, that person is notified that you changed the request and sees the new
+        details in the Approval Center. Saving without a change notifies nobody.
 
       What you cannot edit
       - A request that is approved, rejected, withdrawn or cancelled.
@@ -483,7 +481,7 @@ knowledge:
     module: leave
     pageId: leave
     actionId: leave.cancel
-    version: 2
+    version: 3
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Withdrawing or cancelling leave
     synonyms:
@@ -523,7 +521,7 @@ knowledge:
 
       Changed your mind about cancelling
       While the cancellation is waiting, choose "Keep leave (take back cancellation)" on the request.
-      The leave stays approved.
+      The leave stays approved, and your approver is told there is nothing left to decide.
 
       After the decision
       - Approved: the days go back to your balance, and you are notified. If only some days were
@@ -540,6 +538,7 @@ knowledge:
       Optional holidays and Comp-Off leave follow the same steps. Comp-Off days return to the credits
       they came from; a credit that has expired in the meantime stays expired.
 
+      For cancelled leave, Leave History shows who cancelled it or approved the cancellation.
       My Requests shows the status but has no withdraw or cancel for leave.
 
   - knowledgeId: action.leave.check-balance
@@ -713,7 +712,7 @@ knowledge:
     module: leave
     pageId: leave
     actionId: leave.optional-holiday
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Taking an optional (restricted) holiday
     synonyms:
@@ -737,8 +736,7 @@ knowledge:
       2. Look at Optional holidays. It shows your allowance and the status of each one.
       3. Click Take next to a holiday that is Available.
       4. The Request Leave form opens with it chosen. Enter a reason and submit.
-      You can also choose the Optional Holiday type in Request Leave and pick the holiday there. HR
-      Admins and Super Admins do this, as their Holidays tab shows the administration view.
+      You can also choose the Optional Holiday type in Request Leave and pick the holiday there.
 
       Statuses in the list: Available, Requested, Taken, Past, On your weekly off, and Allowance used.
 
@@ -761,7 +759,7 @@ knowledge:
     module: holidays
     pageId: leave
     actionId: leave.holidays
-    version: 2
+    version: 3
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Viewing the holiday calendar
     synonyms:
@@ -796,6 +794,9 @@ knowledge:
       Employees and managers can only view holidays. HR Admins and Super Admins add, change and remove
       them on the same tab, and can switch between locations. If a holiday looks wrong or is missing,
       raise a ticket with HR from Help & Guidance.
+
+      You are notified when a coming holiday at your location is changed or removed. When holidays are
+      added you get one notification for the day, not one for each.
 
       The assistant can tell you the next holiday and the upcoming ones for your own location.
 
@@ -961,7 +962,7 @@ knowledge:
     type: FAQ
     module: team-leave
     pageId: my-team
-    version: 1
+    version: 2
     audience: [MANAGER, HR, ADMIN]
     title: Seeing your team's leave and balances
     synonyms:
@@ -976,8 +977,7 @@ knowledge:
       - how much leave does my report have left
       - cancel leave for my employee
     body: |
-      The Leave page shows only your own leave, even though the menu calls it Team Leave & Holidays or
-      Leave Administration. Your team's leave is in these places.
+      The Leave & Holidays page shows only your own leave. Your team's leave is in these places.
 
       My Team, Overview tab, Direct Reports view
       - Who's on leave today, and Out this week.
