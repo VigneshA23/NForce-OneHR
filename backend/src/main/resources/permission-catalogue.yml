@@ -192,7 +192,7 @@ modules:
             actions: { CREATE: ALL, EDIT: ALL, DELETE: ALL, CONFIGURE: ALL }
           - code: leave_configuration
             name: Leave Configuration
-            description: Leave types, entitlements, carry-forward and year-end processing. Edit adjusts an individual employee's leave balance.
+            description: Leave types, entitlements, carry-forward and year-end processing. Edit uploads opening balances; adjusting one employee's balance by hand needs Leave Administration Adjust.
             actions: { VIEW: ALL, EDIT: ALL, CONFIGURE: ALL }
 
   - code: mod.documents

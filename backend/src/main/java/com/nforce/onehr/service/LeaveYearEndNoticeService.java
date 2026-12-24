@@ -285,6 +285,7 @@ public class LeaveYearEndNoticeService {
     // ── New year ────────────────────────────────────────────────────────────────────────────────
 
     private int sendNewYearBalances(Map<UUID, Recipient> people, int year) {
+        String title = "Your " + LeaveBalanceService.yearLabel(year) + " leave balance";
         int count = 0;
         for (Recipient r : people.values()) {
             try {
@@ -294,10 +295,9 @@ public class LeaveYearEndNoticeService {
                     if (line != null) lines.add(line);
                 }
                 if (lines.isEmpty()) continue;
-                notificationService.send(r.userId(), "LEAVE_NEW_YEAR_BALANCE", "Your " + year + " leave balance", String.join(" ", lines), "/leave");
+                notificationService.send(r.userId(), "LEAVE_NEW_YEAR_BALANCE", title, String.join(" ", lines), "/leave");
                 if (emailEnabled && r.email() != null) {
-                    emailService.sendLeaveNoticeEmail(r.email(), r.name(), "Your " + year + " leave balance",
-                            "Your " + year + " leave balance", lines, "/leave");
+                    emailService.sendLeaveNoticeEmail(r.email(), r.name(), title, title, lines, "/leave");
                 }
                 count++;
             } catch (Exception e) {

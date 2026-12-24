@@ -62,15 +62,16 @@ public class LeaveJobMonitor {
         Map<String, Object> after = new LinkedHashMap<>(details);
         after.put("failedEmployees", codes);
         auditService.log(actorId, action, null, null, auditSnapshot.toJson(after));
-        if (!codes.isEmpty()) alertSuperAdmins(jobLabel, codes);
+        if (!codes.isEmpty()) alertSuperAdmins(action, jobLabel, codes);
         return codes;
     }
 
-    private void alertSuperAdmins(String jobLabel, List<String> codes) {
+    private void alertSuperAdmins(String action, String jobLabel, List<String> codes) {
         String shown = String.join(", ", codes.subList(0, Math.min(codes.size(), MAX_CODES_IN_ALERT)))
                 + (codes.size() > MAX_CODES_IN_ALERT ? " and " + (codes.size() - MAX_CODES_IN_ALERT) + " more" : "");
         String message = jobLabel + " failed for " + codes.size() + " employee" + (codes.size() == 1 ? "" : "s") + ": " + shown
-                + ". The others were processed. It is retried automatically every night, or use Run now under Organization Masters → Leave.";
+                + ". The others were processed. It is retried automatically every night, or open Organization Structure → Leave → "
+                + (YEAR_END.equals(action) ? "Year-End and click Apply expiries now." : "Balances and click Run crediting now.");
         for (User admin : userRepository.findActiveSuperAdmins()) {
             notificationService.send(admin.getId(), FAILURE_NOTIFICATION, "Leave job needs attention", message, "/organization");
         }

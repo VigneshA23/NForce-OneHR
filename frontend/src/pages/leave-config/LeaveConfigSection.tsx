@@ -725,8 +725,9 @@ function BalancesArea({ token, canConfigure, canEdit }: { token: string; canConf
   return (
     <div>
       <p style={hintS}>
-        Balances are credited from each employee's leave plan: a type's yearly quota all at once on the first day of the
-        leave year or a twelfth on the 1st of each month. With monthly crediting employees may apply for up to the whole year's quota in advance.
+        Balances are credited from each employee's leave plan: a type's yearly quota all at once, or in equal parts every
+        month, quarter or half-year, as set in the plan. Before days are credited, employees can take them in advance only
+        as far as the plan lets the balance go below zero.
         Per-occurrence leave such as Maternity is granted once per eligible occurrence; unpaid leave is unlimited.
       </p>
       <CreditingRun token={token} canConfigure={canConfigure} />

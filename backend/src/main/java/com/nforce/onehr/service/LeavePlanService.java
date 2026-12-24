@@ -525,7 +525,7 @@ public class LeavePlanService {
             if (from == null) throw new IllegalArgumentException("Choose the date the new version takes effect from.");
             int currentYear = LeaveBalanceService.leaveYearOf(today);
             if (from.isBefore(LeaveBalanceService.yearStart(currentYear))) {
-                throw new IllegalArgumentException("Rules can't take effect before 1 Jan " + currentYear
+                throw new IllegalArgumentException("Rules can't take effect before " + fmt(LeaveBalanceService.yearStart(currentYear))
                         + ": earlier leave years are closed.");
             }
             LocalDate start = from;
