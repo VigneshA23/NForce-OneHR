@@ -87,8 +87,14 @@ public class EmailService {
         String subject = "NForce OneHR: your password has been reset";
         String resolvedBaseUrl = resolveBaseUrl(requestOrigin);
         log.info("Password-reset email for {}: request Origin={}, resolved link base={}", toEmail, requestOrigin, resolvedBaseUrl);
-        String html = buildResetHtml(fullName, toEmail, tempPassword, resolvedBaseUrl);
+        String html = buildResetHtml(fullName, toEmail, tempPassword, resolvedBaseUrl, "a password reset was requested for");
         sendAsync(toEmail, subject, html);
+    }
+
+    /** An administrator reset the password: the same temporary-password email as "Forgot password", saying who did it. */
+    public void sendAdminPasswordResetEmail(String toEmail, String fullName, String tempPassword) {
+        String html = buildResetHtml(fullName, toEmail, tempPassword, baseUrlOfCurrentRequest(), "an administrator has reset the password for");
+        sendAsync(toEmail, "NForce OneHR: your password has been reset", html);
     }
 
     /** Sent to the NEW email address after a Super Admin edits a user's account email — confirms
@@ -547,17 +553,17 @@ public class EmailService {
                 "If you didn't expect this change, contact your HR administrator immediately.<br>This is an automated message, please do not reply.");
     }
 
-    private String buildResetHtml(String fullName, String email, String tempPassword, String baseUrl) {
+    private String buildResetHtml(String fullName, String email, String tempPassword, String baseUrl, String whatHappened) {
         // Carries the email as a query param so the linked page (ResetPasswordPage in the
         // frontend) never has to ask the user to type it again — see forgot-password flow.
         String resetLink = baseUrl + "/reset-password?email=" + java.net.URLEncoder.encode(email, java.nio.charset.StandardCharsets.UTF_8);
         return layout("Reset your password",
-                "Hi " + esc(fullName) + ", a password reset was requested for <strong style=\"color:#374151;font-weight:600;\">"
+                "Hi " + esc(fullName) + ", " + whatHappened + " <strong style=\"color:#374151;font-weight:600;\">"
                         + esc(email) + "</strong>. Use the temporary password below to sign in.",
                 passwordBox(tempPassword)
                         + callout("This password is for one-time use only. Enter it on the next page along with your new password to finish resetting your account.", true),
                 "Reset your password", resetLink,
-                "If you didn't request this reset, contact your HR administrator immediately.<br>This is an automated message, please do not reply.");
+                "If you didn't expect this reset, contact your HR administrator immediately.<br>This is an automated message, please do not reply.");
     }
 
     private String buildLateArrivalHtml(String fullName, LocalDate date, LocalTime expectedTime,

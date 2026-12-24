@@ -37,7 +37,7 @@ class EmailServiceTemplateTest {
     private Map<String, String> allEmails() {
         Map<String, String> m = new LinkedHashMap<>();
         m.put("Welcome / invite", render("buildInviteHtml", "Aanuj Reddy", "aanuj@nforceone.com", "rZ$!bBcfZpSq", "https://onehr.example.com"));
-        m.put("Password reset", render("buildResetHtml", "Aanuj Reddy", "aanuj@nforceone.com", "rZ$!bBcfZpSq", "https://onehr.example.com"));
+        m.put("Password reset", render("buildResetHtml", "Aanuj Reddy", "aanuj@nforceone.com", "rZ$!bBcfZpSq", "https://onehr.example.com", "a password reset was requested for"));
         m.put("Account email updated", render("buildEmailUpdatedHtml", "Aanuj Reddy", "new@nforceone.com", "old@nforceone.com", "https://onehr.example.com"));
         m.put("Late arrival", render("buildLateArrivalHtml", "Aanuj Reddy", date, in, out, 45));
         m.put("Missing check-out", render("buildMissingPunchHtml", "Aanuj Reddy", date, in));
@@ -82,7 +82,7 @@ class EmailServiceTemplateTest {
         String invite = render("buildInviteHtml", "Vignesh", "v@x.com", "rZ$!bBcfZpSq", "https://onehr.example.com");
         assertThat(invite).contains("Welcome, Vignesh!", "rZ$!bBcfZpSq", "href=\"https://onehr.example.com/login\"");
 
-        String reset = render("buildResetHtml", "Vignesh", "v@x.com", "pw", "https://onehr.example.com");
+        String reset = render("buildResetHtml", "Vignesh", "v@x.com", "pw", "https://onehr.example.com", "an administrator has reset the password for");
         assertThat(reset).contains("href=\"https://onehr.example.com/reset-password?email=v%40x.com\"");
     }
 

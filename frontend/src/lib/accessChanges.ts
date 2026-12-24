@@ -16,6 +16,7 @@ export const ACCESS_ACTION_OPTIONS: { value: string; label: string }[] = [
   { value: 'USER_DEACTIVATED', label: 'User deactivated' },
   { value: 'USER_SOFT_DELETED', label: 'User removed' },
   { value: 'PASSWORD_RESET', label: 'Password reset by an admin' },
+  { value: 'USER_UNLOCKED', label: 'Account unlocked by an admin' },
   { value: 'USER_SENSITIVE_DATA_VIEWED', label: 'Sensitive data viewed' },
   { value: 'PROFILE_SENSITIVE_CHANGE_REQUESTED', label: 'Bank / ID change requested' },
   { value: 'PROFILE_SENSITIVE_CHANGE_APPROVED', label: 'Bank / ID change approved' },

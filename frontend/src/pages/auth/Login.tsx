@@ -1,12 +1,13 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Eye, EyeOff, AlertCircle, Lock, ArrowRight } from 'lucide-react';
-import { authApi, LoginLockedError } from '../../api/auth';
+import { authApi, LoginLockedError, LoginRejectedError } from '../../api/auth';
 import { useAuthStore } from '../../store/authStore';
 import { consumeSessionMessage } from '../../lib/authFetch';
 import wordmarkUrl from '../../assets/nforce-wordmark.png';
 import { SignInConfetti } from './SignInConfetti';
 import { refreshIfStale } from '../../lib/versionCheck';
+import { LOCK_STORAGE_KEY, lockedUntil as lockEndFor, parseLocks, withLock, withoutLock, type AccountLocks } from '../../lib/accountLock';
 import '../login.css';
 
 // "NForce One" in the surrounding text colour, "HR" in brand red.
@@ -14,36 +15,18 @@ function BrandName() {
   return <>NForce One<i className="nf-lg-hr">HR</i></>;
 }
 
-// Persists only the lock expiry the server already returned, so a page refresh keeps
-// showing the locked state without sending another login request. Not a client-side
-// attempt counter — the server remains the sole source of truth for attempt counting.
-const LOCK_STORAGE_KEY = 'onehr:accountLock';
 // UI convenience only (Remember me): prefills the email field, never the password or a token.
 const REMEMBER_EMAIL_KEY = 'onehr:rememberEmail';
 
-interface StoredLock {
-  email: string;
-  lockedUntil: string;
+function readStoredLocks(): AccountLocks {
+  try { return parseLocks(localStorage.getItem(LOCK_STORAGE_KEY), Date.now()); } catch { return {}; }
 }
 
-function readStoredLock(): StoredLock | null {
+function storeLocks(locks: AccountLocks) {
   try {
-    const raw = localStorage.getItem(LOCK_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as StoredLock;
-    if (!parsed.lockedUntil || !parsed.email) {
-      localStorage.removeItem(LOCK_STORAGE_KEY);
-      return null;
-    }
-    return parsed;
-  } catch {
-    localStorage.removeItem(LOCK_STORAGE_KEY);
-    return null;
-  }
-}
-
-function isLockActive(lock: StoredLock | null): lock is StoredLock {
-  return !!lock && new Date(lock.lockedUntil).getTime() > Date.now();
+    if (Object.keys(locks).length) localStorage.setItem(LOCK_STORAGE_KEY, JSON.stringify(locks));
+    else localStorage.removeItem(LOCK_STORAGE_KEY);
+  } catch { /* storage unavailable */ }
 }
 
 // Whole hours only, rounded up so the count only ever drops on an hour boundary and never
@@ -73,34 +56,26 @@ export default function Login() {
   const [submitting, setSubmitting] = useState(false);
   // Brief "signed in" confirmation (green tick + confetti) shown on the button before moving on to the app.
   const [signedIn, setSignedIn] = useState(false);
-  const [lock,       setLock]       = useState<StoredLock | null>(() => readStoredLock());
+  const [locks,      setLocks]      = useState<AccountLocks>(readStoredLocks);
   const emailRef = useRef<HTMLInputElement>(null);
 
-  const locked = isLockActive(lock);
+  // The notice is about the account being typed, never about the browser.
+  const lockEnd = lockEndFor(locks, email, Date.now());
   // Forces a re-render each tick so the displayed "N hours remaining" count stays current —
-  // the value itself is always recomputed fresh from lock.lockedUntil vs Date.now(), never stored.
+  // the value itself is always recomputed fresh from the lock's end vs Date.now(), never stored.
   const [, setTick] = useState(0);
 
-  // Re-render once the lock naturally expires so the fields re-enable without requiring a
-  // refresh (e.g. after a refresh that lands mid-lock, or while the tab is just left open).
+  // Also what takes the notice down once the lock runs out while the page is left open.
   useEffect(() => {
-    if (!lock) return;
-    const msRemaining = new Date(lock.lockedUntil).getTime() - Date.now();
-    if (msRemaining <= 0) {
-      localStorage.removeItem(LOCK_STORAGE_KEY);
-      setLock(null);
-      return;
-    }
-    const expiryTimer = window.setTimeout(() => {
-      localStorage.removeItem(LOCK_STORAGE_KEY);
-      setLock(null);
-    }, msRemaining);
+    if (!lockEnd) return;
     const displayTicker = window.setInterval(() => setTick((t) => t + 1), 30_000);
-    return () => {
-      window.clearTimeout(expiryTimer);
-      window.clearInterval(displayTicker);
-    };
-  }, [lock]);
+    return () => window.clearInterval(displayTicker);
+  }, [lockEnd]);
+
+  function updateLocks(next: AccountLocks) {
+    storeLocks(next);
+    setLocks(next);
+  }
 
   useEffect(() => {
     try {
@@ -111,11 +86,6 @@ export default function Login() {
 
   async function handleCredentialSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (isLockActive(readStoredLock())) {
-      // Defense in depth: fields/button are already disabled while locked, but guard
-      // the handler itself so no login request can be sent while locked.
-      return;
-    }
     setError(null);
     if (/\s/.test(email)) {
       setError('Whitespace is not allowed.');
@@ -132,8 +102,7 @@ export default function Login() {
         if (rememberMe) localStorage.setItem(REMEMBER_EMAIL_KEY, email.trim());
         else localStorage.removeItem(REMEMBER_EMAIL_KEY);
       } catch { /* storage unavailable */ }
-      localStorage.removeItem(LOCK_STORAGE_KEY);
-      setLock(null);
+      updateLocks(withoutLock(readStoredLocks(), email));
       setAuth(data.token, {
         email: data.email,
         mustChangePassword: data.mustChangePassword,
@@ -153,11 +122,11 @@ export default function Login() {
     } catch (err) {
       clearAuth();
       if (err instanceof LoginLockedError) {
-        const newLock: StoredLock = { email, lockedUntil: err.lockedUntil };
-        localStorage.setItem(LOCK_STORAGE_KEY, JSON.stringify(newLock));
-        setLock(newLock);
+        updateLocks(withLock(readStoredLocks(), email, err.lockedUntil));
         setError(null);
       } else {
+        // A plain "wrong password" means the server no longer has this account locked (unlocked, or reset).
+        if (err instanceof LoginRejectedError) updateLocks(withoutLock(readStoredLocks(), email));
         setError(err instanceof Error ? err.message : 'Invalid email or password.');
         emailRef.current?.focus();
       }
@@ -205,15 +174,15 @@ export default function Login() {
           <p className="nf-lg-lead">Sign in to <BrandName /></p>
 
           {/* Lock banner */}
-          {locked && (
+          {lockEnd && !hasError && (
             <div role="alert" aria-live="assertive" id={errorId} className="nf-lg-alert">
               <Lock size={15} aria-hidden="true" />
-              <span>Your account {lock.email} has been locked due to multiple incorrect login attempts. {formatRemainingLockTime(lock.lockedUntil)}</span>
+              <span>Your account {email.trim()} has been locked due to multiple incorrect login attempts. {formatRemainingLockTime(lockEnd)} If you've forgotten your password, resetting it unlocks the account.</span>
             </div>
           )}
 
           {/* Error alert */}
-          {!locked && hasError && (
+          {hasError && (
             <div role="alert" aria-live="polite" id={errorId} className="nf-lg-alert">
               <AlertCircle size={15} aria-hidden="true" />
               <span>{error}</span>
@@ -233,9 +202,8 @@ export default function Login() {
                 placeholder="you@nforceone.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                disabled={locked}
                 aria-invalid={hasError}
-                aria-describedby={(hasError || locked) ? errorId : undefined}
+                aria-describedby={(hasError || lockEnd) ? errorId : undefined}
                 className={`nf-lg-input${hasError ? ' has-error' : ''}`}
               />
             </div>
@@ -243,7 +211,7 @@ export default function Login() {
             <div className="nf-lg-field">
               <div className="nf-lg-label-row">
                 <label htmlFor={passId} className="nf-lg-label">Password</label>
-                {!locked && <Link to="/forgot-password" className="nf-lg-forgot">Forgot password?</Link>}
+                <Link to="/forgot-password" className="nf-lg-forgot">Forgot password?</Link>
               </div>
               <div className="nf-lg-pw">
                 <input
@@ -253,16 +221,14 @@ export default function Login() {
                   placeholder="••••••••••"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  disabled={locked}
                   aria-invalid={hasError}
-                  aria-describedby={(hasError || locked) ? errorId : undefined}
+                  aria-describedby={(hasError || lockEnd) ? errorId : undefined}
                   className={`nf-lg-input${hasError ? ' has-error' : ''}`}
                 />
                 <button
                   type="button"
                   aria-label={showPass ? 'Hide password' : 'Show password'}
                   onClick={() => setShowPass((v) => !v)}
-                  disabled={locked}
                   className="nf-lg-eye"
                 >
                   {showPass ? <EyeOff size={17} aria-hidden="true" /> : <Eye size={17} aria-hidden="true" />}
@@ -270,19 +236,18 @@ export default function Login() {
               </div>
             </div>
 
-            <label htmlFor={rememberMeId} className={`nf-lg-remember${locked ? ' is-disabled' : ''}`}>
+            <label htmlFor={rememberMeId} className="nf-lg-remember">
               <input
                 id={rememberMeId}
                 type="checkbox"
                 checked={rememberMe}
                 onChange={(e) => setRememberMe(e.target.checked)}
-                disabled={locked}
               />
               <span>Remember me</span>
             </label>
 
             <div className="nf-lg-btnwrap">
-            <button type="submit" className={`nf-lg-submit${signedIn ? ' is-done' : ''}`} disabled={submitting || locked || signedIn}>
+            <button type="submit" className={`nf-lg-submit${signedIn ? ' is-done' : ''}`} disabled={submitting || signedIn}>
               {signedIn ? (
                 <>
                   <svg className="nf-lg-tick" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

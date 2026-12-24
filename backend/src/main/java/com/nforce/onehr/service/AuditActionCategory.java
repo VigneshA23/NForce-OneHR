@@ -30,7 +30,7 @@ public enum AuditActionCategory {
             // USER_UPDATED, which is classified as HR_OPERATIONAL (Employee Management) instead
             // — see below. AuthService's login and password self-service events are intentionally
             // absent — see class Javadoc.
-            "USER_CREATED", "PASSWORD_RESET",
+            "USER_CREATED", "PASSWORD_RESET", "USER_UNLOCKED",
             "USER_ACTIVATED", "USER_DEACTIVATED", "USER_SOFT_DELETED", "USER_RESTORED",
             // UserManagementService's role-change block, split out from the generic USER_UPDATED
             // it used to fall under (that one stays HR_OPERATIONAL for ordinary field edits) —

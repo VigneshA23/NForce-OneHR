@@ -98,6 +98,17 @@ public class User {
         updatedAt = LocalDateTime.now();
     }
 
+    /** True while too many wrong passwords keep this account from signing in (see AuthService#login). */
+    public boolean isLoginLocked(Instant now) {
+        return lockedUntil != null && now.isBefore(lockedUntil);
+    }
+
+    /** Ends a sign-in lockout and forgets the wrong attempts that led to it. */
+    public void clearLoginLock() {
+        this.lockedUntil = null;
+        this.failedLoginAttempts = 0;
+    }
+
     /** Shifts the current hash into previousPasswordHash before replacing it, so reuse checks
      * can always see the one password being superseded — call this instead of setPasswordHash
      * whenever the password is actually being changed (not initial account creation). */
