@@ -89,6 +89,7 @@ public class ApprovalSummaryProvider implements AssistantDataProvider {
     private static Map<String, String> labels() {
         Map<String, String> labels = new LinkedHashMap<>();
         labels.put("LEAVE", "Leave");
+        labels.put("COMP_OFF_CREDIT", "Comp-Off credit");
         labels.put("REGULARIZATION", "Regularization");
         labels.put("EXPENSE", "Expense");
         labels.put("ASSET_REQUEST", "Asset Request");

@@ -34,12 +34,16 @@ export interface CompOffClaim {
   id: string; employeeUserId: string; employeeCode: string | null; employeeName: string; workDate: string;
   dayType: 'WEEKDAY' | 'WEEKLY_OFF' | 'HOLIDAY'; workedMinutes: number; eligibleMinutes: number; creditDays: number;
   choice: CompOffChoice; creditStatus: CreditStatus | null; expiresOn: string | null;
+  /** On an undecided day of one's own: why that option can't be chosen (null = it can). */
+  overtimeBlocked: string | null; compOffBlocked: string | null;
 }
 
 export interface CompOffCredit {
   id: string; employeeUserId: string; employeeCode: string | null; employeeName: string; departmentName: string | null;
   source: 'EARNED' | 'MANUAL'; workDate: string | null; creditDays: number; usedDays: number; deductedDays: number;
-  expiredDays: number; remainingDays: number; status: CreditStatus; earnedOn: string; expiresOn: string;
+  expiredDays: number; remainingDays: number; status: CreditStatus; earnedOn: string;
+  /** null while waiting for approval: the validity starts when the credit is approved. */
+  expiresOn: string | null;
   reason: string | null; reviewComment: string | null;
 }
 
@@ -92,6 +96,8 @@ export const compOffApi = {
     send<CompOffCredit>('POST', `/credits/${id}/decision`, token, { decision, comment }),
   adjust: (token: string, employeeUserId: string, days: number, reason: string) =>
     send<CompOffCredit>('POST', '/adjustments', token, { employeeUserId, days, reason }),
+  /** Every active employee, for the adjustment list (also those without any Comp-Off yet). */
+  employees: (token: string) => get<{ employeeUserId: string; employeeCode: string | null; employeeName: string }[]>('/employees', token),
   history: (token: string, employeeId: string) => get<CompOffEvent[]>(`/employees/${employeeId}/history`, token),
 
   report: (token: string, f: ReportFilter) => get<CompOffReport>(`/report${qs(f)}`, token),

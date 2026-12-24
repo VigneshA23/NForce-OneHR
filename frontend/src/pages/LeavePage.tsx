@@ -10,8 +10,9 @@ import { CancelLeaveDialog } from '../components/leave/CancelLeaveDialog';
 import { WithdrawLeaveDialog } from '../components/leave/WithdrawLeaveDialog';
 import { SplitLeaveDialog } from '../components/leave/SplitLeaveDialog';
 import { LedgerDialog } from '../components/leave/LedgerDialog';
+import { MyCompOffSection } from '../components/leave/MyCompOffSection';
 import { UpdatedTag, latestSubmitted } from '../components/leave/UpdatedTag';
-import { cancellationLine, ownActions, pendingCancellation, shownStatus } from '../utils/leaveCancel';
+import { cancellationLine, cancelledBy, ownActions, pendingCancellation, shownStatus } from '../utils/leaveCancel';
 import { approvalProgressLine, stepStatusText, stepWho } from '../utils/leaveApprovalChain';
 import './leaveModal.css';
 import { ActionDock } from '../components/ActionDock';
@@ -851,9 +852,21 @@ function RequestLeaveModal({ types, balances, currentYear, editingRequest, initi
 }
 
 // r.decidedAt is an ISO instant (see LeaveRequestResponse#decidedAt) — formatted for the
-// "Approved/Rejected By" column, e.g. "18 Aug 2026, 10:30 AM".
+// "Decided By" column, e.g. "18 Aug 2026, 10:30 AM".
 function formatDecisionTimestamp(iso: string) {
   return new Date(iso).toLocaleString(undefined, { day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true });
+}
+
+/** The decision cell of a cancelled leave: who cancelled it, not who had approved it. */
+function CancelledByCell({ label, name, at, comment }: { label: string; name: string; at: string | null; comment: string | null }) {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+      <span style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--txt-mut)', textTransform: 'uppercase', letterSpacing: '.04em' }}>{label}</span>
+      <span style={{ color: 'var(--txt)', fontWeight: 600 }}>{name}</span>
+      {at && <span style={{ fontSize: 11.5, color: 'var(--txt-dim)' }}>{formatDecisionTimestamp(at)}</span>}
+      {comment && <span style={{ fontSize: 12, color: 'var(--txt-mut)', overflowWrap: 'anywhere', maxWidth: 220 }}>Comment: {comment}</span>}
+    </div>
+  );
 }
 
 /** The date a request was submitted, or last edited by the employee ("14 Dec 2026"). */
@@ -1102,6 +1115,8 @@ export default function LeavePage({ optionalHolidayId, onOptionalHolidayHandled,
         </div>
       )}
 
+      {!loading && <MyCompOffSection token={token} refreshKey={requests} onSettled={() => void refreshLeaveData()} />}
+
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, marginBottom: 10 }}>
         <SectionHeading icon={History} title="Leave History" />
         {!loading && requests.length > 0 && (
@@ -1147,7 +1162,7 @@ export default function LeavePage({ optionalHolidayId, onOptionalHolidayHandled,
             <table className="nf-rep-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead>
                 <tr>
-                  {['Type', 'Dates', 'Days', 'Status', 'Reason', 'Submitted', 'Approved/Rejected By', ...(showActions ? ['Actions'] : [])].map(h => <th key={h} style={thStyle}>{h}</th>)}
+                  {['Type', 'Dates', 'Days', 'Status', 'Reason', 'Submitted', 'Decided By', ...(showActions ? ['Actions'] : [])].map(h => <th key={h} style={thStyle}>{h}</th>)}
                 </tr>
               </thead>
               <tbody>
@@ -1223,6 +1238,8 @@ export default function LeavePage({ optionalHolidayId, onOptionalHolidayHandled,
                     <td style={{ ...tdStyle, maxWidth: 240 }}>
                       {r.status === 'PENDING' || r.status === 'WITHDRAWN' ? (
                         <span style={{ color: 'var(--txt-dim)' }}>{r.status === 'WITHDRAWN' ? 'Withdrawn by you' : 'Awaiting decision'}</span>
+                      ) : cancelledBy(r) ? (
+                        <CancelledByCell {...cancelledBy(r)!} />
                       ) : (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                           <span style={{ fontSize: 10.5, fontWeight: 700, color: r.status === 'APPROVED' || r.status === 'CANCELLED' ? 'var(--ok)' : 'var(--risk)', textTransform: 'uppercase', letterSpacing: '.04em' }}>

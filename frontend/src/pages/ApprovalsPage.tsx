@@ -27,6 +27,7 @@ import { expensesApi } from '../api/expenses';
 import { assetsApi } from '../api/assets';
 import { attendanceRequestApi } from '../api/attendanceRequests';
 import { overtimeRequestApi } from '../api/overtimeRequests';
+import { compOffApi } from '../api/compOff';
 import { profileChangeRequestApi } from '../api/profileChangeRequests';
 import { useToast } from '../context/ToastContext';
 import { formatDurationMinutes } from '../context/TimeFormatContext';
@@ -41,12 +42,14 @@ const modalStyle: React.CSSProperties = { background: 'var(--panel)', border: '1
 const inputStyle: React.CSSProperties = { width: '100%', background: 'var(--shell)', border: '1px solid var(--line2)', borderRadius: 6, padding: '9px 11px', color: 'var(--txt)', fontSize: 13, boxSizing: 'border-box', outline: 'none' };
 const labelStyle: React.CSSProperties = { display: 'block', fontSize: 11, fontWeight: 600, color: 'var(--txt-mut)', marginBottom: 5, textTransform: 'uppercase', letterSpacing: '.06em' };
 
-/** Filter chips / badges: a request type, plus Comp-Off (a leave request of type COMP_OFF shown as its own kind). */
+/** Filter chips / badges: a request type, plus Comp-Off (Comp-Off leave requests and Comp-Off credits together). */
 type Tab = RequestType | 'COMP_OFF';
-const tabOf = (i: ApprovalItem): Tab => i.requestType === 'LEAVE' && i.leaveTypeCode === 'COMP_OFF' ? 'COMP_OFF' : i.requestType;
+const tabOf = (i: ApprovalItem): Tab =>
+  i.requestType === 'COMP_OFF_CREDIT' || (i.requestType === 'LEAVE' && i.leaveTypeCode === 'COMP_OFF') ? 'COMP_OFF' : i.requestType;
 
 const TYPE_LABELS: Record<Tab, string> = {
   COMP_OFF: 'Comp-Off',
+  COMP_OFF_CREDIT: 'Comp-Off Credit',
   LEAVE: 'Leave',
   REGULARIZATION: 'Attendance Reg.',
   EXPENSE: 'Expense',
@@ -68,6 +71,7 @@ const EMPTY_STATE_TYPE_LABELS: Record<Tab, string> = {
 
 const TYPE_COLORS: Record<Tab, string> = {
   COMP_OFF: 'rgba(20,184,166,.18)',
+  COMP_OFF_CREDIT: 'rgba(20,184,166,.18)',
   LEAVE: 'rgba(99,102,241,.18)',
   REGULARIZATION: 'rgba(245,158,11,.18)',
   EXPENSE: 'rgba(16,185,129,.18)',
@@ -81,6 +85,7 @@ const TYPE_COLORS: Record<Tab, string> = {
 
 const TYPE_TEXT: Record<Tab, string> = {
   COMP_OFF: '#14B8A6',
+  COMP_OFF_CREDIT: '#14B8A6',
   LEAVE: '#818CF8',
   REGULARIZATION: '#F59E0B',
   EXPENSE: '#10B981',
@@ -94,6 +99,7 @@ const TYPE_TEXT: Record<Tab, string> = {
 
 const TYPE_ICONS: Record<Tab, LucideIcon> = {
   COMP_OFF: CalendarClock,
+  COMP_OFF_CREDIT: CalendarClock,
   LEAVE: CalendarDays,
   REGULARIZATION: CalendarClock,
   EXPENSE: Wallet,
@@ -125,6 +131,7 @@ function approveItem(item: ApprovalItem, token: string) {
   if (item.requestType === 'LEAVE') {
     return item.leaveCancellation ? leaveApi.approveCancellation(item.id, token) : leaveApi.approve(item.id, token);
   }
+  if (item.requestType === 'COMP_OFF_CREDIT') return compOffApi.decide(token, item.id, 'APPROVE');
   if (item.requestType === 'REGULARIZATION') return regularizationApi.approve(item.id, token);
   if (item.requestType === 'EXPENSE') {
     return item.approvalStage === 'MANAGER'
@@ -145,6 +152,7 @@ function rejectItem(item: ApprovalItem, reason: string, token: string) {
   if (item.requestType === 'LEAVE') {
     return item.leaveCancellation ? leaveApi.rejectCancellation(item.id, reason, token) : leaveApi.reject(item.id, reason, token);
   }
+  if (item.requestType === 'COMP_OFF_CREDIT') return compOffApi.decide(token, item.id, 'REJECT', reason);
   if (item.requestType === 'REGULARIZATION') return regularizationApi.reject(item.id, reason, token);
   if (item.requestType === 'EXPENSE') {
     return item.approvalStage === 'MANAGER'
@@ -209,6 +217,7 @@ function getRequestedDates(item: ApprovalItem) {
   if (item.requestType === 'EXPENSE') {
     return item.expenseDate ?? EMPTY_VALUE;
   }
+  if (item.requestType === 'COMP_OFF_CREDIT') return item.compOffWorkDate ? `Worked ${item.compOffWorkDate}` : EMPTY_VALUE;
   // Asset requests only ever collect Category + Reason (see RequestAssetModal) - there's no
   // separate "requested date" field to show. Rather than leave the column looking blank/broken,
   // fall back to the submission date, which is a real, already-captured date for every request
@@ -223,6 +232,7 @@ function getRequestedDates(item: ApprovalItem) {
 function getReason(item: ApprovalItem) {
   if (item.requestType === 'LEAVE') return (item.leaveCancellation ? item.leaveCancelReason : item.leaveReason) ?? EMPTY_VALUE;
   if (item.requestType === 'EXPENSE') return item.businessPurpose ?? EMPTY_VALUE;
+  if (item.requestType === 'COMP_OFF_CREDIT') return `Credit of ${item.compOffDays} day${item.compOffDays === 1 ? '' : 's'}${item.compOffReason ? `: ${item.compOffReason}` : ''}`;
   if (item.requestType === 'ASSET_REQUEST') return item.assetRequestReason ?? EMPTY_VALUE;
   if (item.requestType === 'PROFILE_CHANGE') {
     return (item.profileChangeFields ?? []).map(f => f.label).join(', ') || EMPTY_VALUE;
@@ -628,6 +638,15 @@ export function ReviewModal({ item, mode, onClose, onApproved, onRejected, token
             </div>
           )}
 
+          {item.requestType === 'COMP_OFF_CREDIT' && (
+            <div className="apv-detail-grid">
+              <Row label="Request" value="Comp-Off credit to add to the balance" />
+              <Row label="Worked on" value={item.compOffWorkDate ?? undefined} />
+              <Row label="Comp-Off" value={`${item.compOffDays} day${item.compOffDays === 1 ? '' : 's'}`} />
+              <Row label="Reason" value={item.compOffReason ?? undefined} span />
+            </div>
+          )}
+
           {item.requestType === 'HELP_CONTENT' && <HelpContentReviewSection item={item} token={token} />}
 
           {item.requestType === 'PROFILE_CHANGE' && <ProfileChangeSection item={item} token={token} />}
@@ -850,6 +869,7 @@ const ALL_TYPES: Tab[] = ['LEAVE', 'COMP_OFF', 'REGULARIZATION', 'EXPENSE', 'ASS
 // The permission that lets a user approve each request type (TEAM scope or wider).
 const APPROVE_PERMISSION: Record<Tab, [string, string]> = {
   COMP_OFF: ['leave', 'APPROVE'],
+  COMP_OFF_CREDIT: ['leave', 'APPROVE'],
   LEAVE: ['leave', 'APPROVE'],
   REGULARIZATION: ['regularization', 'APPROVE'],
   EXPENSE: ['expenses', 'APPROVE'],

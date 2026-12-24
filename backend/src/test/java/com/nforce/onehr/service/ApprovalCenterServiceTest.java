@@ -49,6 +49,7 @@ class ApprovalCenterServiceTest {
     @Mock private AttendanceRequestService attendanceRequestService;
     @Mock private OvertimeRequestService overtimeRequestService;
     @Mock private CompOffPolicyService compOffPolicyService;
+    @Mock private CompOffService compOffService;
     @Mock private HelpContentService helpContentService;
     @Mock private ProfileChangeRequestService profileChangeRequestService;
     @Mock private UserRepository userRepo;
@@ -101,6 +102,31 @@ class ApprovalCenterServiceTest {
 
         assertEquals(List.of("Paid Leave"), items.stream().map(ApprovalItemDto::getLeaveTypeName).toList());
         verify(overtimeRequestService, never()).listPendingForApprover(EMAIL);
+    }
+
+    @Test
+    void compOffCredits_areInTheQueueOfWhoeverMayApproveLeave_whileCompOffIsOn() {
+        actorWith("EMPLOYEE", "MANAGER");
+        UUID credit = UUID.randomUUID();
+        when(compOffService.pendingApprovals(EMAIL)).thenReturn(List.of(new com.nforce.onehr.dto.compoff.CompOffDtos.CreditDto(
+                credit, UUID.randomUUID(), "E1", "Asha", null, "EARNED", LocalDate.of(2026, 12, 5), new BigDecimal("1.5"), BigDecimal.ZERO,
+                BigDecimal.ZERO, BigDecimal.ZERO, new BigDecimal("1.5"), "PENDING_APPROVAL", LocalDate.of(2026, 12, 7), null, "Worked", null)));
+
+        ApprovalItemDto item = service.pendingApprovals(EMAIL).get(0);
+
+        assertEquals("COMP_OFF_CREDIT", item.getRequestType());
+        assertEquals(credit.toString(), item.getId());
+        assertEquals(new BigDecimal("1.5"), item.getCompOffDays());
+
+        when(compOffPolicyService.compOffEnabled()).thenReturn(false);
+        assertTrue(service.pendingApprovals(EMAIL).isEmpty());
+    }
+
+    @Test
+    void compOffCredits_areNeverReadWithoutLeaveApproval() {
+        actorWith("CUSTOM_NOTHING");
+        service.pendingApprovals(EMAIL);
+        verifyNoInteractions(compOffService);
     }
 
     @Test
