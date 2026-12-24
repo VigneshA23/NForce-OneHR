@@ -99,6 +99,13 @@ public class GlobalExceptionHandler {
                 .body(new ApiError(e.getMessage()));
     }
 
+    /** A kudos refusal says who the person can appreciate; it reveals nothing about anyone else. */
+    @ExceptionHandler(KudosNotAllowedException.class)
+    public ResponseEntity<ApiError> handleKudosNotAllowed(KudosNotAllowedException e) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .body(new ApiError(e.getMessage()));
+    }
+
     /** 428: the change is high-risk and must be resubmitted with confirmHighRisk=true and a reason. */
     @ExceptionHandler(HighRiskConfirmationRequiredException.class)
     public ResponseEntity<java.util.Map<String, Object>> handleHighRiskConfirmation(HighRiskConfirmationRequiredException e) {
