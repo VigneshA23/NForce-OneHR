@@ -431,7 +431,7 @@ const SHOWCASE_TABS = [
     view: 'Dashboard',
     icon: ShieldCheck,
     src: '/assets/screenshots/fresh/landing-superadmin-home-new.webp',
-    desc: 'Super Admin home: check-in banner, module tiles (User Management, Org Masters, Audit & Security, Approval Center) and live org stats.',
+    desc: 'Super Admin home: check-in banner, module tiles (User Management, Organization Structure, Audit & Security, Approval Center) and live org stats.',
   },
   {
     label: 'Org Hierarchy',

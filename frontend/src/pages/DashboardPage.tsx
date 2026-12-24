@@ -664,7 +664,7 @@ function TeamDashboardView({ scope }: { scope: DashboardScope }) {
             <div style={{ padding: '20px', fontSize: 13, color: 'var(--risk)' }}>{error}</div>
           ) : !data || data.directReports.length === 0 ? (
             <div style={{ padding: '32px 20px', fontSize: 13, color: 'var(--txt-mut)' }}>
-              {isHr ? 'No employees found.' : 'No direct reports assigned. HR assigns them in Employee Master.'}
+              {isHr ? 'No employees found.' : 'No direct reports assigned. A Super Admin assigns them in User Management.'}
             </div>
           ) : (
             // Scroll treatment (vertical scroll capped to ~4 rows, sticky header, fixed table
@@ -841,7 +841,7 @@ export const HR_ADMIN_QUICK_ACTIONS: QuickActionItem[] = [
 
 export const SUPER_ADMIN_QUICK_ACTIONS: QuickActionItem[] = [
   { icon: Shield,      label: 'User Management',      sub: 'All users, roles & lifecycle', path: '/access',    color: 'var(--brand)' },
-  { icon: Layers,      label: 'Org Masters',          sub: 'Departments, locations, shifts', path: '/masters', color: '#8B5CF6' },
+  { icon: Layers,      label: 'Organization Structure', sub: 'Departments, locations, shifts', path: '/masters', color: '#8B5CF6' },
   { icon: ShieldCheck, label: 'Audit & Security',     sub: 'System-wide security events',  path: '/audit',     color: '#E0A93B' },
   { icon: CheckSquare, label: 'Approval Center',      sub: 'Company-wide pending queue',   path: '/approvals', color: '#2FB67C' },
 ];
