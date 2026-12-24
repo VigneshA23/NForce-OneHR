@@ -7,7 +7,7 @@ import { EditModal, EditField, SelectField, SearchableSelectField, FieldLabel, I
 export function SkillModal({ token, existing, listed, onClose, onSaved, onRequestSubmitted }: {
   token: string;
   existing: SkillEntry | null;
-  /** The employee's current skills. Adding one already in the list changes its level, so the message says so. */
+  /** The employee's current skills. Picking one of these in Add Skill offers to update its level instead. */
   listed?: SkillEntry[];
   onClose: () => void;
   onSaved: (s: SkillEntry) => void;
@@ -16,6 +16,8 @@ export function SkillModal({ token, existing, listed, onClose, onSaved, onReques
   onRequestSubmitted?: () => void;
 }) {
   const { showToast } = useToast();
+  // The entry being edited: `existing`, or one the employee tried to add again and chose to update.
+  const [editing, setEditing] = useState<SkillEntry | null>(existing);
   const [skills, setSkills] = useState<SkillMasterOption[]>([]);
   const [levels, setLevels] = useState<ProficiencyLevelOption[]>([]);
   const [loading, setLoading] = useState(true);
@@ -43,7 +45,13 @@ export function SkillModal({ token, existing, listed, onClose, onSaved, onReques
   }, [token]);
 
   const selectedLevel = levels.find(l => l.name === levelName);
-  const hasErrors = !skillId || !selectedLevel;
+  const alreadyListed = editing || !skillId ? undefined : listed?.find(s => s.skillId === skillId);
+  const hasErrors = !skillId || !selectedLevel || !!alreadyListed;
+
+  function editListed(entry: SkillEntry) {
+    setEditing(entry);
+    setLevelName(entry.proficiencyLevel);
+  }
 
   async function handleSave() {
     if (hasErrors) {
@@ -53,11 +61,11 @@ export function SkillModal({ token, existing, listed, onClose, onSaved, onReques
     setSaving(true);
     try {
       const payload = { skillId, proficiencyLevelId: selectedLevel!.id };
-      const saved = existing
-        ? await profileSkillsApi.update(token, existing.id, payload)
+      const saved = editing
+        ? await profileSkillsApi.update(token, editing.id, payload)
         : await profileSkillsApi.create(token, payload);
       onSaved(saved);
-      showToast('success', existing || listed?.some(s => s.id === saved.id) ? 'Skill updated' : 'Skill added');
+      showToast('success', editing ? 'Skill updated' : 'Skill added');
       onClose();
     } catch (e) {
       showToast('error', e instanceof Error ? e.message : 'Save failed');
@@ -113,7 +121,7 @@ export function SkillModal({ token, existing, listed, onClose, onSaved, onReques
   }
 
   return (
-    <EditModal title={existing ? 'Edit Skill' : 'Add Skill'} onClose={onClose} onSave={handleSave} saving={saving} saveDisabled={hasErrors || loading}>
+    <EditModal title={editing ? 'Edit Skill' : 'Add Skill'} onClose={onClose} onSave={handleSave} saving={saving} saveDisabled={hasErrors || loading}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <SearchableSelectField
           label="Skill"
@@ -131,7 +139,25 @@ export function SkillModal({ token, existing, listed, onClose, onSaved, onReques
             </button>
           )}
         />
-        <SelectField label="Proficiency Level" value={levelName} onChange={setLevelName} options={levels.map(l => l.name)} />
+        {alreadyListed ? (
+          <div role="status" style={{
+            display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '10px 12px', borderRadius: 8,
+            background: 'color-mix(in srgb, var(--warn) 10%, transparent)', border: '1px solid color-mix(in srgb, var(--warn) 30%, transparent)',
+            fontSize: 12.5, color: 'var(--txt)',
+          }}>
+            <span style={{ flex: '1 1 200px' }}>
+              <b>{alreadyListed.skillName}</b> is already in your skills at {alreadyListed.proficiencyLevel} level.
+            </span>
+            <button type="button" onClick={() => editListed(alreadyListed)} style={{
+              padding: '6px 12px', background: 'var(--brand)', border: 'none', borderRadius: 6,
+              fontSize: 12, fontWeight: 600, color: '#fff', cursor: 'pointer',
+            }}>
+              Update level
+            </button>
+          </div>
+        ) : (
+          <SelectField label="Proficiency Level" value={levelName} onChange={setLevelName} options={levels.map(l => l.name)} />
+        )}
       </div>
     </EditModal>
   );

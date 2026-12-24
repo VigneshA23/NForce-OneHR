@@ -126,6 +126,58 @@ class SkillRequestServiceTest {
         verifyNoInteractions(notificationService);
     }
 
+    private String refusedSubmit(String name) {
+        when(userRepository.findByEmail("employee@test.com"))
+                .thenReturn(Optional.of(User.builder().id(REQUESTER_ID).email("employee@test.com").build()));
+        CreateSkillRequestRequest req = new CreateSkillRequestRequest();
+        req.setName(name);
+        String message = assertThrows(IllegalArgumentException.class, () -> service.submit(req, "employee@test.com")).getMessage();
+        verify(skillRequestRepo, never()).save(any());
+        verifyNoInteractions(notificationService);
+        return message;
+    }
+
+    @Test
+    void submit_refusesASkillThatCanAlreadyBePicked() {
+        when(skillMasterRepo.findFirstByNameIgnoreCase("java"))
+                .thenReturn(Optional.of(SkillMaster.builder().id(UUID.randomUUID()).name("Java").active(true).build()));
+
+        assertEquals("\"java\" is already in the skill list. Search for it in Add Skill.", refusedSubmit(" java "));
+    }
+
+    @Test
+    void submit_refusesAnAlternateSpellingAndNamesTheListedSkill() {
+        SkillMaster listed = SkillMaster.builder().id(UUID.randomUUID()).name("JavaScript").active(true).build();
+        when(skillAliasRepo.findByNormalizedAlias("js"))
+                .thenReturn(Optional.of(SkillAlias.builder().skillId(listed.getId()).build()));
+        when(skillMasterRepo.findById(listed.getId())).thenReturn(Optional.of(listed));
+
+        assertEquals("\"JS\" is already in the skill list as \"JavaScript\". Search for it in Add Skill.", refusedSubmit("JS"));
+    }
+
+    @Test
+    void submit_refusesARepeatWhileTheFirstIsPending() {
+        when(skillRequestRepo.findByRequestedByUserIdOrderByCreatedAtDesc(REQUESTER_ID)).thenReturn(List.of(pendingRequest("Spring Boot")));
+
+        assertEquals("You have already requested \"spring boot\". HR has not decided yet.", refusedSubmit("spring  boot"));
+    }
+
+    @Test
+    void submit_allowsAnInactiveSkillAndOneThatWasRejectedBefore() {
+        when(userRepository.findByEmail("employee@test.com"))
+                .thenReturn(Optional.of(User.builder().id(REQUESTER_ID).email("employee@test.com").build()));
+        when(skillRequestRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(skillMasterRepo.findFirstByNameIgnoreCase("Cobol"))
+                .thenReturn(Optional.of(SkillMaster.builder().id(UUID.randomUUID()).name("Cobol").active(false).build()));
+        SkillRequest rejected = pendingRequest("Cobol");
+        rejected.setStatus("Rejected");
+        when(skillRequestRepo.findByRequestedByUserIdOrderByCreatedAtDesc(REQUESTER_ID)).thenReturn(List.of(rejected));
+        CreateSkillRequestRequest req = new CreateSkillRequestRequest();
+        req.setName("Cobol");
+
+        assertEquals("Cobol", service.submit(req, "employee@test.com").getName());
+    }
+
     @Test
     void approve_createsNewSkillAndAttachesToRequesterAtLowestActiveLevel() {
         SkillRequest request = pendingRequest("Kubernetes");

@@ -588,7 +588,7 @@ knowledge:
     module: skills
     pageId: my-skills
     actionId: skills.add
-    version: 2
+    version: 3
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Adding and updating your skills
     synonyms:
@@ -611,8 +611,10 @@ knowledge:
       3. Choose a Proficiency Level. By default the levels are Beginner, Intermediate, Advanced and Expert; your organisation can change them.
       4. Save.
 
-      To change a level or remove a skill, use the actions on the skill and choose Edit or Delete. Adding a skill you already have updates its level
-      instead of adding it twice.
+      To change a level or remove a skill, use the actions on the skill and choose Edit or Delete.
+
+      A skill can be listed only once. If you pick one you already have in Add Skill, the window says so and shows its current level. Click Update
+      level there to change it.
 
       If the skill is not in the list, use "Can't find your skill? Request it" in the same window.
 
@@ -631,7 +633,7 @@ knowledge:
     module: skills
     pageId: my-skills
     actionId: skills.request-new
-    version: 2
+    version: 3
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Requesting a skill that is not in the list
     synonyms:
@@ -650,6 +652,9 @@ knowledge:
       3. In "Request a New Skill" enter the Skill Name (up to 100 characters). Category and Note are optional; the note is a good place to say why you
          need it.
       4. Save. HR Admins are notified.
+
+      The request is refused when the skill is already in the list, including under another spelling the company has recorded: search for it in Add
+      Skill instead. It is also refused when you already have a pending request for the same skill.
 
       Follow it under "My Skill Requests" on the same card:
       - Pending: HR has not decided.

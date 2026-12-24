@@ -49,9 +49,11 @@ public class SkillRequestService {
     @Transactional
     public SkillRequestResponse submit(CreateSkillRequestRequest req, String actorEmail) {
         User actor = requireUser(actorEmail);
+        String name = requireName(req.getName());
+        assertWorthRequesting(name, actor.getId());
         SkillRequest request = SkillRequest.builder()
                 .requestedByUserId(actor.getId())
-                .name(requireName(req.getName()))
+                .name(name)
                 .category(blankToNull(req.getCategory()))
                 .note(blankToNull(req.getNote()))
                 .build();
@@ -122,11 +124,35 @@ public class SkillRequestService {
 
     // ── Helpers ──
 
-    /** Approving a name that is already on the list (or a known alternate spelling) would create a duplicate. */
-    private void assertNotListedYet(String name) {
-        SkillMaster existing = skillMasterRepo.findFirstByNameIgnoreCase(name)
+    /** The skill on the list under this name or a known alternate spelling, active or not; null when there is none. */
+    private SkillMaster findListed(String name) {
+        return skillMasterRepo.findFirstByNameIgnoreCase(name)
                 .or(() -> skillAliasRepo.findByNormalizedAlias(SkillTextNormalizer.normalize(name)).flatMap(a -> skillMasterRepo.findById(a.getSkillId())))
                 .orElse(null);
+    }
+
+    /**
+     * Refuses a request HR could only map or reject: the skill can already be picked, or this employee is already
+     * waiting for it. An inactive skill may be requested, because the employee cannot pick it.
+     */
+    private void assertWorthRequesting(String name, UUID requesterId) {
+        SkillMaster existing = findListed(name);
+        if (existing != null && existing.isActive()) {
+            throw new IllegalArgumentException(inTheList(name, existing.getName()) + ". Search for it in Add Skill.");
+        }
+        String normalized = SkillTextNormalizer.normalize(name);
+        boolean waiting = skillRequestRepo.findByRequestedByUserIdOrderByCreatedAtDesc(requesterId).stream()
+                .anyMatch(r -> "Pending".equals(r.getStatus())
+                        && (r.getName().equalsIgnoreCase(name)
+                            || !normalized.isEmpty() && SkillTextNormalizer.normalize(r.getName()).equals(normalized)));
+        if (waiting) {
+            throw new IllegalArgumentException("You have already requested \"" + name + "\". HR has not decided yet.");
+        }
+    }
+
+    /** Approving a name that is already on the list (or a known alternate spelling) would create a duplicate. */
+    private void assertNotListedYet(String name) {
+        SkillMaster existing = findListed(name);
         if (existing == null) return;
         if (!existing.isActive()) {
             throw new IllegalStateException("\"" + existing.getName() + "\" is already in the skill list but is inactive. Reactivate it, then use Map to existing.");
@@ -135,8 +161,11 @@ public class SkillRequestService {
     }
 
     private static String alreadyListed(String requested, String existing) {
-        return "\"" + requested + "\" is already in the skill list" + (existing.equalsIgnoreCase(requested) ? "" : " as \"" + existing + "\"")
-                + ". Use Map to existing to add it to the employee.";
+        return inTheList(requested, existing) + ". Use Map to existing to add it to the employee.";
+    }
+
+    private static String inTheList(String requested, String existing) {
+        return "\"" + requested + "\" is already in the skill list" + (existing.equalsIgnoreCase(requested) ? "" : " as \"" + existing + "\"");
     }
 
     /** A bench/opportunity skill of the same name that had no counterpart until now is linked to this one. */
@@ -213,7 +242,7 @@ public class SkillRequestService {
     }
 
     private static String requireName(String raw) {
-        String name = raw == null ? "" : raw.trim();
+        String name = raw == null ? "" : raw.trim().replaceAll("\\s+", " ");
         if (name.isEmpty()) throw new IllegalArgumentException("Skill name is required");
         if (name.length() > 100) throw new IllegalArgumentException("Skill name must be at most 100 characters");
         return name;
