@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage, type StateStorage } from 'zustand/middleware';
 import type { AccessCatalogue, MyPermissionsResponse } from '../api/me';
+import { forgetConversation } from '../lib/ai/savedConversation';
 
 export interface AuthUser {
   email: string;
@@ -67,6 +68,7 @@ export const useAuthStore = create<AuthState>()(
       accessCatalogue: null,
       setAuth: (token, user, remember) => {
         if (remember !== undefined) remembered = remember; // must flip before set() — persist writes synchronously
+        if (remember !== undefined) forgetConversation(); // a fresh sign-in starts a fresh chat
         set({ token, user });
       },
       setPermissions: (permissions) => set({ permissions }),
@@ -75,6 +77,7 @@ export const useAuthStore = create<AuthState>()(
       // also what ends a remembered session.
       clearAuth: () => {
         remembered = false;
+        forgetConversation();
         try { localStorage.removeItem(STORE_NAME); } catch { /* storage unavailable */ }
         set({ token: null, user: null, permissions: null, accessCatalogue: null });
       },

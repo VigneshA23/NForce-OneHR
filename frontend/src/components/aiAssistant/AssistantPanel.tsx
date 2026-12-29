@@ -7,6 +7,7 @@ import { myCompliance } from '../../api/documents';
 import { useAuthStore } from '../../store/authStore';
 import { useAccessibilityPrefs } from '../../lib/accessibilityPrefs';
 import { resolvePageTarget } from '../../lib/ai/pageTargets';
+import { saveConversationId, savedConversationId } from '../../lib/ai/savedConversation';
 import { accessReady, visibleNavItems } from '../../lib/access';
 import { AssistantEmptyState, MessageList } from './MessageList';
 import {
@@ -89,11 +90,24 @@ export function AssistantPanel({ onClose, currentPageId, unreadCount = 0 }: Assi
   const navigate = useNavigate();
   const { reduceAnimations } = useAccessibilityPrefs();
 
-  const [state, dispatch] = useReducer(assistantReducer, initialAssistantState);
+  const email = useAuthStore((s) => s.user?.email);
+  // Starts on the conversation this person last had, so closing or refreshing does not lose it.
+  const [state, dispatch] = useReducer(assistantReducer, initialAssistantState,
+    (initial) => ({ ...initial, conversationId: savedConversationId(email) }));
   const [draft, setDraft] = useState('');
   // Fetched once per mount purely to surface on the welcome screen; failures are silent since
   // "For You" is a nice-to-have summary, not something worth an error banner over.
   const [pendingPolicies, setPendingPolicies] = useState(0);
+
+  useEffect(() => {
+    const id = savedConversationId(email);
+    if (!token || !id) return;
+    let cancelled = false;
+    assistantApi.fetchConversation(token, id)
+      .then((messages) => { if (!cancelled) dispatch({ type: 'RESTORE', conversationId: id, messages }); })
+      .catch(() => { /* history unavailable: the chat simply opens empty */ });
+    return () => { cancelled = true; };
+  }, [token, email]);
 
   useEffect(() => {
     if (!token) return;
@@ -104,7 +118,7 @@ export function AssistantPanel({ onClose, currentPageId, unreadCount = 0 }: Assi
 
   // Undragged by default - the panel opens at its usual bottom-right spot (panelStyle) and only
   // moves once the user actually drags the header. Session-only, matching the rest of this
-  // component's state: the panel unmounts on close, so there is nothing to persist across reopens.
+  // component's layout: the position resets on each reopen.
   const [position, setPosition] = useState<Position | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
@@ -201,6 +215,8 @@ export function AssistantPanel({ onClose, currentPageId, unreadCount = 0 }: Assi
         conversationId: state.conversationId,
         currentPageId,
       });
+      // Saved here so it is kept even if the panel was closed while the answer was on its way.
+      saveConversationId(email, response.conversationId);
       dispatch({ type: 'ANSWER', pendingId, response });
     } catch (e) {
       // Deliberately not a toast. The failure belongs next to the question that caused it, and a
@@ -209,7 +225,7 @@ export function AssistantPanel({ onClose, currentPageId, unreadCount = 0 }: Assi
       // keeps its existing generic message. No automatic retry is scheduled either way.
       dispatch({ type: 'FAIL', pendingId, message: describeSendFailure(e) });
     }
-  }, [token, state.sending, state.conversationId, currentPageId]);
+  }, [token, email, state.sending, state.conversationId, currentPageId]);
 
   const clear = useCallback(async () => {
     dispatch({ type: 'CLEAR' });
@@ -226,9 +242,8 @@ export function AssistantPanel({ onClose, currentPageId, unreadCount = 0 }: Assi
     const target = resolvePageTarget(pageId, role, visibleItems);
     if (!target) return;
     // Deliberately does not close the panel - Shell (and the panel, once open) already survives
-    // ordinary navigation untouched, so the conversation should too. Only the X button and the
-    // reset button end the session; navigating away and back should find the chat exactly as it
-    // was left.
+    // ordinary navigation untouched, so the conversation should too. Only the reset button or
+    // signing out clears it; closing or refreshing reloads it from the server.
     navigate(target.route);
   }, [role, visibleItems, navigate]);
 
