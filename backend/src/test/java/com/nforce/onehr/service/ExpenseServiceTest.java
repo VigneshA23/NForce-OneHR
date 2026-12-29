@@ -3,6 +3,7 @@ package com.nforce.onehr.service;
 import com.nforce.onehr.config.AttendanceProperties;
 import com.nforce.onehr.dto.expense.ExpenseClaimResponse;
 import com.nforce.onehr.dto.expense.SubmitExpenseClaimRequest;
+import com.nforce.onehr.entity.Employee;
 import com.nforce.onehr.entity.EmployeeManagerHistory;
 import com.nforce.onehr.entity.ExpenseCategory;
 import com.nforce.onehr.entity.ExpenseClaim;
@@ -161,6 +162,48 @@ class ExpenseServiceTest {
         assertEquals("SUBMITTED", res.getStatus());
         assertEquals(today, res.getExpenseDate());
         verify(claimRepo, times(1)).save(any(ExpenseClaim.class));
+    }
+
+    @Test
+    void submit_expenseDateBeforeJoiningDate_throwsIllegalArgumentException() {
+        LocalDate joined = LocalDate.now(ZoneId.of("Asia/Kolkata")).minusDays(10);
+        when(userRepo.findByEmail(actorEmail)).thenReturn(Optional.of(employeeUser));
+        when(categoryRepo.findById(1)).thenReturn(Optional.of(category));
+        when(employeeRepo.findById(employeeUser.getId()))
+                .thenReturn(Optional.of(Employee.builder().joiningDate(joined).build()));
+
+        SubmitExpenseClaimRequest req = new SubmitExpenseClaimRequest();
+        req.setCategoryId(1);
+        req.setAmount(new BigDecimal("50.00"));
+        req.setExpenseDate(joined.minusDays(1));
+        req.setBusinessPurpose("Travel before joining");
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> expenseService.submit(req, actorEmail));
+        assertTrue(ex.getMessage().startsWith("Expense date cannot be before your joining date"), ex.getMessage());
+        verify(claimRepo, never()).save(any());
+    }
+
+    @Test
+    void submit_expenseDateOnJoiningDate_succeeds() {
+        LocalDate joined = LocalDate.now(ZoneId.of("Asia/Kolkata")).minusDays(10);
+        when(userRepo.findByEmail(actorEmail)).thenReturn(Optional.of(employeeUser));
+        when(categoryRepo.findById(1)).thenReturn(Optional.of(category));
+        when(employeeRepo.findById(employeeUser.getId()))
+                .thenReturn(Optional.of(Employee.builder().joiningDate(joined).build()));
+        when(claimRepo.save(any(ExpenseClaim.class))).thenAnswer(inv -> {
+            ExpenseClaim c = inv.getArgument(0);
+            c.setId(UUID.randomUUID());
+            return c;
+        });
+
+        SubmitExpenseClaimRequest req = new SubmitExpenseClaimRequest();
+        req.setCategoryId(1);
+        req.setAmount(new BigDecimal("50.00"));
+        req.setExpenseDate(joined);
+        req.setBusinessPurpose("First day travel");
+
+        assertEquals("SUBMITTED", expenseService.submit(req, actorEmail).getStatus());
     }
 
     // ── Workflow Studio: regression — no active rule ─────────

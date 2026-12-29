@@ -261,6 +261,7 @@ public class ApprovalCenterService {
                 .createdAt(r.getCreatedAt())
                 .requestedCategoryName(r.getCategoryName())
                 .assetRequestReason(r.getReason())
+                .requiredByDate(r.getRequiredByDate())
                 .assetRequestStatus(r.getStatus())
                 .build();
     }

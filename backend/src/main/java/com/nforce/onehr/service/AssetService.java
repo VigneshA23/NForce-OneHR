@@ -12,6 +12,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -25,6 +27,8 @@ public class AssetService {
     private static final String EDIT_ALL = "assets:EDIT:ALL";
     private static final String APPROVE_ALL = "assets:APPROVE:ALL";
     private static final String APPROVE_TEAM = "assets:APPROVE:TEAM";
+
+    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH);
 
     private final AssetRepository assetRepo;
     private final AssetCategoryRepository categoryRepo;
@@ -93,6 +97,13 @@ public class AssetService {
         User actor = requireActor(actorEmail);
         AssetCategory category = categoryRepo.findById(req.getCategoryId())
                 .orElseThrow(() -> new IllegalArgumentException("Unknown asset category"));
+
+        // Nothing can be needed before the employee joined. Same rule as expense claims, overtime and regularization.
+        LocalDate joiningDate = employeeRepo.findById(actor.getId()).map(Employee::getJoiningDate).orElse(null);
+        if (req.getRequiredByDate() != null && joiningDate != null && req.getRequiredByDate().isBefore(joiningDate)) {
+            throw new IllegalArgumentException(
+                    "Required By date cannot be before your joining date (" + joiningDate.format(DAY) + ")");
+        }
 
         AssetRequest entity = AssetRequest.builder()
                 .employeeUserId(actor.getId())

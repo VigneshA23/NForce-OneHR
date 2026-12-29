@@ -121,6 +121,7 @@ public class ApprovalItemDto {
     // ── Asset Request ─────────────────────────────────────
     private String requestedCategoryName;
     private String assetRequestReason;
+    private LocalDate requiredByDate; // optional; null when the employee left it blank
     private String assetRequestStatus; // PENDING | APPROVED — drives Approval Center button set
 
     // ── Profile change (employee bank / government-ID edit) — identifier-like values arrive masked;

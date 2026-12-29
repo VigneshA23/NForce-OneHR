@@ -14,7 +14,7 @@ knowledge:
     module: assets
     pageId: assets
     actionId: asset.request
-    version: 2
+    version: 3
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Requesting a company asset
     synonyms:
@@ -30,7 +30,7 @@ knowledge:
       1. Open Assets & Expenses in the sidebar, under Employee Services.
       2. Open the My Asset Requests tab and choose Request Asset.
       3. Pick the Category, such as laptop or monitor. The list is set by your organisation.
-      4. Enter the Reason. Required By is optional.
+      4. Enter the Reason. Required By is optional, but it cannot be a date before your joining date.
       5. Choose Submit Request.
 
       You can do the same from My Profile > Assets with + New Asset Request.
@@ -53,7 +53,7 @@ knowledge:
     module: assets
     pageId: assets
     actionId: asset.track-request
-    version: 2
+    version: 3
     audience: [EMPLOYEE]
     title: Tracking or withdrawing an asset request
     synonyms:
@@ -80,7 +80,7 @@ knowledge:
       Approved but nothing received? Approval does not reserve an item. HR needs a free asset in the category
       you asked for. If it is taking long, contact HR.
 
-      To withdraw a request, open My Asset Requests in either place and choose Withdraw on the row. You can do
+      To withdraw a request, open My Asset Requests in either place and choose Withdraw on the row, then confirm. You can do
       this while it is PENDING or APPROVED. Once it is FULFILLED, hand the item back to HR instead.
 
       HR can also reject a request that was already approved, for example when it is no longer needed. You are
@@ -133,7 +133,7 @@ knowledge:
     module: assets
     pageId: assets
     actionId: expense.submit
-    version: 2
+    version: 3
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Submitting an expense claim
     synonyms:
@@ -157,7 +157,7 @@ knowledge:
 
       Rules:
       - The amount must be above zero, in rupees.
-      - The date cannot be in the future or more than a year ago.
+      - The date cannot be in the future, more than a year ago, or before your joining date.
       - A receipt is needed when the amount is above the limit set for that category. The form tells you when
         it is. Below that it is optional, but it helps the approver.
       - One claim holds one expense and one file. Submit separate claims for separate bills, or combine the
@@ -226,7 +226,7 @@ knowledge:
     type: FAQ
     module: assets
     pageId: assets
-    version: 2
+    version: 3
     audience: [EMPLOYEE]
     title: Correcting, cancelling or resubmitting an expense claim
     synonyms:
@@ -254,7 +254,7 @@ knowledge:
 
       Common reasons a new claim is refused:
       - The amount is above the category's limit for claims without a receipt, and no receipt is attached.
-      - The expense date is in the future or more than a year old.
+      - The expense date is in the future, more than a year old, or before your joining date.
       - It goes above the category's daily limit for that expense date.
       - A required field is empty.
 
@@ -307,7 +307,7 @@ knowledge:
     module: assets
     pageId: approvals
     actionId: asset.approve
-    version: 2
+    version: 3
     audience: [MANAGER, HR, ADMIN]
     title: Approving or rejecting asset requests
     synonyms:
@@ -319,7 +319,8 @@ knowledge:
       - approve equipment request
     body: |
       1. Open the Approval Center and choose the asset request.
-      2. Check the category and the reason.
+      2. Check the category, the reason and the Required By date. The Requested Dates column shows the Required By
+         date the employee chose, or nothing if they left it blank. The Submitted column shows when they sent it.
       3. Choose Approve, or Reject with a reason. The reason is required in the Approval Center.
 
       Managers can also decide from the requests shown on My Team.

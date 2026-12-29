@@ -398,4 +398,49 @@ class AssetServiceTest {
 
         verify(notificationService).send(eq(newHolder), eq("ASSET_ASSIGNED"), any(), any(), any());
     }
+
+    // ── Required By date against joining date ────────────
+
+    @Test
+    void submitRequest_requiredByBeforeJoiningDate_isRefused() {
+        java.time.LocalDate joined = java.time.LocalDate.of(2026, 3, 10);
+        stubRequester(joined);
+
+        IllegalArgumentException ex = org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> assetService.submitRequest(requestNeededBy(joined.minusDays(1)), "new@x.com"));
+
+        org.junit.jupiter.api.Assertions.assertEquals(
+                "Required By date cannot be before your joining date (10 Mar 2026)", ex.getMessage());
+        org.mockito.Mockito.verify(requestRepo, org.mockito.Mockito.never()).save(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void submitRequest_requiredByOnJoiningDateOrBlank_isSaved() {
+        java.time.LocalDate joined = java.time.LocalDate.of(2026, 3, 10);
+        stubRequester(joined);
+        org.mockito.Mockito.when(requestRepo.save(org.mockito.ArgumentMatchers.any())).thenAnswer(i -> i.getArgument(0));
+
+        org.junit.jupiter.api.Assertions.assertEquals(joined,
+                assetService.submitRequest(requestNeededBy(joined), "new@x.com").getRequiredByDate());
+        org.junit.jupiter.api.Assertions.assertNull(
+                assetService.submitRequest(requestNeededBy(null), "new@x.com").getRequiredByDate());
+    }
+
+    private void stubRequester(java.time.LocalDate joined) {
+        UUID id = UUID.randomUUID();
+        org.mockito.Mockito.when(userRepo.findByEmail("new@x.com"))
+                .thenReturn(java.util.Optional.of(com.nforce.onehr.entity.User.builder().id(id).email("new@x.com").build()));
+        org.mockito.Mockito.when(categoryRepo.findById(1))
+                .thenReturn(java.util.Optional.of(com.nforce.onehr.entity.AssetCategory.builder().id(1).name("Laptop").build()));
+        org.mockito.Mockito.when(employeeRepo.findById(id)).thenReturn(java.util.Optional.of(
+                com.nforce.onehr.entity.Employee.builder().fullName("New Joiner").joiningDate(joined).build()));
+    }
+
+    private static com.nforce.onehr.dto.asset.SubmitAssetRequestRequest requestNeededBy(java.time.LocalDate date) {
+        com.nforce.onehr.dto.asset.SubmitAssetRequestRequest req = new com.nforce.onehr.dto.asset.SubmitAssetRequestRequest();
+        req.setCategoryId(1);
+        req.setReason("Laptop");
+        req.setRequiredByDate(date);
+        return req;
+    }
 }

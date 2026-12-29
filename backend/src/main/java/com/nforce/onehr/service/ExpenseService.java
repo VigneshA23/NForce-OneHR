@@ -104,6 +104,13 @@ public class ExpenseService {
             throw new IllegalArgumentException("Expense date is too old. It must be on or after " + oldest.format(DAY));
         }
 
+        // Nothing can be claimed for a date before the employee joined. Same rule as overtime and regularization.
+        LocalDate joiningDate = employeeRepo.findById(actor.getId()).map(Employee::getJoiningDate).orElse(null);
+        if (req.getExpenseDate() != null && joiningDate != null && req.getExpenseDate().isBefore(joiningDate)) {
+            throw new IllegalArgumentException(
+                    "Expense date cannot be before your joining date (" + joiningDate.format(DAY) + ")");
+        }
+
         // Server-side receipt requirement check — mirrors the frontend's live validation
         boolean receiptRequired = req.getAmount().compareTo(category.getRequiresReceiptAbove()) > 0;
         if (receiptRequired && (req.getReceiptUrl() == null || req.getReceiptUrl().isBlank())) {

@@ -32,6 +32,7 @@ import {
   type ExpenseTileManager,
 } from '../api/expenses';
 import { employeesApi } from '../api/employees';
+import { profileApi } from '../api/profile';
 import { ReceiptViewerModal } from '../components/expenses/ReceiptViewerModal';
 import {
   panelStyle, thStyle, tdStyle, inputStyle, labelStyle, overlayStyle, modalStyle,
@@ -40,6 +41,7 @@ import {
 } from './assets/shared';
 import { useEmployeeAssetsData } from './assets/useEmployeeAssetsData';
 import { RequestAssetModal } from './assets/RequestAssetModal';
+import { WithdrawRequestDialog } from './assets/WithdrawRequestDialog';
 import { BulkAddAssetsModal } from './assets/BulkAddAssetsModal';
 
 export function todayIsoDate(): string {
@@ -66,6 +68,11 @@ export function minExpenseIsoDate(todayStr: string = todayIsoDate()): string {
 export function isExpenseDateTooOld(dateStr: string, todayStr: string = todayIsoDate()): boolean {
   if (!dateStr) return false;
   return !/^\d{4}-\d{2}-\d{2}$/.test(dateStr) || dateStr < minExpenseIsoDate(todayStr);
+}
+
+export function isExpenseDateBeforeJoining(dateStr: string, joiningDate: string | null): boolean {
+  if (!dateStr || !joiningDate) return false;
+  return dateStr < joiningDate;
 }
 
 // ══════════════════════════════════════════════════════════
@@ -105,11 +112,9 @@ function EmployeeView({ token }: { token: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
-  const [withdrawing, setWithdrawing] = useState<number | null>(null);
+  const [withdrawTarget, setWithdrawTarget] = useState<AssetRequestResponse | null>(null);
 
   async function handleWithdraw(r: AssetRequestResponse) {
-    if (!window.confirm(`Withdraw your ${r.categoryName} request?`)) return;
-    setWithdrawing(r.id);
     try {
       const updated = await assetsApi.withdrawRequest(r.id, token);
       setRequests(prev => prev.map(x => x.id === updated.id ? updated : x));
@@ -117,8 +122,6 @@ function EmployeeView({ token }: { token: string }) {
       showToast('success', 'Request withdrawn');
     } catch (e) {
       showToast('error', e instanceof Error ? e.message : 'Withdraw failed');
-    } finally {
-      setWithdrawing(null);
     }
   }
 
@@ -256,8 +259,8 @@ function EmployeeView({ token }: { token: string }) {
                       </td>
                       <td style={{ ...tdStyle, padding: '8px 12px' }}>
                         {canWithdrawAssetRequest(r.status) && (
-                          <button type="button" className="nf-act-btn" disabled={withdrawing === r.id} onClick={() => handleWithdraw(r)}>
-                            {withdrawing === r.id ? 'Withdrawing…' : 'Withdraw'}
+                          <button type="button" className="nf-act-btn" onClick={() => setWithdrawTarget(r)}>
+                            Withdraw
                           </button>
                         )}
                       </td>
@@ -366,6 +369,14 @@ function EmployeeView({ token }: { token: string }) {
         </div>
       )}
 
+      {withdrawTarget && (
+        <WithdrawRequestDialog
+          request={withdrawTarget}
+          onConfirm={() => handleWithdraw(withdrawTarget)}
+          onClose={() => setWithdrawTarget(null)}
+        />
+      )}
+
       {showRequestModal && (
         <RequestAssetModal
           categories={categories}
@@ -404,6 +415,12 @@ export function SubmitExpenseModal({ categories: propCategories, token, onClose,
   const [submitting, setSubmitting] = useState(false);
   const [localCats, setLocalCats] = useState<ExpenseCategory[]>([]);
   const { showToast } = useToast();
+  const [joiningDate, setJoiningDate] = useState<string | null>(null);
+
+  // Only narrows the date picker; the server enforces the rule if this fails.
+  useEffect(() => {
+    profileApi.get(token).then(p => setJoiningDate(p.joiningDate)).catch(() => {});
+  }, [token]);
 
   // Self-fetch as fallback when parent state hasn't propagated yet
   useEffect(() => {
@@ -420,11 +437,17 @@ export function SubmitExpenseModal({ categories: propCategories, token, onClose,
   const isFutureDate = isExpenseDateInFuture(expenseDate, maxDate);
   const minDate = minExpenseIsoDate(maxDate);
   const isTooOld = isExpenseDateTooOld(expenseDate, maxDate);
+  const isBeforeJoining = isExpenseDateBeforeJoining(expenseDate, joiningDate);
+  const earliestDate = joiningDate && joiningDate > minDate ? joiningDate : minDate;
 
   async function submit() {
     if (!categoryId || !amount || !expenseDate || !businessPurpose.trim()) return;
     if (isFutureDate) {
       showToast('error', 'Expense date cannot be in the future');
+      return;
+    }
+    if (isBeforeJoining) {
+      showToast('error', `Expense date cannot be before your joining date (${fmtDate(joiningDate!)})`);
       return;
     }
     if (isTooOld) {
@@ -467,13 +490,13 @@ export function SubmitExpenseModal({ categories: propCategories, token, onClose,
         <label style={labelStyle}>Expense Date *</label>
         <input
           type="date"
-          min={minDate}
+          min={earliestDate}
           max={maxDate}
           value={expenseDate}
           onChange={e => setExpenseDate(e.target.value)}
           style={{
             ...inputStyle,
-            borderColor: isFutureDate || isTooOld ? '#E4373D' : undefined,
+            borderColor: isFutureDate || isTooOld || isBeforeJoining ? '#E4373D' : undefined,
           }}
         />
         {isFutureDate && (
@@ -481,7 +504,12 @@ export function SubmitExpenseModal({ categories: propCategories, token, onClose,
             Expense date cannot be in the future.
           </div>
         )}
-        {isTooOld && (
+        {isBeforeJoining && (
+          <div style={{ fontSize: 11, color: '#E4373D', marginTop: 4 }}>
+            Expense date cannot be before your joining date ({fmtDate(joiningDate!)}).
+          </div>
+        )}
+        {isTooOld && !isBeforeJoining && (
           <div style={{ fontSize: 11, color: '#E4373D', marginTop: 4 }}>
             Expense date must be on or after {fmtDate(minDate)}.
           </div>
@@ -502,7 +530,7 @@ export function SubmitExpenseModal({ categories: propCategories, token, onClose,
       </FormRow>
       <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
         <BtnGhost onClick={onClose}>Cancel</BtnGhost>
-        <BtnPrimary onClick={submit} disabled={!categoryId || !amount || !expenseDate || isFutureDate || isTooOld || !businessPurpose.trim() || (receiptRequired && !receiptFile) || submitting}>{submitting ? 'Submitting…' : 'Submit Claim'}</BtnPrimary>
+        <BtnPrimary onClick={submit} disabled={!categoryId || !amount || !expenseDate || isFutureDate || isTooOld || isBeforeJoining || !businessPurpose.trim() || (receiptRequired && !receiptFile) || submitting}>{submitting ? 'Submitting…' : 'Submit Claim'}</BtnPrimary>
       </div>
     </Modal>
   );
