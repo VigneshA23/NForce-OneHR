@@ -163,6 +163,7 @@ public class OpportunityService {
         allocationReq.setEndDate(req.endDate());
         allocationReq.setConfirm(req.confirm());
         allocationReq.setSkipNotification(true); // the employee is told below, once, about the assignment
+        allocationReq.setSkipBenchEnd(true); // ended below, whatever the allocation's dates are
         ProjectAllocationResponse allocation = allocationService.allocate(actorEmail, allocationReq);
         if (allocation.getId() == null) {
             // Over 100% and not confirmed: nothing was allocated, so bench and the opportunity stay as they are.

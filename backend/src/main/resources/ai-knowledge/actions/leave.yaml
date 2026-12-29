@@ -12,7 +12,7 @@ knowledge:
     module: leave
     pageId: leave
     actionId: leave.apply
-    version: 4
+    version: 5
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Applying for leave
     synonyms:
@@ -58,6 +58,8 @@ knowledge:
 
       If your balance does not cover all the days, the form can offer to raise two requests instead.
       If the form refuses the request, the message names the rule that blocked it.
+      You cannot apply for leave that ends after your last working day: "Your last working day is ..., so you can't apply for leave
+      after it."
 
       The assistant cannot submit leave for you.
 

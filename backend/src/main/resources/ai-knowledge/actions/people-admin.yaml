@@ -558,7 +558,7 @@ knowledge:
     module: users
     pageId: access
     actionId: users.edit
-    version: 3
+    version: 4
     audience: [ADMIN]
     title: Editing a user in User Management
     synonyms:
@@ -587,6 +587,8 @@ knowledge:
         profile.
 
       What happens on saving:
+      - A new full name also updates the First, Middle and Last Name on the person's profile: the first word is the first name,
+        the last word the last name and anything between the middle name.
       - Any change except the joining date signs the person out at once. They sign in again with the
         same password.
       - A new company email becomes the sign-in name immediately. A notice goes to the new address.
@@ -594,6 +596,8 @@ knowledge:
         value, for example role, designation, department, reporting manager or shift. Editing your own
         account sends none.
       - Granting high-sensitivity access asks you to confirm and give a reason.
+
+      The role of someone who has left the company cannot be changed.
 
       Rules for the manager: a person cannot be their own manager, and a choice that would create a
       circular reporting chain is refused.
@@ -656,7 +660,7 @@ knowledge:
     module: users
     pageId: access
     actionId: users.assign-role
-    version: 2
+    version: 3
     audience: [ADMIN]
     title: Changing a user's role
     synonyms:
@@ -685,6 +689,7 @@ knowledge:
         change". Give a reason of 10 to 500 characters. Cancelling saves nothing.
 
       What is refused:
+      - Changing the role of someone who has left the company (their last working day has passed).
       - Your own roles: "You cannot change your own roles. Ask another administrator to do this."
       - Taking the Super Admin role away from the last active Super Admin.
       - Giving a role that carries access you do not have yourself.
@@ -830,7 +835,7 @@ knowledge:
     module: people
     pageId: employees
     actionId: employees.edit
-    version: 3
+    version: 4
     audience: [HR, ADMIN]
     title: Editing a record in Employee Master
     synonyms:
@@ -852,7 +857,7 @@ knowledge:
       2. Change full name, business unit, department, designation, employment type or work mode.
       3. Save.
 
-      The person is not signed out. They get one "Your profile was updated" notification that lists every
+      A new full name also updates the First, Middle and Last Name on their profile. The person is not signed out. They get one "Your profile was updated" notification that lists every
       change with its new value. Saving without a change, or editing your own record, sends none.
 
       What you cannot do here:

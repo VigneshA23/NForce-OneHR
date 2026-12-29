@@ -126,6 +126,16 @@ export default function ProjectAllocationsPage() {
 
   useEffect(load, [token]);
 
+  // Who is on which project changes after allocating here and in the Allocations tab: refresh quietly, so the
+  // page doesn't flash back to "Loading" and lose the results table.
+  function refreshEmployees() {
+    projectAllocationsApi.employees(token)
+      .then(emps => setEmployees(emps.filter(e => e.active)))
+      .catch(() => {});
+  }
+
+  useEffect(() => { if (tab === 'allocate' && !loading) refreshEmployees(); }, [tab]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const filteredEmployees = useMemo(() => {
     const q = employeeSearch.trim().toLowerCase();
     if (!q) return employees;
@@ -145,6 +155,19 @@ export default function ProjectAllocationsPage() {
     const today = new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD, local
     return projects.filter(p => p.status === 'ACTIVE' && (!p.endDate || p.endDate >= today));
   }, [projects]);
+
+  // A project anyone ticked is already on is not offered again.
+  const selectedEmployees = useMemo(() => employees.filter(e => selected.has(e.userId)), [employees, selected]);
+  const openProjects = useMemo(() => {
+    const taken = new Set(selectedEmployees.flatMap(e => e.assignedProjectIds ?? []));
+    return activeProjects.filter(p => !taken.has(p.id));
+  }, [activeProjects, selectedEmployees]);
+  useEffect(() => {
+    if (projectId && !openProjects.some(p => p.id === projectId)) setProjectId('');
+  }, [openProjects, projectId]);
+
+  // Nobody can be allocated before joining, so the latest joiner ticked sets the earliest start date.
+  const earliestStart = selectedEmployees.reduce((max, e) => (e.joiningDate > max ? e.joiningDate : max), '');
 
   function handleProjectSaved(saved: ProjectRecord) {
     setProjects(prev => {
@@ -173,6 +196,7 @@ export default function ProjectAllocationsPage() {
       });
       setResults(res.results);
       setLastRequest({ projectId, capacityPercent, startDate, endDate });
+      refreshEmployees();
     } catch (e) {
       setFormError(e instanceof Error ? e.message : 'Bulk allocation failed');
     } finally {
@@ -189,6 +213,7 @@ export default function ProjectAllocationsPage() {
       const res = await projectAllocationsApi.bulkAllocate(token, { ...lastRequest, employeeIds: warned, confirm: true });
       const byId = new Map(res.results.map(r => [r.employeeId, r]));
       setResults(prev => prev?.map(r => byId.get(r.employeeId) ?? r) ?? null);
+      refreshEmployees();
     } catch (e) {
       setFormError(e instanceof Error ? e.message : 'Allocation failed');
     } finally {
@@ -287,9 +312,9 @@ export default function ProjectAllocationsPage() {
               <label>Project</label>
               <select value={projectId} onChange={e => setProjectId(e.target.value)} className="nf-pa-input">
                 <option value="">Select a project</option>
-                {activeProjects.map(p => <option key={p.id} value={p.id}>{p.code} · {p.name}</option>)}
+                {openProjects.map(p => <option key={p.id} value={p.id}>{p.code} · {p.name}</option>)}
               </select>
-              <small>Only active projects are listed. Add or edit projects in the Projects tab.</small>
+              <small>Only active projects that the selected employees are not already on are listed. Add or edit projects in the Projects tab.</small>
             </div>
 
             <div className="nf-pa-field">
@@ -307,11 +332,11 @@ export default function ProjectAllocationsPage() {
             <div className="nf-pa-two">
               <div className="nf-pa-field">
                 <label>Start Date</label>
-                <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} className="nf-pa-input" />
+                <input type="date" min={earliestStart || undefined} value={startDate} onChange={e => setStartDate(e.target.value)} className="nf-pa-input" />
               </div>
               <div className="nf-pa-field">
                 <label>End Date</label>
-                <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)} className="nf-pa-input" />
+                <input type="date" min={startDate || earliestStart || undefined} value={endDate} onChange={e => setEndDate(e.target.value)} className="nf-pa-input" />
               </div>
             </div>
 

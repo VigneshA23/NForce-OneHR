@@ -36,4 +36,8 @@ public class ProjectAllocationRequest {
     /** Set by the opportunity flow, which tells the employee itself: one notification per event. */
     @com.fasterxml.jackson.annotation.JsonIgnore
     private boolean skipNotification;
+
+    /** Set by the opportunity flow, which ends the bench period itself. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private boolean skipBenchEnd;
 }

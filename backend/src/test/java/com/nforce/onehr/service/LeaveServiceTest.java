@@ -82,6 +82,7 @@ class LeaveServiceTest {
     @Mock private NotificationService notificationService;
     @Mock private AttendanceProperties attendanceProperties;
     @Mock private ExceptionService exceptionService;
+    @Mock private org.springframework.beans.factory.ObjectProvider<ExceptionService> exceptionServiceProvider;
     // Phase 4: weekly-off (not Shift.workingDays) is the sole source of truth here. workingDayService
     // is wired in setUp() to delegate to a real WorkingDayService backed by these two resolvers, so
     // leaving them unstubbed (no assignment history) falls back to Saturday/Sunday off, exactly
@@ -134,6 +135,7 @@ class LeaveServiceTest {
 
     @BeforeEach
     void setUp() {
+        lenient().when(exceptionServiceProvider.getObject()).thenReturn(exceptionService);
         // LV-13: an 8-hour day unless a test gives the employee another shift length.
         lenient().when(shiftHours.hoursPerDay(any(), any())).thenReturn(new BigDecimal("8.00"));
         employeeUser = User.builder().id(employeeId).email(employeeEmail).build();

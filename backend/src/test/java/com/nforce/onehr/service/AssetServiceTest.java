@@ -56,6 +56,7 @@ class AssetServiceTest {
             "CUSTOM_OTHER", Map.of("holidays:VIEW", "ALL")));
 
     @Mock private com.nforce.onehr.service.revert.RevertJournal revertJournal;
+    @Spy private com.nforce.onehr.config.AttendanceProperties attendanceProps = new com.nforce.onehr.config.AttendanceProperties();
     @InjectMocks
     private AssetService assetService;
 
@@ -399,41 +400,40 @@ class AssetServiceTest {
         verify(notificationService).send(eq(newHolder), eq("ASSET_ASSIGNED"), any(), any(), any());
     }
 
-    // ── Required By date against joining date ────────────
+    // ── Required By date is today or later ────────────
+
+    private java.time.LocalDate today() {
+        return java.time.LocalDate.now(java.time.ZoneId.of(attendanceProps.getZone()));
+    }
 
     @Test
-    void submitRequest_requiredByBeforeJoiningDate_isRefused() {
-        java.time.LocalDate joined = java.time.LocalDate.of(2026, 3, 10);
-        stubRequester(joined);
+    void submitRequest_requiredByInThePast_isRefused() {
+        stubRequester();
 
         IllegalArgumentException ex = org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
-                () -> assetService.submitRequest(requestNeededBy(joined.minusDays(1)), "new@x.com"));
+                () -> assetService.submitRequest(requestNeededBy(today().minusDays(1)), "new@x.com"));
 
-        org.junit.jupiter.api.Assertions.assertEquals(
-                "Required By date cannot be before your joining date (10 Mar 2026)", ex.getMessage());
+        org.junit.jupiter.api.Assertions.assertEquals("Required By date cannot be in the past", ex.getMessage());
         org.mockito.Mockito.verify(requestRepo, org.mockito.Mockito.never()).save(org.mockito.ArgumentMatchers.any());
     }
 
     @Test
-    void submitRequest_requiredByOnJoiningDateOrBlank_isSaved() {
-        java.time.LocalDate joined = java.time.LocalDate.of(2026, 3, 10);
-        stubRequester(joined);
+    void submitRequest_requiredByTodayOrBlank_isSaved() {
+        stubRequester();
         org.mockito.Mockito.when(requestRepo.save(org.mockito.ArgumentMatchers.any())).thenAnswer(i -> i.getArgument(0));
 
-        org.junit.jupiter.api.Assertions.assertEquals(joined,
-                assetService.submitRequest(requestNeededBy(joined), "new@x.com").getRequiredByDate());
+        org.junit.jupiter.api.Assertions.assertEquals(today(),
+                assetService.submitRequest(requestNeededBy(today()), "new@x.com").getRequiredByDate());
         org.junit.jupiter.api.Assertions.assertNull(
                 assetService.submitRequest(requestNeededBy(null), "new@x.com").getRequiredByDate());
     }
 
-    private void stubRequester(java.time.LocalDate joined) {
+    private void stubRequester() {
         UUID id = UUID.randomUUID();
         org.mockito.Mockito.when(userRepo.findByEmail("new@x.com"))
                 .thenReturn(java.util.Optional.of(com.nforce.onehr.entity.User.builder().id(id).email("new@x.com").build()));
         org.mockito.Mockito.when(categoryRepo.findById(1))
                 .thenReturn(java.util.Optional.of(com.nforce.onehr.entity.AssetCategory.builder().id(1).name("Laptop").build()));
-        org.mockito.Mockito.when(employeeRepo.findById(id)).thenReturn(java.util.Optional.of(
-                com.nforce.onehr.entity.Employee.builder().fullName("New Joiner").joiningDate(joined).build()));
     }
 
     private static com.nforce.onehr.dto.asset.SubmitAssetRequestRequest requestNeededBy(java.time.LocalDate date) {

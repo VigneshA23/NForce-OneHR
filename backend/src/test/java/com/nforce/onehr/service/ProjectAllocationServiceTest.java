@@ -41,6 +41,7 @@ import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.*;
 
 /**
@@ -65,6 +66,7 @@ class ProjectAllocationServiceTest {
     @Mock private NotificationService notificationService;
     @Mock private AuditService auditService;
     @Mock private AuditSnapshotSerializer snapshotSerializer;
+    @Mock private BenchStatusService benchStatusService;
 
     // Real seed matrix (V241: project_allocations:VIEW is MANAGER TEAM, HR_ADMIN/SUPER_ADMIN ALL) plus two custom roles.
     private final EffectivePermissionService effectivePermissionService = SeedMatrix.permissionService(Map.of(
@@ -86,7 +88,8 @@ class ProjectAllocationServiceTest {
     void setUp() {
         service = new ProjectAllocationService(allocationRepository, employeeRepository, projectRepository,
                 userRepository, directReportScopeService, effectivePermissionService, benchStatusRepository,
-                employeeService, notificationService, auditService, snapshotSerializer);
+                employeeService, notificationService, auditService, snapshotSerializer,
+                benchStatusService);
         lenient().when(userRepository.findByEmail(HR_EMAIL)).thenReturn(Optional.of(User.builder()
                 .id(UUID.randomUUID()).email(HR_EMAIL).roles(Set.of(Role.builder().code("HR_ADMIN").build())).build()));
         lenient().when(userRepository.findByEmail(OWNER_EMAIL)).thenReturn(Optional.of(User.builder()
@@ -139,6 +142,16 @@ class ProjectAllocationServiceTest {
         assertEquals(projectId, res.getProjectId());
         assertEquals(60, res.getCapacityPercent());
         verify(allocationRepository).save(any());
+    }
+
+    @Test
+    void allocate_endsTheBenchPeriodOfTheAllocatedEmployee() {
+        when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(employee(employeeId)));
+        when(projectRepository.findById(projectId)).thenReturn(Optional.of(activeProject()));
+
+        service.allocate(HR_EMAIL, request(employeeId, 60, start, end));
+
+        verify(benchStatusService).endIfAllocated(any(), argThat(a -> a.getEmployeeUserId().equals(employeeId)));
     }
 
     @Test
@@ -849,5 +862,37 @@ class ProjectAllocationServiceTest {
         quiet.setSkipNotification(true);
         service.allocate(HR_EMAIL, quiet);
         verifyNoMoreInteractions(notificationService);
+    }
+
+    // ---- ONEHR-1167/1169/1173: rules about the person ----
+
+    private void assertAllocateRefused(Employee e, LocalDate from, LocalDate to, String expected) {
+        when(projectRepository.findById(projectId)).thenReturn(Optional.of(activeProject()));
+        when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(e));
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> service.allocate(HR_EMAIL, request(employeeId, 50, from, to)));
+        assertTrue(ex.getMessage().contains(expected), ex.getMessage());
+        verify(allocationRepository, never()).save(any());
+    }
+
+    @Test
+    void allocate_beforeTheDateOfJoining_isRefused() {
+        Employee e = employee(employeeId);
+        e.setJoiningDate(start.plusDays(1));
+        assertAllocateRefused(e, start, end, "date of joining");
+    }
+
+    @Test
+    void allocate_exitedEmployee_isRefused() {
+        Employee e = employee(employeeId);
+        e.setLastWorkingDay(LocalDate.now().minusDays(1));
+        assertAllocateRefused(e, start, end, "has exited");
+    }
+
+    @Test
+    void allocate_sameProjectForOverlappingDates_isRefused() {
+        when(allocationRepository.findByEmployeeUserIdIn(List.of(employeeId))).thenReturn(List.of(ProjectAllocation.builder()
+                .employeeUserId(employeeId).projectId(projectId).capacityPercent(50).startDate(start).endDate(end).build()));
+        assertAllocateRefused(employee(employeeId), end, end.plusDays(10), "already allocated");
     }
 }

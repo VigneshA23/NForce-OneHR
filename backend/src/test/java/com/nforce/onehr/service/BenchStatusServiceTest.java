@@ -262,6 +262,18 @@ class BenchStatusServiceTest {
     }
 
     @Test
+    void endIfAllocated_leavesBenchOpenForAnAllocationThatIsAlreadyOver() {
+        BenchStatus bench = activeBench(employeeId, LocalDate.now().minusDays(30));
+        when(benchRepository.findByEmployeeUserIdAndActiveTrue(employeeId)).thenReturn(Optional.of(bench));
+
+        assertFalse(service.endIfAllocated(actorId, ProjectAllocation.builder().id(UUID.randomUUID())
+                .employeeUserId(employeeId).startDate(LocalDate.now().minusDays(20))
+                .endDate(LocalDate.now().minusDays(1)).build()));
+
+        assertTrue(bench.isActive());
+    }
+
+    @Test
     void endForAllocation_failsWhenTheEmployeeIsNotOnBench() {
         when(benchRepository.findByEmployeeUserIdAndActiveTrue(employeeId)).thenReturn(Optional.empty());
 
@@ -393,5 +405,26 @@ class BenchStatusServiceTest {
                 .reasonCode(BenchReasonCode.PROJECT_ENDED)
                 .startDate(start)
                 .build();
+    }
+
+    // ---- ONEHR-1170: going on bench takes the employee off their projects ----
+
+    @Test
+    void start_releasesRunningAllocationsAndDeletesOnesNotBegun() {
+        LocalDate today = LocalDate.now();
+        ProjectAllocation running = ProjectAllocation.builder().id(UUID.randomUUID()).employeeUserId(employeeId)
+                .projectId(UUID.randomUUID()).capacityPercent(50).startDate(today.minusDays(30)).endDate(today.plusDays(30)).build();
+        ProjectAllocation upcoming = ProjectAllocation.builder().id(UUID.randomUUID()).employeeUserId(employeeId)
+                .projectId(UUID.randomUUID()).capacityPercent(50).startDate(today.plusDays(5)).endDate(today.plusDays(30)).build();
+        ProjectAllocation startingToday = ProjectAllocation.builder().id(UUID.randomUUID()).employeeUserId(employeeId)
+                .projectId(UUID.randomUUID()).capacityPercent(10).startDate(today).endDate(today.plusDays(30)).build();
+        when(allocationRepository.findByEmployeeUserIdIn(List.of(employeeId))).thenReturn(List.of(running, upcoming, startingToday));
+
+        service.start(ACTOR_EMAIL, request(today));
+
+        assertEquals(today.minusDays(1), running.getActualEndDate());
+        verify(allocationRepository).save(running);
+        verify(allocationRepository).delete(upcoming);
+        verify(allocationRepository).delete(startingToday);
     }
 }

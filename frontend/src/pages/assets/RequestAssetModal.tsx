@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useToast } from '../../context/ToastContext';
-import { profileApi } from '../../api/profile';
+import { localToday } from '../../lib/exitRules';
 import { assetsApi, type AssetCategory, type AssetRequestResponse } from '../../api/assets';
-import { Modal, FormRow, BtnPrimary, BtnGhost, inputStyle, labelStyle, fmtDate } from './shared';
+import { Modal, FormRow, BtnPrimary, BtnGhost, inputStyle, labelStyle } from './shared';
 
 export function RequestAssetModal({ categories: propCategories, token, onClose, onCreated, initialCategoryId, initialReason }: {
   categories: AssetCategory[];
@@ -18,14 +18,10 @@ export function RequestAssetModal({ categories: propCategories, token, onClose, 
   const [submitting, setSubmitting] = useState(false);
   const [localCats, setLocalCats] = useState<AssetCategory[]>([]);
   const { showToast } = useToast();
-  const [joiningDate, setJoiningDate] = useState<string | null>(null);
 
-  // Only narrows the date picker; the server enforces the rule if this fails.
-  useEffect(() => {
-    profileApi.get(token).then(p => setJoiningDate(p.joiningDate)).catch(() => {});
-  }, [token]);
-
-  const isBeforeJoining = !!requiredByDate && !!joiningDate && requiredByDate < joiningDate;
+  const today = localToday();
+  // `min` only limits the picker; a past date can still be typed.
+  const isPastDate = !!requiredByDate && requiredByDate < today;
 
   // Self-fetch as fallback when parent state hasn't propagated yet
   useEffect(() => {
@@ -38,7 +34,7 @@ export function RequestAssetModal({ categories: propCategories, token, onClose, 
   const categories = propCategories.length > 0 ? propCategories : localCats;
 
   async function submit() {
-    if (!categoryId || !reason.trim() || isBeforeJoining) return;
+    if (!categoryId || !reason.trim() || isPastDate) return;
     setSubmitting(true);
     try {
       const result = await assetsApi.submitRequest(
@@ -70,20 +66,20 @@ export function RequestAssetModal({ categories: propCategories, token, onClose, 
         <label style={labelStyle}>Required By (optional)</label>
         <input
           type="date"
-          min={joiningDate ?? undefined}
+          min={today}
           value={requiredByDate}
           onChange={e => setRequiredByDate(e.target.value)}
-          style={{ ...inputStyle, borderColor: isBeforeJoining ? '#E4373D' : undefined }}
+          style={{ ...inputStyle, borderColor: isPastDate ? '#E4373D' : undefined }}
         />
-        {isBeforeJoining && (
+        {isPastDate && (
           <div style={{ fontSize: 11, color: '#E4373D', marginTop: 4 }}>
-            Required By date cannot be before your joining date ({fmtDate(joiningDate)}).
+            Required By date cannot be in the past.
           </div>
         )}
       </FormRow>
       <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
         <BtnGhost onClick={onClose}>Cancel</BtnGhost>
-        <BtnPrimary onClick={submit} disabled={!categoryId || !reason.trim() || isBeforeJoining || submitting}>{submitting ? 'Submitting…' : 'Submit Request'}</BtnPrimary>
+        <BtnPrimary onClick={submit} disabled={!categoryId || !reason.trim() || isPastDate || submitting}>{submitting ? 'Submitting…' : 'Submit Request'}</BtnPrimary>
       </div>
     </Modal>
   );

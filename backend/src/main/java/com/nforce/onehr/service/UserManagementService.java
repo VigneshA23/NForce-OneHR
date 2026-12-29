@@ -427,7 +427,7 @@ public class UserManagementService {
         if (req.getFullName() != null && !req.getFullName().isBlank()) {
             String fullName = req.getFullName().trim();
             if (!Objects.equals(emp.getFullName(), fullName)) {
-                emp.setFullName(fullName);
+                emp.rename(fullName);
                 forceLogoutRequired = true;
             }
         }
@@ -585,6 +585,7 @@ public class UserManagementService {
             if (!PHASE1_ROLES.contains(roleCode))
                 throw new IllegalArgumentException("Invalid role: " + roleCode);
             if (!Objects.equals(currentRole, roleCode)) {
+                requireNotExited(emp);
                 Role newRole = roleRepository.findByCode(roleCode)
                         .orElseThrow(() -> new IllegalArgumentException("Role not found: " + roleCode));
                 // This field picks the PRIMARY (system) role only — custom roles granted through
@@ -1028,7 +1029,7 @@ public class UserManagementService {
         for (Map.Entry<String, Object> f : target.entrySet()) {
             Object v = f.getValue();
             switch (f.getKey()) {
-                case "fullName" -> emp.setFullName(com.nforce.onehr.service.revert.RevertStates.string(v));
+                case "fullName" -> emp.rename(com.nforce.onehr.service.revert.RevertStates.string(v));
                 case "email" -> user.setEmail(v == null ? user.getEmail() : v.toString().toLowerCase().trim());
                 case "employmentType" -> emp.setEmploymentType(com.nforce.onehr.service.revert.RevertStates.string(v));
                 case "workMode" -> emp.setWorkMode(com.nforce.onehr.service.revert.RevertStates.string(v));
@@ -1269,6 +1270,7 @@ public class UserManagementService {
 
         Set<Role> current = new HashSet<>(target.getRoles());
         if (withoutBaseline(next).equals(withoutBaseline(current))) return getUserRoles(userId);
+        employeeRepository.findById(userId).ifPresent(UserManagementService::requireNotExited);
         List<HighRiskConfirmationRequiredException.Item> highRisk =
                 validateRoleChange(actor, target, current, next, reason, confirmHighRisk);
 
@@ -1425,6 +1427,12 @@ public class UserManagementService {
         return employeeShiftAssignmentResolver.resolveIfPresent(employeeUserId, asOf)
                 .map(EmployeeShiftAssignment::getShift)
                 .orElse(null);
+    }
+
+    private static void requireNotExited(Employee emp) {
+        if (emp.hasExited(LocalDate.now())) {
+            throw new IllegalArgumentException(emp.getFullName() + " has exited the company, so their role can't be changed.");
+        }
     }
 
     private User requireActor(String email) {

@@ -94,6 +94,23 @@ public class Employee {
     @Column(name = "exited_at")
     private java.time.LocalDateTime exitedAt;
 
+    /** Left the company: processed by the exit job, or the last working day is already past. */
+    public boolean hasExited(LocalDate today) {
+        return exitedAt != null || (lastWorkingDay != null && lastWorkingDay.isBefore(today));
+    }
+
+    /**
+     * Sets the display name from a single "full name" field and re-splits it into first/middle/last, which My
+     * Profile shows: otherwise the two keep showing different names.
+     */
+    public void rename(String newFullName) {
+        String[] parts = newFullName.trim().split("\\s+");
+        fullName = String.join(" ", parts);
+        firstName = parts[0];
+        lastName = parts.length > 1 ? parts[parts.length - 1] : null;
+        middleName = parts.length > 2 ? String.join(" ", java.util.Arrays.copyOfRange(parts, 1, parts.length - 1)) : null;
+    }
+
     // Self-service profile fields — employee updates these themselves
     @Column(name = "phone", length = 30)
     private String phone;
