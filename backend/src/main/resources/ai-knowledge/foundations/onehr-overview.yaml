@@ -180,7 +180,7 @@ knowledge:
   - knowledgeId: faq.assistant.what-can-nora-do
     type: FAQ
     module: help
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: What the AI assistant can and cannot do
     synonyms:
@@ -193,6 +193,8 @@ knowledge:
       - chatbot not working
       - can the assistant see my data
       - are you a real person
+      - is my chat history saved
+      - clear the chat
     body: |
       NORA is the AI assistant in OneHR. It explains how to do things and takes you to the right page. It can also answer from live records you
       are allowed to see, such as your leave balance or the status of a request.
@@ -201,6 +203,10 @@ knowledge:
       - Submit, approve, reject, change or delete anything. You do that on the page itself.
       - Show you records you could not open yourself.
       - Replace HR for decisions, exceptions or personal advice.
+
+      Your chat history
+      The conversation stays when you close the assistant or refresh the page. It is cleared when you choose Start over
+      at the top of the chat, or when you sign out or sign in again.
 
       Messages you may see
       - "You have reached the AI Assistant usage limit. Please try again shortly." There is a limit on questions per person, set by your

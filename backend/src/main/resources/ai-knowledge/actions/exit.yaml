@@ -331,7 +331,7 @@ knowledge:
     type: FAQ
     module: exit
     pageId: exit
-    version: 2
+    version: 3
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: What you can still open after your last working day
     synonyms:
@@ -353,6 +353,9 @@ knowledge:
       Everything else, such as leave, attendance and the directory, is closed. Emails from OneHR go to the personal email you gave
       when you resigned. After that period you cannot sign in at all, so download what you need in time and contact HR for anything
       later.
+
+      Leave requests of yours that are still pending and start after your last working day are cancelled automatically.
+      Leave that was already approved is not cancelled.
 
       The exit interview is not available after your last day.
 
@@ -420,7 +423,7 @@ knowledge:
     module: exit
     pageId: exit
     actionId: exit.hr-approve
-    version: 2
+    version: 3
     audience: [HR, ADMIN]
     title: Approving a resignation and confirming the last working day (HR)
     synonyms:
@@ -455,7 +458,8 @@ knowledge:
       - You cannot decide your own exit; another approver must.
 
       What approval does: it locks the last working day, creates the clearance tasks from the current checklist and tells the
-      employee. The manager is told if you changed the date. There is no button to change the last working day afterwards.
+      employee. The manager is told if you changed the date. The employee's asset requests that are pending, or approved but not yet
+      handed over, are rejected. There is no button to change the last working day afterwards.
 
       Next: follow the Clearance section, then Calculate and Finalize the F&F, then Generate letters. A withdrawal requested after
       approval also comes to you, after the manager.
@@ -510,7 +514,7 @@ knowledge:
     module: exit
     pageId: exit
     actionId: exit.initiate
-    version: 2
+    version: 3
     audience: [HR, ADMIN]
     title: Starting an exit for an employee - termination, absconding, retirement, contract end (HR)
     synonyms:
@@ -538,7 +542,8 @@ knowledge:
       6. For termination or absconding, choose how to treat the Notice shortfall, or leave it on "Follow policy".
       7. Attach a document if you have one, then click Initiate exit.
 
-      The exit is approved at once, without a manager step, and the clearance tasks are created.
+      The exit is approved at once, without a manager step, and the clearance tasks are created. The employee's asset requests
+      that are pending, or approved but not yet handed over, are rejected.
 
       Type by type:
       - Termination: tick immediate effect to make today the last working day and end the person's access at once. They are signed out

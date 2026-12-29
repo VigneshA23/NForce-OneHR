@@ -481,7 +481,7 @@ knowledge:
     module: leave
     pageId: leave
     actionId: leave.cancel
-    version: 3
+    version: 4
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Withdrawing or cancelling leave
     synonyms:
@@ -537,6 +537,9 @@ knowledge:
 
       Optional holidays and Comp-Off leave follow the same steps. Comp-Off days return to the credits
       they came from; a credit that has expired in the meantime stays expired.
+
+      When someone leaves the organisation, their pending requests for dates after the last working day are cancelled
+      automatically.
 
       For cancelled leave, Leave History shows who cancelled it or approved the cancellation.
       My Requests shows the status but has no withdraw or cancel for leave.

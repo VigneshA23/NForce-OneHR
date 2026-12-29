@@ -360,7 +360,7 @@ knowledge:
     module: bench
     pageId: bench
     actionId: bench.end
-    version: 1
+    version: 2
     audience: [HR, ADMIN]
     title: Ending an employee's time on bench
     synonyms:
@@ -383,7 +383,8 @@ knowledge:
       4. Add a note. It is optional, but required when you choose Other.
       5. Click End bench.
 
-      The end date is today; the screen has no field for another date.
+      The end date is today, or the start date if the bench period has not started yet. The screen has no field for
+      another date.
 
       Messages:
       - "A close-out reason is required when ending bench without an allocation".
