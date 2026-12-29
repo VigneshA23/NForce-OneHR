@@ -325,6 +325,8 @@ routes:
     requires: [bench:VIEW:TEAM]
   - path: /allocations
     requires: [project_allocations:CREATE:TEAM]
+  - path: /team-capacity
+    requires: [project_allocations:VIEW:TEAM]
   - path: /workflows
     requires: [approval_rules:VIEW:ALL]
   - path: /api-usage

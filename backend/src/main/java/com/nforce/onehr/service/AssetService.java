@@ -236,6 +236,33 @@ public class AssetService {
         return toRequestResponse(req, categoryName(req.getCategoryId()));
     }
 
+    /**
+     * An employee who is leaving gets no new assets: every request still waiting (to be approved, or approved and
+     * not yet handed over) is rejected when their exit is approved.
+     */
+    @Transactional
+    public int rejectOpenRequestsForExit(UUID employeeUserId, UUID actorId) {
+        String reason = "Closed automatically because your exit has been initiated";
+        int n = 0;
+        for (AssetRequest req : requestRepo.findByEmployeeUserIdOrderByCreatedAtDesc(employeeUserId)) {
+            String was = req.getStatus();
+            if (!"PENDING".equals(was) && !"APPROVED".equals(was)) continue;
+            req.setStatus("REJECTED");
+            req.setManagerDecidedBy(actorId);
+            req.setManagerDecidedAt(Instant.now());
+            req.setRejectionReason(reason);
+            requestRepo.save(req);
+            auditService.log(actorId, "ASSET_REQUEST_REJECTED", employeeUserId,
+                    auditSnapshot.toJson(Map.of("status", was)),
+                    auditSnapshot.toJson(Map.of("status", "REJECTED", "rejectionReason", reason)));
+            notificationService.send(employeeUserId, "ASSET_REQUEST_REJECTED", "Asset Request Rejected",
+                    "Your " + categoryName(req.getCategoryId()) + " request was rejected. " + reason + ".",
+                    "/assets?tab=requests");
+            n++;
+        }
+        return n;
+    }
+
     /** HR Revert (approvals:REVERT): an Approval Center decision on an asset request can be recalled to Pending. */
     private void journalDecision(AssetRequest req, User actor, Map<String, Object> before, String what) {
         revertJournal.record(com.nforce.onehr.service.revert.RevertJournal.entry("approvals",

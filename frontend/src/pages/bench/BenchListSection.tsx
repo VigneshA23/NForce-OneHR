@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { Download, Filter, UsersRound, UserCheck } from 'lucide-react';
 import { usePaged } from '../../components/usePaged';
 import { TablePagination } from '../../components/TablePagination';
@@ -18,6 +18,10 @@ function EndBenchPanel({ token, row, onDone, onCancel }: { token: string; row: B
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+
+  // The panel sits above a long table, so clicking "End bench" further down would otherwise seem to do nothing.
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => { panel.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }, [row.id]);
 
   useEffect(() => {
     benchApi.allocationOptions(token, row.id).then(setAllocations).catch(() => setAllocations([]));
@@ -41,7 +45,7 @@ function EndBenchPanel({ token, row, onDone, onCancel }: { token: string; row: B
   }
 
   return (
-    <div style={{ ...card, marginBottom: 12, borderColor: 'var(--brand)' }}>
+    <div ref={panel} style={{ ...card, marginBottom: 12, borderColor: 'var(--brand)' }}>
       <CardTitle icon={<UserCheck size={16} />}>End bench: {row.employeeName}</CardTitle>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
         <div>

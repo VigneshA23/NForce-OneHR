@@ -38,6 +38,7 @@ public class ExitAccessService {
     private final EffectivePermissionService permissionService;
     private final AuditService auditService;
     private final PlatformTransactionManager transactionManager;
+    private final LeaveCancellationService leaveCancellationService;
 
     // ================================================================== the nightly job
 
@@ -100,6 +101,7 @@ public class ExitAccessService {
         UUID manager = historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(userId).map(EmployeeManagerHistory::getManagerUserId).orElse(null);
         int reassigned = reassignReportees(userId, manager, now);
         int approvals = reassignApprovals(userId, manager);
+        leaveCancellationService.cancelPendingAfterExit(userId, c.getFinalLwd() != null ? c.getFinalLwd() : now.toLocalDate());
 
         eventRepository.save(ExitEvent.builder().caseId(c.getId()).event("EXITED")
                 .note("Status set to Exited; access limited to payslips, tax forms and exit documents"

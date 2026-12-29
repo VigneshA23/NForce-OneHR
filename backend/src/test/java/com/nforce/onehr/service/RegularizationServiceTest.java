@@ -407,18 +407,33 @@ class RegularizationServiceTest {
     }
 
     @Test
+    void aCheckInWellBeforeTheAssignedShiftStarts_isRejected() {
+        // Shift 09:00-18:00: a corrected check-in of 03:30 does not belong to it, whatever the check-out says.
+        when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
+        LocalDate yesterday = businessToday().minusDays(1);
+        CreateRegularizationRequest req = request(yesterday, yesterday.atTime(3, 30), yesterday.atTime(12, 30), "Early");
+        req.setManagerUserId(hrId);
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> regularizationService.submit(req, employeeEmail));
+
+        assertTrue(ex.getMessage().startsWith("Corrected check-in does not match the assigned shift"), ex.getMessage());
+        verify(regularizationRepository, never()).save(any());
+    }
+
+    @Test
     void scenarioG2_overnightCheckoutJustBeforeTheWorkdayBoundary_isAccepted() {
         // The mirror case: a check-out just BEFORE the same 03:00 workday boundary (defaultShift
-        // 9:00-18:00, 18h max) still belongs to the same workday as the 20:00 check-in.
+        // 9:00-18:00, 18h max) still belongs to the same workday as the 17:00 check-in.
         when(userRepository.findByEmail(employeeEmail)).thenReturn(Optional.of(employeeUser));
         LocalDate today = businessToday();
-        CreateRegularizationRequest req = request(today, today.atTime(20, 0), today.atTime(2, 59), "Overnight shift, within the workday");
+        CreateRegularizationRequest req = request(today, today.atTime(17, 0), today.atTime(2, 59), "Overnight shift, within the workday");
         req.setManagerUserId(hrId);
 
         RegularizationResponse resp = regularizationService.submit(req, employeeEmail);
 
         assertEquals("PENDING", resp.getStatus());
-        assertEquals(today.atTime(20, 0), resp.getRequestedCheckIn());
+        assertEquals(today.atTime(17, 0), resp.getRequestedCheckIn());
         assertEquals(today.plusDays(1).atTime(2, 59), resp.getRequestedCheckOut());
     }
 

@@ -29,6 +29,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Locale;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
@@ -150,6 +151,10 @@ public class RegularizationService {
 
     // Max regularization requests a non-Super-Admin employee may submit per calendar month
     // (counts every submission regardless of eventual status). Super Admin is exempt.
+    /** How far before the shift starts, or after it ends, a corrected punch may still fall. */
+    @Value("${app.attendance.regularization.shift-tolerance-minutes:60}")
+    private int shiftToleranceMinutes;
+
     @Value("${app.attendance.regularization.monthly-limit:3}")
     private int monthlyLimit;
 
@@ -414,6 +419,9 @@ public class RegularizationService {
             if (req.getRequestedCheckOut() != null && checkOut.isAfter(now)) {
                 throw new IllegalArgumentException("Corrected check-out time cannot be later than the current time");
             }
+
+            requireWithinShift(employeeId, existingPunch, req.getAttendanceDate(),
+                    req.getRequestedCheckIn() != null ? checkIn : null);
         }
 
         if (checkIn != null && checkOut != null && !checkOut.isAfter(checkIn)) {
@@ -628,6 +636,8 @@ public class RegularizationService {
             Attendance record = attendanceRepository
                     .findByEmployeeUserIdAndWorkDate(req.getEmployeeUserId(), req.getAttendanceDate())
                     .orElse(null);
+            // Also at approval, so a request raised before this check cannot be applied to attendance.
+            requireWithinShift(req.getEmployeeUserId(), record, req.getAttendanceDate(), req.getRequestedCheckIn());
             if (record == null && req.getRequestedCheckIn() == null) {
                 // check_in_at is mandatory on a new row (one-pair-per-day punch schema) — a
                 // checkout-only correction can only ever amend an existing punch.
@@ -884,6 +894,24 @@ public class RegularizationService {
      * it can't be bypassed by calling the API directly; the calendar UI mirrors the same rule
      * (see RequestModal in AttendancePage.tsx) purely as a convenience.
      */
+    /**
+     * A corrected check-in must belong to the assigned shift: no earlier than the tolerance before it starts, and
+     * not after it has ended. A late check-out stays allowed (people stay on past their shift); the workday window
+     * already bounds it. No shift, no check.
+     */
+    private void requireWithinShift(UUID employeeUserId, Attendance existing, LocalDate date, LocalDateTime checkIn) {
+        if (checkIn == null) return;
+        AttendanceInterpretationService.ScheduledShiftWindow window =
+                attendanceInterpretationService.scheduledWindowFor(employeeUserId, existing, date);
+        if (window == null || window.start() == null || window.end() == null) return;
+        if (checkIn.isBefore(window.start().minusMinutes(shiftToleranceMinutes)) || checkIn.isAfter(window.end())) {
+            DateTimeFormatter time = DateTimeFormatter.ofPattern("hh:mm a", Locale.ENGLISH);
+            throw new IllegalArgumentException("Corrected check-in does not match the assigned shift ("
+                    + window.start().format(time) + " to " + window.end().format(time) + "). It can be at most "
+                    + shiftToleranceMinutes + " minutes before the shift starts, and not after it ends.");
+        }
+    }
+
     private void validateLookbackWindow(LocalDate attendanceDate, int windowDays) {
         LocalDate today = regularizationBusinessToday();
         if (attendanceDate.isAfter(today)) {

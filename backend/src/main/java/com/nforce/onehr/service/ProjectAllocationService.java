@@ -320,7 +320,7 @@ public class ProjectAllocationService {
                 .collect(Collectors.groupingBy(ProjectAllocation::getEmployeeUserId));
 
         Set<UUID> onBenchEmployeeIds = new HashSet<>(
-                benchStatusRepository.findByActiveTrueAndEmployeeUserIdIn(employeeIds).stream()
+                benchStatusRepository.findActiveForActiveEmployeesIn(employeeIds).stream()
                         .map(BenchStatus::getEmployeeUserId)
                         .toList());
 

@@ -114,6 +114,25 @@ public class LeaveCancellationService {
         return leaveService.toRequestResponse(r);
     }
 
+    /** The employee has left: requests still pending for dates after their last working day can never be taken. */
+    @Transactional
+    public int cancelPendingAfterExit(UUID employeeUserId, LocalDate lastWorkingDay) {
+        int n = 0;
+        for (LeaveRequest r : leaveRequestRepository.findByEmployeeUserIdOrderByCreatedAtDesc(employeeUserId)) {
+            if (!"PENDING".equals(r.getStatus()) || !r.getStartDate().isAfter(lastWorkingDay)) continue;
+            leaveService.closeApprovalChain(r.getId(), "Cancelled: the employee has exited");
+            r.setStatus(LeaveService.CANCELLED);
+            r.setDecidedAt(now());
+            r = leaveRequestRepository.save(r);
+            leaveYearEndService.refreshTransfers(r.getEmployeeUserId(), r.getLeaveType(), r.getStartDate(), r.getEndDate());
+            auditService.log(employeeUserId, "LEAVE_REQUEST_CANCELLED_ON_EXIT", r.getId(),
+                    auditSnapshot.toJson(Map.of("status", "PENDING")),
+                    auditSnapshot.toJson(Map.of("status", LeaveService.CANCELLED)));
+            n++;
+        }
+        return n;
+    }
+
     // ── Approved requests ────────────────────────────────────────────────────────────────────────
 
     /**

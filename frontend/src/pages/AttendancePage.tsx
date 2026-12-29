@@ -57,6 +57,7 @@ import type { MyPermissionsResponse } from '../api/me';
 import { previewRegularizations, previewAttendanceRequests, previewOvertimeRequests, previewRoster, previewRosterEmails } from './attendance-ui-preview/attendancePreviewData';
 import { subscribeToNewNotifications } from '../lib/notificationEvents';
 import { TimeFormatProvider, useTimeFormat, formatLateBySeconds } from '../context/TimeFormatContext';
+import { formatHhmmInput } from '../utils/hhmmInput';
 import { minutesSinceMidnight, secondsBetween, shiftMarkerPositions, segmentBarPosition, breakMarkerPosition, resolveWorkdayWindow, punchCalendarDateIfDiffers } from '../utils/shiftMarkers';
 import { computeWorkedMinutesFromPunches, msToMinuteEpoch } from '../utils/workedMinutes';
 import LiveClock from '../components/LiveClock';
@@ -7368,7 +7369,7 @@ function OvertimeRequestModal({ onClose, onSaved, token, existingRequests }: {
           />
           {mode === 'FIXED' ? (
             <Field label="Overtime hours">
-              <input value={fixedHoursText} onChange={(e) => setFixedHoursText(e.target.value)} placeholder="hh:mm" style={inputStyle} />
+              <input value={fixedHoursText} onChange={(e) => setFixedHoursText(formatHhmmInput(e.target.value))} placeholder="hh:mm" inputMode="numeric" maxLength={5} style={inputStyle} />
             </Field>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 220, overflowY: 'auto' }}>
@@ -7383,7 +7384,7 @@ function OvertimeRequestModal({ onClose, onSaved, token, existingRequests }: {
                     </span>
                     <input
                       value={perDayHoursText[d] ?? ''}
-                      onChange={(e) => setPerDayHoursText((prev) => ({ ...prev, [d]: e.target.value }))}
+                      onChange={(e) => setPerDayHoursText((prev) => ({ ...prev, [d]: formatHhmmInput(e.target.value) }))}
                       placeholder="hh:mm"
                       disabled={!!conflict}
                       style={{ ...inputStyle, width: 110, opacity: conflict ? 0.5 : 1 }}

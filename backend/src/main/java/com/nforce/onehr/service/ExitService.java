@@ -90,6 +90,7 @@ public class ExitService {
     private final ExitNoticeService noticeService;
     private final ExitClearanceService clearanceService;
     private final ExitAccessService exitAccessService;
+    private final AssetService assetService;
 
     // ================================================================== access / settings
 
@@ -680,6 +681,8 @@ public class ExitService {
         emp.setLastWorkingDay(finalLwd);
         employeeRepository.save(emp);
         applyNotice(c, finalLwd, actor, waive, waiverReason, adjustLeave);
+        int assets = assetService.rejectOpenRequestsForExit(c.getEmployeeUserId(), actor.getId());
+        if (assets > 0) event(c, "ASSET_REQUESTS_REJECTED", assets + " open asset request(s) rejected", actor.getId());
     }
 
     /** US-E06: stores notice served, shortfall and recovery for the approved last working day, and records it. */

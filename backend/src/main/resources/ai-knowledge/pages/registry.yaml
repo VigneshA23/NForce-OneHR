@@ -401,6 +401,15 @@ pages:
         route: /allocations
         description: "Allocate one or more employees to a project with a capacity percent and dates, and see who succeeded or failed. The Allocations tab lists current and upcoming allocations to edit, release early or remove. The Projects tab lists projects; HR creates and edits them."
 
+  - pageId: team-capacity
+    module: allocations
+    permissions: ["project_allocations:VIEW:TEAM"]
+    variants:
+      - roles: [MANAGER, HR_ADMIN, SUPER_ADMIN]
+        label: "Team Capacity"
+        route: /team-capacity
+        description: "Each person's current project allocations and remaining capacity, including who is on bench."
+
   - pageId: bench
     module: allocations
     permissions: ["bench:VIEW:TEAM"]

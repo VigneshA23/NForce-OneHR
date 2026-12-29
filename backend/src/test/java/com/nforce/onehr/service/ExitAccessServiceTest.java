@@ -39,6 +39,7 @@ class ExitAccessServiceTest {
     @Mock private EffectivePermissionService permissionService;
     @Mock private AuditService auditService;
     @Mock private PlatformTransactionManager transactionManager;
+    @Mock private LeaveCancellationService leaveCancellationService;
     @InjectMocks private ExitAccessService service;
 
     private final UUID empId = UUID.randomUUID();

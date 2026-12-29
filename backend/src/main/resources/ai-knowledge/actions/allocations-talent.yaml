@@ -277,6 +277,22 @@ knowledge:
 
       Managers can see which of their direct reports are on bench, and are told when someone stays there for a long time.
 
+  - knowledgeId: page.team-capacity
+    type: PAGE
+    module: allocations
+    pageId: team-capacity
+    version: 1
+    audience: [MANAGER, HR, ADMIN]
+    title: Seeing how much of each person's capacity is allocated
+    synonyms:
+      - team capacity
+      - who has spare capacity
+      - who is free for a project
+      - current allocations of my team
+    body: |
+      Open Team Capacity in the sidebar. It lists each person you may see with their current project allocations, how much capacity is
+      left and whether they are on bench. It needs the View right of the Project Allocations permission.
+
   - knowledgeId: page.bench.team
     type: PAGE
     module: bench

@@ -98,7 +98,7 @@ public enum AuditActionCategory {
             "LEAVE_REQUEST_RECALCULATED",
             // LV-08: withdrawals and cancellations. Unlike submissions, the employee's own steps are listed too:
             // a cancellation gives days back and may raise payroll arrears, so HR needs the full trail.
-            "LEAVE_REQUEST_WITHDRAWN", "LEAVE_CANCELLATION_REQUESTED", "LEAVE_CANCELLATION_WITHDRAWN",
+            "LEAVE_REQUEST_WITHDRAWN", "LEAVE_REQUEST_CANCELLED_ON_EXIT", "LEAVE_CANCELLATION_REQUESTED", "LEAVE_CANCELLATION_WITHDRAWN",
             "LEAVE_CANCELLATION_APPROVED", "LEAVE_CANCELLATION_REJECTED", "LEAVE_REQUEST_CANCELLED",
             // RegularizationService — REGULARIZATION_REQUESTED/UPDATED (self-submitted/self-edit)
             // intentionally omitted

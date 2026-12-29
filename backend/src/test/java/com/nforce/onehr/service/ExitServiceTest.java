@@ -60,6 +60,7 @@ class ExitServiceTest {
     @Mock private ExitNoticeService noticeService;
     @Mock private ExitClearanceService clearanceService;
     @Mock private ExitAccessService exitAccessService;
+    @Mock private AssetService assetService;
     @InjectMocks private ExitService service;
 
     private final LocalDate today = LocalDate.now();

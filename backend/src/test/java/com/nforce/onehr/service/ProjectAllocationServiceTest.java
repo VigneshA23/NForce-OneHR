@@ -415,7 +415,7 @@ class ProjectAllocationServiceTest {
                 .startDate(LocalDate.now().minusDays(60)).endDate(LocalDate.now().minusDays(1)).build();
         when(allocationRepository.findByEmployeeUserIdIn(any())).thenReturn(List.of(pastAllocation));
         when(projectRepository.findAllById(Set.of(projectId))).thenReturn(List.of(activeProject()));
-        when(benchStatusRepository.findByActiveTrueAndEmployeeUserIdIn(any())).thenReturn(List.of());
+        when(benchStatusRepository.findActiveForActiveEmployeesIn(any())).thenReturn(List.of());
 
         List<EmployeeCapacityResponse> res = service.capacityView(MANAGER_EMAIL, null, null);
 
@@ -435,7 +435,7 @@ class ProjectAllocationServiceTest {
         when(allocationRepository.findByEmployeeUserIdIn(any())).thenReturn(List.of(currentAllocation));
         Project closedProject = Project.builder().id(projectId).name("Phoenix").status(ProjectStatus.CLOSED).build();
         when(projectRepository.findAllById(Set.of(projectId))).thenReturn(List.of(closedProject));
-        when(benchStatusRepository.findByActiveTrueAndEmployeeUserIdIn(any())).thenReturn(List.of());
+        when(benchStatusRepository.findActiveForActiveEmployeesIn(any())).thenReturn(List.of());
 
         List<EmployeeCapacityResponse> res = service.capacityView(MANAGER_EMAIL, null, null);
 
@@ -454,7 +454,7 @@ class ProjectAllocationServiceTest {
                 .startDate(LocalDate.now().minusDays(5)).endDate(LocalDate.now().plusDays(5)).build();
         when(allocationRepository.findByEmployeeUserIdIn(any())).thenReturn(List.of(currentAllocation));
         when(projectRepository.findAllById(Set.of(projectId))).thenReturn(List.of(activeProject()));
-        when(benchStatusRepository.findByActiveTrueAndEmployeeUserIdIn(any())).thenReturn(List.of());
+        when(benchStatusRepository.findActiveForActiveEmployeesIn(any())).thenReturn(List.of());
 
         List<EmployeeCapacityResponse> res = service.capacityView(MANAGER_EMAIL, null, null);
 
@@ -472,7 +472,7 @@ class ProjectAllocationServiceTest {
         when(employeeRepository.findAllById(Set.of(empA, empB))).thenReturn(
                 List.of(employee(empA), employee(empB)));
         when(allocationRepository.findByEmployeeUserIdIn(any())).thenReturn(List.of());
-        when(benchStatusRepository.findByActiveTrueAndEmployeeUserIdIn(any())).thenReturn(List.of(activeBenchStatus(empA)));
+        when(benchStatusRepository.findActiveForActiveEmployeesIn(any())).thenReturn(List.of(activeBenchStatus(empA)));
 
         List<EmployeeCapacityResponse> res = service.capacityView(MANAGER_EMAIL, null, null);
 
@@ -635,7 +635,7 @@ class ProjectAllocationServiceTest {
         when(allocationRepository.findByEmployeeUserIdIn(any())).thenReturn(List.of(allocation));
         when(projectRepository.findAllById(Set.of(projectId))).thenReturn(List.of(activeProject()));
         // Closed bench episode covering only January — still returned by findByEmployeeUserIdIn
-        // (unlike findByActiveTrueAndEmployeeUserIdIn), since a past period's exclusion depends on
+        // (unlike findActiveForActiveEmployeesIn), since a past period's exclusion depends on
         // the episode's own date range, not on whether it's still open today.
         BenchStatus benchJanuary = BenchStatus.builder().id(UUID.randomUUID()).employeeUserId(empA)
                 .reasonCode(BenchReasonCode.PROJECT_ENDED).active(false)

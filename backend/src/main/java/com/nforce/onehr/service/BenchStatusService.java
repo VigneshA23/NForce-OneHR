@@ -149,7 +149,11 @@ public class BenchStatusService {
             // "Other" says nothing on its own, so a report reader needs the note to know why bench ended.
             throw new IllegalArgumentException("A note is required when the close reason is Other");
         }
-        LocalDate endDate = req.getEndDate() != null ? req.getEndDate() : LocalDate.now();
+        // With no date given: today, or the start date for an episode that has not begun yet, so that one can
+        // still be closed (today in the server's zone can also be a day behind the zone the start was picked in).
+        LocalDate today = LocalDate.now();
+        LocalDate endDate = req.getEndDate() != null ? req.getEndDate()
+                : today.isBefore(bench.getStartDate()) ? bench.getStartDate() : today;
         if (endDate.isBefore(bench.getStartDate())) {
             throw new IllegalArgumentException("End date cannot be before start date");
         }

@@ -313,6 +313,24 @@ public class AttendanceInterpretationService {
     }
 
     /**
+     * The shift that governs a correction for {@code workDate}: the existing row's own snapshot, or for a day
+     * with no punch yet, the assignment effective on that date. EMPTY when there is no shift to compare with.
+     */
+    @Transactional(readOnly = true)
+    public ScheduledShiftWindow scheduledWindowFor(UUID employeeUserId, Attendance existingRecordOrNull, LocalDate workDate) {
+        if (existingRecordOrNull != null) {
+            return resolveScheduledWindow(existingRecordOrNull);
+        }
+        return employeeShiftAssignmentResolver.resolveIfPresent(employeeUserId, workDate)
+                .map(assignment -> {
+                    Employee shiftContext = pin(employeeUserId, assignment);
+                    return new ScheduledShiftWindow(shiftDayPolicy.shiftStartAt(shiftContext, workDate),
+                            shiftDayPolicy.shiftEndAt(shiftContext, workDate), null, null);
+                })
+                .orElse(ScheduledShiftWindow.EMPTY);
+    }
+
+    /**
      * Scheduled shift start/end, plus the logical workday start/end, resolved for one Attendance
      * row — see {@link #resolveScheduledWindow}.
      */
