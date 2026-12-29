@@ -155,6 +155,17 @@ class ProjectAllocationServiceTest {
     }
 
     @Test
+    void allocate_ignoresAnAllocationReleasedOnItsFirstDay() {
+        when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(employee(employeeId)));
+        when(projectRepository.findById(projectId)).thenReturn(Optional.of(activeProject()));
+        when(allocationRepository.findByEmployeeUserIdIn(List.of(employeeId))).thenReturn(List.of(ProjectAllocation.builder()
+                .employeeUserId(employeeId).projectId(projectId).capacityPercent(100)
+                .startDate(start).endDate(end).actualEndDate(start).build()));
+
+        assertNotNull(service.allocate(HR_EMAIL, request(employeeId, 100, start, end)).getId());
+    }
+
+    @Test
     void allocate_throwsWhenEmployeeMissing() {
         when(projectRepository.findById(projectId)).thenReturn(Optional.of(activeProject()));
         when(employeeRepository.findById(employeeId)).thenReturn(Optional.empty());

@@ -186,6 +186,14 @@ public class ProjectAllocationService {
         return a.getActualEndDate() != null ? a.getActualEndDate() : a.getEndDate();
     }
 
+    /**
+     * The release date cannot be earlier than the start date, so "released on its first day" is how an allocation
+     * that was called off before any work looks. It takes no capacity and does not keep the person on the project.
+     */
+    private static boolean releasedOnFirstDay(ProjectAllocation a) {
+        return a.getStartDate().equals(a.getActualEndDate());
+    }
+
     private void notifyAllocated(ProjectAllocation a, Project project, boolean benchEnded) {
         notificationService.send(a.getEmployeeUserId(), NOTIFICATION_TYPE, "Project allocation",
                 "You have been allocated to \"" + project.getName() + "\" at " + a.getCapacityPercent() + "% from "
@@ -261,7 +269,7 @@ public class ProjectAllocationService {
         Set<UUID> exitedIds = employeeRepository.findAllById(listedIds).stream()
                 .filter(e -> e.hasExited(today)).map(Employee::getUserId).collect(Collectors.toSet());
         Map<UUID, List<UUID>> assigned = allocationRepository.findByEmployeeUserIdIn(listedIds).stream()
-                .filter(a -> !effectiveEnd(a).isBefore(today))
+                .filter(a -> !effectiveEnd(a).isBefore(today) && !releasedOnFirstDay(a))
                 .collect(Collectors.groupingBy(ProjectAllocation::getEmployeeUserId,
                         Collectors.mapping(ProjectAllocation::getProjectId, Collectors.toList())));
         List<EmployeeResponse> current = listed.stream().filter(e -> !exitedIds.contains(e.getUserId())).toList();
@@ -278,7 +286,7 @@ public class ProjectAllocationService {
                     + "'s date of joining (" + joined.format(DAY) + ")");
         }
         boolean alreadyOn = allocationRepository.findByEmployeeUserIdIn(List.of(employee.getUserId())).stream()
-                .anyMatch(a -> a.getProjectId().equals(project.getId())
+                .anyMatch(a -> a.getProjectId().equals(project.getId()) && !releasedOnFirstDay(a)
                         && !effectiveEnd(a).isBefore(startDate) && !a.getStartDate().isAfter(endDate));
         if (alreadyOn) {
             throw new IllegalArgumentException(employee.getFullName() + " is already allocated to \""
@@ -390,11 +398,10 @@ public class ProjectAllocationService {
     private EmployeeCapacityResponse toCapacityResponse(Employee e, List<ProjectAllocation> allocations,
                                                           Map<UUID, Project> projectsById, LocalDate today, boolean onBench,
                                                           java.util.function.Predicate<Project> editable) {
-        List<ProjectAllocation> listed = onBench
-                // An allocation the bench history points at cannot be deleted or end before it starts, so one released
-                // on its first day is left out here rather than shown as current for the rest of that day.
-                ? allocations.stream().filter(a -> !(today.equals(a.getStartDate()) && today.equals(a.getActualEndDate()))).toList()
-                : allocations;
+        // Released today before any work: left out rather than shown as current for the rest of the day.
+        List<ProjectAllocation> listed = allocations.stream()
+                .filter(a -> !(releasedOnFirstDay(a) && today.equals(a.getStartDate())))
+                .toList();
         List<EmployeeCapacityResponse.AllocationSummary> summaries = listed.stream()
                 .map(a -> EmployeeCapacityResponse.AllocationSummary.builder()
                         .id(a.getId())

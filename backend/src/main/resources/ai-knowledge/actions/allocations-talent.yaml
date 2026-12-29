@@ -133,7 +133,7 @@ knowledge:
     type: FAQ
     module: allocations
     pageId: allocations
-    version: 3
+    version: 4
     audience: [MANAGER, HR, ADMIN]
     title: Changing, ending or deleting an allocation
     synonyms:
@@ -152,6 +152,7 @@ knowledge:
 
       - Edit (pencil): change the capacity percentage or the planned end date, then Save. A later end date extends the allocation.
       - Release early: set the last day on the project. The planned end date stays on record, and the time is free from the next day.
+        If the last day is the first day of the allocation, it counts as never started: the time is free at once.
       - Remove (bin): deletes the allocation after you confirm. Use it only for a mistake. If the work has started, release it instead so the
         history is kept.
 

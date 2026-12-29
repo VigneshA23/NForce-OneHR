@@ -16,11 +16,13 @@ public interface ProjectAllocationRepository extends JpaRepository<ProjectAlloca
 
     /**
      * US-B04/B06/B10 capacity aggregation: total capacity% of the employee's allocations still active
-     * somewhere in [startDate, endDate]; an allocation ended early stops at its actualEndDate.
+     * somewhere in [startDate, endDate]; an allocation ended early stops at its actualEndDate, and one released
+     * on its own start date does not count at all.
      * Call it only through {@code ProjectAllocationService#allocatedCapacity}.
      */
     @Query("SELECT COALESCE(SUM(a.capacityPercent), 0) FROM ProjectAllocation a WHERE a.employeeUserId = :employeeUserId "
-            + "AND a.startDate <= :endDate AND COALESCE(a.actualEndDate, a.endDate) >= :startDate")
+            + "AND a.startDate <= :endDate AND COALESCE(a.actualEndDate, a.endDate) >= :startDate "
+            + "AND (a.actualEndDate IS NULL OR a.actualEndDate > a.startDate)")
     long sumOverlappingCapacity(@Param("employeeUserId") UUID employeeUserId,
                                @Param("startDate") LocalDate startDate,
                                @Param("endDate") LocalDate endDate);
