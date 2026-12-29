@@ -356,7 +356,7 @@ knowledge:
     module: attendance
     pageId: attendance
     actionId: attendance.regularize
-    version: 2
+    version: 3
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Regularizing attendance (fixing a missed or wrong punch)
     synonyms:
@@ -398,6 +398,10 @@ knowledge:
       - The date is in the future, or a corrected time is later than now.
       - Neither a check-in nor a check-out time was given.
       - The check-out is not after the check-in.
+      - The corrected check-in does not match your shift on that date. It can be at most 60 minutes before the shift
+        starts, and not after the shift ends: "Corrected check-in does not match the assigned shift". A check-out
+        later than the shift end is accepted. This applies to Super Admins too. It is not checked on a date with no
+        shift assigned.
       - The date already has a pending or approved regularization. If it was rejected, you can raise it
         again.
 
@@ -417,7 +421,7 @@ knowledge:
     module: attendance
     pageId: approvals
     actionId: attendance.regularize.approve
-    version: 2
+    version: 3
     audience: [MANAGER, HR, ADMIN]
     title: Approving a regularization request
     synonyms:
@@ -450,6 +454,10 @@ knowledge:
       - Reverses attendance penalties for that day that no longer hold, and gives back any leave that
         was deducted.
       - Tells the employee.
+
+      A request cannot be approved if its corrected check-in is more than 60 minutes before that day's shift starts,
+      or after it ends. You see "Corrected check-in does not match the assigned shift". Reject it and ask the employee
+      to raise it again with the right time.
 
       Rejecting changes nothing in the attendance record. The employee can raise the date again while it
       is still within the allowed days.
@@ -557,7 +565,7 @@ knowledge:
     module: attendance
     pageId: attendance
     actionId: attendance.overtime
-    version: 4
+    version: 5
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: How overtime works, and raising an overtime request
     synonyms:
@@ -579,7 +587,8 @@ knowledge:
       Steps:
       1. Open the Attendance page and choose the Overtime Requests tab.
       2. Choose Request OT.
-      3. Set From and To, and choose Fixed hours or Custom hours.
+      3. Set From and To, and choose Fixed hours or Custom hours. Enter the duration as hours and minutes (hh:mm).
+         Type the digits and the colon is added for you: 0130 becomes 01:30. There are no start and end time fields.
       4. Write a Reason. You can also pick someone under Notify, who is told about it.
       5. Submit.
 
