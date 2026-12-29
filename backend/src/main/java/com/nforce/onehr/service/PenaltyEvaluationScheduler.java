@@ -29,12 +29,14 @@ public class PenaltyEvaluationScheduler {
     @Value("${app.attendance.penalty-evaluation.lookback-days:60}")
     private int lookbackDays;
 
-    // Once daily, late the same evening rather than after midnight (ONEHR-487) — attendance for
-    // the day is settled well before 23:30, and running same-day (not at 2 AM the next calendar
-    // day) is what lets exception emails, LEAVE_ATTENDANCE_CONFLICT included, reach the employee
-    // on the day the conflict happened instead of "the following day". Configurable so ops can
-    // move it without a redeploy, same convention as RegularizationService's @Value-backed windows.
-    @Scheduled(cron = "${app.attendance.penalty-evaluation.cron:0 30 23 * * *}")
+    // Once daily, 17:50 IST the same evening rather than after midnight (ONEHR-487) — running
+    // same-day (not at 2 AM the next calendar day) is what lets exception emails,
+    // LEAVE_ATTENDANCE_CONFLICT included, reach the employee on the day the conflict happened
+    // instead of "the following day". Zone is pinned to IST (same property as the leave jobs) so
+    // the time doesn't depend on the server's default zone. Configurable so ops can move it
+    // without a redeploy, same convention as RegularizationService's @Value-backed windows.
+    @Scheduled(cron = "${app.attendance.penalty-evaluation.cron:0 16 19 * * *}",
+               zone = "${app.attendance.zone:Asia/Kolkata}")
     public void run() {
         log.info("Running scheduled attendance penalty evaluation (lookback={} days)", lookbackDays);
         try {
