@@ -52,7 +52,7 @@ knowledge:
     module: allocations
     pageId: allocations
     actionId: allocations.allocate
-    version: 2
+    version: 4
     audience: [MANAGER, HR, ADMIN]
     title: Allocating one or more employees to a project
     synonyms:
@@ -72,10 +72,10 @@ knowledge:
 
       Steps:
       1. Under Select Employees, search by name or employee code and tick everyone who should join. Managers see only their direct
-         reports; HR sees everyone.
-      2. Choose the Project. Only Active projects are listed.
+         reports; HR sees everyone. People who have left the company are not listed.
+      2. Choose the Project. Only Active projects are listed, and not the ones any ticked person is already on now or booked on later.
       3. Enter Capacity %, a whole number from 1 to 100. It starts at 100 and applies to everyone selected.
-      4. Enter the Start Date and End Date. Both are needed.
+      4. Enter the Start Date and End Date. Both are needed. The Start Date cannot be before anyone ticked joined the company.
       5. Click the Allocate button, which shows how many employees will be allocated.
 
       The result lists each person as a success, over capacity, or failed with the reason. One person failing does not stop the
@@ -84,6 +84,9 @@ knowledge:
       What can stop it:
       - Project "..." is not active: it is on hold, closed or past its end date.
       - "End date cannot be before start date".
+      - "Start date cannot be before ...'s date of joining": choose the joining date or later.
+      - "... is already allocated to ... for some of these dates": to change or extend it, use the Allocations tab.
+      - "... has exited the company": their last working day has passed, so they cannot be allocated.
       - "Only the project owner or HR can allocate resources to ...": a manager can allocate only to a project they own. Ask HR to
         make you the project owner.
       - "You can only allocate employees within your permitted scope": the person is not your direct report.
@@ -91,7 +94,8 @@ knowledge:
 
       Good to know:
       - Each employee who is allocated is notified and can see it on their profile, Job tab.
-      - Allocating someone here does not end their bench status. HR ends that on the Bench page.
+      - Allocating someone who is on bench ends their time on bench, and they are told. It stays open only if the allocation is already
+        over, or finishes before the bench period begins.
       - To change, release or remove an allocation afterwards, use the Allocations tab on the same page.
 
   - knowledgeId: error.allocations.over-capacity
@@ -129,7 +133,7 @@ knowledge:
     type: FAQ
     module: allocations
     pageId: allocations
-    version: 2
+    version: 3
     audience: [MANAGER, HR, ADMIN]
     title: Changing, ending or deleting an allocation
     synonyms:
@@ -156,6 +160,7 @@ knowledge:
 
       Messages:
       - "... (over 100%)": the change would take the person above 100%. Nothing is saved until you choose Save anyway.
+      - For someone who has left the company you can release or remove the allocation, but not change its percentage or end date.
       - The release date must be between the start date and the planned end date.
       - An allocation that was used to end a bench period cannot be removed, because it is part of the bench history. Release it instead.
 
@@ -163,7 +168,7 @@ knowledge:
       tell them.
 
       Closing or pausing a project stops new allocations to it but keeps the existing ones. If someone has come off a project and has no
-      work, HR can mark them on bench on the Bench Management page. That is a separate step.
+      work, HR can mark them on bench on the Bench Management page. Marking them on bench ends their allocations for you.
 
   - knowledgeId: action.projects.manage
     type: ACTION
@@ -248,7 +253,7 @@ knowledge:
   - knowledgeId: faq.bench.what-is-bench
     type: FAQ
     module: bench
-    version: 2
+    version: 3
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: What "on bench" means and how you come off it
     synonyms:
@@ -273,7 +278,8 @@ knowledge:
         Someone who is not on bench sees an empty list there.
       - Keep your skills up to date under My Skills so HR can match you.
 
-      You come off the bench when HR assigns you to an opportunity or ends it because you have a project or returned to active work.
+      You come off the bench when you are allocated to a project, when HR assigns you to an opportunity, or when HR ends it, for example
+      because you returned to active work.
 
       Managers can see which of their direct reports are on bench, and are told when someone stays there for a long time.
 
@@ -297,7 +303,7 @@ knowledge:
     type: PAGE
     module: bench
     pageId: bench
-    version: 1
+    version: 2
     audience: [MANAGER]
     title: Seeing which of your direct reports are on bench
     synonyms:
@@ -318,15 +324,14 @@ knowledge:
 
       To help someone off the bench:
       - Post a role on Internal Opportunities. Benched employees can express interest, and HR then assigns someone.
-      - Allocate them to a project you own on Project Allocations, then ask HR to end the bench status, because allocating does not end
-        it.
+      - Allocate them to a project you own on Project Allocations. This ends their bench status.
 
   - knowledgeId: action.bench.mark
     type: ACTION
     module: bench
     pageId: bench
     actionId: bench.mark
-    version: 3
+    version: 5
     audience: [HR, ADMIN]
     title: Marking an employee on bench
     synonyms:
@@ -342,7 +347,7 @@ knowledge:
 
       Steps:
       1. Open Bench Management in the sidebar and choose "Mark on bench".
-      2. Pick the Employee. Only active employees who are not already on bench can be chosen.
+      2. Pick the Employee. Only active employees who have not left the company and are not already on bench can be chosen.
       3. Choose the Reason: Role ended, Project ended, New joiner unallocated, or Awaiting onboarding.
       4. Set the Start date. It starts at today and can be earlier, but not before the date the employee joined.
       5. Click Mark On Bench.
@@ -350,7 +355,12 @@ knowledge:
       "Bench cannot start before the employee's date of joining" means the Start date is too early; choose the joining date or later.
       "Employee is already on bench" means the current period must be ended before a new one can start.
 
-      The employee is notified in the app. Their manager is notified only once they have been on bench for the number of days in Settings (30
+      Marking someone on bench takes them off their projects. An allocation that began before the Start date ends the day before it.
+      One that begins on or after the Start date, including one that starts that same day, is removed.
+      Ending the bench
+      period later does not bring them back; allocate them again.
+
+      The employee is notified in the app, including the projects they were taken off. Their manager is notified only once they have been on bench for the number of days in Settings (30
       by default), or straight away if you back-date the start past that number.
 
       The reasons are a fixed list and cannot be edited.
@@ -360,7 +370,7 @@ knowledge:
     module: bench
     pageId: bench
     actionId: bench.end
-    version: 1
+    version: 2
     audience: [HR, ADMIN]
     title: Ending an employee's time on bench
     synonyms:
@@ -372,8 +382,8 @@ knowledge:
       - close-out reason is required
       - bench still showing after allocation
     body: |
-      Bench does not end by itself when you allocate someone on Project Allocations. End it here. The only exception is assigning a person
-      through Internal Opportunities, which ends it for you.
+      Allocating someone on Project Allocations, or assigning them through Internal Opportunities, ends their time on bench for you. End
+      it here when they come off the bench without a new allocation, or if it is still open although they already have a project.
 
       Steps:
       1. Open Bench Management and choose "Bench list".

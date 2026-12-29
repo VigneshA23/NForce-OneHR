@@ -32,9 +32,9 @@ import com.nforce.onehr.repository.LeaveRequestRepository;
 import com.nforce.onehr.repository.LeaveTypeRepository;
 import com.nforce.onehr.repository.UserRepository;
 import com.nforce.onehr.security.EffectivePermissionService;
+import org.springframework.beans.factory.ObjectProvider;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.context.annotation.Lazy;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -44,6 +44,7 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
+import java.util.Locale;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -126,13 +127,10 @@ public class LeaveService {
     // HR Revert/Undo: approvals and rejections are journaled with their exact prior state.
     private final com.nforce.onehr.service.revert.RevertJournal revertJournal;
     private static final ObjectMapper PENALTY_JSON = new ObjectMapper();
-    // @Lazy breaks a genuine construction-time cycle: LeaveService -> ExceptionService ->
-    // AttendancePenaltyEvaluationService -> EmployeeService -> LeaveService (EmployeeService has
-    // depended on LeaveService since before this change). A lazy proxy defers resolving the real
-    // ExceptionService bean until approve() actually calls it, well after the context has finished
-    // starting up, rather than needing it live during EmployeeService's own construction.
-    @Lazy
-    private final ExceptionService exceptionService;
+    // Looked up when used, which breaks the loop LeaveService -> ExceptionService ->
+    // AttendancePenaltyEvaluationService -> EmployeeService -> LeaveService. Not @Lazy: that relies on the
+    // compiler copying the annotation onto Lombok's constructor, which the editor's build does not always do.
+    private final ObjectProvider<ExceptionService> exceptionService;
 
     /** Active leave types only: an inactive type can't be chosen for a new request (history keeps its own name). */
     @Transactional(readOnly = true)
@@ -329,6 +327,7 @@ public class LeaveService {
             throw new IllegalArgumentException("A half-day request must specify First Half or Second Half");
         }
         requireValidHours(req, actor.getId());
+        requireWithinEmployment(actor.getId(), req.getEndDate());
         LeaveDayCalculator.Edges edges = edgesOf(req);
         if (type.isOptionalHoliday()) requireWholeSingleDay(req);
 
@@ -458,6 +457,7 @@ public class LeaveService {
             throw new IllegalArgumentException("A half-day request must specify First Half or Second Half");
         }
         requireValidHours(req, actor.getId());
+        requireWithinEmployment(actor.getId(), req.getEndDate());
         LeaveDayCalculator.Edges edges = edgesOf(req);
 
         LocalDate today = LocalDate.now(ZoneId.of(attendanceProperties.getZone()));
@@ -553,6 +553,16 @@ public class LeaveService {
         LeaveEligibilityService.Availability a = leaveEligibilityService.availability(employeeUserId, type, start);
         if (a.available() || (!a.forEmployee() && !requireForEmployee)) return;
         throw new IllegalArgumentException(a.reason());
+    }
+
+    /** No leave after the last working day: the employee will no longer be with the company. */
+    private void requireWithinEmployment(UUID employeeUserId, LocalDate end) {
+        LocalDate lastDay = employeeRepository.findById(employeeUserId).map(Employee::getLastWorkingDay).orElse(null);
+        if (lastDay != null && end.isAfter(lastDay)) {
+            throw new IllegalArgumentException("Your last working day is "
+                    + lastDay.format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH))
+                    + ", so you can't apply for leave after it.");
+        }
     }
 
     /** LV-14: an optional holiday is taken as one whole day. */
@@ -755,6 +765,7 @@ public class LeaveService {
         String problem = null;
         boolean shortBalance = false;
         try {
+            requireWithinEmployment(actor.getId(), req.getEndDate());
             LocalDate appliedOn = editing == null || editing.getCreatedAt() == null ? today : editing.getCreatedAt().toLocalDate();
             requireWithinBackdateWindow(actor.getId(), type, req.getStartDate(), appliedOn.isBefore(today) ? appliedOn : today);
             if (type.isOptionalHoliday()) {
@@ -1549,7 +1560,7 @@ public class LeaveService {
      */
     void reevaluatePenalties(UUID employeeUserId, LocalDate from, LocalDate to, String reasonPrefix, User actor) {
         for (LocalDate date = from; !date.isAfter(to); date = date.plusDays(1)) {
-            exceptionService.reevaluateForLeaveChange(employeeUserId, date, actor.getId(),
+            exceptionService.getObject().reevaluateForLeaveChange(employeeUserId, date, actor.getId(),
                     reasonPrefix + date.format(NOTIFICATION_DATE_FMT));
         }
     }

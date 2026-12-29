@@ -299,8 +299,8 @@ public class EmployeeService {
         // The manager cannot be changed here, so the notice needs no name for it.
         var noticeBefore = ProfileChangeNotice.snapshot(emp, emp.getUser(), managerId, () -> null);
 
-        if (req.getFullName() != null && !req.getFullName().isBlank())
-            emp.setFullName(req.getFullName().trim());
+        if (req.getFullName() != null && !req.getFullName().isBlank() && !req.getFullName().trim().equals(emp.getFullName()))
+            emp.rename(req.getFullName());
         if (req.getEmploymentType() != null && !req.getEmploymentType().isBlank())
             emp.setEmploymentType(req.getEmploymentType());
         if (req.getWorkMode() != null && !req.getWorkMode().isBlank())

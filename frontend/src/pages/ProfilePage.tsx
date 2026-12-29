@@ -71,7 +71,7 @@ export default function ProfilePage() {
         setProfile(p);
         // Keep the shared auth store's photo in sync in case it's stale/missing here too.
         if (storeUser && storeUser.photoDataUrl !== p.photoDataUrl) {
-          setAuth(token, { ...storeUser, photoDataUrl: p.photoDataUrl });
+          setAuth(token, { ...storeUser, photoDataUrl: p.photoDataUrl, fullName: p.hasEmployeeRecord ? p.fullName : storeUser.fullName });
         }
       })
       .catch(() => showToast('error', 'Failed to load profile'))
@@ -79,6 +79,14 @@ export default function ProfilePage() {
     profileEducationApi.list(token).then(list => setHasEducation(list.length > 0)).catch(() => {});
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
+
+  // The name in the top bar and profile menu comes from the auth store: keep it matching the profile after an edit.
+  useEffect(() => {
+    if (profile?.hasEmployeeRecord && storeUser && profile.fullName !== storeUser.fullName) {
+      setAuth(token, { ...storeUser, fullName: profile.fullName });
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile?.fullName]);
 
   // "Today" status badge (Weekly Off / Holiday) — reuses the exact same source of truth and
   // client-side classification AttendancePage.tsx/DashboardPage.tsx already use for the same

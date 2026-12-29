@@ -14,7 +14,7 @@ knowledge:
     module: assets
     pageId: assets
     actionId: asset.request
-    version: 3
+    version: 4
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Requesting a company asset
     synonyms:
@@ -30,7 +30,7 @@ knowledge:
       1. Open Assets & Expenses in the sidebar, under Employee Services.
       2. Open the My Asset Requests tab and choose Request Asset.
       3. Pick the Category, such as laptop or monitor. The list is set by your organisation.
-      4. Enter the Reason. Required By is optional, but it cannot be a date before your joining date.
+      4. Enter the Reason. Required By is optional. If you enter it, choose today or a later date.
       5. Choose Submit Request.
 
       You can do the same from My Profile > Assets with + New Asset Request.

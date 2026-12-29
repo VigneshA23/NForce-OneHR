@@ -12,6 +12,8 @@ public class EmployeeResponse {
     private String employeeCode;
     private String fullName;
     private String email;
+    // Only populated for the project allocation picker: projects they are on now or are booked on later.
+    private java.util.List<UUID> assignedProjectIds;
     private String role;
     // Every role held, by display name (incl. custom roles) — only populated by User Management;
     // `role` above stays the single primary role existing clients read.

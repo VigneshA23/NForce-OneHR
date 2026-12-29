@@ -4,8 +4,8 @@ import com.nforce.onehr.dto.payroll.CreateSalaryHoldRequest;
 import com.nforce.onehr.dto.payroll.SalaryHoldResponse;
 import com.nforce.onehr.entity.*;
 import com.nforce.onehr.repository.*;
+import org.springframework.beans.factory.ObjectProvider;
 import lombok.RequiredArgsConstructor;
-import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -43,9 +43,8 @@ public class SalaryHoldService {
     private final AuditSnapshotSerializer auditSnapshot;
     private final PayrollRunEligibilityService eligibilityService;
     private final ArrearsService arrearsService;
-    // PayrollRunService uses this service through PayrollRunSettlementService.
-    @Lazy
-    private final PayrollRunService payrollRunService;
+    // PayrollRunService uses this service through PayrollRunSettlementService, so it is looked up when used.
+    private final ObjectProvider<PayrollRunService> payrollRunService;
 
     @Transactional
     public SalaryHoldResponse create(UUID runId, CreateSalaryHoldRequest req, String actorEmail) {
@@ -128,7 +127,7 @@ public class SalaryHoldService {
         if (!eligibilityService.eligibleEmployeeIds(run).contains(employeeId)) {
             throw new IllegalStateException("This payroll does not pay this employee: they are not in its pay group or were not employed in the cycle");
         }
-        BigDecimal net = payrollRunService.heldNetPay(run, employeeId, actorEmail);
+        BigDecimal net = payrollRunService.getObject().heldNetPay(run, employeeId, actorEmail);
         arrearsService.createPending(employeeId, run.getPayGroupId(), net,
                 "Salary hold released: pay for the cycle " + run.getCycleStart() + "-" + run.getCycleEnd(),
                 ArrearsSourceType.HOLD_RELEASE, run.getCycleStart(), run.getCycleEnd(), actorEmail);

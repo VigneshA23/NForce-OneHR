@@ -13,7 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.format.DateTimeFormatter;
+import java.time.ZoneId;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -28,8 +28,6 @@ public class AssetService {
     private static final String APPROVE_ALL = "assets:APPROVE:ALL";
     private static final String APPROVE_TEAM = "assets:APPROVE:TEAM";
 
-    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH);
-
     private final AssetRepository assetRepo;
     private final AssetCategoryRepository categoryRepo;
     private final AssetAssignmentRepository assignmentRepo;
@@ -43,6 +41,7 @@ public class AssetService {
     private final NotificationService notificationService;
     private final EffectivePermissionService effectivePermissionService;
     private final com.nforce.onehr.service.revert.RevertJournal revertJournal;
+    private final com.nforce.onehr.config.AttendanceProperties attendanceProps;
 
     // ── Categories ────────────────────────────────────────
 
@@ -98,11 +97,9 @@ public class AssetService {
         AssetCategory category = categoryRepo.findById(req.getCategoryId())
                 .orElseThrow(() -> new IllegalArgumentException("Unknown asset category"));
 
-        // Nothing can be needed before the employee joined. Same rule as expense claims, overtime and regularization.
-        LocalDate joiningDate = employeeRepo.findById(actor.getId()).map(Employee::getJoiningDate).orElse(null);
-        if (req.getRequiredByDate() != null && joiningDate != null && req.getRequiredByDate().isBefore(joiningDate)) {
-            throw new IllegalArgumentException(
-                    "Required By date cannot be before your joining date (" + joiningDate.format(DAY) + ")");
+        LocalDate today = LocalDate.now(ZoneId.of(attendanceProps.getZone()));
+        if (req.getRequiredByDate() != null && req.getRequiredByDate().isBefore(today)) {
+            throw new IllegalArgumentException("Required By date cannot be in the past");
         }
 
         AssetRequest entity = AssetRequest.builder()

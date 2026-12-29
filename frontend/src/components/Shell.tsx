@@ -403,7 +403,7 @@ export function Shell() {
     profileApi.get(token)
       .then(p => {
         const patch: { fullName?: string; photoDataUrl?: string | null } = {};
-        if (p.fullName && !storeUser.fullName) patch.fullName = p.fullName;
+        if (p.fullName && (!storeUser.fullName || (p.hasEmployeeRecord && p.fullName !== storeUser.fullName))) patch.fullName = p.fullName;
         if (p.photoDataUrl !== storeUser.photoDataUrl) patch.photoDataUrl = p.photoDataUrl;
         if (Object.keys(patch).length > 0) setAuth(token, { ...storeUser, ...patch });
 

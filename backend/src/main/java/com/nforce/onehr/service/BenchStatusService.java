@@ -75,6 +75,9 @@ public class BenchStatusService {
         if (joined != null && start.isBefore(joined)) {
             throw new IllegalArgumentException("Bench cannot start before the employee's date of joining (" + joined.format(DAY) + ")");
         }
+        if (employee.hasExited(LocalDate.now())) {
+            throw new IllegalArgumentException("This employee has exited the company and can't be marked on bench.");
+        }
         BenchStatus saved = benchRepository.save(BenchStatus.builder()
                 .employeeUserId(employee.getUserId())
                 .reasonCode(req.getReasonCode())
@@ -83,12 +86,53 @@ public class BenchStatusService {
                 .build());
         String after = snapshot(saved);
         AuditService.afterCommit(() -> auditService.log(actor.getId(), AUDIT_ACTION, saved.getEmployeeUserId(), null, after));
+        List<String> releasedFrom = releaseFromProjects(actor.getId(), employee.getUserId(), start);
         // ONEHR-729: a start date back-dated past the threshold notifies the manager now, not at 00:15.
         agingService.notifyThresholdCrossings(List.of(saved), LocalDate.now());
         notificationService.send(saved.getEmployeeUserId(), "BENCH_STARTED", "You are on bench",
-                "You have been marked as on bench from " + start + ". You can now see and express interest in internal opportunities.",
+                "You have been marked as on bench from " + start + ". You can now see and express interest in internal opportunities."
+                        + (releasedFrom.isEmpty() ? "" : " You have been taken off: " + String.join(", ", releasedFrom) + "."),
                 "/bench-opportunities");
         return toResponse(saved, employee);
+    }
+
+    /**
+     * Someone on bench is on no project: an allocation that began before {@code benchStart} ends the day before it
+     * (kept as history). One starting on or after it has no day worked, so it is deleted unless the bench history
+     * points at it.
+     *
+     * @return the names of the projects they were taken off
+     */
+    private List<String> releaseFromProjects(UUID actorId, UUID employeeUserId, LocalDate benchStart) {
+        List<ProjectAllocation> open = allocationRepository.findByEmployeeUserIdIn(List.of(employeeUserId)).stream()
+                .filter(a -> !(a.getActualEndDate() != null ? a.getActualEndDate() : a.getEndDate()).isBefore(benchStart))
+                .toList();
+        if (open.isEmpty()) return List.of();
+        Map<UUID, String> names = projectRepository
+                .findAllById(open.stream().map(ProjectAllocation::getProjectId).collect(Collectors.toSet()))
+                .stream().collect(Collectors.toMap(Project::getId, Project::getName));
+        for (ProjectAllocation a : open) {
+            Map<String, Object> fields = new LinkedHashMap<>();
+            fields.put("allocationId", a.getId());
+            fields.put("project", names.get(a.getProjectId()));
+            fields.put("capacityPercent", a.getCapacityPercent());
+            fields.put("startDate", a.getStartDate());
+            fields.put("endDate", a.getActualEndDate() != null ? a.getActualEndDate() : a.getEndDate());
+            String before = snapshotSerializer.toJson(fields);
+            String after = null;
+            if (!a.getStartDate().isBefore(benchStart) && !benchRepository.existsByAllocationId(a.getId())) {
+                allocationRepository.delete(a);
+            } else {
+                LocalDate lastDay = benchStart.minusDays(1);
+                a.setActualEndDate(lastDay.isBefore(a.getStartDate()) ? a.getStartDate() : lastDay);
+                allocationRepository.save(a);
+                fields.put("endDate", a.getActualEndDate());
+                after = snapshotSerializer.toJson(fields);
+            }
+            String changed = after;
+            AuditService.afterCommit(() -> auditService.log(actorId, ProjectAllocationService.AUDIT_REMOVED, employeeUserId, before, changed));
+        }
+        return open.stream().map(a -> names.get(a.getProjectId())).filter(Objects::nonNull).distinct().toList();
     }
 
     /** Employees who can be marked on bench: active and not already on bench. Gated by bench permission, not employees:VIEW. */
@@ -97,7 +141,7 @@ public class BenchStatusService {
         Set<UUID> benched = benchRepository.findByActiveTrue().stream()
                 .map(BenchStatus::getEmployeeUserId).collect(Collectors.toSet());
         return employeeRepository.findAllWithDetails().stream()
-                .filter(e -> e.getUser().isActive() && !benched.contains(e.getUserId()))
+                .filter(e -> e.getUser().isActive() && !e.hasExited(LocalDate.now()) && !benched.contains(e.getUserId()))
                 .sorted(Comparator.comparing(Employee::getFullName, String.CASE_INSENSITIVE_ORDER))
                 .map(e -> new com.nforce.onehr.dto.bench.BenchDtos.EligibleEmployee(e.getUserId(), e.getFullName(), e.getEmployeeCode(), e.getJoiningDate()))
                 .toList();
@@ -126,6 +170,23 @@ public class BenchStatusService {
         // never ends before it began rather than rejecting a legitimate assignment.
         req.setEndDate(endDate != null && endDate.isBefore(bench.getStartDate()) ? bench.getStartDate() : endDate);
         return close(actorUserId, bench, req);
+    }
+
+    /**
+     * Ends the bench episode of someone who has just been put on a project. An allocation that is already over, or
+     * finishes before the bench period starts, is only a record and leaves the episode open.
+     *
+     * @return true when an episode was ended
+     */
+    @Transactional
+    public boolean endIfAllocated(UUID actorUserId, ProjectAllocation allocation) {
+        BenchStatus bench = benchRepository.findByEmployeeUserIdAndActiveTrue(allocation.getEmployeeUserId()).orElse(null);
+        if (bench == null || allocation.getEndDate().isBefore(LocalDate.now())
+                || allocation.getEndDate().isBefore(bench.getStartDate())) {
+            return false;
+        }
+        endForAllocation(actorUserId, allocation.getEmployeeUserId(), allocation.getId(), allocation.getStartDate());
+        return true;
     }
 
     /**

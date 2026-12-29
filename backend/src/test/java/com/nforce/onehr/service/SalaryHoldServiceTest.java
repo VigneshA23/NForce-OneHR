@@ -36,6 +36,7 @@ class SalaryHoldServiceTest {
     @Mock private PayrollRunEligibilityService eligibilityService;
     @Mock private ArrearsService arrearsService;
     @Mock private PayrollRunService payrollRunService;
+    @Mock private org.springframework.beans.factory.ObjectProvider<PayrollRunService> payrollRunServiceProvider;
 
     private SalaryHoldService service;
 
@@ -48,7 +49,8 @@ class SalaryHoldServiceTest {
     @BeforeEach
     void setUp() {
         service = new SalaryHoldService(salaryHoldRepository, payrollRunRepository, payslipRepository, employeeRepository, userRepository, auditService, stepService, auditSnapshot,
-                eligibilityService, arrearsService, payrollRunService);
+                eligibilityService, arrearsService, payrollRunServiceProvider);
+        lenient().when(payrollRunServiceProvider.getObject()).thenReturn(payrollRunService);
         lenient().when(eligibilityService.eligibleEmployeeIds(any())).thenReturn(List.of(employeeId));
 
         User actor = User.builder().id(actorId).email(actorEmail).build();

@@ -19,6 +19,8 @@ async function handle<T>(res: Response): Promise<T> {
 export interface ManagerRef { userId: string; fullName: string; email: string; }
 
 export interface EmployeeRecord {
+  /** Project allocation picker only: projects the employee is on now or booked on later. */
+  assignedProjectIds?: string[];
   userId: string;
   employeeCode: string;
   fullName: string;
