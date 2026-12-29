@@ -110,6 +110,7 @@ export interface ApprovalItem {
   // Asset Request
   requestedCategoryName?: string;
   assetRequestReason?: string;
+  requiredByDate?: string | null;
   assetRequestStatus?: string; // 'PENDING' | 'APPROVED'
 
   // Help Content (FAQ/Guide) — `id` above is the *approval attempt* id (what Approve/Reject

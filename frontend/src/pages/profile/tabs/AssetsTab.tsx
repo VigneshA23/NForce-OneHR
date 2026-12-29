@@ -10,6 +10,7 @@ import { assetsExpensesView } from '../../../lib/permissions';
 import { panelStyle, thStyle, tdStyle, StatusBadge, fmtDate, fmtCurrency, EmptyRow, Modal } from '../../assets/shared';
 import { useEmployeeAssetsData } from '../../assets/useEmployeeAssetsData';
 import { RequestAssetModal } from '../../assets/RequestAssetModal';
+import { WithdrawRequestDialog } from '../../assets/WithdrawRequestDialog';
 import { ManagerView, HRView, SubmitExpenseModal } from '../../AssetsExpensesPage';
 import { SectionHeader } from '../shared';
 import { ChipGroup, TabBar } from '../../../components/TabBar';
@@ -113,7 +114,7 @@ function EmployeeAssetsTab({ token }: { token: string }) {
   const [trackingRequest, setTrackingRequest] = useState<AssetRequestResponse | null>(null);
   const [replacementFor, setReplacementFor] = useState<AssetAssignmentResponse | null>(null);
   const [showRequestModal, setShowRequestModal] = useState(false);
-  const [withdrawing, setWithdrawing] = useState<number | null>(null);
+  const [withdrawTarget, setWithdrawTarget] = useState<AssetRequestResponse | null>(null);
 
   const [claims, setClaims] = useState<ExpenseClaimResponse[]>([]);
   const [expCategories, setExpCategories] = useState<ExpenseCategory[]>([]);
@@ -138,15 +139,12 @@ function EmployeeAssetsTab({ token }: { token: string }) {
   const claimStatusOptions = Array.from(new Set(claims.map(c => c.status)));
 
   async function handleWithdraw(id: number) {
-    setWithdrawing(id);
     try {
       const updated = await assetsApi.withdrawRequest(id, token);
       setRequests(prev => prev.map(r => r.id === updated.id ? updated : r));
       showToast('success', 'Request withdrawn');
     } catch (e) {
       showToast('error', e instanceof Error ? e.message : 'Withdraw failed');
-    } finally {
-      setWithdrawing(null);
     }
   }
 
@@ -226,8 +224,8 @@ function EmployeeAssetsTab({ token }: { token: string }) {
                         { label: 'View', onClick: () => setTrackingRequest(r) },
                         { label: 'Track Fulfillment', onClick: () => setTrackingRequest(r) },
                         ...(canWithdrawAssetRequest(r.status) ? [{
-                          label: withdrawing === r.id ? 'Withdrawing…' : 'Withdraw',
-                          onClick: () => handleWithdraw(r.id),
+                          label: 'Withdraw',
+                          onClick: () => setWithdrawTarget(r),
                           danger: true,
                           dividerBefore: true,
                         }] : []),
@@ -296,6 +294,13 @@ function EmployeeAssetsTab({ token }: { token: string }) {
 
       {viewingAsset && <AssetDetailsModal asset={viewingAsset} onClose={() => setViewingAsset(null)} />}
       {trackingRequest && <RequestTrackingModal request={trackingRequest} onClose={() => setTrackingRequest(null)} />}
+      {withdrawTarget && (
+        <WithdrawRequestDialog
+          request={withdrawTarget}
+          onConfirm={() => handleWithdraw(withdrawTarget.id)}
+          onClose={() => setWithdrawTarget(null)}
+        />
+      )}
       {replacementFor && (
         <RequestAssetModal
           categories={categories}

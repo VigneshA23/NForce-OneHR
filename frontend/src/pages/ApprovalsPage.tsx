@@ -218,12 +218,11 @@ function getRequestedDates(item: ApprovalItem) {
     return item.expenseDate ?? EMPTY_VALUE;
   }
   if (item.requestType === 'COMP_OFF_CREDIT') return item.compOffWorkDate ? `Worked ${item.compOffWorkDate}` : EMPTY_VALUE;
-  // Asset requests only ever collect Category + Reason (see RequestAssetModal) - there's no
-  // separate "requested date" field to show. Rather than leave the column looking blank/broken,
-  // fall back to the submission date, which is a real, already-captured date for every request
-  // (item.createdAt is always populated). Sliced to a plain date to match the un-formatted
-  // ISO date strings the other branches above show in this same column.
-  if (item.requestType === 'ASSET_REQUEST' || item.requestType === 'PROFILE_CHANGE') {
+  // The employee's Required By date. It is optional, and the submission date must not stand in for it:
+  // that reads as if their date had been replaced (the Submitted column already shows when it was sent).
+  if (item.requestType === 'ASSET_REQUEST') return item.requiredByDate ?? EMPTY_VALUE;
+  // Profile changes have no date of their own, so show the submission date.
+  if (item.requestType === 'PROFILE_CHANGE') {
     return item.createdAt.slice(0, 10);
   }
   return EMPTY_VALUE;
@@ -571,6 +570,7 @@ export function ReviewModal({ item, mode, onClose, onApproved, onRejected, token
           {item.requestType === 'ASSET_REQUEST' && (
             <div className="apv-detail-grid">
               <Row label="Category Requested" value={item.requestedCategoryName} span />
+              <Row label="Required By" value={item.requiredByDate ?? EMPTY_VALUE} span />
               <Row label="Reason" value={item.assetRequestReason} span />
             </div>
           )}

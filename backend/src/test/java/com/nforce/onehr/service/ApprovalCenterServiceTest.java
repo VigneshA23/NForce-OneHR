@@ -321,6 +321,16 @@ class ApprovalCenterServiceTest {
         assertNull(items.stream().filter(i -> i.getWfhGroupId() == null).findFirst().orElseThrow().getWfhDays(), "a plain request has no day list");
     }
 
+    @Test
+    void assetRequestItem_carriesTheEmployeesRequiredByDate_notTheSubmissionDate() {
+        actorWith("EMPLOYEE", "CUSTOM_ASSET_TEAM");
+        java.time.LocalDate requiredBy = java.time.LocalDate.of(2020, 1, 15);
+        when(assetService.listPendingForApprover(EMAIL)).thenReturn(List.of(AssetRequestResponse.builder()
+                .id(1L).status("PENDING").requiredByDate(requiredBy).createdAt(Instant.now()).build()));
+
+        assertEquals(requiredBy, service.pendingApprovals(EMAIL).get(0).getRequiredByDate());
+    }
+
     private static AssetRequestResponse asset(Long id, String status) {
         return AssetRequestResponse.builder().id(id).status(status).createdAt(Instant.now()).build();
     }
