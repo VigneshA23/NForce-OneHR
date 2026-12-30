@@ -1115,7 +1115,7 @@ knowledge:
     module: probation
     pageId: onboarding
     actionId: probation.manage
-    version: 2
+    version: 3
     audience: [HR, ADMIN]
     title: Confirming, extending or changing probation
     synonyms:
@@ -1133,6 +1133,9 @@ knowledge:
       Open Onboarding and switch from Onboarding to Probation. The tabs are On probation, Ending in 30
       days, Confirmation pending, Confirmed, and No probation on file. Choose Review or View on a row to
       open the Job tab of that person's profile, where the Probation card has the actions.
+
+      The On probation tab and tile count people whose probation is still running, including extended
+      ones. Someone whose end date has passed with no decision is listed only under Confirmation pending.
 
       - Confirm employee: choose the date confirmation takes effect, which cannot be before the joining
         date, and add a note if you like. It can be done before the end date.

@@ -136,7 +136,7 @@ export function ProbationView({ token, canEdit }: { token: string; canEdit: bool
         active={filter}
         onChange={(k: ProbationFilter) => { setFilter(k); setSearch(''); }}
         tabs={[
-          { key: 'ACTIVE', label: 'On probation', count: (stats?.onProbation ?? 0) + (stats?.overdue ?? 0) },
+          { key: 'ACTIVE', label: 'On probation', count: stats?.onProbation },
           { key: 'ENDING_SOON', label: 'Ending in 30 days', count: stats?.endingSoon },
           { key: 'OVERDUE', label: 'Confirmation pending', count: stats?.overdue },
           { key: 'CONFIRMED', label: 'Confirmed' },

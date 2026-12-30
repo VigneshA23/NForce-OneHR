@@ -180,7 +180,7 @@ public class ProbationService {
                 case "CONFIRMED" -> st == Status.CONFIRMED;
                 case "NOT_SET" -> st == Status.NOT_APPLICABLE;
                 case "ALL" -> true;
-                default -> st == Status.ON_PROBATION || st == Status.EXTENDED || st == Status.OVERDUE;
+                default -> st == Status.ON_PROBATION || st == Status.EXTENDED;
             };
             if (include) rows.add(row(e, st, today, managers.get(e.getUserId())));
         }
@@ -339,11 +339,8 @@ public class ProbationService {
         Map<UUID, String> nameById = new HashMap<>();
         for (Employee e : all) nameById.put(e.getUserId(), e.getFullName());
         Map<UUID, String> out = new HashMap<>();
-        for (Employee e : all) {
-            if (e.getProbationEndDate() == null && e.getConfirmationDate() == null) continue;
-            historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(e.getUserId())
-                    .map(EmployeeManagerHistory::getManagerUserId)
-                    .ifPresent(m -> out.put(e.getUserId(), nameById.get(m)));
+        for (EmployeeManagerHistory h : historyRepository.findByEffectiveToIsNull()) {
+            out.put(h.getEmployeeUserId(), nameById.get(h.getManagerUserId()));
         }
         return out;
     }

@@ -110,6 +110,38 @@ class ProbationServiceTest {
         assertEquals(ProbationService.Status.CONFIRMED, ProbationService.status(e, TODAY));
     }
 
+    // ── HR list ──
+
+    @Test
+    void onProbationListMatchesItsCountAndLeavesOverdueToConfirmationPending() {
+        Employee running = emp(TODAY.minusMonths(1), "FULL_TIME");
+        running.setProbationEndDate(TODAY.plusMonths(5));
+        Employee overdue = emp(TODAY.minusMonths(7), "FULL_TIME");
+        overdue.setProbationEndDate(TODAY.minusDays(3));
+        when(employeeRepository.findAllActiveWithDetails()).thenReturn(List.of(running, overdue));
+
+        ListResponse active = service.list("ACTIVE");
+
+        assertEquals(1, active.stats().onProbation());
+        assertEquals(List.of(running.getUserId()), active.rows().stream().map(ProbationRow::userId).toList());
+        assertEquals(List.of(overdue.getUserId()), service.list("OVERDUE").rows().stream().map(ProbationRow::userId).toList());
+    }
+
+    @Test
+    void listNamesTheManagerOfSomeoneWithNoProbationOnFile() {
+        Employee manager = emp(TODAY.minusYears(2), "FULL_TIME");
+        manager.setFullName("Ramesh A");
+        Employee report = emp(TODAY.minusMonths(1), "FULL_TIME");
+        when(employeeRepository.findAllActiveWithDetails()).thenReturn(List.of(manager, report));
+        when(historyRepository.findByEffectiveToIsNull()).thenReturn(List.of(com.nforce.onehr.entity.EmployeeManagerHistory
+                .builder().employeeUserId(report.getUserId()).managerUserId(manager.getUserId()).build()));
+
+        ProbationRow row = service.list("NOT_SET").rows().stream()
+                .filter(r -> r.userId().equals(report.getUserId())).findFirst().orElseThrow();
+
+        assertEquals("Ramesh A", row.managerName());
+    }
+
     // ── Joining date change ──
 
     @Test
