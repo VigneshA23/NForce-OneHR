@@ -52,7 +52,7 @@ knowledge:
     module: allocations
     pageId: allocations
     actionId: allocations.allocate
-    version: 5
+    version: 6
     audience: [MANAGER, HR, ADMIN]
     title: Allocating one or more employees to a project
     synonyms:
@@ -72,7 +72,8 @@ knowledge:
 
       Steps:
       1. Under Select Employees, search by name or employee code and tick everyone who should join. Managers see only their direct
-         reports; HR sees everyone. People who have left the company are not listed.
+         reports; HR sees everyone. People who have left the company are not listed, and neither is anyone whose last working day is
+         today once their manager or HR has approved it.
       2. Choose the Project. Only Active projects are listed, and not the ones any ticked person is already on now or booked on later.
       3. Enter Capacity %, a whole number from 1 to 100. It starts at 100 and applies to everyone selected.
       4. Enter the Start Date. It can be today or in the past, but not before the project's start date or before anyone ticked
@@ -91,6 +92,7 @@ knowledge:
       - "Start date cannot be before ...'s date of joining": choose the joining date or later.
       - "... is already allocated to ... for some of these dates": to change or extend it, use the Allocations tab.
       - "... has exited the company": their last working day has passed, so they cannot be allocated.
+      - "... has reached their last working day": it is today and has been approved, so they cannot be allocated.
       - "Only the project owner or HR can allocate resources to ...": a manager can allocate only to a project they own. Ask HR to
         make you the project owner.
       - "You can only allocate employees within your permitted scope": the person is not your direct report.
@@ -137,7 +139,7 @@ knowledge:
     type: FAQ
     module: allocations
     pageId: allocations
-    version: 5
+    version: 6
     audience: [MANAGER, HR, ADMIN]
     title: Changing, ending or deleting an allocation
     synonyms:
@@ -166,7 +168,8 @@ knowledge:
 
       Messages:
       - "... (over 100%)": the change would take the person above 100%. Nothing is saved until you choose Save anyway.
-      - For someone who has left the company you can release or remove the allocation, but not change its percentage or end date.
+      - For someone who has left the company, or whose approved last working day is today, you can release or remove the allocation,
+        but not change its percentage or end date.
       - The release date must be between the start date and the planned end date.
       - An allocation that was used to end a bench period cannot be removed, because it is part of the bench history. Release it instead.
 

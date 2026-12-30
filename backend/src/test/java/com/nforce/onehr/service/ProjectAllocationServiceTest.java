@@ -11,6 +11,7 @@ import com.nforce.onehr.entity.BenchReasonCode;
 import com.nforce.onehr.entity.BenchStatus;
 import com.nforce.onehr.entity.Department;
 import com.nforce.onehr.entity.Employee;
+import com.nforce.onehr.entity.ExitCase;
 import com.nforce.onehr.entity.Project;
 import com.nforce.onehr.entity.ProjectAllocation;
 import com.nforce.onehr.entity.ProjectStatus;
@@ -18,6 +19,7 @@ import com.nforce.onehr.entity.Role;
 import com.nforce.onehr.entity.User;
 import com.nforce.onehr.repository.BenchStatusRepository;
 import com.nforce.onehr.repository.EmployeeRepository;
+import com.nforce.onehr.repository.ExitCaseRepository;
 import com.nforce.onehr.repository.ProjectAllocationRepository;
 import com.nforce.onehr.repository.ProjectRepository;
 import com.nforce.onehr.repository.UserRepository;
@@ -67,6 +69,7 @@ class ProjectAllocationServiceTest {
     @Mock private AuditService auditService;
     @Mock private AuditSnapshotSerializer snapshotSerializer;
     @Mock private BenchStatusService benchStatusService;
+    @Mock private ExitCaseRepository exitCaseRepository;
 
     // Real seed matrix (V241: project_allocations:VIEW is MANAGER TEAM, HR_ADMIN/SUPER_ADMIN ALL) plus two custom roles.
     private final EffectivePermissionService effectivePermissionService = SeedMatrix.permissionService(Map.of(
@@ -89,7 +92,7 @@ class ProjectAllocationServiceTest {
         service = new ProjectAllocationService(allocationRepository, employeeRepository, projectRepository,
                 userRepository, directReportScopeService, effectivePermissionService, benchStatusRepository,
                 employeeService, notificationService, auditService, snapshotSerializer,
-                benchStatusService);
+                benchStatusService, exitCaseRepository);
         lenient().when(userRepository.findByEmail(HR_EMAIL)).thenReturn(Optional.of(User.builder()
                 .id(UUID.randomUUID()).email(HR_EMAIL).roles(Set.of(Role.builder().code("HR_ADMIN").build())).build()));
         lenient().when(userRepository.findByEmail(OWNER_EMAIL)).thenReturn(Optional.of(User.builder()
@@ -937,6 +940,21 @@ class ProjectAllocationServiceTest {
         Employee e = employee(employeeId);
         e.setLastWorkingDay(LocalDate.now().minusDays(1));
         assertAllocateRefused(e, start, end, "has exited");
+    }
+
+    @Test
+    void allocate_lastWorkingDayToday_isRefused() {
+        Employee e = employee(employeeId);
+        e.setLastWorkingDay(LocalDate.now());
+        assertAllocateRefused(e, start, end, "last working day");
+    }
+
+    @Test
+    void allocate_managerApprovedLastDayTodayAwaitingHr_isRefused() {
+        when(exitCaseRepository.findFirstByEmployeeUserIdAndStatusIn(employeeId, List.of(ExitCase.PENDING_HR)))
+                .thenReturn(Optional.of(ExitCase.builder().employeeUserId(employeeId).status(ExitCase.PENDING_HR)
+                        .managerDecision("APPROVED").managerLwd(LocalDate.now()).build()));
+        assertAllocateRefused(employee(employeeId), start, end, "last working day");
     }
 
     @Test

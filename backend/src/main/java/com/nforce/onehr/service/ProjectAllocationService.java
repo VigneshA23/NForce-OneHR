@@ -10,12 +10,14 @@ import com.nforce.onehr.dto.allocation.UtilizationReportPoint;
 import com.nforce.onehr.dto.EmployeeResponse;
 import com.nforce.onehr.entity.BenchStatus;
 import com.nforce.onehr.entity.Employee;
+import com.nforce.onehr.entity.ExitCase;
 import com.nforce.onehr.entity.Project;
 import com.nforce.onehr.entity.ProjectAllocation;
 import com.nforce.onehr.entity.ProjectStatus;
 import com.nforce.onehr.entity.User;
 import com.nforce.onehr.repository.BenchStatusRepository;
 import com.nforce.onehr.repository.EmployeeRepository;
+import com.nforce.onehr.repository.ExitCaseRepository;
 import com.nforce.onehr.repository.ProjectAllocationRepository;
 import com.nforce.onehr.repository.ProjectRepository;
 import com.nforce.onehr.repository.UserRepository;
@@ -71,6 +73,7 @@ public class ProjectAllocationService {
     private final AuditService auditService;
     private final AuditSnapshotSerializer snapshotSerializer;
     private final BenchStatusService benchStatusService;
+    private final ExitCaseRepository exitCaseRepository;
 
     static final String NOTIFICATION_TYPE = "PROJECT_ALLOCATED";
     static final String AUDIT_REMOVED = "PROJECT_ALLOCATION_REMOVED";
@@ -140,10 +143,9 @@ public class ProjectAllocationService {
             throw new IllegalArgumentException("The release date cannot be after the planned end date");
         }
         Employee employee = findEmployee(allocation.getEmployeeUserId());
-        // Someone who has left can only be released: their allocation is not otherwise changed.
-        if (employee.hasExited(LocalDate.now())
-                && (capacity != allocation.getCapacityPercent() || !java.util.Objects.equals(endDate, allocation.getEndDate()))) {
-            throw exited(employee);
+        // Someone who has left, or is on their last day, can only be released: their allocation is not otherwise changed.
+        if (capacity != allocation.getCapacityPercent() || !java.util.Objects.equals(endDate, allocation.getEndDate())) {
+            requireStaying(employee);
         }
         LocalDate oldEnd = allocation.effectiveEnd();
         LocalDate newEnd = actualEnd != null ? actualEnd : plannedEnd;
@@ -267,20 +269,23 @@ public class ProjectAllocationService {
         List<EmployeeResponse> listed = ids == null ? employeeService.listEmployees() : employeeService.listEmployees(ids);
         LocalDate today = LocalDate.now();
         List<UUID> listedIds = listed.stream().map(EmployeeResponse::getUserId).toList();
-        Set<UUID> exitedIds = employeeRepository.findAllById(listedIds).stream()
-                .filter(e -> e.hasExited(today)).map(Employee::getUserId).collect(Collectors.toSet());
+        Set<UUID> leavingIds = employeeRepository.findAllById(listedIds).stream()
+                .filter(e -> onOrPastLastDay(e, today)).map(Employee::getUserId).collect(Collectors.toSet());
+        exitCaseRepository.findByStatus(ExitCase.PENDING_HR).stream()
+                .filter(c -> managerApprovedLastDayReached(c, today))
+                .forEach(c -> leavingIds.add(c.getEmployeeUserId()));
         Map<UUID, List<UUID>> assigned = allocationRepository.findByEmployeeUserIdIn(listedIds).stream()
                 .filter(a -> !a.effectiveEnd().isBefore(today) && !releasedOnFirstDay(a))
                 .collect(Collectors.groupingBy(ProjectAllocation::getEmployeeUserId,
                         Collectors.mapping(ProjectAllocation::getProjectId, Collectors.toList())));
-        List<EmployeeResponse> current = listed.stream().filter(e -> !exitedIds.contains(e.getUserId())).toList();
+        List<EmployeeResponse> current = listed.stream().filter(e -> !leavingIds.contains(e.getUserId())).toList();
         current.forEach(e -> e.setAssignedProjectIds(assigned.getOrDefault(e.getUserId(), List.of())));
         return current;
     }
 
-    /** Rules about the person rather than the project: still employed, already joined, not already on it. */
+    /** Rules about the person rather than the project: staying beyond today, already joined, not already on it. */
     private void requireAllocatable(Employee employee, Project project, LocalDate startDate, LocalDate endDate) {
-        if (employee.hasExited(LocalDate.now())) throw exited(employee);
+        requireStaying(employee);
         LocalDate joined = employee.getJoiningDate();
         if (joined != null && startDate.isBefore(joined)) {
             throw new IllegalArgumentException("Start date cannot be before " + employee.getFullName()
@@ -295,9 +300,28 @@ public class ProjectAllocationService {
         }
     }
 
-    private static IllegalArgumentException exited(Employee employee) {
-        return new IllegalArgumentException(employee.getFullName()
-                + " has exited the company, so their project allocations can't be added or changed.");
+    /** Refuses anyone who has left, or whose approved last working day is today: there is no later day to work. */
+    private void requireStaying(Employee employee) {
+        LocalDate today = LocalDate.now();
+        if (employee.hasExited(today)) {
+            throw new IllegalArgumentException(employee.getFullName()
+                    + " has exited the company, so their project allocations can't be added or changed.");
+        }
+        if (onOrPastLastDay(employee, today)
+                || exitCaseRepository.findFirstByEmployeeUserIdAndStatusIn(employee.getUserId(), List.of(ExitCase.PENDING_HR))
+                        .filter(c -> managerApprovedLastDayReached(c, today)).isPresent()) {
+            throw new IllegalArgumentException(employee.getFullName()
+                    + " has reached their last working day, so their project allocations can't be added or changed.");
+        }
+    }
+
+    private static boolean onOrPastLastDay(Employee e, LocalDate today) {
+        return e.hasExited(today) || (e.getLastWorkingDay() != null && !e.getLastWorkingDay().isAfter(today));
+    }
+
+    /** The employee record only gets the date once HR approves, so until then the manager's approved date is read here. */
+    private static boolean managerApprovedLastDayReached(ExitCase c, LocalDate today) {
+        return "APPROVED".equals(c.getManagerDecision()) && c.getManagerLwd() != null && !c.getManagerLwd().isAfter(today);
     }
 
     /** Hard rules (4xx). Over-allocation is deliberately NOT here — it's a soft warning (US-B06). */
