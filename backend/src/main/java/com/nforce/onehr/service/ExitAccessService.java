@@ -16,20 +16,16 @@ import java.time.LocalDateTime;
 import java.util.*;
 
 /**
- * US-E13: at the end of the last working day the employee becomes "Exited": sessions end, they keep sign-in only for
- * payslips, tax forms and exit documents (enforced by {@code ExEmployeeAccessFilter}), their reportees and pending
- * approvals move to their manager, and the access expires after the configured number of days.
+ * US-E13: at the end of the last working day the employee becomes "Exited": their account is deactivated so they can
+ * no longer sign in, and their reportees and pending approvals move to their manager.
  */
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class ExitAccessService {
 
-    public static final String EX_EMPLOYEE_ROLE = "EX_EMPLOYEE";
-
     private final ExitCaseRepository caseRepository;
     private final ExitEventRepository eventRepository;
-    private final ExitSettingsRepository settingsRepository;
     private final EmployeeRepository employeeRepository;
     private final UserRepository userRepository;
     private final EmployeeManagerHistoryRepository historyRepository;
@@ -86,6 +82,7 @@ public class ExitAccessService {
 
         // Ends every active session: a token minted before this carries the old version and is rejected.
         User u = userRepository.findById(userId).orElseThrow(() -> new NoSuchElementException("User not found"));
+        u.setActive(false);
         u.setTokenVersion(u.getTokenVersion() + 1);
         u.setTokenVersionReason("EXITED");
         userRepository.save(u);
@@ -104,13 +101,13 @@ public class ExitAccessService {
         leaveCancellationService.cancelPendingAfterExit(userId, c.getFinalLwd() != null ? c.getFinalLwd() : now.toLocalDate());
 
         eventRepository.save(ExitEvent.builder().caseId(c.getId()).event("EXITED")
-                .note("Status set to Exited; access limited to payslips, tax forms and exit documents"
+                .note("Status set to Exited; account deactivated"
                         + (reassigned > 0 ? "; " + reassigned + " reportee(s) moved to the manager" : "")
                         + (approvals > 0 ? "; " + approvals + " pending approval(s) moved to the manager" : "")).build());
         auditService.log(userId, "EXIT_EMPLOYEE_EXITED", userId);
         for (UUID hr : permissionService.activeUserIdsWithAuthority("exit_management", "APPROVE", "ALL")) {
             if (!hr.equals(userId)) notificationService.send(hr, "EXIT_EMPLOYEE_EXITED", "Employee exited",
-                    e.getFullName() + " has exited. Their access is now limited to payslips, tax forms and exit documents.", "/exit/org/" + c.getId());
+                    e.getFullName() + " has exited. Their account is now inactive.", "/exit/org/" + c.getId());
         }
         if (manager != null && (reassigned > 0 || approvals > 0)) {
             notificationService.send(manager, "EXIT_REPORTEES_REASSIGNED", "Reportees and approvals reassigned to you",
@@ -161,26 +158,5 @@ public class ExitAccessService {
         List<UUID> ids = historyRepository.findByManagerUserIdAndEffectiveToIsNull(c.getEmployeeUserId()).stream()
                 .map(EmployeeManagerHistory::getEmployeeUserId).toList();
         return employeeRepository.findAllById(ids).stream().map(x -> new ReporteeDto(x.getUserId(), x.getFullName(), x.getEmployeeCode())).toList();
-    }
-
-    // ================================================================== ex-employee rules
-
-    /** Ex-employee sign-in lasts {@code exAccessDays} after the exit (default 1 year). */
-    @Transactional(readOnly = true)
-    public boolean accessExpired(LocalDateTime exitedAt) {
-        if (exitedAt == null) return false;
-        int days = settingsRepository.findById(ExitSettings.SINGLETON_ID).map(ExitSettings::getExAccessDays).orElse(365);
-        return exitedAt.toLocalDate().plusDays(days).isBefore(LocalDate.now());
-    }
-
-    /** The only places an ex-employee may reach: payslips, tax forms, their own exit documents and sign-in housekeeping. */
-    public static boolean allowedForExEmployee(String method, String path) {
-        if (path.startsWith("/api/auth/")) return true;
-        if (!"GET".equalsIgnoreCase(method)) return false;
-        return path.equals("/api/me/permissions") || path.equals("/api/me/access-catalogue")
-                || path.equals("/api/payslips/me") || path.startsWith("/api/payslips/me/")
-                || path.equals("/api/me/finances/tax") || path.startsWith("/api/me/finances/tax/")
-                || path.equals("/api/exit/access") || path.equals("/api/exit/me") || path.equals("/api/exit/me/documents")
-                || (path.startsWith("/api/exit/documents/") && path.endsWith("/download"));
     }
 }

@@ -166,8 +166,9 @@ export default function ProjectAllocationsPage() {
     if (projectId && !openProjects.some(p => p.id === projectId)) setProjectId('');
   }, [openProjects, projectId]);
 
-  // Nobody can be allocated before joining, so the latest joiner ticked sets the earliest start date.
-  const earliestStart = selectedEmployees.reduce((max, e) => (e.joiningDate > max ? e.joiningDate : max), '');
+  // Nobody can be allocated before joining or before the project starts: the latest of those is the earliest start date.
+  const projectStart = projects.find(p => p.id === projectId)?.startDate ?? '';
+  const earliestStart = selectedEmployees.reduce((max, e) => (e.joiningDate > max ? e.joiningDate : max), projectStart);
 
   function handleProjectSaved(saved: ProjectRecord) {
     setProjects(prev => {
@@ -182,7 +183,7 @@ export default function ProjectAllocationsPage() {
     if (selected.size === 0) { setFormError('Select at least one employee'); return; }
     if (!projectId) { setFormError('Select a project'); return; }
     if (!capacityValid) { setFormError('Capacity % must be a whole number from 1 to 100'); return; }
-    if (!startDate || !endDate) { setFormError('Start and end dates are required'); return; }
+    if (!startDate) { setFormError('Start date is required'); return; }
 
     setSubmitting(true);
     setResults(null);
@@ -192,10 +193,10 @@ export default function ProjectAllocationsPage() {
         projectId,
         capacityPercent,
         startDate,
-        endDate,
+        endDate: endDate || undefined,
       });
       setResults(res.results);
-      setLastRequest({ projectId, capacityPercent, startDate, endDate });
+      setLastRequest({ projectId, capacityPercent, startDate, endDate: endDate || undefined });
       refreshEmployees();
     } catch (e) {
       setFormError(e instanceof Error ? e.message : 'Bulk allocation failed');
@@ -335,10 +336,11 @@ export default function ProjectAllocationsPage() {
                 <input type="date" min={earliestStart || undefined} value={startDate} onChange={e => setStartDate(e.target.value)} className="nf-pa-input" />
               </div>
               <div className="nf-pa-field">
-                <label>End Date</label>
+                <label>End Date (optional)</label>
                 <input type="date" min={startDate || earliestStart || undefined} value={endDate} onChange={e => setEndDate(e.target.value)} className="nf-pa-input" />
               </div>
             </div>
+            <small>Leave the end date blank to follow the project's end date. If the project has none, the allocation is ongoing.</small>
 
             {formError && (
               <div role="alert" className="nf-pa-alert"><AlertTriangle size={14} />{formError}</div>

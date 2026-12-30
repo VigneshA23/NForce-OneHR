@@ -86,10 +86,10 @@ function AssignPanel({ token, opp, onDone, onCancel }: { token: string; opp: Opp
 
   async function submit() {
     setError('');
-    if (!employeeId || !projectId || !end) { setError('Choose an employee, a project and an end date'); return; }
+    if (!employeeId || !projectId) { setError('Choose an employee and a project'); return; }
     setSaving(true);
     try {
-      const res = await opportunitiesApi.assign(token, opp.id, { employeeId, projectId, capacityPercent: capacity, startDate: start, endDate: end, confirm: !!warning });
+      const res = await opportunitiesApi.assign(token, opp.id, { employeeId, projectId, capacityPercent: capacity, startDate: start, endDate: end || undefined, confirm: !!warning });
       if (res.warning) { setWarning(res.warning); return; }
       setEmployeeId('');
       onDone(res.status === 'CLOSED');
@@ -144,8 +144,8 @@ function AssignPanel({ token, opp, onDone, onCancel }: { token: string; opp: Opp
               <label style={labelStyle}>Capacity %</label>
               <input type="number" min={1} max={100} value={capacity} onChange={e => setCapacity(Number(e.target.value))} style={inputStyle} />
             </div>
-            <div><label style={labelStyle}>Start</label><input type="date" value={start} onChange={e => setStart(e.target.value)} style={inputStyle} /></div>
-            <div><label style={labelStyle}>End</label><input type="date" value={end} onChange={e => setEnd(e.target.value)} style={inputStyle} /></div>
+            <div><label style={labelStyle}>Start</label><input type="date" min={projects.find(p => p.id === projectId)?.startDate} value={start} onChange={e => setStart(e.target.value)} style={inputStyle} /></div>
+            <div><label style={labelStyle}>End (optional)</label><input type="date" value={end} onChange={e => setEnd(e.target.value)} style={inputStyle} /></div>
           </div>
           <div className="nf-asg-chips">
             <span><Gauge size={13} />{capacity || 0}% of their time</span>

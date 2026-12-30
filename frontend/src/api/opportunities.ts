@@ -45,7 +45,7 @@ export interface AssignPayload {
   projectId: string;
   capacityPercent: number;
   startDate: string;
-  endDate: string;
+  endDate?: string;
   /** Assign even though the employee would go over 100%. */
   confirm?: boolean;
 }

@@ -35,8 +35,8 @@ export function formatAllocationDate(iso: string | null | undefined): string {
   return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' });
 }
 
-export function formatAllocationRange(start: string, end: string): string {
-  return `${formatAllocationDate(start)} – ${formatAllocationDate(end)}`;
+export function formatAllocationRange(start: string, end: string | null): string {
+  return `${formatAllocationDate(start)} – ${end ? formatAllocationDate(end) : 'Ongoing'}`;
 }
 
 export function projectLabel(name: string | null): string {

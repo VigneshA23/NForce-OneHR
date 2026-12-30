@@ -94,7 +94,7 @@ public class ExitSettings {
     @Builder.Default
     private int fnfPaymentDays = 2;
 
-    /** How long an ex-employee can still sign in for payslips, tax forms and exit documents. */
+    /** No longer used: an exited employee cannot sign in. */
     @Column(name = "ex_access_days", nullable = false)
     @Builder.Default
     private int exAccessDays = 365;

@@ -10,7 +10,7 @@ knowledge:
     type: ACTION
     module: profile
     actionId: account.sign-in
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Signing in, Remember me and signing out
     synonyms:
@@ -37,15 +37,13 @@ knowledge:
       - "Whitespace is not allowed." or "Password cannot contain whitespace characters.": remove
         spaces, which often come from copy and paste.
       - "Account has been deactivated": an administrator has switched the account off. Contact HR.
-      - "Your post-exit access period has ended": a former employee's limited access has run out.
       - A message that the account has been locked: too many wrong passwords were entered.
 
       If this is your first time, use the temporary password from your welcome email. You will be
       asked to set your own password before anything else opens.
 
-      Former employees can still sign in for a period set by the organisation after leaving, with
-      their work email or the personal email on their record. They see only payslips, tax forms and
-      their exit documents.
+      Former employees cannot sign in. Their account is made inactive at the end of their last
+      working day. For payslips, tax papers or exit letters after that, contact HR.
 
       To sign out, open the menu on your avatar at the top right and choose "Sign out". The same menu
       has My Profile, User preferences and Change password.
@@ -748,7 +746,7 @@ knowledge:
     module: users
     pageId: access
     actionId: users.deactivate
-    version: 1
+    version: 2
     audience: [ADMIN]
     title: Deactivating and reactivating a user
     synonyms:
@@ -781,10 +779,11 @@ knowledge:
         to another user first."
       - The only Account Owner, and accounts the Account Owner has protected.
       - Someone who has more access than you do.
+      - Reactivating someone who has exited: "... has exited the company, so their account can't be reactivated."
 
       If someone is leaving the company, use the exit process instead of only deactivating them. It
-      handles the last working day and clearance, moves their reports to their manager, and leaves them
-      limited access to payslips and exit documents.
+      handles the last working day and clearance, moves their reports to their manager, and makes their
+      account inactive at the end of the last working day.
 
       Who can do it: people with the matching User Management permission, by default Super Admins.
 

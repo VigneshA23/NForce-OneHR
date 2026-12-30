@@ -21,7 +21,8 @@ public interface ProjectAllocationRepository extends JpaRepository<ProjectAlloca
      * Call it only through {@code ProjectAllocationService#allocatedCapacity}.
      */
     @Query("SELECT COALESCE(SUM(a.capacityPercent), 0) FROM ProjectAllocation a WHERE a.employeeUserId = :employeeUserId "
-            + "AND a.startDate <= :endDate AND COALESCE(a.actualEndDate, a.endDate) >= :startDate "
+            + "AND a.startDate <= :endDate AND (COALESCE(a.actualEndDate, a.endDate, a.projectEndDate) IS NULL "
+            + "OR COALESCE(a.actualEndDate, a.endDate, a.projectEndDate) >= :startDate) "
             + "AND (a.actualEndDate IS NULL OR a.actualEndDate > a.startDate)")
     long sumOverlappingCapacity(@Param("employeeUserId") UUID employeeUserId,
                                @Param("startDate") LocalDate startDate,
@@ -33,7 +34,8 @@ public interface ProjectAllocationRepository extends JpaRepository<ProjectAlloca
      * Read-only and scoped to a single employee id; call it only through {@code MyAllocationService}.
      */
     @Query("SELECT a FROM ProjectAllocation a WHERE a.employeeUserId = :employeeUserId "
-            + "AND COALESCE(a.actualEndDate, a.endDate) >= :today ORDER BY a.startDate ASC, a.id ASC")
+            + "AND (COALESCE(a.actualEndDate, a.endDate, a.projectEndDate) IS NULL "
+            + "OR COALESCE(a.actualEndDate, a.endDate, a.projectEndDate) >= :today) ORDER BY a.startDate ASC, a.id ASC")
     List<ProjectAllocation> findCurrentAndUpcoming(@Param("employeeUserId") UUID employeeUserId,
                                                    @Param("today") LocalDate today);
 
@@ -45,7 +47,14 @@ public interface ProjectAllocationRepository extends JpaRepository<ProjectAlloca
     List<ProjectAllocation> findByEmployeeUserIdIn(Collection<UUID> employeeUserIds);
 
     /** US-A02 "last project": the allocation that ended (or ends) latest for each of these employees. */
-    @Query("SELECT a FROM ProjectAllocation a WHERE a.employeeUserId IN :employeeUserIds AND a.endDate = ("
-            + "SELECT MAX(b.endDate) FROM ProjectAllocation b WHERE b.employeeUserId = a.employeeUserId)")
-    List<ProjectAllocation> findLatestEndingForEmployees(@Param("employeeUserIds") Collection<UUID> employeeUserIds);
+    default List<ProjectAllocation> findLatestEndingForEmployees(Collection<UUID> employeeUserIds) {
+        return findLatestEnding(employeeUserIds, ProjectAllocation.NO_END);
+    }
+
+    @Query("SELECT a FROM ProjectAllocation a WHERE a.employeeUserId IN :employeeUserIds "
+            + "AND COALESCE(a.endDate, a.projectEndDate, :noEnd) = ("
+            + "SELECT MAX(COALESCE(b.endDate, b.projectEndDate, :noEnd)) FROM ProjectAllocation b "
+            + "WHERE b.employeeUserId = a.employeeUserId)")
+    List<ProjectAllocation> findLatestEnding(@Param("employeeUserIds") Collection<UUID> employeeUserIds,
+                                             @Param("noEnd") LocalDate noEnd);
 }

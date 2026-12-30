@@ -38,7 +38,7 @@ public final class OpportunityDtos {
 
     public record AssignOpportunityRequest(@NotNull UUID employeeId, @NotNull UUID projectId,
                                           @NotNull @Min(1) @Max(100) Integer capacityPercent,
-                                          @NotNull LocalDate startDate, @NotNull LocalDate endDate,
+                                          @NotNull LocalDate startDate, LocalDate endDate,
                                           /* true to assign even though it takes the employee over 100% */
                                           boolean confirm) {}
 }

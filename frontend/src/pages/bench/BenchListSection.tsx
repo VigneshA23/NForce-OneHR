@@ -53,7 +53,7 @@ function EndBenchPanel({ token, row, onDone, onCancel }: { token: string; row: B
           <select value={allocationId} onChange={e => { setAllocationId(e.target.value); if (e.target.value) setCloseReason(''); }} style={inputStyle}>
             <option value="">None</option>
             {allocations.map(a => (
-              <option key={a.id} value={a.id}>{a.projectName} · {a.capacityPercent}% · {a.startDate} → {a.endDate}</option>
+              <option key={a.id} value={a.id}>{a.projectName} · {a.capacityPercent}% · {a.startDate} → {a.endDate ?? 'Ongoing'}</option>
             ))}
           </select>
         </div>

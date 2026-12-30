@@ -112,7 +112,7 @@ export interface AllocationOption {
   projectName: string;
   capacityPercent: number;
   startDate: string;
-  endDate: string;
+  endDate: string | null;
 }
 
 export interface EndBenchPayload {

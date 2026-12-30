@@ -103,7 +103,7 @@ public class MyAllocationService {
     }
 
     static LocalDate effectiveEnd(ProjectAllocation a) {
-        return a.getActualEndDate() != null ? a.getActualEndDate() : a.getEndDate();
+        return a.effectiveEnd();
     }
 
     /** The dates to show on the card. */
@@ -122,7 +122,7 @@ public class MyAllocationService {
         LocalDate start = a.getStartDate();
         LocalDate end = effectiveEnd(a);
         if (project == null || project.getEndDate() == null) {
-            return new DateRange(start, end);
+            return new DateRange(start, end.equals(ProjectAllocation.NO_END) ? null : end);
         }
         LocalDate projectStart = project.getStartDate();
         LocalDate projectEnd = project.getEndDate();

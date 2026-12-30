@@ -38,7 +38,7 @@ public final class AllocationDataProviders {
                     a -> "%s%s: %s, %s%% capacity, %s to %s%s".formatted(
                             a.getProjectName() != null ? a.getProjectName() : "Unnamed project",
                             a.getClientName() != null ? " (client " + a.getClientName() + ")" : "",
-                            a.getStatus().name().toLowerCase(), a.getCapacityPercent(), a.getStartDate(), a.getEndDate(),
+                            a.getStatus().name().toLowerCase(), a.getCapacityPercent(), a.getStartDate(), a.getEndDate() != null ? a.getEndDate() : "ongoing",
                             a.getProjectStatus() != null
                                     ? ", project " + a.getProjectStatus().name().toLowerCase().replace('_', ' ') : "")));
         }

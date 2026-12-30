@@ -876,6 +876,10 @@ public class UserManagementService {
         User target = emp.getUser();
         assertCanManage(actor, target, active ? "activate" : "deactivate");
 
+        if (active && emp.getExitedAt() != null) {
+            throw new IllegalStateException(emp.getFullName() + " has exited the company, so their account can't be reactivated.");
+        }
+
         if (!active) {
             assertNotSelfOrLastActiveSuperAdmin(actor, target, "deactivate");
             governanceGuard.assertNotLastOwner(target, "deactivate");

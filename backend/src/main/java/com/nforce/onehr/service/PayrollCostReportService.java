@@ -90,7 +90,7 @@ public class PayrollCostReportService {
 
         Map<UUID, List<ProjectAllocation>> overlappingAllocationsByEmployeeId = projectAllocationRepository
                 .findByEmployeeUserIdIn(employeeIds).stream()
-                .filter(a -> a.getStartDate().compareTo(run.getCycleEnd()) <= 0 && a.getEndDate().compareTo(run.getCycleStart()) >= 0)
+                .filter(a -> a.getStartDate().compareTo(run.getCycleEnd()) <= 0 && a.plannedEnd().compareTo(run.getCycleStart()) >= 0)
                 .collect(Collectors.groupingBy(ProjectAllocation::getEmployeeUserId));
 
         // TX-02: payments outside the annual salary, per employee - shown as their own column.

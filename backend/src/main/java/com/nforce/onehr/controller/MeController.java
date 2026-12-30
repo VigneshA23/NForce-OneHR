@@ -30,7 +30,6 @@ public class MeController {
     private final EffectivePermissionService effectivePermissionService;
     private final PermissionCatalogue permissionCatalogue;
     private final com.nforce.onehr.security.GovernanceFenceService governanceFenceService;
-    private final com.nforce.onehr.repository.EmployeeRepository employeeRepository;
     private final com.nforce.onehr.service.ExpenseService expenseService;
 
     /**
@@ -49,12 +48,6 @@ public class MeController {
     public MyPermissionsResponse myPermissions(Authentication auth) {
         User user = userRepository.findByEmail(auth.getName())
                 .orElseThrow(() -> new NoSuchElementException("User not found: " + auth.getName()));
-
-        // US-E13: an ex-employee has no permissions and a single "Ex-employee" role.
-        if (employeeRepository.findExitedAt(user.getId()) != null) {
-            return new MyPermissionsResponse(com.nforce.onehr.service.ExitAccessService.EX_EMPLOYEE_ROLE,
-                    List.of(com.nforce.onehr.service.ExitAccessService.EX_EMPLOYEE_ROLE), java.util.Map.of(), java.util.Map.of());
-        }
 
         List<String> roleCodes = user.getRoles().stream().map(Role::getCode).sorted().toList();
         String primaryRole = RoleUtils.primaryRoleCode(user.getRoles(), "EMPLOYEE");

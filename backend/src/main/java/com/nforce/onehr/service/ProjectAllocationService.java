@@ -83,8 +83,9 @@ public class ProjectAllocationService {
         Employee employee = findEmployee(req.getEmployeeId());
         requireInScope(actor, employee.getUserId());
         validate(project, req.getStartDate(), req.getEndDate());
-        requireAllocatable(employee, project, req.getStartDate(), req.getEndDate());
-        int projected = allocatedCapacity(employee.getUserId(), req.getStartDate(), req.getEndDate()) + req.getCapacityPercent();
+        LocalDate until = until(project, req.getEndDate());
+        requireAllocatable(employee, project, req.getStartDate(), until);
+        int projected = allocatedCapacity(employee.getUserId(), req.getStartDate(), until) + req.getCapacityPercent();
         String warning = overAllocationWarning(projected);
         ProjectAllocation allocation = build(employee.getUserId(), project, req.getCapacityPercent(),
                 req.getStartDate(), req.getEndDate());
@@ -129,21 +130,23 @@ public class ProjectAllocationService {
         LocalDate start = allocation.getStartDate();
         int capacity = req.getCapacityPercent() != null ? req.getCapacityPercent() : allocation.getCapacityPercent();
         LocalDate endDate = req.getEndDate() != null ? req.getEndDate() : allocation.getEndDate();
+        LocalDate shownEnd = endDate != null ? endDate : allocation.getProjectEndDate();
+        LocalDate plannedEnd = shownEnd != null ? shownEnd : ProjectAllocation.NO_END;
         LocalDate actualEnd = req.getActualEndDate() != null ? req.getActualEndDate() : allocation.getActualEndDate();
-        if (endDate.isBefore(start) || (actualEnd != null && actualEnd.isBefore(start))) {
+        if ((endDate != null && endDate.isBefore(start)) || (actualEnd != null && actualEnd.isBefore(start))) {
             throw new IllegalArgumentException("End date cannot be before start date");
         }
-        if (req.getActualEndDate() != null && actualEnd.isAfter(endDate)) {
+        if (req.getActualEndDate() != null && actualEnd.isAfter(plannedEnd)) {
             throw new IllegalArgumentException("The release date cannot be after the planned end date");
         }
         Employee employee = findEmployee(allocation.getEmployeeUserId());
         // Someone who has left can only be released: their allocation is not otherwise changed.
         if (employee.hasExited(LocalDate.now())
-                && (capacity != allocation.getCapacityPercent() || !endDate.equals(allocation.getEndDate()))) {
+                && (capacity != allocation.getCapacityPercent() || !java.util.Objects.equals(endDate, allocation.getEndDate()))) {
             throw exited(employee);
         }
-        LocalDate oldEnd = effectiveEnd(allocation);
-        LocalDate newEnd = actualEnd != null ? actualEnd : endDate;
+        LocalDate oldEnd = allocation.effectiveEnd();
+        LocalDate newEnd = actualEnd != null ? actualEnd : plannedEnd;
         // Read before anything is changed: the stored row always overlaps its own dates, so it is taken off and re-added.
         int projected = allocatedCapacity(employee.getUserId(), start, newEnd) - allocation.getCapacityPercent() + capacity;
         // Lowering the share or ending sooner is always allowed, even for someone already over 100%.
@@ -152,7 +155,7 @@ public class ProjectAllocationService {
         if (warning != null && !req.isConfirm()) {
             return ProjectAllocationResponse.builder().employeeId(employee.getUserId()).employeeName(employee.getFullName())
                     .projectId(project.getId()).projectName(project.getName()).capacityPercent(capacity)
-                    .startDate(start).endDate(endDate).actualEndDate(actualEnd)
+                    .startDate(start).endDate(shownEnd).actualEndDate(actualEnd)
                     .projectedCapacityPercent(projected).warning(warning).build(); // id stays null: nothing was saved
         }
         allocation.setCapacityPercent(capacity);
@@ -177,13 +180,10 @@ public class ProjectAllocationService {
             throw new IllegalStateException("This allocation ended a bench period and is part of the bench history, so it cannot be removed. Release it instead.");
         }
         String before = snapshotSerializer.toJson(Map.of("allocationId", allocationId, "project", project.getName(),
-                "capacityPercent", allocation.getCapacityPercent(), "startDate", allocation.getStartDate(), "endDate", effectiveEnd(allocation)));
+                "capacityPercent", allocation.getCapacityPercent(), "startDate", allocation.getStartDate(),
+                "endDate", allocation.effectiveEnd().equals(ProjectAllocation.NO_END) ? "ongoing" : allocation.effectiveEnd()));
         allocationRepository.delete(allocation);
         AuditService.afterCommit(() -> auditService.log(actor.getId(), AUDIT_REMOVED, allocation.getEmployeeUserId(), before, null));
-    }
-
-    private static LocalDate effectiveEnd(ProjectAllocation a) {
-        return a.getActualEndDate() != null ? a.getActualEndDate() : a.getEndDate();
     }
 
     /**
@@ -197,7 +197,7 @@ public class ProjectAllocationService {
     private void notifyAllocated(ProjectAllocation a, Project project, boolean benchEnded) {
         notificationService.send(a.getEmployeeUserId(), NOTIFICATION_TYPE, "Project allocation",
                 "You have been allocated to \"" + project.getName() + "\" at " + a.getCapacityPercent() + "% from "
-                        + a.getStartDate() + " to " + a.getEndDate() + "." + (benchEnded ? " Your bench period has ended." : ""), "/profile");
+                        + a.getStartDate() + (a.shownEnd() != null ? " to " + a.shownEnd() : " with no end date") + "." + (benchEnded ? " Your bench period has ended." : ""), "/profile");
     }
 
     /** US-B10: project/capacity/dates are shared across the request; each employee is still validated on its own. */
@@ -214,9 +214,10 @@ public class ProjectAllocationService {
                 Employee employee = findEmployee(employeeId);
                 if (scope != null && !scope.contains(employee.getUserId())) throw OUT_OF_SCOPE.get();
                 validate(project, req.getStartDate(), req.getEndDate());
-                requireAllocatable(employee, project, req.getStartDate(), req.getEndDate());
+                LocalDate until = until(project, req.getEndDate());
+                requireAllocatable(employee, project, req.getStartDate(), until);
                 String warning = overAllocationWarning(
-                        allocatedCapacity(employee.getUserId(), req.getStartDate(), req.getEndDate()) + req.getCapacityPercent());
+                        allocatedCapacity(employee.getUserId(), req.getStartDate(), until) + req.getCapacityPercent());
                 if (warning != null && !req.isConfirm()) {
                     results.add(AllocationResult.warning(employeeId, warning));
                     continue;
@@ -269,7 +270,7 @@ public class ProjectAllocationService {
         Set<UUID> exitedIds = employeeRepository.findAllById(listedIds).stream()
                 .filter(e -> e.hasExited(today)).map(Employee::getUserId).collect(Collectors.toSet());
         Map<UUID, List<UUID>> assigned = allocationRepository.findByEmployeeUserIdIn(listedIds).stream()
-                .filter(a -> !effectiveEnd(a).isBefore(today) && !releasedOnFirstDay(a))
+                .filter(a -> !a.effectiveEnd().isBefore(today) && !releasedOnFirstDay(a))
                 .collect(Collectors.groupingBy(ProjectAllocation::getEmployeeUserId,
                         Collectors.mapping(ProjectAllocation::getProjectId, Collectors.toList())));
         List<EmployeeResponse> current = listed.stream().filter(e -> !exitedIds.contains(e.getUserId())).toList();
@@ -287,7 +288,7 @@ public class ProjectAllocationService {
         }
         boolean alreadyOn = allocationRepository.findByEmployeeUserIdIn(List.of(employee.getUserId())).stream()
                 .anyMatch(a -> a.getProjectId().equals(project.getId()) && !releasedOnFirstDay(a)
-                        && !effectiveEnd(a).isBefore(startDate) && !a.getStartDate().isAfter(endDate));
+                        && !a.effectiveEnd().isBefore(startDate) && !a.getStartDate().isAfter(endDate));
         if (alreadyOn) {
             throw new IllegalArgumentException(employee.getFullName() + " is already allocated to \""
                     + project.getName() + "\" for some of these dates");
@@ -306,9 +307,23 @@ public class ProjectAllocationService {
         if (project.getStatus() != ProjectStatus.ACTIVE || expired) {
             throw new IllegalArgumentException("Project \"" + project.getName() + "\" is not active");
         }
-        if (endDate.isBefore(startDate)) {
+        if (project.getStartDate() != null && startDate.isBefore(project.getStartDate())) {
+            throw new IllegalArgumentException("Start date cannot be before the project's start date ("
+                    + project.getStartDate().format(DAY) + ")");
+        }
+        if (endDate != null && endDate.isBefore(startDate)) {
             throw new IllegalArgumentException("End date cannot be before start date");
         }
+        if (endDate == null && project.getEndDate() != null && startDate.isAfter(project.getEndDate())) {
+            throw new IllegalArgumentException("Start date cannot be after the project's end date ("
+                    + project.getEndDate().format(DAY) + ")");
+        }
+    }
+
+    /** The last day to check a new allocation against: its end date, else the project's, else none. */
+    private static LocalDate until(Project project, LocalDate endDate) {
+        if (endDate != null) return endDate;
+        return project.getEndDate() != null ? project.getEndDate() : ProjectAllocation.NO_END;
     }
 
     private static ProjectAllocation build(UUID employeeUserId, Project project, Integer capacityPercent,
@@ -319,6 +334,7 @@ public class ProjectAllocationService {
                 .capacityPercent(capacityPercent)
                 .startDate(startDate)
                 .endDate(endDate)
+                .projectEndDate(project.getEndDate())
                 .build();
     }
 
@@ -392,7 +408,7 @@ public class ProjectAllocationService {
 
     private static boolean isCurrentlyActive(ProjectAllocation allocation, Project project, LocalDate today) {
         return project != null && project.getStatus() == ProjectStatus.ACTIVE
-                && !today.isBefore(allocation.getStartDate()) && !today.isAfter(allocation.getEndDate());
+                && !today.isBefore(allocation.getStartDate()) && !today.isAfter(allocation.plannedEnd());
     }
 
     private EmployeeCapacityResponse toCapacityResponse(Employee e, List<ProjectAllocation> allocations,
@@ -409,7 +425,7 @@ public class ProjectAllocationService {
                         .projectName(Optional.ofNullable(projectsById.get(a.getProjectId())).map(Project::getName).orElse(null))
                         .capacityPercent(a.getCapacityPercent())
                         .startDate(a.getStartDate())
-                        .endDate(a.getEndDate())
+                        .endDate(a.shownEnd())
                         .actualEndDate(a.getActualEndDate())
                         .editable(editable.test(projectsById.get(a.getProjectId())))
                         .build())
@@ -426,7 +442,7 @@ public class ProjectAllocationService {
                 // below for editing/history.
                 .totalCapacityPercent(listed.stream()
                         .filter(a -> isCurrentlyActive(a, projectsById.get(a.getProjectId()), today)
-                                && !effectiveEnd(a).isBefore(today))
+                                && !a.effectiveEnd().isBefore(today))
                         .mapToInt(ProjectAllocation::getCapacityPercent).sum())
                 .allocations(summaries)
                 .onBench(onBench)
@@ -487,7 +503,7 @@ public class ProjectAllocationService {
 
             int total = activeProjectAllocations.stream()
                     .filter(a -> !onBenchAtPeriodEnd.contains(a.getEmployeeUserId()))
-                    .filter(a -> !periodEnd.isBefore(a.getStartDate()) && !periodEnd.isAfter(effectiveEnd(a)))
+                    .filter(a -> !periodEnd.isBefore(a.getStartDate()) && !periodEnd.isAfter(a.effectiveEnd()))
                     .mapToInt(ProjectAllocation::getCapacityPercent)
                     .sum();
             long headcount = employeeIds.stream().filter(id -> !onBenchAtPeriodEnd.contains(id)).count();
@@ -575,7 +591,7 @@ public class ProjectAllocationService {
                 .projectName(project.getName())
                 .capacityPercent(a.getCapacityPercent())
                 .startDate(a.getStartDate())
-                .endDate(a.getEndDate())
+                .endDate(a.shownEnd())
                 .actualEndDate(a.getActualEndDate())
                 .projectedCapacityPercent(projectedCapacityPercent)
                 .warning(warning)

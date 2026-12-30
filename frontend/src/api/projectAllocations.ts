@@ -60,7 +60,8 @@ export interface BulkAllocationPayload {
   projectId: string;
   capacityPercent: number;
   startDate: string;
-  endDate: string;
+  /** Omit to run to the project's end date, or stay ongoing if it has none. */
+  endDate?: string;
   /** US-B06: true = save over-100% rows too instead of returning them as WARNING. */
   confirm?: boolean;
 }
@@ -105,7 +106,8 @@ export interface AllocationSummary {
   projectName: string | null;
   capacityPercent: number;
   startDate: string;
-  endDate: string;
+  /** Null = ongoing. */
+  endDate: string | null;
 }
 
 /** US-B05/B13: one employee's currently-active project allocations and total committed capacity. */
@@ -128,7 +130,9 @@ export interface EmployeeCapacity {
   /** Allocations running today only. */
   totalCapacityPercent: number;
   allocations: {
-    id: string; projectId: string; projectName: string | null; capacityPercent: number; startDate: string; endDate: string;
+    id: string; projectId: string; projectName: string | null; capacityPercent: number; startDate: string;
+    /** Null = ongoing. */
+    endDate: string | null;
     /** Set when released before the planned end. */
     actualEndDate: string | null;
     /** The server lets this viewer edit, release and remove the row. */
@@ -159,8 +163,8 @@ export interface MyAllocation {
   clientName: string | null;
   capacityPercent: number;
   startDate: string;
-  /** Effective end: the actual end date when released early, else the planned one. */
-  endDate: string;
+  /** Effective end: the actual end date when released early, else the planned one; null = ongoing. */
+  endDate: string | null;
   /** The project's status as shown today (an ACTIVE project past its end date counts as CLOSED). Null if the project row is missing. */
   projectStatus: ProjectStatus | null;
   status: MyAllocationStatus;

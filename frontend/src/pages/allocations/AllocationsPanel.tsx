@@ -44,7 +44,7 @@ export default function AllocationsPanel({ token }: { token: string }) {
   function start(mode: Mode, row: AllocationRow) {
     setOpen({ mode, row });
     setCapacity(String(row.capacityPercent));
-    setDate(mode === 'release' ? row.actualEndDate ?? '' : row.endDate);
+    setDate((mode === 'release' ? row.actualEndDate : row.endDate) ?? '');
     setError(''); setWarning('');
   }
 
@@ -55,8 +55,8 @@ export default function AllocationsPanel({ token }: { token: string }) {
     let change: AllocationChange = {};
     if (mode === 'edit') {
       if (!/^\d+$/.test(capacity) || +capacity < 1 || +capacity > 100) { setError('Capacity % must be a whole number from 1 to 100'); return; }
-      if (!date) { setError('Choose an end date'); return; }
-      change = { capacityPercent: Number(capacity), endDate: date === row.endDate ? undefined : date, confirm };
+      if (!date && row.endDate) { setError('Choose an end date'); return; } // an ongoing one may stay blank
+      change = { capacityPercent: Number(capacity), endDate: !date || date === row.endDate ? undefined : date, confirm };
     } else if (mode === 'release') {
       if (!date) { setError('Choose the last day on this project'); return; }
       change = { actualEndDate: date };
@@ -105,8 +105,8 @@ export default function AllocationsPanel({ token }: { token: string }) {
                   <td>{r.projectName ?? 'Unnamed project'}</td>
                   <td>{r.capacityPercent}%</td>
                   <td>
-                    <span className="nf-pa-dates"><CalendarDays size={12} />{r.startDate} to {effectiveEnd(r)}</span>
-                    {r.actualEndDate && <small style={{ display: 'block', marginTop: 3, color: 'var(--txt-dim)' }}>Released early (planned {r.endDate})</small>}
+                    <span className="nf-pa-dates"><CalendarDays size={12} />{r.startDate} to {effectiveEnd(r) ?? 'Ongoing'}</span>
+                    {r.actualEndDate && <small style={{ display: 'block', marginTop: 3, color: 'var(--txt-dim)' }}>Released early (planned {r.endDate ?? 'ongoing'})</small>}
                   </td>
                   <td><span className={`nf-pa-pill ${r.state === 'CURRENT' ? 'is-ok' : 'is-off'}`}><i />{ALLOCATION_STATE_LABEL[r.state]}</span></td>
                   <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
@@ -153,7 +153,7 @@ export default function AllocationsPanel({ token }: { token: string }) {
             {open.mode !== 'remove' && (
               <div className="nf-pa-field">
                 <label htmlFor="alloc-date">{open.mode === 'edit' ? 'Planned end date' : 'Last day on the project'}</label>
-                <input id="alloc-date" type="date" min={open.row.startDate} max={open.mode === 'release' ? open.row.endDate : undefined}
+                <input id="alloc-date" type="date" min={open.row.startDate} max={open.mode === 'release' ? open.row.endDate ?? undefined : undefined}
                   value={date} className="nf-pa-input" onChange={e => { setDate(e.target.value); setWarning(''); }} />
               </div>
             )}

@@ -6,8 +6,8 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 /**
- * Kept apart from {@link SecurityConfig}: services need the encoder, and SecurityConfig itself depends on
- * services (ex-employee access), so defining it there creates a bean cycle.
+ * Kept apart from {@link SecurityConfig}: services need the encoder, so it must not depend on how the filter
+ * chain is wired.
  */
 @Configuration
 public class PasswordEncoderConfig {

@@ -33,7 +33,7 @@ function Settings() {
   const num = (k: 'noticeDaysConfirmed' | 'noticeDaysProbation' | 'managerSlaDays') => (
     <input type="number" min={0} style={input} disabled={!editable} value={s[k]} onChange={(e) => setS({ ...s, [k]: Number(e.target.value) })} />
   );
-  const n = (label: string, k: 'encashDivisor' | 'gratuityMinYears' | 'gratuityRoundUpDays' | 'gratuityDivisor' | 'gratuityDays' | 'gratuityCap' | 'fnfPaymentDays' | 'exAccessDays') => (
+  const n = (label: string, k: 'encashDivisor' | 'gratuityMinYears' | 'gratuityRoundUpDays' | 'gratuityDivisor' | 'gratuityDays' | 'gratuityCap' | 'fnfPaymentDays') => (
     <Field label={label}>
       <input type="number" min={0} style={input} disabled={!editable} value={s[k]} onChange={(e) => setS({ ...s, [k]: Number(e.target.value) })} />
     </Field>
@@ -91,7 +91,6 @@ function Settings() {
       <div style={{ fontSize: 12, color: 'var(--txt-mut)' }}>Confirm these rules with HR or legal; the Labour Codes change eligibility and the F&amp;F payment timeline.</div>
       <div style={{ ...labelStyle, marginTop: 6 }}>Settlement, access and reasons</div>
       {n('F&F payment due (days after the last working day)', 'fnfPaymentDays')}
-      {n('Ex-employee access (days after exit)', 'exAccessDays')}
       <Field label="Exit reason codes (comma separated)">
         <input style={input} disabled={!editable} value={codesText} onChange={(e) => { setCodesText(e.target.value); setS({ ...s, reasonCodes: splitReasonCodes(e.target.value) }); }} />
       </Field>

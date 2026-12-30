@@ -105,7 +105,7 @@ public class BenchStatusService {
      */
     private List<String> releaseFromProjects(UUID actorId, UUID employeeUserId, LocalDate benchStart) {
         List<ProjectAllocation> open = allocationRepository.findByEmployeeUserIdIn(List.of(employeeUserId)).stream()
-                .filter(a -> !(a.getActualEndDate() != null ? a.getActualEndDate() : a.getEndDate()).isBefore(benchStart))
+                .filter(a -> !a.effectiveEnd().isBefore(benchStart))
                 .toList();
         if (open.isEmpty()) return List.of();
         Map<UUID, String> names = projectRepository
@@ -117,7 +117,7 @@ public class BenchStatusService {
             fields.put("project", names.get(a.getProjectId()));
             fields.put("capacityPercent", a.getCapacityPercent());
             fields.put("startDate", a.getStartDate());
-            fields.put("endDate", a.getActualEndDate() != null ? a.getActualEndDate() : a.getEndDate());
+            fields.put("endDate", a.getActualEndDate() != null ? a.getActualEndDate() : a.shownEnd());
             String before = snapshotSerializer.toJson(fields);
             String after = null;
             if (!a.getStartDate().isBefore(benchStart) && !benchRepository.existsByAllocationId(a.getId())) {
@@ -181,8 +181,8 @@ public class BenchStatusService {
     @Transactional
     public boolean endIfAllocated(UUID actorUserId, ProjectAllocation allocation) {
         BenchStatus bench = benchRepository.findByEmployeeUserIdAndActiveTrue(allocation.getEmployeeUserId()).orElse(null);
-        if (bench == null || allocation.getEndDate().isBefore(LocalDate.now())
-                || allocation.getEndDate().isBefore(bench.getStartDate())) {
+        if (bench == null || allocation.plannedEnd().isBefore(LocalDate.now())
+                || allocation.plannedEnd().isBefore(bench.getStartDate())) {
             return false;
         }
         endForAllocation(actorUserId, allocation.getEmployeeUserId(), allocation.getId(), allocation.getStartDate());

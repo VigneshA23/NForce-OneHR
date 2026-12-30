@@ -201,7 +201,7 @@ knowledge:
     type: FAQ
     module: exit
     pageId: exit
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: What to do between approval and your last day
     synonyms:
@@ -239,7 +239,8 @@ knowledge:
       You cannot mark your own tasks as cleared. The person or department who owns the task does that, and HR can act on any of
       them. If a task is stuck, contact that department or HR.
 
-      Your access ends at the end of your last working day. Until then OneHR works as usual.
+      Your access ends at the end of your last working day, and you cannot sign in after that, so download your payslips and tax
+      papers before then. Until then OneHR works as usual.
 
   - knowledgeId: action.exit.interview
     type: ACTION
@@ -331,9 +332,9 @@ knowledge:
     type: FAQ
     module: exit
     pageId: exit
-    version: 3
+    version: 4
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
-    title: What you can still open after your last working day
+    title: Your access after your last working day
     synonyms:
       - access after leaving
       - can I log in after I leave
@@ -345,14 +346,11 @@ knowledge:
       - what happens on my last day
       - who approves my team's leave when I leave
     body: |
-      Your normal access ends late in the evening of your last working day. You are signed out and marked as having left.
+      Your access ends late in the evening of your last working day. Your account is made inactive, you are signed out, and you
+      cannot sign in again, with either your work email or your personal email. User Management shows you as Inactive.
 
-      What a former employee can still use, for a period set by your organisation (365 days by default):
-      - My Finances, for payslips and tax papers.
-      - Exit, for your exit letters and settlement statement.
-      Everything else, such as leave, attendance and the directory, is closed. Emails from OneHR go to the personal email you gave
-      when you resigned. After that period you cannot sign in at all, so download what you need in time and contact HR for anything
-      later.
+      Download your payslips and tax papers before your last working day. Your relieving letter and settlement statement are
+      emailed to the personal email you gave when you resigned. For anything else after you have left, contact HR.
 
       Leave requests of yours that are still pending and start after your last working day are cancelled automatically.
       Leave that was already approved is not cancelled.
@@ -362,8 +360,8 @@ knowledge:
       If you manage people: when you leave, your direct reports and the leave requests waiting for you move to your own manager. If
       you have no manager, HR is told that these employees need a new one.
 
-      The exception is a termination that HR starts with immediate effect: normal access ends as soon as HR submits it, not at the end
-      of the day. The access of a former employee described above still applies.
+      The exception is a termination that HR starts with immediate effect: access ends as soon as HR submits it, not at the end
+      of the day.
 
   # ---------------------------------------------------------------- the manager
 
@@ -727,7 +725,7 @@ knowledge:
     module: exit
     pageId: exit
     actionId: exit.settings
-    version: 2
+    version: 3
     audience: [HR, ADMIN]
     title: Exit settings, clearance checklist and interview questions (HR)
     synonyms:
@@ -738,7 +736,6 @@ knowledge:
       - set IT clearance owner
       - edit exit interview questions
       - retirement age setting
-      - ex-employee access days
       - gratuity settings
       - leave encashment settings
     body: |
@@ -753,7 +750,6 @@ knowledge:
       - How many days before the last working day the exit interview opens, 0 to 60 (7 by default).
       - Leave encashment basis, divisor and maximum days; gratuity on or off with its rules.
       - Days after the last working day for the F&F payment, up to 120 (2 by default).
-      - Days a former employee can still sign in, up to 3650 (365 by default).
       - Reason codes, separated by commas. HR picks from this list when approving or starting an exit. If it is empty, any code can be
         typed.
 

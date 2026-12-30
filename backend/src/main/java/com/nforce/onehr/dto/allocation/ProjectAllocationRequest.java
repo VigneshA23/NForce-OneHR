@@ -27,7 +27,7 @@ public class ProjectAllocationRequest {
     @NotNull(message = "Start date is required")
     private LocalDate startDate;
 
-    @NotNull(message = "End date is required")
+    /** Optional: blank runs to the project's end date, or stays ongoing if the project has none. */
     private LocalDate endDate;
 
     /** US-B06: resubmit with true to persist despite an over-100% warning. */

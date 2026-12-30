@@ -17,7 +17,7 @@ knowledge:
     module: allocations
     pageId: profile
     actionId: allocations.view-mine
-    version: 2
+    version: 3
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Seeing which projects you are allocated to
     synonyms:
@@ -39,7 +39,7 @@ knowledge:
       3. Look at the "My Project Allocations" card.
 
       It lists your Current, Upcoming and Closed projects with the project name, client, your percentage of time and the start and
-      end dates. A project that is paused shows "Project on hold" and a finished one "Project closed". If there is nothing you see
+      end dates. "Ongoing" means no end date has been set. A project that is paused shows "Project on hold" and a finished one "Project closed". If there is nothing you see
       "You have no current or upcoming project allocations."
 
       The card is read-only. You cannot add yourself to a project, change your percentage or leave a project there. Your manager, if
@@ -52,7 +52,7 @@ knowledge:
     module: allocations
     pageId: allocations
     actionId: allocations.allocate
-    version: 4
+    version: 5
     audience: [MANAGER, HR, ADMIN]
     title: Allocating one or more employees to a project
     synonyms:
@@ -75,7 +75,9 @@ knowledge:
          reports; HR sees everyone. People who have left the company are not listed.
       2. Choose the Project. Only Active projects are listed, and not the ones any ticked person is already on now or booked on later.
       3. Enter Capacity %, a whole number from 1 to 100. It starts at 100 and applies to everyone selected.
-      4. Enter the Start Date and End Date. Both are needed. The Start Date cannot be before anyone ticked joined the company.
+      4. Enter the Start Date. It can be today or in the past, but not before the project's start date or before anyone ticked
+         joined the company. The End Date is optional. Left blank, the allocation runs to the project's end date, and follows it if
+         that date is changed. If the project has no end date, the allocation is ongoing until you give it one or release it.
       5. Click the Allocate button, which shows how many employees will be allocated.
 
       The result lists each person as a success, over capacity, or failed with the reason. One person failing does not stop the
@@ -84,6 +86,8 @@ knowledge:
       What can stop it:
       - Project "..." is not active: it is on hold, closed or past its end date.
       - "End date cannot be before start date".
+      - "Start date cannot be before the project's start date": choose the project's start date or later.
+      - "Start date cannot be after the project's end date": this applies when the End Date is left blank.
       - "Start date cannot be before ...'s date of joining": choose the joining date or later.
       - "... is already allocated to ... for some of these dates": to change or extend it, use the Allocations tab.
       - "... has exited the company": their last working day has passed, so they cannot be allocated.
@@ -133,7 +137,7 @@ knowledge:
     type: FAQ
     module: allocations
     pageId: allocations
-    version: 4
+    version: 5
     audience: [MANAGER, HR, ADMIN]
     title: Changing, ending or deleting an allocation
     synonyms:
@@ -150,7 +154,8 @@ knowledge:
       Open Project Allocations and choose the Allocations tab. It lists current and upcoming allocations; ended ones are not listed. Find
       the person by name or project, then use the buttons on their row:
 
-      - Edit (pencil): change the capacity percentage or the planned end date, then Save. A later end date extends the allocation.
+      - Edit (pencil): change the capacity percentage or the planned end date, then Save. A later end date extends the allocation. An allocation shown as
+        "Ongoing" has no end date; you can add one here, or leave it blank to keep it ongoing.
       - Release early: set the last day on the project. The planned end date stays on record, and the time is free from the next day.
         If the last day is the first day of the allocation, it counts as never started: the time is free at once.
       - Remove (bin): deletes the allocation after you confirm. Use it only for a mistake. If the work has started, release it instead so the
@@ -582,7 +587,7 @@ knowledge:
     module: bench
     pageId: bench-opportunities
     actionId: opportunities.assign
-    version: 3
+    version: 4
     audience: [HR, ADMIN]
     title: Assigning employees to an internal opportunity and closing it (HR)
     synonyms:
@@ -603,7 +608,8 @@ knowledge:
       1. Open Internal Opportunities and click Assign… on an open role.
       2. Employee (on bench): everyone on bench is listed. Those who expressed interest come first, marked "(interested)".
       3. Project: choose an active project.
-      4. Enter Capacity %, Start and End. An end date is required.
+      4. Enter Capacity %, Start and End. Start cannot be before the project's start date or the person's joining date. End is
+         optional: left blank, the allocation runs to the project's end date, or is ongoing if the project has none.
       5. Click Assign. For the last position the button reads Assign & close.
 
       The employee is allocated to the project and their time on bench ends together; if one fails, neither is saved. When the role needs

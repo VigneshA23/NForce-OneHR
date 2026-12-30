@@ -165,7 +165,7 @@ public class ExitDocumentService {
         LocalDateTime now = LocalDateTime.now();
         docs.forEach(d -> { d.setEmailedAt(now); documentRepository.save(d); });
         notificationService.send(c.getEmployeeUserId(), "EXIT_LETTERS_READY", "Your exit documents are ready",
-                "Your relieving letter and F&F statement are ready. Download them from Exit → Documents.", "/exit/my-request");
+                "Your relieving letter and F&F statement have been emailed to your personal email address.", "/exit/my-request");
     }
 
     // ================================================================== employee / HR download

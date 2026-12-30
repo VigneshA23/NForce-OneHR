@@ -212,12 +212,7 @@ export function Shell() {
   // a built-in role and a custom role all go through the same rule. Search suggestions and the sidebar use
   // this set; `current` below also looks at the full list so a denied route still has a label.
   const ready = accessReady(permissions, accessCatalogue);
-  // US-E13: an ex-employee sees only My Finances (payslips, tax forms) and Exit (documents); the API enforces the same with 403s.
-  const isExEmployee = permissions?.primaryRole === 'EX_EMPLOYEE';
-  const navItems = useMemo(() => {
-    const all = computeVisibleNavItems(permissions, accessCatalogue);
-    return isExEmployee ? ALL_NAV_ITEMS.filter((i) => i.key === 'myfinances' || i.key === 'exit') : all;
-  }, [permissions, accessCatalogue, isExEmployee]);
+  const navItems = useMemo(() => computeVisibleNavItems(permissions, accessCatalogue), [permissions, accessCatalogue]);
   const visibleNavItems = navItems;
   // My Profile is reached via the avatar dropdown (below), not a sidebar module, so it has no
   // entry in NAV — without this, the lookup below would silently fall back to navItems[0] and
@@ -246,11 +241,7 @@ export function Shell() {
   // The decision is the catalogue's route table (lib/access.ts canAccessPath): a page not listed there is
   // baseline self-service. Until both permissions and the catalogue have loaded nothing is mounted, so a
   // restricted page can never flash up for a user who may not open it.
-  const exAllowedPath = location.pathname.startsWith('/myfinances') || location.pathname.startsWith('/exit');
-  useEffect(() => {
-    if (ready && isExEmployee && !exAllowedPath) navigate('/myfinances', { replace: true });
-  }, [ready, isExEmployee, exAllowedPath, navigate]);
-  const deniedByPermission = ready && (!canAccessPath(location.pathname, permissions, accessCatalogue) || (isExEmployee && !exAllowedPath));
+  const deniedByPermission = ready && !canAccessPath(location.pathname, permissions, accessCatalogue);
 
   type FlatResult =
     | { kind: 'nav'; item: NavItem }

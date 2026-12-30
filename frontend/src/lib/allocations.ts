@@ -6,13 +6,14 @@ export type AllocationState = 'CURRENT' | 'UPCOMING' | 'ENDED';
 export const ALLOCATION_STATE_LABEL: Record<AllocationState, string> = { CURRENT: 'Current', UPCOMING: 'Upcoming', ENDED: 'Ended' };
 
 /** The day the allocation really ends: the release date when it was released early, else the planned end. */
-export function effectiveEnd(a: Pick<AllocationSummary, 'endDate' | 'actualEndDate'>): string {
-  return a.actualEndDate ?? a.endDate;
+export function effectiveEnd(a: Pick<AllocationSummary, 'endDate' | 'actualEndDate'>): string | null {
+  return a.actualEndDate ?? a.endDate; // null = ongoing
 }
 
 /** Only CURRENT allocations count towards today's total capacity, matching the server. Dates are YYYY-MM-DD. */
 export function allocationState(a: Pick<AllocationSummary, 'startDate' | 'endDate' | 'actualEndDate'>, today: string): AllocationState {
-  if (effectiveEnd(a) < today) return 'ENDED';
+  const end = effectiveEnd(a);
+  if (end && end < today) return 'ENDED';
   return a.startDate > today ? 'UPCOMING' : 'CURRENT';
 }
 

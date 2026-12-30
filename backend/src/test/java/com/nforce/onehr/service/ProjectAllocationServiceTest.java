@@ -131,6 +131,45 @@ class ProjectAllocationServiceTest {
     }
 
     @Test
+    void allocate_withoutAnEndDateIsOngoing() {
+        when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(employee(employeeId)));
+        when(projectRepository.findById(projectId)).thenReturn(Optional.of(activeProject()));
+
+        ProjectAllocationResponse res = service.allocate(HR_EMAIL, request(employeeId, 60, start, null));
+
+        assertNull(res.getEndDate());
+        verify(allocationRepository).sumOverlappingCapacity(employeeId, start, ProjectAllocation.NO_END);
+    }
+
+    @Test
+    void allocate_withoutAnEndDateRunsToTheProjectsEndDate() {
+        Project project = activeProject();
+        project.setEndDate(LocalDate.now().plusYears(1));
+        when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(employee(employeeId)));
+        when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
+        LocalDate from = LocalDate.now();
+
+        ProjectAllocationResponse res = service.allocate(HR_EMAIL, request(employeeId, 60, from, null));
+
+        assertEquals(project.getEndDate(), res.getEndDate());
+        verify(allocationRepository).sumOverlappingCapacity(employeeId, from, project.getEndDate());
+    }
+
+    @Test
+    void allocate_cannotStartBeforeTheProjectDoes() {
+        Project project = activeProject();
+        project.setStartDate(start.plusDays(1));
+        when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(employee(employeeId)));
+        when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> service.allocate(HR_EMAIL, request(employeeId, 60, start, end)));
+
+        assertTrue(e.getMessage().startsWith("Start date cannot be before the project's start date"), e.getMessage());
+        verify(allocationRepository, never()).save(any());
+    }
+
+    @Test
     void allocate_savesWhenWithinCapacity() {
         when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(employee(employeeId)));
         when(projectRepository.findById(projectId)).thenReturn(Optional.of(activeProject()));

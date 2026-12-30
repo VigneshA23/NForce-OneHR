@@ -56,7 +56,6 @@ class AuthServiceTest {
     @Mock private AuditService auditService;
     @Mock private EmailService emailService;
     @Mock private NotificationService notificationService;
-    @Mock private ExitAccessService exitAccessService;
 
     private final MutableClock clock = new MutableClock();
     private AuthService authService;
@@ -66,7 +65,7 @@ class AuthServiceTest {
     void setUp() {
         clock.reset();
         authService = new AuthService(userRepository, employeeRepository, jwtTokenProvider,
-                passwordEncoder, auditService, emailService, notificationService, clock, exitAccessService);
+                passwordEncoder, auditService, emailService, notificationService, clock);
 
         user = User.builder()
                 .id(UUID.randomUUID())

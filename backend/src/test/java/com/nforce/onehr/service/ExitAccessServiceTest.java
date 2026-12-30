@@ -24,13 +24,12 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
-/** US-E13: the end-of-LWD exit, reassignment, and what an ex-employee can reach. */
+/** US-E13: the end-of-LWD exit, reassignment, and the account being deactivated. */
 @ExtendWith(MockitoExtension.class)
 class ExitAccessServiceTest {
 
     @Mock private ExitCaseRepository caseRepository;
     @Mock private ExitEventRepository eventRepository;
-    @Mock private ExitSettingsRepository settingsRepository;
     @Mock private EmployeeRepository employeeRepository;
     @Mock private UserRepository userRepository;
     @Mock private EmployeeManagerHistoryRepository historyRepository;
@@ -67,6 +66,7 @@ class ExitAccessServiceTest {
     void exit_marksExitedEndsSessionsAndClosesAFullyClearedCase() {
         service.exit(exit.getId());
         assertNotNull(emp.getExitedAt());
+        assertFalse(user.isActive(), "an exited employee can no longer sign in");
         assertEquals(4, user.getTokenVersion(), "bumping the token version ends every active session");
         assertEquals("EXITED", user.getTokenVersionReason());
         assertEquals(ExitCase.COMPLETED, exit.getStatus());
@@ -138,32 +138,5 @@ class ExitAccessServiceTest {
         when(caseRepository.findByStatus(ExitCase.CLEARANCE_COMPLETED)).thenReturn(List.of());
         assertEquals(0, service.processExits(LocalDate.now()));
         assertEquals(ExitCase.APPROVED, exit.getStatus());
-    }
-
-    // ---------------------------------------------------------------- ex-employee access
-
-    @Test
-    void anExEmployeeReachesOnlyPayslipsTaxFormsAndExitDocuments() {
-        assertTrue(ExitAccessService.allowedForExEmployee("GET", "/api/payslips/me"));
-        assertTrue(ExitAccessService.allowedForExEmployee("GET", "/api/payslips/me/2026-03"));
-        assertTrue(ExitAccessService.allowedForExEmployee("GET", "/api/me/finances/tax/form16"));
-        assertTrue(ExitAccessService.allowedForExEmployee("GET", "/api/exit/me/documents"));
-        assertTrue(ExitAccessService.allowedForExEmployee("GET", "/api/exit/documents/abc/download"));
-        assertTrue(ExitAccessService.allowedForExEmployee("POST", "/api/auth/change-password"));
-
-        assertFalse(ExitAccessService.allowedForExEmployee("GET", "/api/employees"));
-        assertFalse(ExitAccessService.allowedForExEmployee("GET", "/api/attendance/my"));
-        assertFalse(ExitAccessService.allowedForExEmployee("GET", "/api/exit/org/cases"));
-        assertFalse(ExitAccessService.allowedForExEmployee("POST", "/api/exit/me/resign"));
-        assertFalse(ExitAccessService.allowedForExEmployee("GET", "/api/payslips/employee/123"));
-        assertFalse(ExitAccessService.allowedForExEmployee("DELETE", "/api/payslips/me"));
-    }
-
-    @Test
-    void accessEndsAfterTheConfiguredPeriod() {
-        when(settingsRepository.findById(ExitSettings.SINGLETON_ID)).thenReturn(Optional.of(ExitSettings.builder().exAccessDays(365).build()));
-        assertFalse(service.accessExpired(LocalDateTime.now().minusDays(364)));
-        assertTrue(service.accessExpired(LocalDateTime.now().minusDays(366)));
-        assertFalse(service.accessExpired(null));
     }
 }

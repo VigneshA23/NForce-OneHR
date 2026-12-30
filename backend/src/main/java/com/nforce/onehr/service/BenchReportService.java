@@ -227,7 +227,7 @@ public class BenchReportService {
         return allocations.stream()
                 .sorted(Comparator.comparing(ProjectAllocation::getStartDate).reversed())
                 .map(a -> new AllocationOption(a.getId(), projectNames.get(a.getProjectId()),
-                        a.getCapacityPercent(), a.getStartDate(), a.getEndDate())).toList();
+                        a.getCapacityPercent(), a.getStartDate(), a.shownEnd())).toList();
     }
 
     private static String normalize(String skill) {

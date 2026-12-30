@@ -16,7 +16,7 @@ knowledge:
     module: finance
     pageId: myfinances
     actionId: finance.view-own
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: My Finances and where to see your pay
     synonyms:
@@ -49,8 +49,8 @@ knowledge:
       If only the Payroll Summary card says no payroll has been processed, your salary is set up but
       no payslip has been released to you yet.
 
-      Former employees who still have a sign-in keep My Finances and their exit page, and nothing
-      else. The buttons that lead to My Profile or My Documents do not work for them.
+      Former employees cannot sign in, so download the payslips and tax papers you need before your
+      last working day. After that, ask HR.
 
   - knowledgeId: action.finance.statutory-details
     type: FAQ
