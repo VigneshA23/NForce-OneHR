@@ -1,6 +1,7 @@
 package com.nforce.onehr.controller;
 
-import com.nforce.onehr.dto.opportunity.OpportunityDtos.CloseOpportunityRequest;
+import com.nforce.onehr.dto.opportunity.OpportunityDtos.AssignOpportunityRequest;
+import com.nforce.onehr.dto.opportunity.OpportunityDtos.CandidateResponse;
 import com.nforce.onehr.dto.opportunity.OpportunityDtos.InterestResponse;
 import com.nforce.onehr.dto.opportunity.OpportunityDtos.OpportunityRequest;
 import com.nforce.onehr.dto.opportunity.OpportunityDtos.OpportunityResponse;
@@ -47,11 +48,24 @@ public class OpportunityController {
         return service.interests(principal.getName(), id);
     }
 
-    /** US-A12: assign an employee — creates the allocation, ends their bench, closes the opportunity. */
-    @PostMapping("/{id}/close")
+    @GetMapping("/{id}/candidates")
     @PreAuthorize("hasAuthority('opportunities:APPROVE:ALL')")
-    public OpportunityResponse close(@PathVariable UUID id, @Valid @RequestBody CloseOpportunityRequest req,
-                                      Principal principal) {
-        return service.close(principal.getName(), id, req);
+    public List<CandidateResponse> candidates(@PathVariable UUID id, Principal principal) {
+        return service.candidates(principal.getName(), id);
+    }
+
+    /** US-A12: assign an employee — creates the allocation, ends their bench, closes the opportunity once it is full. */
+    @PostMapping("/{id}/assign")
+    @PreAuthorize("hasAuthority('opportunities:APPROVE:ALL')")
+    public OpportunityResponse assign(@PathVariable UUID id, @Valid @RequestBody AssignOpportunityRequest req,
+                                       Principal principal) {
+        return service.assign(principal.getName(), id, req);
+    }
+
+    /** Close an opportunity that is no longer needed; who may close which one is decided in the service. */
+    @PostMapping("/{id}/close")
+    @PreAuthorize("hasAnyAuthority('opportunities:APPROVE:ALL', 'opportunities:CREATE:ALL')")
+    public OpportunityResponse close(@PathVariable UUID id, Principal principal) {
+        return service.close(principal.getName(), id);
     }
 }

@@ -51,7 +51,8 @@ class BenchProjectsPermissionGatesTest {
                 Arguments.of(CompensationBandController.class, "assign", "compensation:EDIT:ALL", HR),
                 Arguments.of(OpportunityController.class, "post", "opportunities:CREATE:ALL", MGR_HR),
                 Arguments.of(OpportunityController.class, "interests", "opportunities:VIEW:ALL", MGR_HR),
-                Arguments.of(OpportunityController.class, "close", "opportunities:APPROVE:ALL", HR),
+                Arguments.of(OpportunityController.class, "candidates", "opportunities:APPROVE:ALL", HR),
+                Arguments.of(OpportunityController.class, "assign", "opportunities:APPROVE:ALL", HR),
                 Arguments.of(ProjectController.class, "list", "projects:VIEW:TEAM", MGR_HR),
                 Arguments.of(ProjectController.class, "create", "projects:CREATE:ALL", HR),
                 // Phase 1 (V277): these three used to have no gate at all (any authenticated user).

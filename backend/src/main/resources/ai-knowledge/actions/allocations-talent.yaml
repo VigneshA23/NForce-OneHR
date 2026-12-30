@@ -304,7 +304,7 @@ knowledge:
     type: PAGE
     module: bench
     pageId: bench
-    version: 2
+    version: 3
     audience: [MANAGER]
     title: Seeing which of your direct reports are on bench
     synonyms:
@@ -324,7 +324,7 @@ knowledge:
       is sent once for each time on bench.
 
       To help someone off the bench:
-      - Post a role on Internal Opportunities. Benched employees can express interest, and HR then assigns someone.
+      - Post a role on Internal Opportunities. Benched employees can express interest, and HR then assigns people who are on bench.
       - Allocate them to a project you own on Project Allocations. This ends their bench status.
 
   - knowledgeId: action.bench.mark
@@ -496,7 +496,7 @@ knowledge:
     module: bench
     pageId: bench-opportunities
     actionId: opportunities.express-interest
-    version: 2
+    version: 3
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Finding an internal opportunity and expressing interest
     synonyms:
@@ -514,7 +514,7 @@ knowledge:
 
       Steps:
       1. Open Internal Opportunities in the sidebar, under Employee Services.
-      2. Read the role, its duration in weeks, the skills it needs and who posted it.
+      2. Read the role, its duration in weeks, how many employees it needs, the skills it needs and who posted it.
       3. Click "I'm interested". The button changes to "Interest sent" and the person who posted the role is notified.
 
       Why the list may be empty: opportunities are shown only while HR has you marked as on bench. If you are working on a project you see
@@ -525,9 +525,11 @@ knowledge:
       - "This opportunity is closed".
       - "You have already expressed interest in this opportunity".
 
-      Expressing interest is not an application with documents, and it is not a promise of the role. HR chooses who is assigned. When that
-      happens you are allocated to a project and your time on bench ends. You are notified, and it appears under My Project
+      Expressing interest is not an application with documents, and it is not a promise of the role. HR can assign anyone who is on bench, whether or not they expressed interest.
+      If you are assigned, you are allocated to a project and your time on bench ends. You are notified, and it appears under My Project
       Allocations on the Job tab of your profile.
+
+      If the role is closed without you being assigned after you expressed interest, you are notified.
 
       You cannot withdraw your interest on screen. Tell the person who posted the role.
 
@@ -536,9 +538,9 @@ knowledge:
     module: bench
     pageId: bench-opportunities
     actionId: opportunities.post
-    version: 1
+    version: 2
     audience: [MANAGER, HR, ADMIN]
-    title: Posting an internal opportunity and seeing who is interested
+    title: Posting and closing an internal opportunity, and seeing who is interested
     synonyms:
       - post an internal opportunity
       - create an opportunity
@@ -548,6 +550,8 @@ knowledge:
       - need a developer for a few weeks
       - edit an opportunity
       - delete an opportunity
+      - close an opportunity I posted
+      - number of employees needed
     body: |
       Managers, HR and Super Admin can post by default.
 
@@ -555,28 +559,32 @@ knowledge:
       1. Open Internal Opportunities. The "Post an internal opportunity" form is at the top.
       2. Role needed: a short title.
       3. Duration (weeks): at least 1.
-      4. Required skills: pick one or more. If the list has no skills, HR adds them in Bench Management under Settings.
-      5. Click Post opportunity.
+      4. Employees needed: how many people the role needs, from 1 to 100. It starts at 1.
+      5. Required skills: pick one or more. If the list has no skills, HR adds them in Bench Management under Settings.
+      6. Click Post opportunity.
 
       It is open at once and visible to employees who are on bench. You are notified each time one of them expresses interest.
 
       Click the "interested" count on the card to see their names. Only the person who posted it, HR and Super Admin can see the names; for
       someone else's post a manager sees an empty list.
 
-      What happens next: HR assigns one of the interested employees, which closes the opportunity. As a manager you cannot assign or close it
-      yourself, so tell HR whom you prefer.
+      What happens next: HR assigns employees who are on bench. The card shows how many of the needed employees are assigned, and the
+      opportunity closes when all of them are. As a manager you cannot assign anyone, so tell HR whom you prefer.
 
-      You cannot edit, delete or withdraw an opportunity after posting it. Check the title and skills first. If a role is no longer needed,
-      ask HR; the page offers no close button without an assignment.
+      If the role is no longer needed, click Close on its card and confirm. You can close opportunities you posted yourself; HR Admin and
+      Super Admin can close any. Anyone already assigned stays assigned, those who expressed interest are notified, and it cannot be
+      reopened.
+
+      You cannot edit or delete an opportunity after posting it, including the number of employees needed. Check the details first.
 
   - knowledgeId: action.opportunities.assign
     type: ACTION
     module: bench
     pageId: bench-opportunities
     actionId: opportunities.assign
-    version: 2
+    version: 3
     audience: [HR, ADMIN]
-    title: Assigning someone to an internal opportunity (HR)
+    title: Assigning employees to an internal opportunity and closing it (HR)
     synonyms:
       - assign an opportunity
       - close an opportunity
@@ -585,22 +593,30 @@ knowledge:
       - choose a benched employee for a role
       - employee is not on bench
       - assigning an opportunity fails
+      - close an opportunity without assigning anyone
+      - cancel an opportunity
+      - assign several employees
     body: |
       This needs the Approve right of the Internal Opportunities permission. HR Admin and Super Admin have it by default.
 
       Steps:
       1. Open Internal Opportunities and click Assign… on an open role.
-      2. Employee (interested): only people who expressed interest are listed.
+      2. Employee (on bench): everyone on bench is listed. Those who expressed interest come first, marked "(interested)".
       3. Project: choose an active project.
       4. Enter Capacity %, Start and End. An end date is required.
-      5. Click Assign & close.
+      5. Click Assign. For the last position the button reads Assign & close.
 
-      Three things happen together: the employee is allocated to the project, their time on bench ends and the opportunity closes. If one of
-      them fails, none is saved.
+      The employee is allocated to the project and their time on bench ends together; if one fails, neither is saved. When the role needs
+      several employees, assign them one at a time. It stays open, and the card shows how many are assigned, until all positions are
+      filled, then it closes.
+
+      To close a role that is no longer needed, or with positions still unfilled, click Close on its card and confirm. Nobody is
+      allocated, anyone already assigned stays assigned, and those who expressed interest are notified.
 
       If it fails:
       - "Employee is not on bench": their bench period ended in the meantime.
       - "This opportunity is already closed".
+      - "This employee is already assigned to this opportunity".
       - The project is not active, or the end date is before the start date.
       - "Employee would be allocated ...% for this date range (over 100%)": nothing is saved yet. Lower the capacity, change the dates, or click
         Assign anyway.

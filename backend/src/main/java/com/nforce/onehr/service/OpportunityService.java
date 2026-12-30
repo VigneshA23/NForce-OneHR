@@ -2,10 +2,12 @@ package com.nforce.onehr.service;
 
 import com.nforce.onehr.dto.allocation.ProjectAllocationRequest;
 import com.nforce.onehr.dto.allocation.ProjectAllocationResponse;
-import com.nforce.onehr.dto.opportunity.OpportunityDtos.CloseOpportunityRequest;
+import com.nforce.onehr.dto.opportunity.OpportunityDtos.AssignOpportunityRequest;
+import com.nforce.onehr.dto.opportunity.OpportunityDtos.CandidateResponse;
 import com.nforce.onehr.dto.opportunity.OpportunityDtos.InterestResponse;
 import com.nforce.onehr.dto.opportunity.OpportunityDtos.OpportunityRequest;
 import com.nforce.onehr.dto.opportunity.OpportunityDtos.OpportunityResponse;
+import com.nforce.onehr.entity.BenchStatus;
 import com.nforce.onehr.entity.Employee;
 import com.nforce.onehr.entity.InternalOpportunity;
 import com.nforce.onehr.entity.OpportunityInterest;
@@ -34,21 +36,23 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * US-A10 (post), US-A11 (express interest) and US-A12 (close by assigning).
+ * US-A10 (post), US-A11 (express interest), US-A12 (assign) and closing without filling.
  *
- * <p>{@link #close} is deliberately the single place Epic A (bench) and Epic B (allocations) call
+ * <p>{@link #assign} is deliberately the single place Epic A (bench) and Epic B (allocations) call
  * into each other: in one transaction it creates the allocation through the existing
  * {@link ProjectAllocationService#allocate} (so capacity validation is never re-implemented), ends
  * the employee's bench episode through the same {@link BenchStatusService} path as a manual end,
- * and closes the opportunity. Any failure rolls all three back together.
+ * and records the assignment, closing the opportunity when every position is filled. Any failure
+ * rolls all of it back together.
  */
 @Service
 @RequiredArgsConstructor
 public class OpportunityService {
 
     public static final String NOTIFICATION_TYPE = "OPPORTUNITY_INTEREST";
+    static final String AUDIT_ASSIGNED = "INTERNAL_OPPORTUNITY_ASSIGNED";
     static final String AUDIT_CLOSED = "INTERNAL_OPPORTUNITY_CLOSED";
-    // V241: posters (MANAGER/HR/SA) hold CREATE + VIEW:ALL; assigning/closing (HR/SA) is APPROVE.
+    // V241: posters (MANAGER/HR/SA) hold CREATE + VIEW:ALL; assigning (HR/SA) is APPROVE.
     private static final String POST = "opportunities:CREATE:ALL";
     private static final String VIEW_ALL = "opportunities:VIEW:ALL";
     private static final String ASSIGN = "opportunities:APPROVE:ALL";
@@ -77,10 +81,11 @@ public class OpportunityService {
         InternalOpportunity saved = opportunityRepository.save(InternalOpportunity.builder()
                 .title(req.title().trim())
                 .durationWeeks(req.durationWeeks())
+                .positions(req.positions())
                 .postedByUserId(actor.getId())
                 .requiredSkillIds(Set.copyOf(req.requiredSkillIds()))
                 .build());
-        return toResponse(saved, skills, Map.of(), Set.of(), nameMap(Set.of(actor.getId())));
+        return toResponse(saved, skills, Map.of(), Set.of(), nameMap(Set.of(actor.getId())), actor.getId(), null);
     }
 
     /**
@@ -101,12 +106,13 @@ public class OpportunityService {
                 .collect(Collectors.groupingBy(OpportunityInterest::getOpportunityId, Collectors.counting()));
         Set<UUID> mine = interestRepository.findByEmployeeUserId(actor.getId()).stream()
                 .map(OpportunityInterest::getOpportunityId).collect(Collectors.toSet());
-        Set<UUID> people = opportunities.stream().flatMap(o -> java.util.stream.Stream.of(
-                o.getPostedByUserId(), o.getAssignedEmployeeUserId())).filter(java.util.Objects::nonNull)
+        Set<UUID> people = opportunities.stream().flatMap(o -> java.util.stream.Stream.concat(
+                java.util.stream.Stream.of(o.getPostedByUserId()), o.getAssignedEmployeeUserIds().stream()))
                 .collect(Collectors.toSet());
         Map<UUID, SkillTaxonomy> skills = taxonomyById();
         Map<UUID, String> names = nameMap(people);
-        return opportunities.stream().map(o -> toResponse(o, skills, interestCounts, mine, names)).toList();
+        return opportunities.stream()
+                .map(o -> toResponse(o, skills, interestCounts, mine, names, actor.getId(), null)).toList();
     }
 
     /** US-A11: a benched employee's interest, once per opportunity; the poster is notified. */
@@ -145,14 +151,33 @@ public class OpportunityService {
                 names.get(i.getEmployeeUserId()), i.getExpressedAt())).toList();
     }
 
-    /** US-A12: allocate + end bench + close the opportunity, all or nothing. */
-    @Transactional
-    public OpportunityResponse close(String actorEmail, UUID opportunityId, CloseOpportunityRequest req) {
+    /** Everyone on bench who is not already on this opportunity, those who expressed interest first. */
+    @Transactional(readOnly = true)
+    public List<CandidateResponse> candidates(String actorEmail, UUID opportunityId) {
         User actor = resolveUser(actorEmail);
-        require(actor, ASSIGN, "Only HR can close an opportunity");
+        require(actor, ASSIGN, "Only HR can assign an opportunity");
         InternalOpportunity opp = findOpportunity(opportunityId);
-        if (opp.getStatus() != OpportunityStatus.OPEN) {
-            throw new IllegalStateException("This opportunity is already closed");
+        List<UUID> benched = benchRepository.findActiveForActiveEmployees().stream()
+                .map(BenchStatus::getEmployeeUserId)
+                .filter(id -> !opp.getAssignedEmployeeUserIds().contains(id))
+                .toList();
+        Set<UUID> interested = interestRepository.findByOpportunityIdOrderByExpressedAtAsc(opportunityId).stream()
+                .map(OpportunityInterest::getEmployeeUserId).collect(Collectors.toSet());
+        return employeeRepository.findAllById(benched).stream()
+                .map(e -> new CandidateResponse(e.getUserId(), e.getFullName(), interested.contains(e.getUserId())))
+                .sorted(Comparator.comparing(CandidateResponse::interested).reversed()
+                        .thenComparing(CandidateResponse::employeeName, String.CASE_INSENSITIVE_ORDER))
+                .toList();
+    }
+
+    /** US-A12: allocate + end bench + record the assignment, all or nothing. The last position closes it. */
+    @Transactional
+    public OpportunityResponse assign(String actorEmail, UUID opportunityId, AssignOpportunityRequest req) {
+        User actor = resolveUser(actorEmail);
+        require(actor, ASSIGN, "Only HR can assign an opportunity");
+        InternalOpportunity opp = lockOpenOpportunity(opportunityId);
+        if (opp.getAssignedEmployeeUserIds().contains(req.employeeId())) {
+            throw new IllegalStateException("This employee is already assigned to this opportunity");
         }
 
         ProjectAllocationRequest allocationReq = new ProjectAllocationRequest();
@@ -167,47 +192,90 @@ public class OpportunityService {
         ProjectAllocationResponse allocation = allocationService.allocate(actorEmail, allocationReq);
         if (allocation.getId() == null) {
             // Over 100% and not confirmed: nothing was allocated, so bench and the opportunity stay as they are.
-            return toResponse(opp, taxonomyById(), Map.of(), Set.of(), nameMap(Set.of(opp.getPostedByUserId())),
-                    allocation.getWarning() + ". Nothing has been saved yet.");
+            return describe(opp, actor, allocation.getWarning() + ". Nothing has been saved yet.");
         }
 
         benchStatusService.endForAllocation(actor.getId(), req.employeeId(), allocation.getId(), req.startDate());
 
-        opp.setStatus(OpportunityStatus.CLOSED);
-        opp.setAssignedEmployeeUserId(req.employeeId());
-        opp.setClosedAt(Instant.now());
+        opp.getAssignedEmployeeUserIds().add(req.employeeId());
+        boolean full = opp.getAssignedEmployeeUserIds().size() >= opp.getPositions();
+        if (full) {
+            opp.setStatus(OpportunityStatus.CLOSED);
+            opp.setClosedAt(Instant.now());
+        }
         InternalOpportunity saved = opportunityRepository.save(opp);
         // target_id is the assigned employee (the audit trail's convention); the opportunity and
         // allocation ids travel in the snapshot.
         String after = snapshotSerializer.toJson(java.util.Map.of(
                 "opportunityId", saved.getId(), "allocationId", allocation.getId(), "status", saved.getStatus()));
-        AuditService.afterCommit(() -> auditService.log(actor.getId(), AUDIT_CLOSED, req.employeeId(), null, after));
+        String action = full ? AUDIT_CLOSED : AUDIT_ASSIGNED;
+        AuditService.afterCommit(() -> auditService.log(actor.getId(), action, req.employeeId(), null, after));
 
         notificationService.send(req.employeeId(), "OPPORTUNITY_ASSIGNED", "You have been assigned to an opportunity",
                 "You have been assigned to \"" + saved.getTitle() + "\" at " + req.capacityPercent() + "% from " + req.startDate()
                         + " to " + req.endDate() + ". Your bench period has ended.", "/profile");
 
-        Map<UUID, SkillTaxonomy> skills = taxonomyById();
-        // HashSet, not Set.of: the poster can also be the assignee, and Set.of rejects duplicates.
-        return toResponse(saved, skills, Map.of(), Set.of(),
-                nameMap(new java.util.HashSet<>(List.of(saved.getPostedByUserId(), req.employeeId()))));
+        return describe(saved, actor, null);
+    }
+
+    /**
+     * Closes an opportunity that is no longer needed, keeping anyone already assigned. HR may close any;
+     * whoever posted it may close their own while they can still post.
+     */
+    @Transactional
+    public OpportunityResponse close(String actorEmail, UUID opportunityId) {
+        User actor = resolveUser(actorEmail);
+        InternalOpportunity opp = lockOpenOpportunity(opportunityId);
+        boolean ownPost = opp.getPostedByUserId().equals(actor.getId())
+                && effectivePermissionService.hasAuthority(actor, POST);
+        if (!ownPost) require(actor, ASSIGN, "Only the poster or HR can close this opportunity");
+
+        opp.setStatus(OpportunityStatus.CLOSED);
+        opp.setClosedAt(Instant.now());
+        InternalOpportunity saved = opportunityRepository.save(opp);
+        String after = snapshotSerializer.toJson(java.util.Map.of(
+                "opportunityId", saved.getId(), "status", saved.getStatus(),
+                "assigned", saved.getAssignedEmployeeUserIds().size(), "positions", saved.getPositions()));
+        AuditService.afterCommit(() -> auditService.log(actor.getId(), AUDIT_CLOSED, null, null, after));
+
+        interestRepository.findByOpportunityIdOrderByExpressedAtAsc(opportunityId).stream()
+                .map(OpportunityInterest::getEmployeeUserId)
+                .filter(id -> !saved.getAssignedEmployeeUserIds().contains(id))
+                .forEach(id -> notificationService.send(id, "OPPORTUNITY_CLOSED", "Opportunity closed",
+                        "\"" + saved.getTitle() + "\" has been closed and is no longer open.", "/bench-opportunities"));
+
+        return describe(saved, actor, null);
+    }
+
+    private InternalOpportunity lockOpenOpportunity(UUID id) {
+        InternalOpportunity opp = opportunityRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> new NoSuchElementException("Opportunity not found"));
+        if (opp.getStatus() != OpportunityStatus.OPEN) {
+            throw new IllegalStateException("This opportunity is already closed");
+        }
+        return opp;
+    }
+
+    /** The response for one opportunity after an action on it. */
+    private OpportunityResponse describe(InternalOpportunity o, User viewer, String warning) {
+        Set<UUID> people = new java.util.HashSet<>(o.getAssignedEmployeeUserIds());
+        people.add(o.getPostedByUserId());
+        return toResponse(o, taxonomyById(), Map.of(), Set.of(), nameMap(people), viewer.getId(), warning);
     }
 
     private OpportunityResponse toResponse(InternalOpportunity o, Map<UUID, SkillTaxonomy> skills,
-                                            Map<UUID, Long> interestCounts, Set<UUID> mine, Map<UUID, String> names) {
-        return toResponse(o, skills, interestCounts, mine, names, null);
-    }
-
-    private OpportunityResponse toResponse(InternalOpportunity o, Map<UUID, SkillTaxonomy> skills,
-                                            Map<UUID, Long> interestCounts, Set<UUID> mine, Map<UUID, String> names, String warning) {
+                                            Map<UUID, Long> interestCounts, Set<UUID> mine, Map<UUID, String> names,
+                                            UUID viewerId, String warning) {
         List<String> skillNames = o.getRequiredSkillIds().stream().filter(skills::containsKey)
                 .map(id -> skills.get(id).getSkill()).sorted(String.CASE_INSENSITIVE_ORDER).toList();
         List<UUID> masterIds = o.getRequiredSkillIds().stream().map(skills::get).filter(java.util.Objects::nonNull)
                 .map(SkillTaxonomy::getSkillMasterId).filter(java.util.Objects::nonNull).distinct().toList();
         return new OpportunityResponse(o.getId(), o.getTitle(), o.getDurationWeeks(), o.getStatus(), skillNames,
                 names.get(o.getPostedByUserId()), o.getCreatedAt(), interestCounts.getOrDefault(o.getId(), 0L),
-                mine.contains(o.getId()), o.getAssignedEmployeeUserId() == null ? null : names.get(o.getAssignedEmployeeUserId()),
-                masterIds, warning);
+                mine.contains(o.getId()), o.getPositions(),
+                o.getAssignedEmployeeUserIds().stream().map(names::get).filter(java.util.Objects::nonNull)
+                        .sorted(String.CASE_INSENSITIVE_ORDER).toList(),
+                o.getPostedByUserId().equals(viewerId), masterIds, warning);
     }
 
     private Map<UUID, SkillTaxonomy> taxonomyById() {

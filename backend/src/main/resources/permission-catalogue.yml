@@ -155,7 +155,7 @@ modules:
         actions: { VIEW: ALL, CREATE: ALL, EDIT: ALL }
       - code: opportunities
         name: Internal Opportunities
-        description: Posting and closing internal opportunities.
+        description: Posting, assigning and closing internal opportunities.
         actions: { VIEW: ALL, CREATE: ALL, APPROVE: ALL }
       - code: sub.projects
         name: Projects & Allocations

@@ -193,7 +193,8 @@ public enum AuditActionCategory {
             // two actions that are always an HR/Super Admin operational decision are included.
             "HELPDESK_TICKET_STATUS_CHANGED", "HELPDESK_TICKET_ASSIGNED", "HELPDESK_TICKET_PRIORITY_CHANGED",
             // BenchStatusService — HR Admin marking/ending an employee's bench status
-            "BENCH_STATUS_CHANGE", "INTERNAL_OPPORTUNITY_CLOSED", "PROJECT_ALLOCATION_REMOVED",
+            "BENCH_STATUS_CHANGE", "INTERNAL_OPPORTUNITY_ASSIGNED",
+            "INTERNAL_OPPORTUNITY_CLOSED", "PROJECT_ALLOCATION_REMOVED",
             // Talent & Skills (SkillMasterService/ProficiencyLevelService/CertificateCategoryService
             // /SkillRequestService) — Settings configuration changes, same treatment as
             // PenalizationPolicyService/LeaveTypeService above (both HR Admin and Super Admin see
