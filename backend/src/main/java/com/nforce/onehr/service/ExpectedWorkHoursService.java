@@ -90,6 +90,24 @@ public class ExpectedWorkHoursService {
         return minutes > 0 ? minutes : null;
     }
 
+    /**
+     * Minutes of the standard break still to take off a day's clocked time. Gaps between sessions already are
+     * break, so only the rest is deducted, and never below half the net shift: a half day loses no lunch hour.
+     */
+    static int unpaidBreak(long workedMinutes, long gapMinutes, int shiftBreakMinutes, long netShiftMinutes) {
+        long due = Math.max(0, shiftBreakMinutes - gapMinutes);
+        return (int) Math.min(due, Math.max(0, workedMinutes - netShiftMinutes / 2));
+    }
+
+    /** {@link #unpaidBreak} for the shift the employee was assigned on that date; 0 with no shift. */
+    public int unpaidBreakMinutes(UUID employeeUserId, LocalDate date, long workedMinutes, long gapMinutes) {
+        return employeeShiftAssignmentResolver.resolveIfPresent(employeeUserId, date).map(assignment -> {
+            ShiftVersion version = shiftVersionResolver.resolve(assignment.getShift(), date);
+            if (version.getBreakMinutes() == null || version.getBreakMinutes() <= 0) return 0;
+            return unpaidBreak(workedMinutes, gapMinutes, version.getBreakMinutes(), OtCalculationService.scheduledMinutes(version));
+        }).orElse(0);
+    }
+
     /** Convenience single employee/date form of {@link #loadPartialHourLeaveByEmployeeDate} — issues its own single-row query, so prefer the bulk form when evaluating a range of employees/dates. */
     public Long adjustedExpectedMinutes(Employee employee, LocalDate date) {
         if (employee == null) {

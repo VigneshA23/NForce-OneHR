@@ -997,11 +997,11 @@ class ExpenseServiceTest {
     }
 
     @Test
-    void submit_expenseOlderThanAYear_isRefusedByTheServer() {
+    void submit_expenseOlderThan30Days_isRefusedByTheServer() {
         stubSubmit();
-        assertThrows(IllegalArgumentException.class, () -> expenseService.submit(request("50.00", today().minusDays(366)), actorEmail));
+        assertThrows(IllegalArgumentException.class, () -> expenseService.submit(request("50.00", today().minusDays(31)), actorEmail));
         verify(claimRepo, never()).save(any());
-        assertEquals("SUBMITTED", expenseService.submit(request("50.00", today().minusDays(365)), actorEmail).getStatus());
+        assertEquals("SUBMITTED", expenseService.submit(request("50.00", today().minusDays(30)), actorEmail).getStatus());
     }
 
     @Test

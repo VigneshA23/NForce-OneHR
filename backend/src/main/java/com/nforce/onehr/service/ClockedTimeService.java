@@ -104,17 +104,28 @@ public class ClockedTimeService {
         if (SOURCE_REGULARIZATION.equals(record.getSource()) || sessions == null || sessions.isEmpty()) {
             Session day = new Session(record.getCheckInAt(), record.getCheckOutAt());
             int before = minutesBefore(day, shiftEnd);
+            before -= unpaidBreak(before, 0, shift);
             // Rows kept without their sessions can hold a break in the stored total; never count more than it.
             if (record.getWorkedMinutes() != null && record.getWorkedMinutes() > 0) before = Math.min(before, record.getWorkedMinutes());
             return new ClockedTime(before, minutesAfter(day, shiftEnd));
         }
         int before = 0;
         int after = 0;
+        long gaps = 0;
+        LocalDateTime previousEnd = null;
         for (Session s : merge(sessions)) {
             before += minutesBefore(s, shiftEnd);
             after += minutesAfter(s, shiftEnd);
+            if (previousEnd != null) gaps += Duration.between(previousEnd, s.start()).toMinutes();
+            previousEnd = s.end();
         }
+        before -= unpaidBreak(before, gaps, shift);
         return new ClockedTime(before, after);
+    }
+
+    private static int unpaidBreak(int workedMinutes, long gapMinutes, ShiftVersion shift) {
+        int brk = shift.getBreakMinutes() != null ? shift.getBreakMinutes() : 0;
+        return ExpectedWorkHoursService.unpaidBreak(workedMinutes, gapMinutes, brk, OtCalculationService.scheduledMinutes(shift));
     }
 
     /** The shift's end on a work date; an end at or before the start falls on the next day. */

@@ -166,7 +166,7 @@ class AttendanceServiceTest {
         service = new AttendanceService(attendanceRepository, leaveRequestRepository,
                 attendancePunchRepository, webClockInRequestRepository,
                 attendanceExceptionRepository, employeeRepository, managerHistoryRepository,
-                auditService, auditSnapshot, latePenaltyService, workingDayService, expectedWorkHoursService,
+                auditService, auditSnapshot, latePenaltyService, workingDayService, expectedWorkHoursService, shiftVersionResolver,
                 shiftDayPolicy, attendanceRulesService, attendanceInterpretationService, employeeShiftAssignmentResolver,
                 attendancePenaltyRepository, employeeWeeklyOffPolicyAssignmentResolver, weeklyOffPolicyVersionResolver);
 

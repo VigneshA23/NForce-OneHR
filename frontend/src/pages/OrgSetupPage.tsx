@@ -857,7 +857,7 @@ export function ShiftFormModal({ editRow, token, onClose, onSaved }: ShiftFormMo
   const [startTime, setStartTime] = useState((pending?.startTime ?? editRow?.startTime)?.slice(0, 5) ?? '09:00');
   const [endTime, setEndTime] = useState((pending?.endTime ?? editRow?.endTime)?.slice(0, 5) ?? '18:00');
   const [breakMinutes, setBreakMinutes] = useState(
-    (pending?.breakMinutes ?? editRow?.breakMinutes) != null ? String(pending?.breakMinutes ?? editRow?.breakMinutes) : '');
+    (pending?.breakMinutes ?? editRow?.breakMinutes) != null ? String(pending?.breakMinutes ?? editRow?.breakMinutes) : editRow ? '' : '60');
   const [lateGraceMinutes, setLateGraceMinutes] = useState(
     (pending?.lateGraceMinutes ?? editRow?.lateGraceMinutes) != null ? String(pending?.lateGraceMinutes ?? editRow?.lateGraceMinutes) : '10');
   // Shift changes are always future-effective — never today, never in the past (enforced

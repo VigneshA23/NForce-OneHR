@@ -42,6 +42,11 @@ public class OnboardingChecklistItem {
     @Builder.Default
     private boolean done = false;
 
+    /** Set when the employee is leaving and the task will never be done; it then counts for nothing. */
+    @Column(name = "not_applicable", nullable = false)
+    @Builder.Default
+    private boolean notApplicable = false;
+
     @Column(name = "done_at", columnDefinition = "TIMESTAMPTZ")
     private Instant doneAt;
 

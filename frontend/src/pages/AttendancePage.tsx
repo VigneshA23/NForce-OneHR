@@ -3068,7 +3068,7 @@ function TodaysTimingsPanel({ today, config, workedMinutesToday }: {
               <div style={{ fontSize: 12, color: 'var(--txt-mut)', paddingTop: 10, borderTop: '1px solid var(--line)' }}>
                 {config.shiftName && <div style={{ fontWeight: 600, color: 'var(--txt)', marginBottom: 3 }}>{config.shiftName}</div>}
                 {config.shiftEnd
-                  ? <>Shift {formatTime(`${todayIsoDate()}T${config.shiftStart}`)} to {formatTime(`${todayIsoDate()}T${config.shiftEnd}`)} · grace {config.lateGraceMinutes}m</>
+                  ? <>Shift {formatTime(`${todayIsoDate()}T${config.shiftStart}`)} to {formatTime(`${todayIsoDate()}T${config.shiftEnd}`)} · grace {config.lateGraceMinutes}m{config.shiftBreakMinutes ? ` · ${config.shiftBreakMinutes}m break` : ''}</>
                   : <>Shift starts {formatTime(`${todayIsoDate()}T${config.shiftStart}`)} · grace {config.lateGraceMinutes}m</>}
               </div>
             )}
@@ -3460,13 +3460,18 @@ interface RowMetrics {
  * work date - never the browser's own UTC calendar date, which can disagree with it near
  * midnight or whenever the employee's device zone differs from their assigned Location's zone.
  */
-function computeRowMetrics(info: DayInfo, punches: Punch[] | undefined, workedMinutesToday: number | null, businessTodayIso: string | undefined): RowMetrics {
+function computeRowMetrics(info: DayInfo, punches: Punch[] | undefined, workedMinutesToday: number | null, businessTodayIso: string | undefined, standardBreak = 0): RowMetrics {
   if (!info.record?.checkInAt) {
     return { openSession: false, effectiveMinutes: null, breakMinutes: null, grossMinutes: null };
   }
   const openSession = info.iso === businessTodayIso && !info.record.checkOutAt;
   const effectiveMinutes = openSession ? workedMinutesToday : (info.record.workedMinutes ?? null);
-  const breakMinutes = punches ? computeBreakMinutesFromPunches(punches) : 0;
+  let breakMinutes = punches ? computeBreakMinutesFromPunches(punches) : 0;
+  // The part of the standard break the server took off beyond the gaps between sessions.
+  if (punches && !openSession && effectiveMinutes != null) {
+    const deducted = (computeWorkedMinutesFromPunches(punches, null) ?? effectiveMinutes) - effectiveMinutes;
+    if (deducted > 0 && deducted <= standardBreak) breakMinutes += deducted;
+  }
   const grossMinutes = effectiveMinutes != null ? effectiveMinutes + breakMinutes : null;
   return { openSession, effectiveMinutes, breakMinutes, grossMinutes };
 }
@@ -3783,6 +3788,7 @@ function DayShiftAndActions({ info, config, onRegularize, onApplyPartialDay }: {
           {config.shiftStart && config.shiftEnd && (
             <div style={{ fontSize: 11.5, color: 'var(--txt-mut)', marginTop: 2 }}>
               {formatTime(`${info.iso}T${config.shiftStart}`)} - {formatTime(`${info.iso}T${config.shiftEnd}`)}
+              {config.shiftBreakMinutes ? ` · ${config.shiftBreakMinutes}m break` : ''}
             </div>
           )}
         </div>
@@ -3966,7 +3972,7 @@ function DayDetailsBody({ info, config, punches, workedMinutesToday, businessTod
   onApplyPartialDay: () => void;
 }) {
   const { formatTime, formatDuration } = useTimeFormat();
-  const metrics = info.record ? computeRowMetrics(info, punches, workedMinutesToday, businessTodayIso) : null;
+  const metrics = info.record ? computeRowMetrics(info, punches, workedMinutesToday, businessTodayIso, config?.shiftBreakMinutes ?? 0) : null;
   // Check In is always the day's original checkInAt (frozen across every resume regardless of
   // source, see AttendanceService.checkIn's own doc comment) - never replaced by a later
   // Check-In/Web Clock-In cycle. Check Out is the latest close from either source.
@@ -4118,7 +4124,7 @@ function DayDetailsDrawerBody({ info, config, punches, workedMinutesToday, busin
   businessTodayIso: string | undefined; webSessions: WebClockInRecord[]; onRegularize: () => void; onApplyPartialDay: () => void;
 }) {
   const { formatTime, formatDuration } = useTimeFormat();
-  const metrics = info.record ? computeRowMetrics(info, punches, workedMinutesToday, businessTodayIso) : null;
+  const metrics = info.record ? computeRowMetrics(info, punches, workedMinutesToday, businessTodayIso, config?.shiftBreakMinutes ?? 0) : null;
   const checkOutDisplay = info.record ? latestIso(info.record.checkOutAt, ...webSessions.map((r) => r.checkedOutAt)) : null;
   const [y, m, d] = info.iso.split('-').map(Number);
   const dateObj = new Date(y, m - 1, d);
@@ -5298,7 +5304,8 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
   // Calendar's "Worked Today" figure alike, so none of them can drift from one another.
   const workedMinutesToday = useMemo(() => {
     if (!today) return null;
-    if (!todaysPunches) return today.record?.workedMinutes ?? null;
+    // Once checked out, the stored figure wins: it has the shift's break taken off.
+    if (!todaysPunches || (!hasOpenPunchToday && today.record?.workedMinutes != null)) return today.record?.workedMinutes ?? null;
     void tick; // re-derive every tick so a live open interval keeps advancing
     const nowMinuteEpoch = hasOpenPunchToday ? msToMinuteEpoch(Date.now() + serverOffsetMs.current) : null;
     return computeWorkedMinutesFromPunches(todaysPunches, nowMinuteEpoch);
@@ -5674,7 +5681,7 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
                       {logPaged.map((info) => {
                         const punches = punchesByDate.get(info.iso);
                         const punchesLoading = !!info.record?.checkInAt && !punches;
-                        const metrics = computeRowMetrics(info, punches, workedMinutesToday, today?.workDate);
+                        const metrics = computeRowMetrics(info, punches, workedMinutesToday, today?.workDate, config?.shiftBreakMinutes ?? 0);
                         const dayLabel = formatDay(info.iso);
                         return (
                           <tr key={info.iso} style={{ background: attendanceRowTint(info) }}>
@@ -5748,7 +5755,7 @@ const MyAttendance = forwardRef<MyAttendanceHandle, {
                   {logPaged.map((info) => {
                     const punches = punchesByDate.get(info.iso);
                     const punchesLoading = !!info.record?.checkInAt && !punches;
-                    const metrics = computeRowMetrics(info, punches, workedMinutesToday, today?.workDate);
+                    const metrics = computeRowMetrics(info, punches, workedMinutesToday, today?.workDate, config?.shiftBreakMinutes ?? 0);
                     const dayLabel = formatDay(info.iso);
                     const openDetail = () => setViewDetailsIso(info.iso);
                     return (

@@ -963,4 +963,20 @@ class ProjectAllocationServiceTest {
                 .employeeUserId(employeeId).projectId(projectId).capacityPercent(50).startDate(start).endDate(end).build()));
         assertAllocateRefused(employee(employeeId), end, end.plusDays(10), "already allocated");
     }
+
+    @Test
+    void update_extension_stopsAtTheProjectEndAndAtAnotherAllocation() {
+        ProjectAllocation mine = stored(40, start, end, null);
+        ProjectAllocation later = stored(40, end.plusDays(10), end.plusDays(20), null);
+        Project project = activeProject();
+        project.setEndDate(end.plusDays(30));
+        when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
+        when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(employee(employeeId)));
+        when(allocationRepository.findByEmployeeUserIdIn(any())).thenReturn(List.of(mine, later));
+
+        assertThrows(IllegalArgumentException.class, () -> service.update(HR_EMAIL, mine.getId(), change(null, end.plusDays(31), null, false)));
+        assertThrows(IllegalArgumentException.class, () -> service.update(HR_EMAIL, mine.getId(), change(null, end.plusDays(10), null, false)));
+        service.update(HR_EMAIL, mine.getId(), change(null, end.plusDays(9), null, false));
+        assertEquals(end.plusDays(9), mine.getEndDate());
+    }
 }

@@ -22,6 +22,7 @@ public class OnboardingChecklistDetailDto {
     private boolean active;         // false = employee deactivated (User.active) — Inactive badge
 
     private boolean archived;
+    private boolean locked;          // the employee's exit is approved: nothing can be changed
     private String status;
     private Instant completedAt;
     private boolean readyToComplete;

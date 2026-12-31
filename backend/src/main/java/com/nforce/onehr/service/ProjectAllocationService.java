@@ -149,6 +149,14 @@ public class ProjectAllocationService {
         }
         LocalDate oldEnd = allocation.effectiveEnd();
         LocalDate newEnd = actualEnd != null ? actualEnd : plannedEnd;
+        if (!java.util.Objects.equals(endDate, allocation.getEndDate())) {
+            requireWithinProject(project, endDate);
+        }
+        // Only an extension can run into another allocation; releasing or re-sharing an existing overlap stays possible.
+        if (newEnd.isAfter(oldEnd) && overlapsSameProject(employee.getUserId(), project.getId(), allocationId, start, newEnd)) {
+            throw new IllegalArgumentException(employee.getFullName() + " already has another allocation to \""
+                    + project.getName() + "\" in this period. Choose an end date before it starts.");
+        }
         // Read before anything is changed: the stored row always overlaps its own dates, so it is taken off and re-added.
         int projected = allocatedCapacity(employee.getUserId(), start, newEnd) - allocation.getCapacityPercent() + capacity;
         // Lowering the share or ending sooner is always allowed, even for someone already over 100%.
@@ -291,12 +299,22 @@ public class ProjectAllocationService {
             throw new IllegalArgumentException("Start date cannot be before " + employee.getFullName()
                     + "'s date of joining (" + joined.format(DAY) + ")");
         }
-        boolean alreadyOn = allocationRepository.findByEmployeeUserIdIn(List.of(employee.getUserId())).stream()
-                .anyMatch(a -> a.getProjectId().equals(project.getId()) && !releasedOnFirstDay(a)
-                        && !a.effectiveEnd().isBefore(startDate) && !a.getStartDate().isAfter(endDate));
-        if (alreadyOn) {
+        if (overlapsSameProject(employee.getUserId(), project.getId(), null, startDate, endDate)) {
             throw new IllegalArgumentException(employee.getFullName() + " is already allocated to \""
                     + project.getName() + "\" for some of these dates");
+        }
+    }
+
+    private boolean overlapsSameProject(UUID employeeUserId, UUID projectId, UUID excludedId, LocalDate start, LocalDate end) {
+        return allocationRepository.findByEmployeeUserIdIn(List.of(employeeUserId)).stream()
+                .anyMatch(a -> (excludedId == null || !excludedId.equals(a.getId())) && a.getProjectId().equals(projectId)
+                        && !releasedOnFirstDay(a) && !a.effectiveEnd().isBefore(start) && !a.getStartDate().isAfter(end));
+    }
+
+    private static void requireWithinProject(Project project, LocalDate endDate) {
+        if (endDate != null && project.getEndDate() != null && endDate.isAfter(project.getEndDate())) {
+            throw new IllegalArgumentException("End date cannot be after the project's end date ("
+                    + project.getEndDate().format(DAY) + ")");
         }
     }
 
@@ -338,6 +356,7 @@ public class ProjectAllocationService {
         if (endDate != null && endDate.isBefore(startDate)) {
             throw new IllegalArgumentException("End date cannot be before start date");
         }
+        requireWithinProject(project, endDate);
         if (endDate == null && project.getEndDate() != null && startDate.isAfter(project.getEndDate())) {
             throw new IllegalArgumentException("Start date cannot be after the project's end date ("
                     + project.getEndDate().format(DAY) + ")");

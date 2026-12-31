@@ -112,6 +112,7 @@ public class AttendanceService {
     private final LatePenaltyService latePenaltyService;
     private final WorkingDayService workingDayService;
     private final ExpectedWorkHoursService expectedWorkHoursService;
+    private final com.nforce.onehr.service.ShiftVersionResolver shiftVersionResolver;
     // Single source of truth for shift-relative day/time computation — see its own Javadoc. Added
     // last so every existing explicit-constructor test only needs to append one argument.
     private final ShiftDayPolicy shiftDayPolicy;
@@ -337,6 +338,7 @@ public class AttendanceService {
                 .shiftName(shift.getName())
                 .shiftStart(shiftDayPolicy.resolveShiftStart(pinnedToday, configDay))
                 .shiftEnd(shiftDayPolicy.shiftEndAt(pinnedToday, configDay).toLocalTime())
+                .shiftBreakMinutes(shiftVersionResolver.resolve(shift, configDay).getBreakMinutes())
                 // Effective hours: start to end minus the allowed break.
                 .shiftWorkMinutes(expectedWorkHoursService.shiftMinutes(employee, configDay))
                 // Per-Shift-Version grace (see V168).
@@ -705,6 +707,7 @@ public class AttendanceService {
                 .toList();
 
         long totalMinutes = 0;
+        long gapMinutes = 0;
         long curStart = -1, curEnd = -1;
         for (long[] iv : intervals) {
             if (curStart == -1) {
@@ -714,6 +717,7 @@ public class AttendanceService {
                 curEnd = Math.max(curEnd, iv[1]);
             } else {
                 totalMinutes += (curEnd - curStart);
+                gapMinutes += (iv[0] - curEnd);
                 curStart = iv[0];
                 curEnd = iv[1];
             }
@@ -721,7 +725,8 @@ public class AttendanceService {
         if (curStart != -1) {
             totalMinutes += (curEnd - curStart);
         }
-        return (int) totalMinutes;
+        return (int) totalMinutes
+                - expectedWorkHoursService.unpaidBreakMinutes(employeeId, workDate, totalMinutes, gapMinutes);
     }
 
     // An arbitrary but internally-consistent monotonic long for interval-merge arithmetic only —

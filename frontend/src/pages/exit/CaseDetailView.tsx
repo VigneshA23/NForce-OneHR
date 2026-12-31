@@ -9,6 +9,7 @@ import { useCan } from '../../lib/access';
 import { ClearancePanel } from './ClearanceViews';
 import { DocumentsCard, FnfCard, ReporteesCard } from './FnfViews';
 import { CaseInterviewCard } from './InterviewViews';
+import { OnboardingPendingCard } from './OnboardingPendingCard';
 import { NoticeCard, NoticeRows, useNoticePreview } from './NoticeCard';
 import {
   btn, btnDanger, btnGhost, card, CaseSummary, EXIT_TYPE_LABEL, Field, fmt, input, labelStyle, ReasonCodeField, SHORTFALL_LABEL, Timeline, today,
@@ -268,6 +269,8 @@ export default function CaseDetailView({ mode }: { mode: Mode }) {
       {mode === 'org' && has('HR_APPROVE') && <HrPanel detail={detail} onDone={setDetail} />}
       {mode === 'org' && has('HR_WITHDRAWAL') && <WithdrawalPanel detail={detail} who="hr" onDone={setDetail} />}
       {mode === 'org' && has('RELEASE_FNF') && <FnfPanel detail={detail} onDone={setDetail} />}
+
+      {mode === 'org' && canApprove && ['APPROVED', 'CLEARANCE_COMPLETED', 'COMPLETED'].includes(c.status) && <OnboardingPendingCard caseId={c.id} />}
 
       <CaseSummary detail={detail} hideClearance={mode === 'org'} />
       {mode === 'org' && <NoticeCard detail={detail} editable={canApprove && c.status === 'APPROVED'} onDone={setDetail} />}

@@ -100,7 +100,7 @@ class ClockedTimeServiceTest {
         day.setSource("REGULARIZATION");
         ClockedTime t = ClockedTimeService.split(day, List.of(new Session(at("09:00"), at("23:00"))), DAY_SHIFT);
         assertEquals(120, t.afterShiftEnd());
-        assertEquals(660, t.total());
+        assertEquals(600, t.total()); // 11 hours less the standard break
     }
 
     @Test
@@ -131,5 +131,20 @@ class ClockedTimeServiceTest {
 
         assertEquals(List.of(new Session(at("09:00"), at("18:00"))), kept);
         assertEquals(0, ClockedTimeService.split(day, kept, DAY_SHIFT).afterShiftEnd());
+    }
+
+    @Test
+    void theStandardBreakIsTakenOffWhenNobodyClockedOutForIt() {
+        ShiftVersion evening = shift("15:30", "00:30");
+        ClockedTime t = split(evening, new Session(at("15:30"), nextDay("00:30")));
+        assertEquals(480, t.total());
+        assertEquals(0, t.extraMinutes(SCHEDULED));
+        assertEquals(60, split(evening, new Session(at("15:30"), nextDay("01:30"))).extraMinutes(SCHEDULED));
+    }
+
+    @Test
+    void onlyTheUntakenPartOfTheBreakIsDeductedAndAHalfDayLosesNothing() {
+        assertEquals(480, split(DAY_SHIFT, new Session(at("09:00"), at("13:00")), new Session(at("13:20"), at("18:00"))).total());
+        assertEquals(240, split(DAY_SHIFT, new Session(at("09:00"), at("13:00"))).total());
     }
 }

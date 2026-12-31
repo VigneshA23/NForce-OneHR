@@ -57,8 +57,8 @@ export function isExpenseDateInFuture(dateStr: string, todayStr: string = todayI
   return dateStr > todayStr;
 }
 
-/** Oldest claimable expense date — 1 year back; mirrors ExpenseService.MAX_CLAIM_AGE_DAYS. */
-export const EXPENSE_MAX_AGE_DAYS = 365;
+/** Oldest claimable expense date — 30 days back; mirrors ExpenseService.MAX_CLAIM_AGE_DAYS. */
+export const EXPENSE_MAX_AGE_DAYS = 30;
 export function minExpenseIsoDate(todayStr: string = todayIsoDate()): string {
   const d = new Date(`${todayStr}T00:00:00`);
   d.setDate(d.getDate() - EXPENSE_MAX_AGE_DAYS);

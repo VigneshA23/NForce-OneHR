@@ -251,7 +251,7 @@ knowledge:
     type: FAQ
     module: attendance-history
     pageId: attendance
-    version: 2
+    version: 3
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: How worked hours and breaks are calculated
     synonyms:
@@ -269,15 +269,18 @@ knowledge:
       Worked hours are the total of your check-in sessions for the day, normal and web together.
       Overlapping time is counted once.
 
-      Breaks: OneHR has no break button. The gap between checking out and checking in again is your
-      break. If you do not check out for lunch, no break is recorded.
+      Breaks: every shift has a standard break, normally 1 hour, shown with your shift timing. It is not
+      part of your worked hours. OneHR has no break button: time you are checked out between two sessions
+      counts towards the break, and any part of it you did not take is deducted when you check out. For
+      example, a 3:30 PM to 12:30 AM shift is 9 hours long and 8 hours of work. A short day is not
+      reduced below half of the shift's working hours by this.
 
       After your shift ends: time after your shift's end is not added to the day's worked hours. If you
       stayed late, clock out when you really finish and raise an overtime request. Overtime is calculated
       from that time.
 
-      Regularized days are different: they use your corrected check-out minus your corrected check-in,
-      with no break taken off.
+      Regularized days use your corrected check-out minus your corrected check-in, less the shift's
+      standard break.
 
       What you see during the day, in today's timings on the Attendance page:
       - your check-in time
@@ -666,7 +669,7 @@ knowledge:
     module: attendance
     pageId: overtime-management
     actionId: overtime.calculate
-    version: 2
+    version: 3
     audience: [HR, ADMIN]
     title: Overtime Management - calculating and approving overtime for payroll
     synonyms:
@@ -695,7 +698,7 @@ knowledge:
 
       How it is worked out:
       - Working day: the time clocked after the shift ended, plus any time beyond the scheduled hours before
-        that. The shift break is not counted. A session that OneHR closed by itself never adds overtime.
+        that. The shift's standard break is not counted. A session that OneHR closed by itself never adds overtime.
       - Weekly off or holiday: all the time worked.
       - Anything below the minimum is ignored, and the rest is rounded down (30 and 15 minutes by
         default).

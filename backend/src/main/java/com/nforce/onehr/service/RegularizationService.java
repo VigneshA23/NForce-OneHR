@@ -127,6 +127,7 @@ public class RegularizationService {
     // REGULARIZATION_DAY_BOUNDARY/resolveBusinessDate below, which remains a separate,
     // intentionally-independent request-validation concept, left untouched.
     private final AttendanceInterpretationService attendanceInterpretationService;
+    private final ExpectedWorkHoursService expectedWorkHoursService;
     // Persisted, Admin-editable HALF_DAY threshold (Workstream B) — see its own Javadoc.
     private final AttendanceRulesService attendanceRulesService;
     // The same test-controllable production Clock AuthService already uses (see TimeConfig/
@@ -879,6 +880,8 @@ public class RegularizationService {
         // org-wide AttendanceRulesService threshold) — left exactly as this class always computed
         // them, not touched by the interpretation-service unification above.
         int workedMinutes = (int) Duration.between(record.getCheckInAt(), record.getCheckOutAt()).toMinutes();
+        workedMinutes -= expectedWorkHoursService.unpaidBreakMinutes(
+                record.getEmployeeUserId(), record.getWorkDate(), workedMinutes, 0);
         record.setWorkedMinutes(workedMinutes);
         record.setStatus(workedMinutes < attendanceRulesService.getHalfDayMaxHours() * 60
                 ? STATUS_HALF_DAY

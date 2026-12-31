@@ -1,5 +1,7 @@
 package com.nforce.onehr.controller;
 
+import com.nforce.onehr.service.OnboardingService;
+import com.nforce.onehr.dto.onboarding.OnboardingItemDto;
 import com.nforce.onehr.dto.exit.ExitDtos.*;
 import com.nforce.onehr.service.ExitAccessService;
 import com.nforce.onehr.service.ExitClearanceService;
@@ -49,6 +51,7 @@ public class ExitController {
     private final ExitDocumentService documentService;
     private final ExitAccessService accessService;
     private final ExitReportService reportService;
+    private final OnboardingService onboardingService;
 
     // ---- every signed-in user
     @GetMapping("/access")
@@ -164,6 +167,18 @@ public class ExitController {
     @PreAuthorize(VIEW)
     public RetirementDate retirementDate(@RequestParam UUID employeeUserId) {
         return exitService.retirementDate(employeeUserId);
+    }
+
+    @GetMapping("/org/cases/{id}/onboarding-pending")
+    @PreAuthorize(APPROVE)
+    public List<OnboardingItemDto> onboardingPending(@PathVariable UUID id) {
+        return onboardingService.pendingForExit(id);
+    }
+
+    @PostMapping("/org/cases/{id}/onboarding-not-applicable")
+    @PreAuthorize(APPROVE)
+    public List<OnboardingItemDto> onboardingNotApplicable(@PathVariable UUID id, @RequestBody List<UUID> itemIds, Principal principal) {
+        return onboardingService.markNotApplicable(id, itemIds, principal.getName());
     }
 
     @PostMapping("/org/cases/{id}/release-fnf")

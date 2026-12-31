@@ -255,7 +255,7 @@ class RegularizationServiceTest {
     private void useClock(Clock clock) throws Exception {
         regularizationService = new RegularizationService(regularizationRepository, regularizationApprovalRepository,
                 attendanceRepository, historyRepository, userRepository, employeeRepository, auditService,
-                auditSnapshot, notificationService, exceptionService, attendanceInterpretationService,
+                auditSnapshot, notificationService, exceptionService, attendanceInterpretationService, org.mockito.Mockito.mock(ExpectedWorkHoursService.class),
                 attendanceRulesService, clock, effectivePermissionService, mock(com.nforce.onehr.service.revert.RevertJournal.class),
                 mock(com.nforce.onehr.service.revert.PenaltyReversalTracker.class));
 

@@ -13,6 +13,8 @@ async function handle<T>(res: Response): Promise<T> {
 }
 
 const get = <T>(path: string, token: string) => fetch(`${BASE}${path}`, { headers: authHeaders(token) }).then(handle<T>);
+export interface PendingOnboardingItem { id: string; label: string }
+
 const send = <T>(method: string, path: string, token: string, body?: unknown) =>
   fetch(`${BASE}${path}`, { method, headers: authHeaders(token), body: body === undefined ? undefined : JSON.stringify(body) }).then(handle<T>);
 
@@ -196,6 +198,9 @@ export const exitApi = {
   },
   retirementDate: (token: string, employeeUserId: string) =>
     get<{ dateOfBirth: string; retirementAge: number; retirementDate: string }>(`/org/retirement-date?employeeUserId=${employeeUserId}`, token),
+  onboardingPending: (token: string, id: string) => send<PendingOnboardingItem[]>('GET', `/org/cases/${id}/onboarding-pending`, token),
+  onboardingNotApplicable: (token: string, id: string, itemIds: string[]) =>
+    send<PendingOnboardingItem[]>('POST', `/org/cases/${id}/onboarding-not-applicable`, token, itemIds),
   releaseFnf: (token: string, id: string, comment: string) => send<ExitCaseDetail>('POST', `/org/cases/${id}/release-fnf`, token, { comment }),
 
   // clearance (US-E08) and assets (US-E09)

@@ -155,6 +155,8 @@ export interface AttendanceConfig {
   /** Null for the same no-Shift-assigned case as {@link shiftName}, or for an assigned Shift with
    * no scheduled end. */
   shiftEnd: string | null;
+  /** The shift's standard unpaid break, in minutes. */
+  shiftBreakMinutes?: number | null;
   /** Effective shift length in minutes: start to end minus the shift's allowed break. Null with no shift. */
   shiftWorkMinutes?: number | null;
   lateGraceMinutes: number;

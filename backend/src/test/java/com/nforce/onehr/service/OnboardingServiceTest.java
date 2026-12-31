@@ -56,6 +56,7 @@ class OnboardingServiceTest {
     @Mock private AssetService assetService;
     @Mock private AuditService auditService;
     @Mock private NotificationService notificationService;
+    @Mock private com.nforce.onehr.repository.ExitCaseRepository exitCaseRepository;
 
     private OnboardingService onboardingService;
 
@@ -69,7 +70,7 @@ class OnboardingServiceTest {
     void setUp() {
         onboardingService = new OnboardingService(checklistRepo, itemRepo, employeeRepo, historyRepo,
                 userRepo, employeeService, documentService, assetService, auditService, notificationService,
-                SeedMatrix.permissionService());
+                exitCaseRepository, SeedMatrix.permissionService());
 
         adminId = UUID.randomUUID();
         User admin = User.builder().id(adminId).email(ADMIN_EMAIL)
@@ -591,5 +592,44 @@ class OnboardingServiceTest {
                         .itemKey("X").label("X").done(false).build()));
 
         assertThrows(IllegalStateException.class, () -> onboardingService.toggleItem(checklistId, itemId, ADMIN_EMAIL));
+    }
+
+    // ── After an approved exit ──────────────────────────────
+
+    private void stubExitApproved() {
+        when(exitCaseRepository.findFirstByEmployeeUserIdAndStatusIn(eq(employeeId), any()))
+                .thenReturn(Optional.of(new com.nforce.onehr.entity.ExitCase()));
+    }
+
+    @Test
+    void exitApproved_blocksTickingAndCompleting() {
+        stubExitApproved();
+        UUID itemId = UUID.randomUUID();
+        when(checklistRepo.findById(checklistId)).thenReturn(Optional.of(inProgressChecklist()));
+        when(itemRepo.findById(itemId)).thenReturn(Optional.of(
+                OnboardingChecklistItem.builder().id(itemId).checklistId(checklistId).category("PRE_BOARDING")
+                        .itemKey("X").label("X").done(false).build()));
+
+        assertThrows(IllegalStateException.class, () -> onboardingService.toggleItem(checklistId, itemId, ADMIN_EMAIL));
+        assertThrows(IllegalStateException.class, () -> onboardingService.completeOnboarding(checklistId, ADMIN_EMAIL));
+        verify(itemRepo, never()).save(any());
+    }
+
+    @Test
+    void exitApproved_pendingTasksCanBeMarkedNotApplicable() {
+        UUID caseId = UUID.randomUUID();
+        com.nforce.onehr.entity.ExitCase exit = new com.nforce.onehr.entity.ExitCase();
+        exit.setEmployeeUserId(employeeId);
+        exit.setStatus(com.nforce.onehr.entity.ExitCase.APPROVED);
+        when(exitCaseRepository.findById(caseId)).thenReturn(Optional.of(exit));
+        when(checklistRepo.findByEmployeeUserId(employeeId)).thenReturn(Optional.of(inProgressChecklist()));
+        OnboardingChecklistItem open = pendingItem("PRE_BOARDING", "BUDDY_ASSIGNED");
+        open.setId(UUID.randomUUID());
+        when(itemRepo.findByChecklistIdOrderByDueDateAsc(checklistId))
+                .thenReturn(List.of(doneItem("SETUP", "PAYROLL_ENROLLED"), open));
+
+        assertEquals(1, onboardingService.pendingForExit(caseId).size());
+        assertTrue(onboardingService.markNotApplicable(caseId, List.of(open.getId()), ADMIN_EMAIL).isEmpty());
+        assertTrue(open.isNotApplicable());
     }
 }

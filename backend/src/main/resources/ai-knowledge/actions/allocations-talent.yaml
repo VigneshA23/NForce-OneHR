@@ -52,7 +52,7 @@ knowledge:
     module: allocations
     pageId: allocations
     actionId: allocations.allocate
-    version: 6
+    version: 7
     audience: [MANAGER, HR, ADMIN]
     title: Allocating one or more employees to a project
     synonyms:
@@ -89,6 +89,7 @@ knowledge:
       - "End date cannot be before start date".
       - "Start date cannot be before the project's start date": choose the project's start date or later.
       - "Start date cannot be after the project's end date": this applies when the End Date is left blank.
+      - "End date cannot be after the project's end date".
       - "Start date cannot be before ...'s date of joining": choose the joining date or later.
       - "... is already allocated to ... for some of these dates": to change or extend it, use the Allocations tab.
       - "... has exited the company": their last working day has passed, so they cannot be allocated.
@@ -139,7 +140,7 @@ knowledge:
     type: FAQ
     module: allocations
     pageId: allocations
-    version: 6
+    version: 7
     audience: [MANAGER, HR, ADMIN]
     title: Changing, ending or deleting an allocation
     synonyms:
@@ -171,6 +172,9 @@ knowledge:
       - For someone who has left the company, or whose approved last working day is today, you can release or remove the allocation,
         but not change its percentage or end date.
       - The release date must be between the start date and the planned end date.
+      - "End date cannot be after the project's end date": extend the project first, or choose an earlier date.
+      - "... already has another allocation to ... in this period": the longer end date would run into another of
+        the person's allocations to the same project. End it before that one starts.
       - An allocation that was used to end a bench period cannot be removed, because it is part of the bench history. Release it instead.
 
       The project and the start date cannot be changed. Remove the allocation and add a new one. The employee is not notified of changes, so

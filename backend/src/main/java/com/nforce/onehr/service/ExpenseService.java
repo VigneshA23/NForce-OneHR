@@ -34,7 +34,7 @@ public class ExpenseService {
     private static final String STAGE_HR_ADMIN = "HR_ADMIN";
     private static final String STAGE_SUPER_ADMIN = "SUPER_ADMIN";
     /** Oldest claimable expense, counted back from today. The form's date picker uses the same limit. */
-    public static final int MAX_CLAIM_AGE_DAYS = 365;
+    public static final int MAX_CLAIM_AGE_DAYS = 30;
     /** A rejected claim no longer uses up its day's limit. */
     private static final List<String> REJECTED_STATUSES = List.of("MANAGER_REJECTED", "FINAL_REJECTED");
     private static final java.time.format.DateTimeFormatter DAY = java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH);
@@ -101,7 +101,8 @@ public class ExpenseService {
         }
         LocalDate oldest = today.minusDays(MAX_CLAIM_AGE_DAYS);
         if (req.getExpenseDate() != null && req.getExpenseDate().isBefore(oldest)) {
-            throw new IllegalArgumentException("Expense date is too old. It must be on or after " + oldest.format(DAY));
+            throw new IllegalArgumentException("Expenses must be claimed within " + MAX_CLAIM_AGE_DAYS
+                    + " days. The expense date must be on or after " + oldest.format(DAY));
         }
 
         // Nothing can be claimed for a date before the employee joined. Same rule as overtime and regularization.

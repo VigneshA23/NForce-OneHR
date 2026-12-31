@@ -230,7 +230,7 @@ knowledge:
     type: FAQ
     module: assets
     pageId: assets
-    version: 3
+    version: 4
     audience: [EMPLOYEE]
     title: Correcting, cancelling or resubmitting an expense claim
     synonyms:
@@ -258,7 +258,7 @@ knowledge:
 
       Common reasons a new claim is refused:
       - The amount is above the category's limit for claims without a receipt, and no receipt is attached.
-      - The expense date is in the future, more than a year old, or before your joining date.
+      - The expense date is in the future, more than 30 days old, or before your joining date.
       - It goes above the category's daily limit for that expense date.
       - A required field is empty.
 

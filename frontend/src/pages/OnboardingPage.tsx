@@ -104,14 +104,15 @@ function ItemRow({ item, onToggle, toggling, action }: { item: OnboardingItem; o
   const checkable = !!onToggle;
   const todayMidnight = new Date(new Date().toDateString()).getTime();
   const dueTime = item.dueDate ? new Date(item.dueDate).getTime() : null;
-  const overdue = !item.done && dueTime !== null && dueTime < todayMidnight;
-  const dueSoon = !item.done && dueTime !== null && !overdue && (dueTime - todayMidnight) <= 2 * 86400000;
+  const open = !item.done && !item.notApplicable;
+  const overdue = open && dueTime !== null && dueTime < todayMidnight;
+  const dueSoon = open && dueTime !== null && !overdue && (dueTime - todayMidnight) <= 2 * 86400000;
 
   return (
     <div className={`nf-ob-item${item.done ? ' is-done' : ''}${overdue ? ' is-overdue' : ''}`}>
       <button
         type="button"
-        disabled={!checkable || toggling}
+        disabled={!checkable || toggling || item.notApplicable}
         onClick={onToggle}
         aria-label={item.done ? `Mark ${item.label} as not done` : `Mark ${item.label} as done`}
         className={`nf-ob-check${item.done ? ' is-on' : ''}${item.auto ? ' is-auto' : ''}${checkable ? ' is-click' : ''}`}
@@ -121,6 +122,7 @@ function ItemRow({ item, onToggle, toggling, action }: { item: OnboardingItem; o
       </button>
       <div className="nf-ob-item-main">
         <div className="nf-ob-item-label">{item.label}</div>
+        {item.notApplicable && <div className="nf-ob-item-meta"><span>Not applicable</span></div>}
         {(item.auto || (item.done && item.doneByName)) && (
           <div className="nf-ob-item-meta">
             {item.auto && (
@@ -132,12 +134,12 @@ function ItemRow({ item, onToggle, toggling, action }: { item: OnboardingItem; o
           </div>
         )}
       </div>
-      {!item.done && item.dueDate && (
+      {open && item.dueDate && (
         <span className={`nf-ob-due${overdue ? ' is-overdue' : dueSoon ? ' is-soon' : ''}`}>
           {overdue ? 'overdue · ' : dueSoon ? 'due soon · ' : 'due '}{fmtDate(item.dueDate)}
         </span>
       )}
-      {action && (!item.done || action.showWhenDone) && (
+      {action && !item.notApplicable && (!item.done || action.showWhenDone) && (
         <button type="button" onClick={action.onClick} className="nf-ob-act">
           {action.label} <ChevronRight size={13} />
         </button>
@@ -388,6 +390,12 @@ function OnboardingDetailView({ checklistId, onBack, onChanged }: { checklistId:
         </div>
       )}
 
+      {!detail.archived && detail.locked && (
+        <div className="nf-ob-banner is-info">
+          This employee's exit is approved, so onboarding can no longer be changed.
+        </div>
+      )}
+
       {!detail.archived && detail.readyToComplete && can('onboarding', 'APPROVE') && (
         <div className="nf-ob-banner is-info">
           <span><Check size={17} />All tasks are done - review the details above, then submit to move {detail.employeeName} to Successfully Onboarded.</span>
@@ -429,9 +437,9 @@ function OnboardingDetailView({ checklistId, onBack, onChanged }: { checklistId:
         </div>
       </div>
 
-      <Section icon={<ClipboardList size={15} />} title="Pre-boarding" count={`${detail.preBoarding.filter(i => i.done).length}/${detail.preBoarding.length}`}>
+      <Section icon={<ClipboardList size={15} />} title="Pre-boarding" count={`${detail.preBoarding.filter(i => i.done && !i.notApplicable).length}/${detail.preBoarding.filter(i => !i.notApplicable).length}`}>
         {detail.preBoarding.map(i => (
-          <ItemRow key={i.itemKey} item={i} onToggle={can('onboarding', 'EDIT') ? () => toggle(i) : undefined} toggling={toggling === i.id} />
+          <ItemRow key={i.itemKey} item={i} onToggle={can('onboarding', 'EDIT') && !detail.locked ? () => toggle(i) : undefined} toggling={toggling === i.id} />
         ))}
       </Section>
 
@@ -459,16 +467,16 @@ function OnboardingDetailView({ checklistId, onBack, onChanged }: { checklistId:
         </div>
       </Section>
 
-      <Section icon={<Package size={15} />} title="Setup tasks" count={`${detail.setup.filter(i => i.done).length}/${detail.setup.length}`}>
+      <Section icon={<Package size={15} />} title="Setup tasks" count={`${detail.setup.filter(i => i.done && !i.notApplicable).length}/${detail.setup.filter(i => !i.notApplicable).length}`}>
         {detail.setup.map(i => {
           const assetCategory = assetCategoryForItem[i.itemKey];
           return (
             <ItemRow
               key={i.itemKey}
               item={i}
-              onToggle={i.auto || !can('onboarding', 'EDIT') ? undefined : () => toggle(i)}
+              onToggle={i.auto || !can('onboarding', 'EDIT') || detail.locked ? undefined : () => toggle(i)}
               toggling={toggling === i.id}
-              action={assetCategory ? { label: `Assign ${assetCategory}`, onClick: () => setShowAssetModal(assetCategory) } : undefined}
+              action={assetCategory && !detail.locked ? { label: `Assign ${assetCategory}`, onClick: () => setShowAssetModal(assetCategory) } : undefined}
             />
           );
         })}

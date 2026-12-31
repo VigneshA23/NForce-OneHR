@@ -972,7 +972,7 @@ knowledge:
     module: onboarding
     pageId: onboarding
     actionId: onboarding.checklist
-    version: 1
+    version: 2
     audience: [HR, ADMIN]
     title: Working through and completing onboarding
     synonyms:
@@ -1019,6 +1019,10 @@ knowledge:
         asset.
       - You cannot complete your own onboarding.
       - A completed onboarding cannot be reopened.
+
+      After an exit is approved: the person's onboarding can no longer be started, ticked or completed. The
+      exit page shows a pop-up of the unfinished tasks to whoever can approve exits. Select the ones that no
+      longer apply and choose "Mark as Not Applicable". Those tasks show "Not applicable" and are not counted.
 
       Completing onboarding does not confirm the person's probation. That is a separate step in the
       Probation view on the same page.
