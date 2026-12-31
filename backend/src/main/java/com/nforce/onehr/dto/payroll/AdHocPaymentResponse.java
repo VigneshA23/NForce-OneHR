@@ -18,6 +18,7 @@ public class AdHocPaymentResponse {
     private String componentType;
     private BigDecimal amount;
     private String reason;
+    private String kind;
     private String addedByName;
     private LocalDateTime addedAt;
 }

@@ -37,6 +37,7 @@ export interface OnboardingItem {
   source: string | null;
   dueDate: string | null;
   done: boolean;
+  notApplicable?: boolean;
   doneAt: string | null;
   doneByName: string | null;
   meta: string | null;
@@ -91,6 +92,7 @@ export interface OnboardingDetail {
   status: OnboardingStatus;
   completedAt: string | null;
   readyToComplete: boolean;
+  locked?: boolean;          // exit approved: nothing can be changed
   totalItems: number;
   doneItems: number;
   preBoarding: OnboardingItem[];

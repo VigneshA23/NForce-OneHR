@@ -1,0 +1,1335 @@
+# People, profile, preferences, notifications, search, My Team, kudos, birthdays and Home.
+#
+# Authored from the running screens and their services: ProfilePage and its tabs, EmployeeProfileViewPage,
+# UserPreferencesPage, NotificationsPage, Shell (top bar), SearchResultsPage, DirectoryPage, HierarchyPage,
+# MyTeamPage and its tabs, DashboardPage; ProfileService, ProfileChangeRequestService, KudosService,
+# BirthdayWishService, NotificationService, GlobalSearchService, EmployeeAssignmentService, WfhAnchorService.
+
+knowledge:
+
+  # ---------------------------------------------------------------- Home
+
+  - knowledgeId: page.home.employee
+    type: PAGE
+    module: dashboard
+    pageId: dashboard
+    version: 1
+    audience: [EMPLOYEE]
+    title: What is on the Home page for an employee
+    synonyms:
+      - what is on my home page
+      - what does the dashboard show
+      - first page after login
+      - home screen cards
+      - action needed box on home
+      - quick actions on home
+      - why does home say nothing needs your attention
+      - where are announcements on home
+    body: |
+      Home is the first page after you sign in. For someone without team or HR responsibility it shows, from top to
+      bottom:
+
+      1. A greeting and today's date.
+      2. The attendance banner, with today's status and the check-in or check-out action that applies to you now.
+      3. Quick actions: Apply Leave, Raise a Ticket, Submit Expense and My Requests.
+      4. Four figures: Present this month, Avg hours per day, On-time arrival and Leave remaining. Leave remaining adds
+         up what is left in the leave types that have a yearly quota.
+      5. Your attendance calendar, with a colour for Present, Late, Half day, Absent, Missing checkout and Off / future.
+      6. Leave Balance and Recent Notifications (up to five unread ones; View all opens the full list).
+      7. Upcoming Holidays: the next three for your location.
+      8. Birthdays today and in the next seven days.
+      9. Action Needed and Recent Requests. Action Needed lists up to five of your requests that were rejected, with the
+         reason. It says "Nothing needs your attention" when none were.
+
+      The page updates its figures by itself about once a minute.
+
+      Home does not show company announcements. Read those under My Documents & Policies, in the Announcements tab. Kudos
+      are not sent from Home either; use My Team for that.
+
+      Managers, HR Admins and Super Admins get a different Home page built around their team or the organisation. The
+      cards cannot be rearranged, added or hidden.
+
+  - knowledgeId: page.home.manager
+    type: PAGE
+    module: dashboard
+    pageId: dashboard
+    version: 1
+    audience: [MANAGER]
+    title: What is on the Home page for a manager
+    synonyms:
+      - manager dashboard
+      - what does my home page show as a manager
+      - present today tile
+      - on leave tile on home
+      - team joiners chart
+      - pending leave requests on home
+      - your team table on dashboard
+      - why is performance overview empty
+    body: |
+      A manager's Home page is headed "Manager Dashboard" and is about your current direct reports:
+
+      - The attendance banner for your own check-in and check-out.
+      - Quick actions: Approval Center, My Team, Team Attendance and Team Leave.
+      - Four tiles: Direct Reports, Active, Present Today and On Leave. Click Present Today or On Leave to see who is
+        behind the number. Present Today counts anyone who has checked in so far today, out of your team.
+      - Your Team: each direct report with designation and Active or Inactive status.
+      - Team Joiners per Month: who joined your team in the last 12 months. Click the chart for the names.
+      - Birthdays and Recent Notifications.
+      - Attendance Summary (how many checked in, and how many were late), Pending Leave Requests (how many wait for your
+        approval, with Review in Approval Center), and Performance Overview.
+
+      Performance Overview is only a placeholder; goals and review cycles are not available yet.
+
+      If the page says "No direct reports assigned", nobody currently has you as their reporting manager. A Super Admin sets that in
+      User Management.
+
+      Your own attendance calendar and leave balance are not on this version of Home. Open Attendance and Leave for them.
+
+  - knowledgeId: page.home.hr
+    type: PAGE
+    module: dashboard
+    pageId: dashboard
+    version: 1
+    audience: [HR]
+    title: What is on the Home page for HR
+    synonyms:
+      - hr dashboard
+      - what does the hr home page show
+      - total employees tile
+      - organisation present today
+      - organization joiners per month
+      - who is on leave today on the dashboard
+      - all employees table on home
+      - hr quick actions
+    body: |
+      An HR Admin's Home page is headed "HR Dashboard" and covers the whole organisation:
+
+      - The attendance banner for your own check-in and check-out.
+      - Quick actions: Employee Master, Approval Center, Documents & Compliance and Policies.
+      - Four tiles: Total Employees, Active, Present Today and On Leave. Click Present Today or On Leave for the list of
+        people. Present Today counts anyone who has checked in so far today.
+      - All Employees: name, designation, role and Active or Inactive status.
+      - Organization Joiners per Month: joiners over the last 12 months. Click the chart for the names.
+      - Birthdays and Recent Notifications.
+      - Attendance Summary, Pending Leave Requests (with Review in Approval Center) and Performance Overview, which is a
+        placeholder.
+
+      A custom role also gets this Home page when it can view all employees, all attendance and all leave.
+
+      The tiles refresh by themselves about once a minute. The page has no export; use Reports & Analytics for that.
+
+  - knowledgeId: page.home.super-admin
+    type: PAGE
+    module: dashboard
+    pageId: dashboard
+    version: 2
+    audience: [ADMIN]
+    title: What is on the Home page for a Super Admin
+    synonyms:
+      - super admin dashboard
+      - admin home page
+      - account health card
+      - pending approvals by type
+      - users by role chart
+      - audit events today
+      - employees without manager
+      - docs pending verification on home
+      - inactive accounts count
+    body: |
+      The Super Admin Home page shows:
+
+      - The attendance banner for your own check-in and check-out.
+      - Quick actions: User Management, Organization Structure, Audit & Security and Approval Center.
+      - Four tiles you can click: Total Users (opens the People Directory), Present Today (opens the list of people),
+        Total Assets (opens the inventory) and Audit Events Today (opens today's audit entries).
+      - Pending Approvals by Type. Click a segment or a row to open the Approval Center filtered to that type.
+      - Account Health, in two parts. Needs Attention has Docs Pending Verification and Employees Without Manager. This
+        Month has Joined This Month, Inactive Accounts, Role Changes This Month and Password Resets This Month. Each row
+        opens the matching page.
+      - Users by Role.
+      - Birthdays and Recent Notifications.
+      - Recent Audit Events, with View all in Audit & Security.
+
+      Employees Without Manager counts active people whose main role is Employee and who have no current reporting
+      manager. It does not count managers or HR Admins without one.
+
+  - knowledgeId: faq.home.required-policy-popup
+    type: FAQ
+    module: policies
+    pageId: my-documents
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: The pop-up about required policies after signing in
+    synonyms:
+      - policy popup when I log in
+      - review and acknowledge popup
+      - remind me later policy
+      - why does it keep asking me to acknowledge a policy
+      - can I skip the policy popup
+      - action needed banner at the top
+      - do I have to accept the policy to use the app
+      - policy message blocking my screen
+    body: |
+      When a required policy still needs your acknowledgement, OneHR shows a pop-up once each time you sign in.
+
+      - Review & Acknowledge opens the Policies tab of My Documents & Policies, where you read and acknowledge it.
+      - Remind Me Later closes the pop-up for this sign-in. It comes back the next time you sign in, until every required
+        policy is acknowledged.
+
+      The pop-up does not lock you out. You can close it and keep working.
+
+      A separate "Action needed" banner can appear at the top of the pages when policies or documents are outstanding. Its
+      Go to Documents & Policies button takes you to the same place.
+
+      People who administer policies for the whole organisation do not get the pop-up.
+
+  # ---------------------------------------------------------------- My Profile
+
+  - knowledgeId: page.profile.overview
+    type: PAGE
+    module: profile
+    pageId: profile
+    version: 2
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: My Profile and what each tab holds
+    synonyms:
+      - where is my profile
+      - open my profile
+      - see my own details
+      - profile tabs
+      - my job details
+      - my career timeline
+      - where do I see my shift on my profile
+      - my reporting manager on profile
+      - profile page missing from the menu
+    body: |
+      My Profile is not in the sidebar. Click your picture at the top right and choose My Profile.
+
+      The header shows your photo and cover, name, designation, work email, mobile number, location, employee code, badges
+      such as your role and whether you are checked in, and your Profile Completion figure.
+
+      The tabs are:
+
+      - About. Summary has your bio and your work context (job title, department, reporting manager, joining date).
+        Timeline lists the date you joined and later changes of reporting manager. It does not record promotions,
+        department moves or salary changes.
+      - Profile. Primary Details, Contact Details, Addresses, Education, and Identity & Statutory.
+      - Job. Your job details, probation information if it applies, shift, penalization policy, business unit, department,
+        location, managers and project allocations. This tab is read-only.
+      - Skills. Your skills, certificates and learning. HR Admins and Super Admins do not have this tab.
+      - Documents. Your uploaded documents.
+      - Assets. Company assets assigned to you.
+      - Kudos. The kudos you received and sent.
+
+      You can edit what is on the Profile tab, your bio, your photo and your cover. What is on the Job tab is maintained
+      by HR.
+
+  - knowledgeId: action.profile.edit-personal-details
+    type: ACTION
+    module: my-profile
+    pageId: profile
+    actionId: profile.edit
+    version: 2
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Updating your phone number, address, name and other personal details
+    synonyms:
+      - change my phone number
+      - update my address
+      - change my mobile number
+      - I moved house
+      - correct my name spelling
+      - change my date of birth
+      - update marital status
+      - add an emergency contact
+      - change my personal email
+      - edit my bio
+      - does HR have to approve my phone number change
+    body: |
+      1. Click your picture at the top right and choose My Profile.
+      2. Open the Profile tab.
+      3. Click Edit on the section you want:
+         - Primary Details: first, middle and last name, date of birth, gender, marital status, and your emergency
+           contact's name, relationship and phone.
+         - Contact Details: personal email and mobile number.
+         - Addresses: current and permanent address.
+      4. Click Save Changes.
+
+      Your bio is on the About tab: click Edit on Personal Summary & Bio.
+
+      These changes are saved straight away. Nobody has to approve them.
+
+      Rules that can stop the save:
+      - First name and last name are required. Names, including the emergency contact's, can only use letters, spaces,
+        hyphens, apostrophes and periods.
+      - Phone numbers must be exactly 10 digits.
+      - The personal email must be a valid address.
+      - A new date of birth cannot be in the future, and you must be at least 18.
+
+      Your display name is built from your first, middle and last name, so you change it by changing those.
+
+      You cannot change your work email, employee code, designation, department, location, shift or reporting manager here.
+      Ask HR for those. Bank account and ID numbers can be edited, but HR has to approve them first.
+
+      If it says "No employee record associated with this account", HR has not completed your employee record yet, so
+      nothing can be saved until they do.
+
+  - knowledgeId: action.profile.change-bank-or-id
+    type: WORKFLOW
+    module: my-profile
+    pageId: profile
+    actionId: profile.change-bank-or-id
+    version: 2
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Changing your bank account, passport or national ID (needs HR approval)
+    synonyms:
+      - change my bank account
+      - update bank details
+      - new salary account
+      - update my passport number
+      - change national id
+      - change ifsc
+      - bank change still not showing
+      - waiting for hr approval on my profile
+      - update my pan
+      - who approves my bank details
+      - my bank change was rejected
+      - request change button
+      - where does my salary go
+    body: |
+      1. Open My Profile from your picture at the top right, then the Profile tab.
+      2. Click Edit on Identity & Statutory.
+      3. Type the new value in the matching Replace box. Leave a Replace box empty to keep what is stored.
+      4. Click Save Changes.
+
+      These go to HR for approval: account holder name, bank account number, bank name, IFSC code, PAN (format ABCDE1234F),
+      national ID, passport number and passport expiry. You see "Sent for HR approval. Your bank and ID changes take effect once approved." Until then your profile
+      keeps the old details and shows a note that the change is waiting.
+
+      These you can only view: UAN, ESI number, professional tax number and all PF details. An administrator maintains them.
+
+      Who decides: people who can approve sensitive employee data, which by default means HR Admins and Super Admins. They
+      are notified as soon as you submit, and nobody can approve their own change. You are notified when it is approved, or
+      rejected with the reason. After a rejection your profile is unchanged, and you can submit again.
+
+      Only one request can wait at a time. If you submit another change while one is waiting, it is added to that request, so
+      a passport change does not drop a waiting bank change. If you send the same detail again, the newest value counts. HR
+      approves or rejects the whole request together.
+
+      You cannot withdraw a waiting change yourself; ask HR to reject it.
+
+      My Finances > Summary > Payment Information shows your masked bank details but nothing can be edited there; Request change
+      on it opens My Profile. Your salary goes to the old account until the change is approved, so request it well before pay
+      day.
+
+  - knowledgeId: action.profile.photo-and-cover
+    type: ACTION
+    module: profile
+    pageId: profile
+    actionId: profile.photo
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Changing your profile photo, avatar or cover image
+    synonyms:
+      - change my photo
+      - upload profile picture
+      - change my dp
+      - remove my photo
+      - pick an avatar
+      - change the banner on my profile
+      - cover image
+      - photo too large
+      - photo must be under 500 KB
+      - restore default cover
+    body: |
+      Photo:
+      1. Open My Profile from your picture at the top right.
+      2. Click your photo in the header. The Profile Photo window opens.
+      3. Choose Edit to upload a picture, Remove to take it away, or Choose an avatar instead to pick one of the ready-made
+         avatars.
+
+      A photo and an avatar replace each other: uploading a photo clears the avatar, and choosing an avatar clears the
+      photo.
+
+      Cover:
+      1. On the same header, click the pencil named Add cover image (or Change cover image).
+      2. Choose a picture. To go back, click Restore default cover. The default cover follows your theme color.
+
+      Both must be image files under 500 KB. A larger file is refused with "Photo must be under 500 KB" or "Cover image
+      must be under 500 KB", so make it smaller and try again.
+
+      The change is immediate, needs no approval, and is visible to colleagues. Nobody else can upload a photo for you
+      from here.
+
+  - knowledgeId: action.profile.education
+    type: ACTION
+    module: profile
+    pageId: profile
+    actionId: profile.education
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Adding or correcting your education history
+    synonyms:
+      - add my degree
+      - add education
+      - update my qualification
+      - add my college
+      - remove an education entry
+      - institution and degree are required
+      - end date cannot be before start date
+    body: |
+      1. Open My Profile from your picture at the top right, then the Profile tab.
+      2. In Education, click Add Education. To correct an entry use Edit, and to remove one use Delete.
+      3. Fill in Institution Name and Degree / Qualification. Both are required. The other details are optional.
+      4. Save.
+
+      The start date and the end date cannot be in the future, and the end date cannot be before the start date. If you are
+      still studying, leave the end date empty.
+
+      Entries are saved at once and need no approval. One entry is enough for the Education item in Profile Completion;
+      that figure updates the next time you open the page.
+
+      To hand in a certificate or marksheet as proof, upload it as a document. The Education section holds only the details.
+
+  - knowledgeId: faq.profile.completion
+    type: FAQ
+    module: profile
+    pageId: profile
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Why your Profile Completion is not 100%
+    synonyms:
+      - profile completion percentage
+      - why is my profile incomplete
+      - complete my profile
+      - what is still missing on my profile
+      - profile not 100 percent
+      - how is profile completion calculated
+      - do bank details count towards profile completion
+    body: |
+      Profile Completion, in the header of My Profile, counts 13 items equally:
+
+      Profile photo, mobile number, date of birth, gender, marital status, personal email, current address, permanent
+      address, emergency contact name, emergency contact phone, emergency contact relationship, About Me / Bio, and at
+      least one education entry.
+
+      Click the figure to see Still missing, then click an item to jump to where you fill it in.
+
+      Bank account, PAN, passport, national ID, documents and skills do not count. A middle name does not count either.
+
+      An avatar is not a photo, so the photo item stays open if you only picked an avatar. After you add your first
+      education entry, reopen the page to see the figure change.
+
+      A low figure does not block anything in OneHR.
+
+  - knowledgeId: faq.profile.hr-maintained-details
+    type: FAQ
+    module: my-profile
+    pageId: profile
+    version: 2
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Profile details you cannot change yourself
+    synonyms:
+      - my designation is wrong
+      - change my department
+      - my manager is wrong
+      - change my reporting manager
+      - wrong joining date
+      - edit button missing on job tab
+      - change my work email
+      - update my employee code
+      - who can fix my job details
+      - change my work location
+    body: |
+      The Job tab of My Profile is read-only, and so is your work email. You cannot change these yourself: employee code,
+      work email, designation, department, business unit, location, employment type, work mode, joining date, probation and
+      confirmation dates, shift, weekly off, penalization policy and reporting manager.
+
+      If one is wrong, ask HR. You can raise a ticket from Help & Guidance and say which detail is wrong and what it should
+      be. HR can correct details such as department and designation. Reporting manager, work email and joining date are
+      changed by a Super Admin. The profile then shows the new value.
+
+      Your UAN, ESI, PF and professional tax details on the Profile tab are also view-only and are kept by an administrator.
+
+  - knowledgeId: faq.profile.masked-details
+    type: FAQ
+    module: my-profile
+    pageId: profile
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Why your bank and ID numbers show dots, and who can see them
+    synonyms:
+      - why is my account number hidden
+      - show my full bank account number
+      - dots instead of my passport number
+      - eye button on profile
+      - PII masked meaning
+      - can other people see my bank details
+      - who can see my personal details
+      - is my address visible to colleagues
+      - see my full pan number
+    body: |
+      Identity & Statutory on My Profile is masked: only the last four characters of each number are shown.
+
+      To see your own full national ID, passport number, bank account number or IFSC code, click the eye next to it. It is
+      shown for 30 seconds and then hides again. Each time you do this, it is recorded in the audit trail. PAN, UAN, ESI, PF
+      and professional tax numbers have no eye button here and stay masked.
+
+      What colleagues can see on your profile: name, photo, bio, work email, mobile number, job details, reporting manager,
+      location, joining date, whether you are checked in, and your skills, certificates and learning.
+
+      What colleagues cannot see: date of birth, gender, marital status, personal email, home addresses, emergency contact,
+      bank and ID details. Those need the Sensitive Employee Data permission, held by HR Admins and Super Admins by default.
+      Even for them the national ID and bank account number stay masked on your profile, and opening it is recorded.
+
+      Your birthday, day and month only, appears on the Birthdays card on Home. The year is never shown.
+
+      Your reporting manager does not get your personal details just by being your manager.
+
+  - knowledgeId: action.profile.approve-bank-or-id-change
+    type: ACTION
+    module: approvals
+    pageId: approvals
+    actionId: approvals.profile-change
+    version: 2
+    audience: [HR, ADMIN]
+    title: Approving an employee's bank or ID change
+    synonyms:
+      - approve bank change
+      - profile change awaiting approval
+      - employee changed bank details
+      - reject a profile change
+      - approve passport update
+      - where are profile change requests
+      - why can I not approve my own bank change
+    body: |
+      When an employee changes bank or ID details on My Profile, you get "Profile change awaiting approval".
+
+      1. Open the notification, or open the Approval Center and filter to profile changes.
+      2. Check the old and new values.
+      3. Approve, or reject with a comment. A comment is required when you reject.
+
+      What can be in the request: account holder name, bank account number, bank name, IFSC code, PAN, national ID,
+      passport number and passport expiry. On approval the new values are written to the employee's record. On rejection the record stays as it is. The
+      employee is told either way, with your reason if you rejected.
+
+      Only people with the Sensitive Employee Data approve permission can decide; HR Admins and Super Admins hold it by
+      default. A reporting manager cannot. You cannot decide your own change, so another approver has to.
+
+      An employee has at most one waiting request. If they submit again before you decide, the new details are added to it, so
+      always read the current values rather than an older message. You decide the whole request at once.
+
+  - knowledgeId: error.profile.no-employee-record
+    type: ERROR
+    module: my-profile
+    pageId: profile
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: "\"No employee record associated with this account\""
+    synonyms:
+      - no employee record associated with my account
+      - no employee profile found for this account
+      - contact HR to complete your profile
+      - cannot save my profile
+      - my profile is empty
+      - cannot upload my photo no employee record
+    body: |
+      This means your sign-in works but HR has not yet completed the employee record behind it. A related message is "No
+      employee profile found for this account. Contact HR to complete your profile."
+
+      Until the record exists you cannot save profile details, add a photo, or use the parts of OneHR that need an
+      employee record.
+
+      You cannot fix this yourself, and signing out or trying again does not help. Contact HR and ask them to complete your
+      employee record. Tell them the exact message and the email address you sign in with.
+
+  # ---------------------------------------------------------------- User preferences
+
+  - knowledgeId: action.preferences.appearance
+    type: ACTION
+    module: profile
+    version: 2
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Changing dark mode, theme color, text size and other display settings
+    synonyms:
+      - turn on dark mode
+      - switch to light mode
+      - change theme color
+      - make the text bigger
+      - high contrast
+      - stop the animations
+      - where are user preferences
+      - my theme is gone on another computer
+      - change the density
+      - accessibility settings
+      - change the language
+    body: |
+      1. Click your picture at the top right and choose User preferences.
+      2. Open Appearance or Accessibility and pick what you want. Each choice applies at once; there is no save button.
+
+      Appearance:
+      - Display mode: Light, Dark or Auto. Auto follows your computer or phone. There is no light and dark switch in the top
+        bar.
+      - Theme color: Red (the default), Purple, Blue, Green or Pink.
+      - Density: Compact, Comfortable or Spacious. It changes the spacing in lists, tables and cards across OneHR.
+
+      Accessibility:
+      - Font size: Small, Default or Large.
+      - High contrast: stronger text and borders.
+      - Reduce animations: turns off moving effects.
+      - Keyboard navigation: a strong outline around what you reach with the Tab key.
+
+      Your choices are kept in the browser you are using. On another computer, phone or browser, or after clearing the
+      browser's data, you set them again.
+
+      User preferences has no language, date format or start page setting.
+
+  - knowledgeId: faq.preferences.notification-switches
+    type: FAQ
+    module: notifications
+    pageId: notifications
+    version: 2
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Turning notifications off
+    synonyms:
+      - stop notifications
+      - mute notifications
+      - turn off emails from onehr
+      - too many notifications
+      - why do I still get notifications I turned off
+      - turn on browser alerts
+      - notification settings
+      - unsubscribe
+    body: |
+      1. Click your picture at the top right and choose User preferences.
+      2. Open Notifications and use the switches. Each change is saved at once and applies to new notifications.
+
+      What each switch turns off:
+      - Email notifications: email copies of things the app already shows you, such as leave year-end notices, attendance early
+        warnings and tax reminders.
+      - HR announcements: company-wide announcements.
+      - Leave updates: your leave requests being approved or rejected.
+      - Approval updates: requests in your Approval Center being withdrawn, cancelled or approved automatically.
+      - Document reminders: reminders to upload documents, and documents being verified.
+
+      What always arrives, whatever you choose:
+      - Messages about your account, password, access and security.
+      - Anything waiting for you to act, such as a new request to approve or a policy to read.
+      - Rejected or expiring documents, attendance penalties, payslips and exit messages.
+
+      Browser alerts is different: it shows an alert from your browser while OneHR is open in another tab. It is off until you
+      turn it on, your browser asks for permission, and you set it separately on each device. When OneHR is closed there is no
+      alert. There is no mobile push notification.
+
+      The other switches are kept with your account, so they are the same on every device. Notifications you already have stay in
+      the list. To clear the number on the bell, choose Mark all read.
+
+  # ---------------------------------------------------------------- Notifications
+
+  - knowledgeId: page.notifications.using
+    type: PAGE
+    module: notifications
+    pageId: notifications
+    version: 2
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Reading, filtering and clearing your notifications
+    synonyms:
+      - where are my notifications
+      - bell icon
+      - mark all as read
+      - clear notifications
+      - delete a notification
+      - find an old notification
+      - filter notifications
+      - notification badge will not go away
+      - unread count
+      - mark as unread
+    body: |
+      Click the bell in the top bar. The number on it is how many you have not read; above 99 it shows 99+.
+
+      - The newest are at the top, 20 to a page. The list refreshes by itself.
+      - Click a notification to read it. That also marks it read. On a wide screen the text opens beside the list with Open
+        related page. On a small screen the tap takes you straight to the related page, if there is one.
+      - Mark all read clears every unread one.
+      - Filter by category (Leave & Attendance, Expense & Assets, Payroll & Tax, Documents & Policies, Helpdesk, Projects &
+        Skills, Onboarding & Exit, Recognition, Account & Security, General), by priority (High, Medium, Low) and by read or unread, or sort Newest or Oldest first.
+
+      Search and filters look through all your notifications, not only the page you have open. Search matches the title and the
+      text.
+
+      While you are using OneHR, a new notification also appears as a small pop-up, usually within half a minute. Click it to
+      open what it is about. Kudos have their own celebration pop-up.
+
+      You cannot delete a notification or mark it unread again. Notifications are your own; nobody else sees them on their
+      page.
+
+  - knowledgeId: faq.notifications.what-you-get
+    type: FAQ
+    module: notifications
+    pageId: notifications
+    version: 2
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: What OneHR notifies you about
+    synonyms:
+      - which notifications will I get
+      - will I be told when my request is approved
+      - do I get an email when my leave is approved
+      - was my manager notified
+      - no notification for a new announcement
+      - what do high priority notifications mean
+      - types of alerts
+      - will I be reminded about expiring documents
+      - your profile was updated notification
+      - will I be told if my designation or department changes
+    body: |
+      Everyone is notified about:
+      - Decisions on what you submitted: leave, regularization, work from home, partial day, overtime, expenses, assets,
+        documents, help content, and bank or ID changes. A rejection normally includes the reason.
+      - New replies and status changes on your support tickets.
+      - New policies to acknowledge, policy reminders, and document reminders and expiry.
+      - Kudos, your birthday, and birthday wishes from colleagues.
+      - Changes an administrator or HR made to your record: role, designation, department, business unit, reporting manager,
+        employment type, work mode, shift, joining date, name or work email. One "Your profile was updated" notification lists
+        everything changed in that edit with the new values. Personal details, such as date of birth, are named without the value.
+
+      Approvers are also told when something is submitted to them. HR Admins and Super Admins get a daily message on days when
+      colleagues have a birthday.
+
+      A new company announcement does not create a notification. Check the Announcements tab of My Documents & Policies.
+
+      Priority is set by the type of message. High is mostly for rejections and expiring documents, so you can filter to those
+      first.
+
+      Do not count on an email for every item. A few things are emailed as well, such as exit messages, payslips, tax reminders,
+      attendance and penalty alerts, leave year-end notices and account emails. A leave or expense decision is not emailed; look
+      at the bell in OneHR.
+
+  # ---------------------------------------------------------------- Global search
+
+  - knowledgeId: action.search.global
+    type: ACTION
+    module: search
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Using the search box at the top
+    synonyms:
+      - search bar
+      - search this workspace
+      - what can I search for
+      - find a page quickly
+      - search for a colleague
+      - find a document by name
+      - find my ticket by number
+      - search shows no results
+      - see all results
+      - recent searches
+    body: |
+      Type at least two characters in "Search this workspace" at the top of any page. On a phone, tap the magnifying glass
+      first.
+
+      Results come in groups:
+      - Navigate: pages you can open.
+      - Employees: by name, employee code or work email. Choosing a person opens their profile; choosing yourself opens My
+        Profile.
+      - Documents: your own documents by type or file name. People who manage documents for the organisation search everyone's.
+      - Helpdesk: your own support tickets. Helpdesk staff search the whole queue.
+      - Help & Guidance: published articles and FAQs.
+      - Announcements: by title or text.
+
+      Up to five results show in each group. Click See all in that group, or press Enter, to open the full Search Results page,
+      which lists ten per group with its own paging. Refine opens the matching page with your search filled in.
+
+      The box remembers your recent searches; Clear empties that list.
+
+      Search only returns what you could already open yourself. It does not look inside leave requests, expense claims,
+      payslips, policies or the contents of a document. To look for those, open their own page.
+
+      If nothing appears, check the spelling and try one word. The text is matched as you typed it, and close spellings are
+      not suggested.
+
+  # ---------------------------------------------------------------- Directory, colleague profile, org chart
+
+  - knowledgeId: action.directory.find-colleague
+    type: ACTION
+    module: directory
+    pageId: directory
+    actionId: directory.find
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Finding a colleague and their email or phone number
+    synonyms:
+      - find a colleague
+      - colleague's email address
+      - phone number of a coworker
+      - who works in finance
+      - look someone up
+      - contact details of an employee
+      - search by employee code
+      - export the employee list
+      - download people directory
+      - who works in the hyderabad office
+    body: |
+      1. Open People Directory in the sidebar.
+      2. Search by name, employee code, designation, department or location. You can also filter by department, designation,
+         location and status, and click a column heading to sort.
+      3. Click View on the person. A panel shows their work email, department, designation, location, work mode, employment
+         type and manager.
+      4. For their mobile number, click View Full Profile. The panel itself does not show a phone number.
+
+      To find someone by email address, use the search box at the top of the page instead. The directory's own search does not
+      look at emails.
+
+      The directory lists everyone, including people whose status is Inactive. Use the Status filter to hide them.
+
+      Export to Excel downloads the people that match your current search and filters. Anyone can use it.
+
+      The directory is the same for every role and cannot be edited. Home address, date of birth, personal email and bank
+      details are not in it.
+
+  - knowledgeId: page.directory.colleague-profile
+    type: PAGE
+    module: directory
+    pageId: directory
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: What you can see on a colleague's profile
+    synonyms:
+      - view someone else's profile
+      - open a colleague's profile
+      - see a coworker's date of birth
+      - can I see a colleague's address
+      - can I see my team member's bank details
+      - can I see someone's salary
+      - personal details are restricted
+      - you need the sensitive employee data permission
+      - view my team member's personal details
+    body: |
+      Open a colleague's profile from the People Directory (View, then View Full Profile) or by choosing them in the search box at
+      the top. It has About, Profile, Job and Skills tabs and is read-only. Profiles of HR Admins and Super Admins have no Skills
+      tab.
+
+      Everyone can see: name, photo, bio, work email, mobile number, job title, department, location, reporting manager, joining
+      date, whether the person is checked in, shift, and their skills, certificates and learning.
+
+      Date of birth, gender, marital status, personal email, home address, emergency contact, bank and ID details are hidden. You
+      see "Personal details ... are restricted. You need the Sensitive Employee Data permission to see them." HR Admins and Super
+      Admins have that permission by default. A reporting manager does not get it for their own team, so ask HR when there is a
+      genuine need.
+
+      When someone with that permission opens a profile, the view is recorded in the audit trail.
+
+      Salary, leave balance and documents are not on a colleague's profile for anyone.
+
+  - knowledgeId: page.hierarchy.org-chart
+    type: PAGE
+    module: people
+    pageId: hierarchy
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Using the organisation chart
+    synonyms:
+      - org chart
+      - who reports to whom
+      - who is someone's manager
+      - reporting structure
+      - who is at the top of the company
+      - download the org chart
+      - find my position in the hierarchy
+      - org chart pdf
+      - manager's manager
+      - change the org chart
+    body: |
+      Open Org Hierarchy in the sidebar.
+
+      - The tiles show Total Employees, Departments, Hierarchy Levels and Top of Hierarchy.
+      - Type a name in "Jump to any person" to go straight to someone, or choose a department first to narrow the search.
+      - Click a person's card to centre the chart on them and see their team. The line above the chart shows the chain up to the
+        top.
+      - Use the small button on a card to open Person Details.
+      - My Position brings you back to yourself. View from Top starts at the head of the organisation.
+      - Zoom with the plus and minus buttons, or fit the chart to the width.
+
+      To save it, use Export Org Chart and choose Download PNG or Download PDF. It exports the part of the chart you are looking
+      at, not the whole company.
+
+      The chart is read-only for everyone. It follows the recorded reporting managers. If a line is
+      wrong, tell HR. A Super Admin changes the reporting manager in User Management.
+
+  # ---------------------------------------------------------------- My Team
+
+  - knowledgeId: page.my-team.project-team
+    type: PAGE
+    module: peers
+    pageId: my-team
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: My Team for employees - the Project Team view
+    synonyms:
+      - who is in my team
+      - my teammates
+      - is my teammate on leave
+      - who is in office from my team
+      - project team
+      - why is my team empty
+      - why is someone missing from my team
+      - can I see my teammate's attendance
+      - team calendar
+      - who are my peers
+    body: |
+      Open My Team in the sidebar. If you do not manage anyone, you see your Project Team: everyone who has the same reporting
+      manager as you, and yourself. It is not based on the projects you are allocated to.
+
+      It shows:
+      - Your reporting manager, with Appreciate your lead.
+      - How many are checked in, on leave and not in yet today.
+      - An Attendance Summary and a Team Calendar for the month, with 15 people to a page. Click a status in the legend to
+        highlight it. Hover over a day for details.
+      - A card per teammate with designation, live status, location, department and email.
+      - On time, late, work from home and remote clock-in counts for today. Click a number to see the names.
+      - Who is on leave today and who is not in yet.
+
+      Quick actions lead to Attendance, Leave, Team Directory and Requests.
+
+      "Not in yet" only means there is no check-in so far. The person may have a day off or a later shift.
+
+      If it says "No project team members found", no reporting manager is recorded for you. If the wrong people are listed, your
+      reporting manager is probably out of date. Tell HR so it can be
+      corrected.
+
+      You cannot see teammates' leave balances, requests or penalties, and you cannot approve anything here. Managers can switch
+      between Direct Reports and Project Team at the top right.
+
+  - knowledgeId: page.my-team.manager-overview
+    type: PAGE
+    module: my-team-overview
+    pageId: my-team
+    version: 2
+    audience: [MANAGER, HR, ADMIN]
+    title: My Team for managers - the Overview tab
+    synonyms:
+      - my direct reports page
+      - how is my team doing today
+      - team overview
+      - out this week
+      - team members on leave today
+      - who has not checked in from my team
+      - my team's leave balances
+      - needs your attention
+      - switch between direct reports and project team
+      - inactive person in my team
+    body: |
+      Open My Team in the sidebar. If you have direct reports, choose Direct Reports or Project Team at the top right. Project Team
+      shows the people who share your own manager.
+
+      The Overview tab covers your current direct reports:
+      - Today's counts: checked in, on leave, not in yet.
+      - Attendance Summary and Team Calendar for the month you choose.
+      - Team Members: search by name or code, filter by project or by In, Out, Not in yet or On leave. Each card shows the person's
+        leave balances and open requests. View Profile here opens today's attendance and open requests, not the full profile.
+      - Needs your attention: waiting requests from your direct reports, which you can approve or reject on the spot.
+      - Out this week, and six counts such as Late arrivals and Remote clock-ins. Click a count for the names.
+      - Who is on leave today and who is not in yet.
+
+      When balances for the next leave year can be viewed, a Balances switch above the cards changes the year.
+
+      Deactivated direct reports stay visible, dimmed and marked Inactive, so they do not vanish without explanation.
+
+      HR Admins and Super Admins also have My Team. Overview shows only the people who report to them, not the whole organisation.
+      Without direct reports there is no Overview; choose Organisation at the top right for the tabs that cover everyone.
+
+      Your team follows the reporting manager recorded for each person. If someone is missing, ask HR to correct it.
+
+  - knowledgeId: action.my-team.approve-from-overview
+    type: ACTION
+    module: approvals
+    pageId: my-team
+    actionId: my-team.approve
+    version: 2
+    audience: [MANAGER, HR, ADMIN]
+    title: Approving or rejecting requests from My Team
+    synonyms:
+      - approve from my team page
+      - needs your attention panel
+      - approve without opening the approval center
+      - approve my team's leave quickly
+      - reject a request from my team
+      - request not showing in needs your attention
+      - where do I approve work from home
+    body: |
+      1. Open My Team and stay on Direct Reports, Overview tab.
+      2. Find Needs your attention on the right. When there is more than one kind of request, use the buttons at its top to show
+         one kind.
+      3. Click Approve. To refuse, click Reject, type a reason and click Confirm reject. The reason is required.
+
+      This panel holds leave, requests to cancel approved leave (marked as a cancellation), regularization, expense claims and
+      asset requests. Work from home, partial day,
+      overtime and everything else is decided in the Approval Center.
+
+      The decision is the same as in the Approval Center, with the same rules: you can only decide what is waiting for you, and never
+      your own request. The panel lists requests from your direct reports only. When others are waiting for you from outside your
+      team, a line under the list says how many, with a link to the Approval Center.
+
+      Bulk approval and full request details are in the Approval Center.
+
+  - knowledgeId: page.my-team.efforts-and-negligence
+    type: PAGE
+    module: my-team-effort
+    pageId: my-team-efforts
+    version: 1
+    audience: [MANAGER, HR, ADMIN]
+    title: Efforts / Punctuality and Negligence tabs in My Team
+    synonyms:
+      - team working hours
+      - on-time leaderboard
+      - punctuality of my team
+      - who is late most often
+      - negligence tab
+      - frequent breaks
+      - least hours worked
+      - average work hours leaderboard
+      - why is someone not on the leaderboard
+      - how is on-time percentage calculated
+    body: |
+      Both tabs are in My Team, under Direct Reports. They open on the last 7 days; change the dates at the top of the first panel.
+      They cover your own direct reports only, for HR Admins and Super Admins too.
+
+      Efforts / Punctuality has:
+      - Avg. Work Hours Leaderboard: average hours a day and hours worked against the expected hours. Expected hours follow each
+        person's own shift, weekly off, holidays, joining date and approved leave, so they differ between people.
+      - On-Time Leaderboard: days on time out of that person's expected working days, with a daily chart.
+
+      Negligence has:
+      - Late Arrivals: late days out of the days the person checked in, with the percentage.
+      - Least Hours Worked: the five lowest daily averages, and a chart of hour ranges.
+      - Frequent Breaks: total break time, number of breaks and average a day. A break is the gap between a check-out and the next
+        check-in on the same day.
+
+      People with no check-in at all in the period are left out of the work hours and late lists. People with no breaks do not
+      appear under Frequent Breaks.
+
+      Both tabs are for information. They do not create a penalty and employees are not notified. To download the figures, use the
+      Reports tab in My Team.
+
+  - knowledgeId: action.my-team.change-shift-or-weekly-off
+    type: ACTION
+    module: my-team-assignments
+    pageId: my-team-assignments
+    actionId: my-team.assignments
+    version: 2
+    audience: [MANAGER, HR, ADMIN]
+    title: Changing shift, weekly off or penalization policy for your team
+    synonyms:
+      - change shift for my team member
+      - assign a shift
+      - update weekly off
+      - employee assignments tab
+      - bulk update shift
+      - schedule a shift change
+      - not a current direct report
+      - shift change from next month
+      - shift is inactive and cannot be assigned
+      - effective from cannot be in the past
+    body: |
+      1. Open My Team, Direct Reports, then Employee Assignments.
+      2. Filter by shift, weekly off, penalization policy, department or location, or search for the person.
+      3. Tick one or more people.
+      4. Click Update Shift, Update Weekly Off or Update Penalization Policy.
+      5. Choose the new value. For shift and weekly off, also set Effective From.
+      6. Click Apply.
+
+      Rules:
+      - Effective From must be today or later, and not before the person's joining date.
+      - An inactive shift cannot be assigned.
+      - A penalization policy change starts today; you cannot choose a date.
+      - Managers can change their current direct reports only. HR Admins and Super Admins see and can change everyone here.
+      - With view access only, you see the list without the tick boxes, the Update buttons and the import.
+
+      A change dated in the future shows as Scheduled under the current value. Setting a new one replaces the scheduled one.
+
+      Each person is handled separately. The result line says how many succeeded and why any failed, so the others still go
+      through.
+
+      Many changes at once: click Import Shifts & Weekly Offs and upload a CSV file with the columns employee_code, shift_name,
+      shift_effective_from, weekly_off_policy_name and weekly_off_effective_from, in that order under a header row. Names must not contain commas. Write dates as YYYY-MM-DD. Leave a cell blank to
+      keep that value. When you give a shift or a weekly off, its date is required. Penalization policy cannot be imported.
+
+      Shifts and policies themselves are created by administrators, not here. Employees cannot change their own shift.
+
+  - knowledgeId: page.my-team.performance-tab
+    type: PAGE
+    module: my-team
+    pageId: my-team
+    version: 1
+    audience: [MANAGER, HR, ADMIN]
+    title: The Performance tab in My Team
+    synonyms:
+      - my team's skills
+      - team certificates
+      - what is my team learning
+      - performance tab
+      - see a team member's certifications
+      - expired certificates in my team
+      - where are performance reviews
+      - rate my team member
+    body: |
+      My Team, Direct Reports, Performance shows what each direct report has recorded about their own growth: skills with their
+      level, certificates, and learning entries.
+
+      - Search by name or code.
+      - Use the arrow at the end of a row to show everything when there is more than fits.
+      - Click a certificate or a learning entry for its details, such as dates and the link to the credential.
+
+      The tab is read-only. The employee adds and corrects the entries on their own profile.
+
+      It covers only the people who report to you, also for HR Admins and Super Admins.
+
+      Despite its name, this tab has no goals, ratings by you, reviews or appraisal cycles. OneHR does not have performance reviews
+      yet.
+
+  - knowledgeId: page.my-team.capacity-tab
+    type: PAGE
+    module: my-team
+    pageId: my-team
+    version: 2
+    audience: [MANAGER, HR, ADMIN]
+    title: The Capacity tab in My Team
+    synonyms:
+      - team capacity
+      - who is over allocated
+      - who is free in my team
+      - project allocation percentage of my team
+      - capacity above 100 percent
+      - which projects is my team on
+      - capacity tab
+    body: |
+      My Team, Direct Reports, Capacity lists each person with their department, the projects they are allocated to (percentage and
+      dates) and "Capacity today", which counts only the allocations running today. A total above 100% is shown in red.
+
+      Filter by department or by project.
+
+      Managers see their direct reports. HR Admins and Super Admins see everyone, because they can view all project allocations.
+
+      The tab is read-only. Allocations are created and changed on Project Allocations, not here. Someone with no projects shows a dash and 0%.
+
+  - knowledgeId: action.my-team.hybrid-roster
+    type: ACTION
+    module: wfh
+    pageId: my-team
+    actionId: my-team.hybrid-roster
+    version: 1
+    audience: [MANAGER, HR, ADMIN]
+    title: Setting office days and reading the Hybrid Roster
+    synonyms:
+      - set office days for my team
+      - hybrid roster
+      - who is in office this week
+      - who is working from home this week
+      - anchor days
+      - in-office days
+      - headcount in office per day
+      - remove office days
+      - block work from home on some dates
+      - only HR can set office days
+    body: |
+      Open My Team, Direct Reports, Hybrid Roster.
+
+      To set office days for your team:
+      1. In Office days, click the weekdays your team should be in the office.
+      2. Click Save office days. Choose at least one day and at most six. Remove deletes the rule.
+
+      What an office day does: working from home on that day is still possible, but the request needs a reason and is flagged to the
+      approver. People whose work mode is Remote are exempt.
+
+      Managers can set office days for their own team only. HR Admins and Super Admins can also set them for a department or a
+      location, and can look at everyone. When several rules could apply, the team's rule wins, then the department's, then the
+      location's.
+
+      Week view shows each person per day as Office, WFH, WFH pending, Leave, Off or Remote, with the planned headcount at the
+      bottom. A pending work from home request counts as in the office until it is approved. Move between weeks with the arrows.
+
+      HR Admins and Super Admins also have a blackout section on this tab. It blocks work from home requests for a date range, for
+      the whole organisation, a location or a department, and a reason is required. Days that were already approved are not
+      cancelled; the managers concerned are told so they can follow up.
+
+  - knowledgeId: page.my-team.reports-tab
+    type: PAGE
+    module: my-team-requests
+    pageId: my-team-reports
+    version: 2
+    audience: [MANAGER, HR, ADMIN]
+    title: Running and downloading reports in My Team
+    synonyms:
+      - download team attendance report
+      - export my team's attendance to excel
+      - regularization report for my team
+      - overtime report
+      - work from home report
+      - team punctuality report
+      - report says coming soon
+      - schedule a report
+      - mobile location punches report
+      - web clock-in report
+    body: |
+      1. Open My Team, Direct Reports, Reports.
+      2. Choose a category on the left and click a report.
+      3. Set From and To (the last 30 days by default) and click Run.
+      4. Click Export Excel to download what is shown.
+
+      Reports you can run:
+      - Attendance Request Reports: Attendance Regularizations Summary, Overtime Requests, Partial Day Requests,
+        Web Clock-ins, and Working Remotely (WFH/OD) Requests.
+      - Attendance Reports: Team Attendance Report, with check-in, check-out, worked hours and status per day.
+      - Punctuality Reports: Team Punctuality Report.
+      - Negligence Reports: Team Negligence Report, with one sheet each for late arrivals, least hours and frequent breaks.
+
+      Marked Coming soon and not available: Mobile Location Punches, Remote Clock-ins with coordinates, Shift & Weekly Off Requests,
+      and Web Clock-ins including Forgot ID requests. Scheduled reports are not available either.
+
+      Whose data: each report says what it covers. Managers get their direct reports. For HR Admins and Super Admins, the Attendance Request Reports cover the whole
+      organisation, while the attendance, punctuality and negligence reports still cover only the people who report to them.
+
+      For organisation-wide headcount, attendance and leave, use Reports & Analytics.
+
+  - knowledgeId: page.my-team.penalty-tabs
+    type: PAGE
+    module: team-penalties
+    pageId: my-team-penalties
+    version: 2
+    audience: [MANAGER, HR, ADMIN]
+    title: The penalty tabs in My Team
+    synonyms:
+      - where do I see my team's penalties
+      - cancel a penalty for my team member
+      - regularize and cancel penalties tab
+      - penalty analytics
+      - who has the most penalties
+      - top offenders
+      - export penalties
+      - cancel penalty button missing
+    body: |
+      My Team, Direct Reports has two tabs for attendance penalties.
+
+      Regularize & Cancel Penalties lists penalties for a period, the last 30 days by default. Filter by status, attendance
+      discrepancy, department or location, or search for a person. Tick one or more and click Cancel Penalty; a reason is required.
+      The tiles at the top count Applied, Cancelled and Not penalized.
+      The menu on a row opens View Regularization History.
+
+      Penalty Analytics shows totals, how many are still applied, days deducted, a monthly trend, a split by rule, and the employees
+      with the most penalties. You can filter it by dates, rule, department and status.
+
+      Managers see their direct reports. HR Admins and Super Admins see the whole organisation on both tabs.
+
+      The first tab needs permission to edit attendance for a team. If you can see team attendance but this tab is missing, your
+      role has view access only.
+
+      Employees do not see these tabs.
+
+  - knowledgeId: faq.my-team.missing-tabs-or-people
+    type: FAQ
+    module: people
+    pageId: my-team
+    version: 2
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Why a tab or a person is missing in My Team
+    synonyms:
+      - I cannot see the reports tab in my team
+      - my team tabs are missing
+      - I am a manager but do not see my direct reports
+      - new joiner not in my team
+      - wrong manager for a team member
+      - direct reports button not showing
+      - my team shows only project team
+      - someone left but is still in my team
+    body: |
+      A tab is missing: each My Team tab depends on what your role may do. Someone without team responsibility gets the Project Team
+      view only, with no tabs. That is normal for an employee. If you should have a tab, ask your administrator to check your role in
+      Roles & Permissions.
+
+      The buttons at the top right are missing: Direct Reports appears when at least one person reports to you.
+
+      If nobody reports to you but your role covers the whole organisation, as for an HR Admin or Super Admin, the button is called
+      Organisation instead. It opens the tabs that cover everyone: the two penalty tabs, Employee Assignments, Capacity, Hybrid
+      Roster and Reports, as far as your permissions allow. Overview, Efforts, Negligence and Performance are only about direct
+      reports, so they are not shown.
+
+      A person is missing: My Team lists people whose recorded reporting manager is you. If a new joiner or a transferred colleague is
+      not there, tell HR. A Super Admin sets the reporting manager in User Management. Being on the same project does not put someone in your team.
+
+      A person who left still appears: a deactivated direct report stays, dimmed and marked Inactive.
+
+      You see fewer people than expected as HR: Overview, Efforts, Negligence and Performance always show only your own direct
+      reports. Use the People Directory, Employee Master or the Attendance page for everyone.
+
+  # ---------------------------------------------------------------- Kudos and birthdays
+
+  - knowledgeId: action.kudos.send
+    type: ACTION
+    module: people
+    pageId: my-team
+    actionId: kudos.send
+    version: 2
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Appreciating a colleague (kudos)
+    synonyms:
+      - send kudos
+      - give appreciation
+      - thank a colleague
+      - appreciate my manager
+      - recognise a team member
+      - where do I see kudos I received
+      - why can I not send kudos to someone
+      - appreciate someone in another team
+      - you can only appreciate your reporting manager
+      - can I delete a kudos
+    body: |
+      1. Open My Team in the sidebar.
+      2. Click Appreciate on a person's card. For your manager, click Appreciate your lead in the Project Team view.
+      3. Choose what it is for: Great Work, Teamwork, Leadership or Extra Mile.
+      4. Add a note if you like, and click Send Kudos.
+
+      Who you can appreciate: your reporting manager, colleagues who have the same reporting manager, and people who report to you.
+      You cannot appreciate yourself or someone who has been deactivated or has left.
+
+      For anyone else you get "You can only appreciate your reporting manager, a direct report, or a current peer". HR Admins and Super Admins are the exception: they can appreciate any active employee,
+      also from the People Directory (View, then Appreciate).
+
+      The person gets a notification and a small celebration pop-up with your name, the category and your note. Others are not told.
+
+      The Kudos tab of My Profile lists the kudos you received and sent. Only you see that list. There are no points and no
+      leaderboard. A kudos cannot be edited or taken back after sending.
+
+  - knowledgeId: action.birthday.wish
+    type: ACTION
+    module: birthdays
+    pageId: dashboard
+    actionId: birthday.wish
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Birthdays on Home and sending birthday wishes
+    synonyms:
+      - send birthday wishes
+      - wish a colleague happy birthday
+      - birthday card on home
+      - my birthday is not showing
+      - hide my birthday
+      - can people see my age
+      - send wishes button missing
+      - belated birthday wish
+      - work anniversary message
+      - who told everyone it is my birthday
+    body: |
+      The Birthdays card on Home shows everyone's birthdays today and in the next seven days, for the whole organisation.
+
+      To send a wish on the day:
+      1. Find the person under Today and click Send Wishes.
+      2. Write a message of up to 500 characters and send it.
+
+      The person gets it as a notification. You can only send a wish on the birthday itself, not before or after, and not to yourself.
+
+      Only the day and month are used. Nobody sees the year of birth or an age there.
+
+      A birthday is missing when no date of birth is on the profile, when the person is inactive, or when their last working day has
+      passed. To make yours appear, add your date of birth under My Profile, Profile, Primary Details. There is no setting to hide
+      your birthday from the card.
+
+      On your birthday you get a greeting notification and a full-screen greeting when you open OneHR. Your work anniversary gets a
+      full-screen greeting too. HR Admins and Super Admins get a daily message naming who has a birthday that day.

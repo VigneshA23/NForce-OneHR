@@ -48,60 +48,71 @@ public class PgVectorKnowledgeIndexRepository implements KnowledgeIndexRepositor
     private final JdbcTemplate jdbc;
     private final ObjectMapper objectMapper;
 
-    private static final String UPSERT_CHUNK = """
+    /**
+     * Rows sent per round trip. The database is a network hop away, and one statement per row and per
+     * audience was over 1,700 hops for 364 units: more than the 30 seconds a transaction gets.
+     */
+    private static final int WRITE_BATCH = 50;
+
+    /** Above the application default of 30, because this one transaction rewrites the whole index. */
+    private static final int REPLACE_TIMEOUT_SECONDS = 120;
+
+    private static final String INSERT_CHUNK = """
             INSERT INTO ai_knowledge_chunk
-                (knowledge_id, chunk_ordinal, knowledge_type, module, page_id, source_ref,
+                (id, knowledge_id, chunk_ordinal, knowledge_type, module, page_id, source_ref,
                  version, content_hash, title, body, metadata, embedding, indexed_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::vector, now())
-            ON CONFLICT (knowledge_id, chunk_ordinal) DO UPDATE SET
-                knowledge_type = EXCLUDED.knowledge_type,
-                module         = EXCLUDED.module,
-                page_id        = EXCLUDED.page_id,
-                source_ref     = EXCLUDED.source_ref,
-                version        = EXCLUDED.version,
-                content_hash   = EXCLUDED.content_hash,
-                title          = EXCLUDED.title,
-                body           = EXCLUDED.body,
-                metadata       = EXCLUDED.metadata,
-                embedding      = EXCLUDED.embedding,
-                indexed_at     = now()
-            RETURNING id
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::vector, now())
             """;
 
+    private static final String INSERT_AUDIENCE =
+            "INSERT INTO ai_knowledge_chunk_audience (chunk_id, audience) VALUES (?, ?)";
+
     @Override
-    @Transactional
-    public void upsert(KnowledgeChunk chunk) {
-        requireEmbedding(chunk);
-
-        UUID chunkId = jdbc.queryForObject(UPSERT_CHUNK, UUID.class,
-                chunk.getKnowledgeId(),
-                chunk.getChunkOrdinal(),
-                chunk.getType() == null ? null : chunk.getType().name(),
-                chunk.getModule(),
-                chunk.getPageId(),
-                chunk.getSourceRef(),
-                chunk.getVersion(),
-                chunk.getContentHash(),
-                chunk.getTitle(),
-                chunk.getBody(),
-                writeMetadata(chunk.getMetadata()),
-                toVectorLiteral(chunk.getEmbedding()));
-
-        // Replace rather than merge: an audience removed from the source must actually disappear,
-        // otherwise a unit narrowed from EMPLOYEE to HR would stay readable by everyone who could
-        // read it before.
-        jdbc.update("DELETE FROM ai_knowledge_chunk_audience WHERE chunk_id = ?", chunkId);
-        for (AudienceBucket audience : safeAudiences(chunk)) {
-            jdbc.update("INSERT INTO ai_knowledge_chunk_audience (chunk_id, audience) VALUES (?, ?)",
-                    chunkId, audience.name());
+    @Transactional(timeout = REPLACE_TIMEOUT_SECONDS)
+    public int replaceSources(List<String> sourceRefPrefixes, List<KnowledgeChunk> chunks) {
+        List<Object[]> chunkRows = new ArrayList<>(chunks.size());
+        List<Object[]> audienceRows = new ArrayList<>();
+        for (KnowledgeChunk chunk : chunks) {
+            requireEmbedding(chunk);
+            // Generated here rather than by the column default, so the audience rows can be sent in
+            // batches too instead of waiting for each chunk's id to come back.
+            UUID id = UUID.randomUUID();
+            chunkRows.add(new Object[]{
+                    id,
+                    chunk.getKnowledgeId(),
+                    chunk.getChunkOrdinal(),
+                    chunk.getType() == null ? null : chunk.getType().name(),
+                    chunk.getModule(),
+                    chunk.getPageId(),
+                    chunk.getSourceRef(),
+                    chunk.getVersion(),
+                    chunk.getContentHash(),
+                    chunk.getTitle(),
+                    chunk.getBody(),
+                    writeMetadata(chunk.getMetadata()),
+                    toVectorLiteral(chunk.getEmbedding())});
+            for (AudienceBucket audience : safeAudiences(chunk)) {
+                audienceRows.add(new Object[]{id, audience.name()});
+            }
         }
+
+        // Two re-indexes at once would each miss the other's new rows and collide on the unique key.
+        // This mode makes the second wait and leaves the assistant's reads unaffected.
+        jdbc.execute("LOCK TABLE ai_knowledge_chunk IN SHARE ROW EXCLUSIVE MODE");
+
+        int removed = 0;
+        for (String prefix : sourceRefPrefixes) {
+            removed += deleteBySourceRefPrefix(prefix);
+        }
+        insertInBatches(INSERT_CHUNK, chunkRows);
+        insertInBatches(INSERT_AUDIENCE, audienceRows);
+        return removed;
     }
 
-    @Override
-    @Transactional
-    public void upsertAll(List<KnowledgeChunk> chunks) {
-        if (chunks == null || chunks.isEmpty()) return;
-        chunks.forEach(this::upsert);
+    private void insertInBatches(String sql, List<Object[]> rows) {
+        for (int start = 0; start < rows.size(); start += WRITE_BATCH) {
+            jdbc.batchUpdate(sql, rows.subList(start, Math.min(start + WRITE_BATCH, rows.size())));
+        }
     }
 
     @Override
@@ -112,9 +123,7 @@ public class PgVectorKnowledgeIndexRepository implements KnowledgeIndexRepositor
         return jdbc.update("DELETE FROM ai_knowledge_chunk WHERE knowledge_id = ?", knowledgeId);
     }
 
-    @Override
-    @Transactional
-    public int deleteBySourceRefPrefix(String sourceRefPrefix) {
+    private int deleteBySourceRefPrefix(String sourceRefPrefix) {
         if (sourceRefPrefix == null || sourceRefPrefix.isBlank()) return 0;
         // Bound as a parameter, and LIKE metacharacters in the prefix are escaped so a source_ref
         // containing '%' cannot widen the delete beyond what the caller asked for.

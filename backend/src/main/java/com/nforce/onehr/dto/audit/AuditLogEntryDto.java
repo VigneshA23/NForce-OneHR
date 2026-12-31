@@ -20,9 +20,12 @@ public class AuditLogEntryDto {
     private String targetLabel;    // best-effort human label, never null (has a fallback)
     private String targetEmployeeCode; // affected employee's business id (e.g. "NF-00001") for Excel export — never a UUID; empty if unresolvable
     // Populated only for actions where "affected user" is a set of employees rather than one
-    // (e.g. PENALIZATION_POLICY_CREATED/UPDATED) — null/empty for every other action, where
-    // targetLabel already covers it. See AuditTargetResolver#resolveAffectedUsers.
+    // (penalization policy changes, leave plan changes) — null for every other action, where
+    // targetLabel already covers it. See AuditTargetResolver#affectedUsers.
     private List<AffectedUserDto> affectedUsers;
+    // affectedUsers.size(), or null when the row's affected user is one person (or, for a leave plan change logged
+    // before the employees were recorded, unknown). The table shows it as a clickable count.
+    private Integer affectedUserCount;
     private String beforeState;    // raw JSON string, pass-through, nullable
     private String afterState;     // raw JSON string, pass-through, nullable
     // Instant, not LocalDateTime — serializes with an explicit "Z" offset so the frontend's

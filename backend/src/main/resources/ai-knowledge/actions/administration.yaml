@@ -1,0 +1,1126 @@
+# Administration: roles, governance, reversals, workflow rules, organisation set-up, audit, reports,
+# AI assistant administration, document verification, policies, announcements, the HR ticket queue
+# and help content authoring.
+#
+# Authored from the current code of: RoleAdminService, UserManagementService, HighRiskChangePolicy,
+# GovernanceGuard, GovernanceAdminService, AccountOwnerService, RevertService and its handlers,
+# ApprovalRuleService, OrgService, AuditQueryService, ReportsController, AiRateLimitSettingsService,
+# DocumentService, PolicyService, PolicyBulkImportService, AnnouncementService, HelpdeskService,
+# HelpContentService, permission-catalogue.yml, and the screens Roles & Permissions, Account
+# Governance, Workflow Studio, Organization Structure, Audit, Reports & Analytics, API Usage,
+# Documents & Compliance, Policies & Announcements, HR Service Requests and Help & Guidance.
+
+knowledge:
+
+  # ---------------------------------------------------------------- Roles & Permissions
+
+  - knowledgeId: action.roles.create-edit
+    type: ACTION
+    module: roles
+    pageId: roles
+    actionId: roles.create-edit
+    version: 1
+    audience: [ADMIN]
+    title: Creating or changing a role
+    synonyms:
+      - create a custom role
+      - new role
+      - change what a role can do
+      - edit role permissions
+      - give a role access to a page
+      - clone a role
+      - copy a role
+      - remove a permission from HR Admin
+      - role permissions editor
+      - you can only grant permissions you hold yourself
+    body: |
+      Open Roles & Permissions in the Administration part of the sidebar.
+
+      Create a role
+      1. Click Create Role. To start from an existing role instead, choose Clone on its row.
+      2. Enter a name (2 to 50 characters, not already used) and a description.
+      3. In the permission list, choose for each area which actions the role may do and how far: Own,
+         Team or Organization. HIGH IMPACT marks sensitive permissions. FENCED marks ones an Account
+         Owner controls.
+      4. Save. Check the summary, add a reason if you like, and click "Confirm & save".
+      5. If the change touches a high-impact permission, "Confirm a high-risk change" opens. A reason of
+         10 to 500 characters is required.
+
+      A new role gives nobody access until it is assigned to someone.
+
+      Change a role: choose Edit on its row. The new permissions apply to everyone who holds the role from
+      their next action. They do not have to sign in again.
+
+      Rules
+      - "You can only grant permissions you hold yourself." A clone copies only the permissions you hold.
+      - The built-in roles Employee, Manager, HR Admin and Super Admin keep their names and cannot be
+        deleted or deactivated. Only a Super Admin can change their permissions, and the permissions of
+        Super Admin itself cannot be changed.
+      - A fenced permission can be given to a role only by an Account Owner or by someone the owner has
+        delegated it to.
+
+      Which pages a person sees follows from these permissions. To open a page to someone, give their role
+      the View permission for that area.
+
+      By default only Super Admins can open Roles & Permissions.
+
+  - knowledgeId: term.roles.scopes-and-actions
+    type: TERM
+    module: roles
+    pageId: roles
+    version: 1
+    audience: [ADMIN]
+    title: What the actions and the Own, Team and Organization scopes mean
+    synonyms:
+      - own team organization scope
+      - what does scope mean
+      - difference between view and approve permission
+      - what does configure allow
+      - what is the adjust action
+      - permission levels
+      - high impact permission
+      - what does fenced mean
+    body: |
+      Every permission on Roles & Permissions combines three things: an area, an action and a scope.
+
+      Scopes, from narrow to wide
+      - Own: only the person's own records.
+      - Team: the people who report to them.
+      - Organization: everyone.
+      A wider scope includes the narrower ones. Not every area offers all three.
+
+      Actions
+      - View: see the records and open the page.
+      - Create, Edit, Delete: add, change or remove records.
+      - Approve: decide requests from other people. It does not let anyone decide their own request.
+      - Export: download data to a file.
+      - Configure: change the settings and rules of the area.
+      - Adjust: correct balances or amounts by hand, where the area has them.
+      - Revert: undo a completed decision or change. By default nobody can use it until an Account Owner
+        allows it.
+
+      Two marks to know
+      - HIGH IMPACT: sensitive areas such as Payroll, Employee Finances, Sensitive Employee Data, User
+        Management, Roles, Workflow Studio, Compensation Bands and Audit & Security. Changing them needs a
+        written reason, and the Account Owners are told.
+      - FENCED: an Account Owner has limited how far Super Admins may use the permission.
+
+      A person with several roles has the total of all of them. There is no "deny" setting: to take access
+      away, remove the permission from every role the person holds.
+
+  - knowledgeId: action.roles.assign-from-role
+    type: ACTION
+    module: roles
+    pageId: roles
+    actionId: roles.assign
+    version: 1
+    audience: [ADMIN]
+    title: Giving a role to people, or taking it away, from Roles & Permissions
+    synonyms:
+      - add people to a role
+      - assign role to many users
+      - bulk assign a role
+      - who has this role
+      - remove someone from a role
+      - who has access to payroll
+      - who has a permission
+      - why was the user signed out after a role change
+    body: |
+      1. Open Roles & Permissions and open the role.
+      2. Go to the Users tab. It lists everyone who holds the role.
+      3. Add one person, or click "Add several…" to add up to 100 at once.
+      4. To take the role away, use Remove on a person, or tick several people first.
+
+      What happens: the person is asked to sign in again and gets a "Roles Updated" notification. Their
+      sidebar and buttons then follow the new set of roles.
+
+      What is refused
+      - Your own roles. Another administrator has to change them.
+      - "You can only assign or remove roles whose permissions you hold yourself."
+      - Taking Super Admin away from the last active Super Admin.
+      - A role with a fenced permission, unless you are an Account Owner or the owner delegated it to you.
+
+      Giving or removing Super Admin, or a role with high-impact permissions, opens "Confirm a high-risk
+      change" and needs a reason of 10 to 500 characters.
+
+      Finding out who can do something: click "Who has a permission?", then choose the permission. It lists
+      the people who hold it and the role it comes from.
+
+      You can also change one person's roles in User Management: open the person's menu and choose Manage
+      Roles, which also shows their Effective permissions.
+
+      Making someone a manager: choosing a person as a reporting manager does not give them the Manager
+      role. Assign the role separately, or they will not see the team pages.
+
+  - knowledgeId: action.roles.history-and-restore
+    type: ACTION
+    module: roles
+    pageId: roles
+    actionId: roles.restore-version
+    version: 1
+    audience: [ADMIN]
+    title: Role history, comparing roles and restoring an earlier version
+    synonyms:
+      - undo a role change
+      - restore old role permissions
+      - role versions
+      - who changed this role
+      - compare two roles
+      - difference between two roles
+      - roll back role permissions
+      - put a role back how it was
+    body: |
+      See what changed
+      1. Open Roles & Permissions and open the role.
+      2. Go to the History tab. It shows up to the last 50 versions, with who made each change, when, and
+         the reason if one was given.
+
+      Restore an earlier version
+      1. In History, find the version you want.
+      2. Click "Restore this version" and confirm.
+      The old permissions are saved as a new version, so nothing in the history is lost. Everyone with the
+      role has the restored permissions from their next action. Only a Super Admin can restore. If the
+      restore changes high-impact permissions, a reason is required.
+
+      Compare two roles
+      1. On the role list, tick two roles.
+      2. Click Compare. The permissions of the two roles are shown side by side.
+
+      Restoring changes only what the role allows. It does not change who holds the role. To see role
+      assignments given or removed, open Audit & Security and use Access changes.
+
+  - knowledgeId: action.roles.deactivate-delete
+    type: ACTION
+    module: roles
+    pageId: roles
+    actionId: roles.deactivate-delete
+    version: 1
+    audience: [ADMIN]
+    title: Deactivating or deleting a custom role
+    synonyms:
+      - delete a role
+      - remove a custom role
+      - turn off a role
+      - deactivate role
+      - cannot delete role
+      - role still assigned to users
+      - reactivate a role
+    body: |
+      Only custom roles can be deactivated or deleted. Employee, Manager, HR Admin and Super Admin are fixed.
+
+      Deactivate
+      1. Open Roles & Permissions and open the role.
+      2. Click Deactivate and confirm.
+      People keep the role but it gives them nothing while it is off, and they lose its permissions at
+      once. Click Activate to switch it back on. Choose this when you may need the role again.
+
+      Delete
+      1. Choose Delete on the role's row, or in the open role.
+      2. If people still hold it, tick the box that removes it from them.
+      3. Confirm.
+      A deleted role cannot be brought back. You would have to create it again.
+
+      You cannot delete a role you hold yourself.
+
+      Before either step, check the Users tab. People who had no other role with the same permissions will
+      lose those pages and buttons.
+
+  # ---------------------------------------------------------------- Account Governance
+
+  - knowledgeId: action.governance.owners
+    type: ACTION
+    module: governance
+    pageId: governance
+    actionId: governance.owners
+    version: 1
+    audience: [ADMIN]
+    title: Account Owners - who they are and how to add or remove one
+    synonyms:
+      - what is an account owner
+      - who is above super admin
+      - nominate an account owner
+      - remove an account owner
+      - step down as account owner
+      - I cannot see Account Governance
+      - account governance page
+      - only an account owner can do this
+    body: |
+      Account Owners decide how far Super Admins may use the most sensitive permissions. There are at most
+      two. Being an owner is not a role: it gives no other access, but fences never restrict an owner.
+
+      Only Account Owners see Account Governance in the sidebar. A Super Admin who is not an owner does not
+      see it and cannot open it.
+
+      Add an owner
+      1. Open Account Governance and stay on the Account Owners tab.
+      2. Choose the person under "Nominate an Account Owner" and click Nominate.
+      3. Enter the reason and confirm.
+      You cannot nominate yourself. The person must have an active account. If there are already two owners,
+      remove one first.
+
+      Remove an owner or leave the role: click Remove next to the other owner, or Step down next to your own
+      name, and give a reason. The only owner cannot be removed or step down: "You are the only Account
+      Owner. Nominate another owner before stepping down."
+
+      The other owner and the person concerned are notified. Every change is kept in the History tab.
+
+  - knowledgeId: action.governance.fences
+    type: ACTION
+    module: governance
+    pageId: governance
+    actionId: governance.fences
+    version: 1
+    audience: [ADMIN]
+    title: Fences - limiting what Super Admins can do
+    synonyms:
+      - what is a fence
+      - create a fence
+      - super admin blocked from payroll
+      - why can a super admin not do this
+      - restrict super admin
+      - protect salary data from super admins
+      - edit or delete a fence
+      - allow reverts
+      - this fence was changed by someone else
+    body: |
+      A fence is a set of permissions that Super Admins may use only as far as an Account Owner allows. It
+      affects Super Admins only. HR Admins, managers and custom roles are not limited by it, and Account
+      Owners never are.
+
+      If a Super Admin finds a page or button missing, a fence is the usual reason. An Account Owner can
+      widen the fence or give that person an exemption.
+
+      Create a fence (Account Owners only)
+      1. Open Account Governance > Fences and click New fence.
+      2. Enter a name of 3 to 100 characters and what the fence protects.
+      3. Choose the areas it covers, the action types it covers, or both. You cannot choose every action in
+         every area.
+      4. Give a reason and save.
+
+      Change a fence: set each permission to Not allowed or to the widest scope Super Admins may use, then
+      click Save changes. Edit details changes the name and what it covers. You can also add or take out
+      single permissions. A permission you add starts as Not allowed.
+
+      Delete a fence: click Delete fence. Super Admins get those permissions back in full.
+
+      Rules
+      - A permission can be in only one fence.
+      - Permissions that only cover a person's own records cannot be fenced.
+      - Taking a permission out of a fence also ends the exemptions and delegations for it.
+      - "This fence was changed by someone else. Reload and try again." means another change was saved first.
+
+      Undoing completed HR actions (Revert) is fenced from the start and set to Not allowed, so it stays
+      unavailable to Super Admins until an owner opens it.
+
+  - knowledgeId: action.governance.exemptions-delegations
+    type: ACTION
+    module: governance
+    pageId: governance
+    actionId: governance.grants
+    version: 1
+    audience: [ADMIN]
+    title: Exemptions and delegations for fenced permissions
+    synonyms:
+      - give one super admin access to payroll
+      - super admin exemption
+      - governance delegation
+      - let someone assign a fenced permission
+      - difference between exemption and delegation
+      - revoke an exemption
+      - grant exemption
+    body: |
+      Both are given by an Account Owner in Account Governance, and both apply to one person and one fenced
+      permission.
+
+      - Exemption: the person may use the permission further than the fence allows other Super Admins. It is
+        for Super Admins who are not Account Owners, and it must be wider than what the fence already allows.
+      - Delegation: the person may put the permission into roles and assign those roles to others. It does
+        not let them use the permission themselves.
+
+      Give one
+      1. Open Account Governance and choose the Super Admin exemptions tab or the Delegations tab.
+      2. Choose the person, the fenced permission and the widest scope.
+      3. Click Grant, give a reason and confirm. The person is notified.
+
+      Take it back: click Revoke on the same list and give a reason. It ends at once.
+
+      Exemptions and delegations also end when the permission leaves its fence or the fence is deleted.
+
+      They have no end date. If access is needed for a short time only, remember to revoke it.
+
+      Everything given or taken back is listed in the History tab.
+
+  # ---------------------------------------------------------------- Revert
+
+  - knowledgeId: action.revert.undo-hr-action
+    type: ACTION
+    module: approvals
+    pageId: approvals
+    actionId: approvals.revert
+    version: 1
+    audience: [HR, ADMIN]
+    title: Undoing a completed decision or HR change (Revert and Recall)
+    synonyms:
+      - undo an approval
+      - approved by mistake
+      - rejected the wrong request
+      - revert a decision
+      - recall a decision
+      - undo employee deletion
+      - bring back a deleted policy
+      - why is there no revert button
+      - reverse an approved leave
+      - recent changes button
+    body: |
+      Revert puts a completed action back the way it was, with a reason and a record of who did it.
+
+      By default nobody can use it. It has its own Revert permission in each area. HR Admins do not have it,
+      and for Super Admins it stays blocked until an Account Owner allows it in Account Governance. If you
+      see no Revert or Recall button, that is why.
+
+      Where to find it
+      - Approval Center: "Recall a decision" lists what was decided in the last 30 days. Recalling puts the
+        request back to pending so it can be decided again.
+      - Recent changes, on Employee Master, Documents & Compliance, Policies & Announcements, Assets &
+        Expenses, My Team penalties and the Leave part of Organization Structure.
+      - "Revert…" on a single row, where that row can be reverted.
+
+      Steps
+      1. Choose the item. The window shows the values now, what they will be restored to, who is told, and
+         anything that prevents it.
+      2. Enter a reason of 10 to 500 characters.
+      3. Confirm.
+
+      What it covers: approved leave (the whole leave is cancelled and the days returned), decisions on leave,
+      attendance requests, expenses, assets, bank or ID changes and help articles, penalties, employee detail
+      changes, deactivated or deleted employees, document decisions, and policy changes.
+
+      When it is refused
+      - It concerns your own record.
+      - A later change to the same record has to be reverted first, or the record has changed since.
+      - Payroll for that period is locked or paid, or the expense claim is already paid.
+      - Another request now covers the same dates.
+      - The action happened before this feature was switched on.
+
+      Most reverts can be undone once, by redoing the original action. After that it is final. The people
+      affected are notified. The Reversals tab under Audit lists them.
+
+  # ---------------------------------------------------------------- Workflow Studio
+
+  - knowledgeId: page.workflow-studio.overview
+    type: PAGE
+    module: workflows
+    pageId: workflows
+    version: 2
+    audience: [ADMIN]
+    title: Workflow Studio - what approval rules can and cannot do
+    synonyms:
+      - workflow studio
+      - approval rules
+      - create an approval rule
+      - change who approves requests
+      - rule is saved but not working
+      - activate a rule
+      - delete an approval rule
+      - can I change regularization approvers
+      - approval matrix
+      - save draft rule
+    body: |
+      Workflow Studio, under Administration in the sidebar, holds rules that change who approves a request.
+
+      What rules cover
+      - Leave: levels of approval based on the leave type and number of days.
+      - Expense: approval stages based on the claim amount.
+
+      Everything else has a fixed route that no rule can change: regularization, Work From Home, partial day,
+      overtime, asset requests, bank and ID changes, help articles and exits.
+
+      Steps
+      1. Click Create Rule. Enter the Rule Name and Request Type.
+      2. Set the condition, for example more than 5 days.
+      3. Add the approvers.
+      4. Enter a sample value and click Preview Rule to see who would approve.
+      5. Click Save Draft.
+      6. Choose Activate on the rule. A draft has no effect until then.
+
+      Rules to know
+      - Only one expense rule can be active. Activating another switches the first one off.
+      - While an expense rule is active, claims that do not match it need only the manager's approval.
+      - Several leave rules can be active. If more than one matches, the lowest Priority number wins.
+      - Changing, switching off or deleting a rule does not affect requests already submitted.
+      - Only an inactive rule can be deleted. Deactivate it first.
+
+      A Payroll Run rule can be created and previewed, but payroll runs have no approval step yet, so it has no effect:
+      a run is locked by someone with payroll access.
+
+      By default only Super Admins can open Workflow Studio, and an Account Owner can restrict that.
+
+  # ---------------------------------------------------------------- Organization Structure
+
+  - knowledgeId: page.organization.overview
+    type: PAGE
+    module: organization
+    pageId: organization
+    version: 1
+    audience: [HR, ADMIN]
+    title: Organization Structure - what is set up where
+    synonyms:
+      - organization structure
+      - organization masters
+      - master data
+      - company settings
+      - where do I configure things
+      - organisation setup
+      - where are shifts configured
+      - where is the leave configuration
+      - I cannot see a tab in Organization Structure
+    body: |
+      Organization Structure, in the People part of the sidebar, holds the lists and settings that the rest
+      of OneHR uses. "Organization Masters" is an older name for the same page.
+
+      Tabs
+      - Business Units, Departments, Designations, Locations: the lists you choose from on employee records.
+      - Shift & Weekly Off: shifts, weekly-off policies and the rules that assign them.
+      - Document Types: which documents employees must upload.
+      - Leave: leave types, leave plans, leave year and year-end.
+      - Penalization Policy: attendance penalty policies and who they apply to.
+      - Attendance Rules: half-day hours, default time zone and Work From Home policies.
+      - AI Assistant: how many questions each person can ask.
+
+      Who can use it. The page opens for people with Edit on Structure Masters, or View on Leave
+      Configuration; with only the second one you see just the Leave tab. By default HR Admins and Super
+      Admins have both.
+
+      HR Admins can by default manage business units, departments, designations, locations and leave. They can
+      look at shifts and weekly offs but not change them, and they do not see the AI Assistant tab. Those
+      need permissions that only Super Admins have by default.
+
+      Holidays are not here. They are on the Holidays tab of the leave page. Approval rules are in Workflow
+      Studio, and roles are in Roles & Permissions.
+
+  - knowledgeId: action.organization.masters
+    type: ACTION
+    module: organization
+    pageId: organization
+    actionId: organization.masters
+    version: 1
+    audience: [HR, ADMIN]
+    title: Adding, editing or removing business units, departments, designations and locations
+    synonyms:
+      - add a department
+      - create a designation
+      - add an office location
+      - add a business unit
+      - delete a department
+      - cannot delete department
+      - department not in the dropdown
+      - change location time zone
+      - office network ip addresses
+      - rename a designation
+    body: |
+      1. Open Organization Structure and choose the Business Units, Departments, Designations or Locations tab.
+      2. Click the Add button, or use Edit on a row.
+      3. Fill in the form and save.
+
+      Names must be unique in each list.
+
+      Designations need an active department, a grade and a level from L1 to L5.
+
+      Locations need a city, state or province, country, the two-letter holiday region and a time zone. The
+      time zones offered are India, and Eastern, Central and Pacific time in the United States. You can also
+      list the office network addresses. Changing a time zone needs a future Effective From date.
+
+      Deactivate or delete
+      - Deactivate keeps the entry on the people who have it but removes it from the choices for new records.
+        Reactivate brings it back.
+      - Delete works only when nobody is assigned to it. Move those employees first, or deactivate instead.
+      - Deleting a location also deletes the holidays entered for it.
+
+      If a department or designation is missing from a list while you create an employee, it is probably
+      inactive.
+
+      Who can do it: people with the Structure Masters permissions. By default HR Admins and Super Admins can
+      add, edit and delete.
+
+  - knowledgeId: action.organization.shifts
+    type: ACTION
+    module: organization
+    pageId: organization
+    actionId: organization.shifts
+    version: 1
+    audience: [HR, ADMIN]
+    title: Setting up shifts and weekly-off policies
+    synonyms:
+      - create a shift
+      - change shift timings
+      - edit shift start time
+      - night shift setup
+      - grace period on a shift
+      - weekly off policy
+      - cannot delete a shift
+      - shift versions
+      - default shift
+      - add saturday off policy
+      - only a super admin can change this setting
+    body: |
+      Open Organization Structure > Shift & Weekly Off. By default HR Admins can view it and only Super Admins
+      can change it, because editing needs the Shifts & Weekly Offs permission.
+
+      Add a shift
+      1. On Shifts, add a shift with a name and code.
+      2. Enter the start and end time. Overnight shifts are allowed.
+      3. Enter the break and the grace period.
+      4. Save.
+
+      Change shift timings: click Edit, enter the new times and an Effective From date in the future. Until then
+      the old times apply. One future change can wait at a time. Track Shift Versions shows earlier timings.
+
+      Limits
+      - A shift cannot be longer than the Maximum Shift Day Duration set in the rules.
+      - The default shift cannot be renamed, deactivated or deleted.
+      - A shift cannot be deactivated or deleted while people are on it, are scheduled to move to it, or have
+        been on it before.
+
+      Weekly-off policies
+      - Choose at least one weekly off day, but not all seven.
+      - A policy that has been used cannot be deleted.
+
+      Shift and Weekly Off Rules decide which shift and weekly off people get automatically. Changing those
+      settings needs the Configure permission.
+
+      Creating a shift does not put anyone on it. Change it on the employee's record, or for several people at
+      once in Employee Master.
+
+  - knowledgeId: action.organization.document-types
+    type: ACTION
+    module: documents-admin
+    pageId: organization
+    actionId: organization.document-types
+    version: 1
+    audience: [HR, ADMIN]
+    title: Choosing which documents employees must upload
+    synonyms:
+      - add a document type
+      - required documents setup
+      - make a document mandatory
+      - document only for contractors
+      - document needs expiry date
+      - employee cannot see a document to upload
+      - remove a required document
+      - document type settings
+    body: |
+      1. Open Organization Structure > Document Types.
+      2. Add a type, or edit one. The name can have up to 80 characters.
+      3. Choose the options:
+         - Needs Verification: the upload waits for HR to approve it. Without this, it counts as verified at
+           once.
+         - Needs Expiry: the employee must enter an expiry date.
+         - Employment Types and Locations: only matching employees are asked for it. Leave blank for everyone.
+      4. Save.
+
+      Every active type that applies to a person appears in their list on My Documents & Policies. If an employee
+      cannot see a document they should upload, check the employment type and location set here and on their
+      record.
+
+      Remove a type
+      - Deactivate stops new uploads.
+      - Delete works only if nobody has uploaded that document.
+
+      Who can do it: people with the Configure permission for Documents & Compliance. By default HR Admins and
+      Super Admins.
+
+  # ---------------------------------------------------------------- Audit
+
+  - knowledgeId: action.audit.history
+    type: ACTION
+    module: audit
+    pageId: audit
+    actionId: audit.history
+    version: 1
+    audience: [MANAGER, HR, ADMIN]
+    title: Audit History - reviewing your own actions
+    synonyms:
+      - audit history
+      - see what I changed
+      - my activity log
+      - prove I approved something
+      - export audit log
+      - why can I not see what others did
+      - history of my approvals
+      - audit trail for my team
+    body: |
+      Audit History, under Insights in the sidebar, lists the actions you carried out yourself in OneHR: what
+      you did, who it affected and when, with the values before and after.
+
+      It does not show what other people did, even to records of your own team. By default managers and HR Admins
+      have this view.
+
+      1. Open Audit History.
+      2. Narrow the list with the filters: the affected person, the action, the category (Employee, Attendance,
+         Leave, Expense, Asset, Talent or Other) and the From and To dates.
+      3. Open an entry to see the details.
+      4. Click Export to Excel to download the list, if you have the export permission.
+
+      To find out who changed a particular record
+      - A request: open it. Requests show who decided them.
+      - Role, permission or account changes: ask a Super Admin, who can see these for everyone in Audit &
+        Security.
+      - Other changes made by someone else: OneHR has no screen that lists all actions by everyone.
+
+      People who may revert decisions also see a Reversals tab, listing decisions and changes that were undone.
+
+      Nothing here can be edited or deleted. Employees do not have an audit page.
+
+  - knowledgeId: action.audit.security
+    type: ACTION
+    module: audit
+    pageId: audit
+    actionId: audit.security
+    version: 1
+    audience: [ADMIN]
+    title: Audit & Security - who changed access, and reversals
+    synonyms:
+      - who changed a role
+      - who gave this person super admin
+      - access change log
+      - security log
+      - who deactivated an account
+      - audit and security
+      - permission change history
+      - see all reversals
+      - export access changes
+      - how do I see who changed a record
+    body: |
+      Audit & Security replaces Audit History for people with the Audit & Security permission, by default Super
+      Admins. It has three tabs.
+
+      Access changes: every change to roles, permissions, accounts and governance, by anyone.
+      1. The last 30 days are shown first. Change the dates to go back further.
+      2. Filter by who made the change, who was affected and the action.
+      3. Open an entry to see the values before and after, and the reason if one was given.
+      4. Export downloads up to 10,000 rows. Narrow the dates if you need more.
+
+      My audit activity: only the actions you carried out yourself, across all areas.
+
+      Reversals: every completed action that was reverted, recalled or redone, by anyone. You can filter it by
+      Module.
+
+      What it does not show: there is no list of every HR action by every user. For a leave, expense or
+      attendance request, open the request itself to see who decided it. For a role, its History tab on Roles &
+      Permissions shows each version. Account Owners also have a History tab in Account Governance.
+
+      Audit entries cannot be edited or deleted.
+
+  # ---------------------------------------------------------------- Reports
+
+  - knowledgeId: action.reports.use
+    type: ACTION
+    module: reports
+    pageId: reports
+    actionId: reports.view-export
+    version: 1
+    audience: [MANAGER, HR, ADMIN]
+    title: Using Reports & Analytics
+    synonyms:
+      - reports and analytics
+      - headcount report
+      - how many people are present today
+      - download attendance report
+      - export leave report to excel
+      - department headcount
+      - custom report
+      - schedule a report by email
+      - who is absent today
+    body: |
+      Reports & Analytics, under Insights in the sidebar, shows headcount, attendance for one day and approved
+      leave for a period.
+
+      1. Open Reports & Analytics.
+      2. Choose the Attendance date, and the from and to dates for leave. Dates cannot be in the future.
+      3. If you see the whole organisation, you can also choose a Department.
+      4. Click a tile, such as Present, Late, Absent or Leave, to see the people behind the number.
+      5. Click Export to Excel for a workbook with Headcount, Attendance and Leave sheets.
+
+      Whose figures: managers see their direct reports only. HR Admins and Super Admins see the whole
+      organisation.
+
+      In the exported file the Department choice narrows only the Headcount sheet. Attendance and Leave still
+      cover everyone you can see.
+
+      Not available: building your own report, saving a report, scheduling one or sending it by email.
+
+      Other reports are kept with their own area
+      - Regularization, overtime, partial day, web clock-in and Work From Home requests: My Team > Direct Reports
+        > Reports.
+      - Salary and payroll: Payroll Reports, for people with payroll access.
+      - Role and access changes: Audit & Security.
+
+      Employees do not have Reports & Analytics.
+
+  # ---------------------------------------------------------------- AI Assistant administration
+
+  - knowledgeId: action.ai-admin.api-usage
+    type: ACTION
+    module: api-usage
+    pageId: api-usage
+    actionId: api-usage.view
+    version: 1
+    audience: [ADMIN]
+    title: API Usage - the AI assistant's cost, knowledge and unanswered questions
+    synonyms:
+      - api usage
+      - how much does the assistant cost
+      - NORA usage
+      - set the AI budget
+      - re-index knowledge base
+      - questions the assistant could not answer
+      - query insights
+      - token cost
+      - assistant monthly spend
+    body: |
+      API Usage, under Insights in the sidebar, shows how the AI assistant is used. By default only Super Admins
+      can open it.
+
+      1. Choose 7, 30 or 90 days to see requests, tokens, errors and response times.
+      2. "Monthly billing estimate" compares this month's estimated cost with your budget. Click Configure to
+         enter the budget and the price for each million tokens. The estimate comes from OneHR's own records and
+         these prices, so the provider's invoice can differ.
+      3. "Re-index now", under Knowledge base, reloads what the assistant knows after its content is updated.
+      4. "NORA Query Insights" shows how many questions were matched, ambiguous or unmatched for the dates you
+         choose, with the most common unmatched ones. Use these to decide which FAQs to write.
+
+      To limit how much each person can ask, use the usage limit in Organization Structure > AI Assistant.
+
+  - knowledgeId: action.ai-admin.usage-limit
+    type: ACTION
+    module: api-usage
+    pageId: organization
+    actionId: ai.usage-limit
+    version: 1
+    audience: [ADMIN]
+    title: Limiting how many questions each person can ask the assistant
+    synonyms:
+      - AI assistant usage limit
+      - change the chat limit
+      - users hitting the assistant limit
+      - turn off the usage limit
+      - requests per hour for NORA
+      - rate limit
+      - increase chatbot limit
+    body: |
+      1. Open Organization Structure and choose the AI Assistant tab.
+      2. Under "AI Assistant Usage Limit", switch the limit on or off.
+      3. Enter the number of requests, from 1 to 1000, and the time window, from 1 to 1440 minutes.
+      4. Save.
+
+      The limit is counted for each person separately, over a moving window. With 60 requests in 60 minutes, which
+      is the default, a person's oldest question stops counting an hour after they asked it.
+
+      Someone over the limit sees "You have reached the AI Assistant usage limit. Please try again shortly." The
+      page has one limit for everyone, not a different one for each person.
+
+      The tab appears only for people with the AI Assistant Administration permission, by default Super Admins.
+
+  # ---------------------------------------------------------------- Documents & Compliance
+
+  - knowledgeId: action.documents.verify
+    type: ACTION
+    module: documents-admin
+    pageId: documents
+    actionId: documents.verify
+    version: 2
+    audience: [HR, ADMIN]
+    title: Verifying employee documents and chasing missing ones
+    synonyms:
+      - verify a document
+      - approve an uploaded document
+      - reject a document
+      - pending verification
+      - who has not submitted documents
+      - send document reminder
+      - expiring documents
+      - documents and compliance
+      - upload a document for an employee
+      - why is my own document not listed
+    body: |
+      Open Documents & Compliance under Employee Services in the sidebar.
+
+      Verify
+      1. On Pending Verification, find the employee and click Review.
+      2. Open the file and check the details and dates.
+      3. Click Approve, or Reject and enter the reason. The reason is required and the employee sees it.
+      The employee is notified either way.
+
+      Chase missing documents: open Not Submitted and click Send Reminder.
+
+      The tiles show how many are pending verification, how many employees are waiting, how many expire in the
+      next 30 days and the total. The Verified tab lists approved documents. The Rejected tab lists documents the
+      employee still has to upload again; open one to see the reason. When an employee has replaced a document, the
+      earlier versions stay in its version history.
+
+      What to expect
+      - You are not notified when someone uploads. Check Pending Verification regularly.
+      - Your own documents are not listed. Someone else has to verify them.
+      - You cannot upload or replace a document for an employee.
+      - Employees are reminded automatically 60, 30 and 7 days before a verified document expires.
+      - Bank and ID number changes are different. They are decided in the Approval Center.
+
+      Viewing needs the Documents & Compliance permission, and deciding needs its Approve action. By default HR
+      Admins and Super Admins have both. Undoing a decision needs the Revert permission.
+
+  # ---------------------------------------------------------------- Policies & Announcements
+
+  - knowledgeId: action.policies.publish
+    type: ACTION
+    module: policies
+    pageId: policies
+    actionId: policies.publish
+    version: 1
+    audience: [HR, ADMIN]
+    title: Publishing, updating or removing a company policy
+    synonyms:
+      - publish a policy
+      - new policy
+      - upload company policy
+      - publish a new version of a policy
+      - policy changed ask everyone to accept again
+      - edit a policy
+      - delete a policy
+      - deactivate a policy
+      - schedule a policy
+      - fix a typo in a policy
+    body: |
+      1. Open Policies & Announcements and click New Policy.
+      2. Enter the title and description. The version is suggested for you.
+      3. Choose the audience: Employee, Manager, HR Admin or Super Admin. Employee includes everyone.
+      4. Choose whether acknowledgment is required, and attach a file of up to 10 MB if needed.
+      5. Click Publish.
+
+      It is published at once and everyone in the audience is notified. You cannot set a future date. Using the title
+      of an existing policy publishes a new version of it.
+
+      Changing a policy
+      - Publish New Version: replaces the current one, notifies people and asks them to acknowledge again. Use it
+        when the meaning changes.
+      - Edit: corrects the title, description, audience or file in the same version. Nobody is asked again.
+
+      Taking a policy away
+      - Deactivate hides it from employees. Reactivate brings it back.
+      - Delete moves it to "Deleted (archived)" in the filter. Only someone with the Revert permission can bring it
+        back.
+
+      Who can do it: people with the Policies permissions. By default HR Admins and Super Admins.
+
+  - knowledgeId: action.policies.bulk-add
+    type: ACTION
+    module: policies
+    pageId: policies
+    actionId: policies.bulk-add
+    version: 1
+    audience: [HR, ADMIN]
+    title: Adding many policies from an Excel file
+    synonyms:
+      - bulk add policies
+      - import policies
+      - upload policies from excel
+      - policy template
+      - policy import errors
+      - add several policies at once
+      - bulk policy upload failed
+    body: |
+      1. Open Policies & Announcements and click Bulk Add Policies.
+      2. Download the template and fill in one row for each policy:
+         - Policy Title (required, up to 200 characters)
+         - Version (required, up to 20 characters)
+         - Description (required)
+         - Audience (Employee, Manager, HR Admin, Super Admin)
+         - Acknowledgment Required (counts as yes if left empty)
+      3. Upload the file and check the result.
+
+      Limits: Excel .xlsx files only, up to 5 MB and 100 policies.
+
+      If any row has a mistake, nothing is published. Correct the rows with problems and upload the file again.
+
+      Imported policies have no attachment. To add one, choose Edit on the policy afterwards.
+
+      Each policy is published at once and the people in its audience are notified, so a large import sends many
+      notifications.
+
+  - knowledgeId: action.policies.track-acknowledgments
+    type: ACTION
+    module: policies
+    pageId: policies
+    actionId: policies.acknowledgments
+    version: 1
+    audience: [HR, ADMIN]
+    title: Checking who has acknowledged a policy
+    synonyms:
+      - who has not read the policy
+      - policy acknowledgment report
+      - remind employees to accept a policy
+      - reset an acknowledgment
+      - pending acknowledgments
+      - policy read rate
+      - view acknowledgments
+    body: |
+      1. Open Policies & Announcements and stay on the Policies tab.
+      2. Open the acknowledgments of a policy.
+      3. You see who has acknowledged it, who is pending and the overall rate. Search by name, or choose an
+         earlier version to see who acknowledged that one.
+
+      From this list you can
+      - Send Reminder to someone who is pending. They are notified.
+      - Reset Acknowledgment for someone who has acknowledged. They are asked to read and confirm it again.
+      Both need the Edit permission for Policies.
+
+      HR Admins and Super Admins are left out of the list and the rate.
+
+      Employees are asked when they sign in and can choose Remind Me Later, so a pending acknowledgment does not
+      stop them from using OneHR.
+
+      Only policies marked as requiring acknowledgment ask for one. Publishing a new version starts the count again.
+
+  - knowledgeId: action.announcements.publish
+    type: ACTION
+    module: announcements
+    pageId: policies
+    actionId: announcements.publish
+    version: 2
+    audience: [HR, ADMIN]
+    title: Publishing, editing or removing an announcement
+    synonyms:
+      - post an announcement
+      - new announcement
+      - company news
+      - announcement draft
+      - schedule an announcement
+      - remove an announcement
+      - why did nobody get notified about my announcement
+      - edit another person's announcement
+      - announcement only for managers
+    body: |
+      1. Open Policies & Announcements and click New Announcement.
+      2. Enter the title and the text, and choose the audience.
+      3. Tick Publish immediately. Or leave it off, and choose a date and time under Publish on, or leave that empty to
+         save a draft.
+      4. Click Publish, Schedule or Save Draft.
+
+      A published announcement appears on the Announcements tab of My Documents & Policies. To publish a draft or a
+      scheduled one sooner, choose Publish Now on its row.
+
+      What to know
+      - Publishing notifies the chosen audience, once. A scheduled one is published within a few minutes of its time, and
+        they are notified then.
+      - Only the chosen audience can read it: people who hold one of the selected roles. Employee means everyone. People
+        who manage announcements see all of them on this page.
+      - You cannot set a date for it to disappear. Use Deactivate.
+      - Widening the audience later does not notify the people who were added.
+      - Announcements are not acknowledged. Use a policy if people must confirm that they read it.
+
+      Changing one: use Edit, Deactivate, Reactivate or Delete on its row. Edit also changes or clears the time of a
+      scheduled one. Delete is permanent. Deactivate only hides it.
+
+      By default HR Admins can publish, but manage only the announcements they created. Super Admins can manage all of them,
+      because that needs the Configure permission for Announcements.
+
+  # ---------------------------------------------------------------- HR ticket queue
+
+  - knowledgeId: action.helpdesk.handle-tickets
+    type: ACTION
+    module: helpdesk-admin
+    pageId: requests
+    actionId: helpdesk.handle
+    version: 2
+    audience: [HR, ADMIN]
+    title: Answering employee tickets in HR Service Requests
+    synonyms:
+      - hr service requests
+      - ticket queue
+      - reply to an employee ticket
+      - assign a ticket
+      - internal note on a ticket
+      - close a ticket
+      - start working on a ticket
+      - change ticket status
+      - unassigned tickets
+      - move a ticket back to open
+    body: |
+      Open HR Service Requests in the sidebar. The tiles show the Active Queue and the number Open, In Progress, Resolved
+      and Closed. Search by ticket number or description, or filter by assignee.
+
+      1. Click a ticket for a preview. Previewing changes nothing.
+      2. Click Start Working. The ticket is assigned to you and becomes In Progress.
+      3. Read the conversation and reply. You can attach a file.
+      4. Tick "Internal note (HR only)" for a note the employee must not see.
+      5. When it is solved, use Change Status to set Resolved.
+
+      Assign to HR passes an open or in-progress ticket to a colleague. Assigning does not change its status. The list
+      shows only people who can take tickets, which needs Edit on HR Service Requests.
+
+      Priority: every ticket starts as Medium. Open the conversation and choose Low, Medium, High or Urgent under Manage
+      Ticket. A closed ticket's priority cannot be changed.
+
+      Statistics, above the list, shows tickets by topic, the average time to resolve, the workload of each assignee,
+      employee ratings, and which help articles are read or never opened.
+
+      Status moves one step at a time: Open, In Progress, Resolved, Closed. You cannot skip a step or move back.
+      After Resolved, the employee or HR can close it. Tickets are not closed automatically.
+
+      The employee can reopen a closed ticket within 7 days. It then returns to Open, its rating is cleared, and the person
+      it was assigned to is told.
+
+      The employee is notified of replies and status changes, but not of internal notes.
+
+      Not available: changing the topic, merging tickets or deleting a ticket.
+
+      Viewing the queue needs organisation-wide View on HR Service Requests. By default HR Admins and Super Admins have it.
+
+  # ---------------------------------------------------------------- Help content authoring
+
+  - knowledgeId: action.help-content.author
+    type: ACTION
+    module: help
+    pageId: help
+    actionId: help.author
+    version: 2
+    audience: [HR, ADMIN]
+    title: Writing and publishing an FAQ or guide
+    synonyms:
+      - add an FAQ
+      - write a guide
+      - publish help article
+      - edit a published guide
+      - submit FAQ for approval
+      - my FAQ is still a draft
+      - unpublish an article
+      - restore an archived guide
+      - who approves my FAQ
+      - delete a guide
+    body: |
+      1. Open Help & Guidance and click Add FAQ or Add Guide.
+      2. Enter the title, the short answer or description, and a category. A guide also has a body. You can add up to five
+         attachments.
+      3. Save. It is a Draft that only you can see.
+      4. Choose Submit for Approval. It is locked while it waits.
+      5. Once it is approved you are notified. Choose Publish, pick at least one audience and confirm.
+
+      Who approves: the nearest active manager above you who may approve help content. If there is none, it goes to someone
+      who may approve it for the whole organisation, by default a Super Admin. You can never approve your own article.
+      Approvers find it in the Approval Center under FAQs & Guides.
+
+      If it is rejected, it returns to Draft with the reason. Correct it and submit again. While it waits, you can Withdraw it
+      with a reason.
+
+      Changing an article
+      - Approved or unpublished: editing returns it to Draft, so it needs approval again.
+      - Published: editing makes a separate draft that belongs to you, also when somebody else wrote the article. Employees
+        keep seeing the current version until the new one is approved and published.
+
+      Taking one away
+      - Unpublish hides it.
+      - Archive puts it aside. Restore returns it as a Draft, which needs a new approval.
+      - Delete is permanent and is not possible while it waits for approval.
+
+      Employees are not notified when an article is published.
+
+      By default HR Admins and Super Admins can write help content.

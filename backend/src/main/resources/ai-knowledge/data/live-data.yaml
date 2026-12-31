@@ -185,7 +185,7 @@ knowledge:
     type: FAQ
     module: notifications
     pageId: notifications
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Your unread notifications
     synonyms:
@@ -197,7 +197,8 @@ knowledge:
     body: |
       The assistant can read how many unread notifications you have and the most recent ones - the
       same items as the bell in the top bar: decisions on your requests, items awaiting your
-      approval, document expiry reminders and announcements.
+      approval, ticket replies, policy and document
+      reminders, new announcements, kudos and birthday wishes.
 
   - knowledgeId: data.self.documents
     type: FAQ
@@ -224,7 +225,7 @@ knowledge:
     type: FAQ
     module: policies
     pageId: my-documents
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Company policies and your acknowledgements
     synonyms:
@@ -234,15 +235,15 @@ knowledge:
       - company policies list
       - which policies are required
     body: |
-      The assistant can read the policies published to your role and whether you have acknowledged
-      each one, including which required policies are still waiting for you. Acknowledging a policy
-      is a one-time action on My Documents & Policies and cannot be undone.
+      The assistant can read the policies published to your role and whether you have acknowledged each one, including which required
+      policies are still waiting for you. You acknowledge a policy on My Documents & Policies. You cannot undo it yourself; you are
+      asked again if a new version is published or HR resets it.
 
   - knowledgeId: data.self.assets
     type: FAQ
     module: my-assets
     pageId: assets
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Company assets assigned to you
     synonyms:
@@ -255,7 +256,10 @@ knowledge:
     body: |
       The assistant can read the company assets currently assigned to you - asset tag, category,
       brand and model, since when, the recorded condition and whether you have acknowledged
-      receipt - as listed under your assets on Assets & Expenses.
+      receipt.
+
+      You also see them on Assets & Expenses under My Assets. Managers, HR Admins and Super Admins choose
+      My Own at the top of that page first.
 
   - knowledgeId: data.self.tickets
     type: FAQ
@@ -283,7 +287,7 @@ knowledge:
     type: FAQ
     module: announcements
     pageId: my-documents
-    version: 1
+    version: 2
     audience: [EMPLOYEE, MANAGER, HR, ADMIN]
     title: Latest company announcements
     synonyms:
@@ -295,7 +299,8 @@ knowledge:
       - recent circulars
     body: |
       The assistant can read the most recent published announcements - title, publish date and the
-      start of the text - the same list shown on My Documents & Policies.
+      start of the text - the same list shown to you on My Documents & Policies, so only those meant for
+      everyone or for a role you hold.
 
   - knowledgeId: data.shared.directory
     type: FAQ
@@ -341,7 +346,7 @@ knowledge:
     pageId: my-team
     version: 1
     audience: [EMPLOYEE]
-    title: Your project team - who is in today and who is on leave
+    title: Your team (people with the same manager) - who is in today and who is on leave
     synonyms:
       - is anyone from my team on leave today
       - who in my team is on leave tomorrow
@@ -353,7 +358,8 @@ knowledge:
     body: |
       Your project team is everyone who shares your reporting manager, you included - the same
       group My Team shows you. The assistant can read who in that group has checked in today, who is
-      on approved leave today and who has approved leave in the next two weeks.
+      on approved leave today and who has approved leave in the next two weeks. This is not about project allocations; those are on your profile,
+      Job tab.
 
   # ---------------------------------------------------------------- awaiting your decision
 
@@ -361,7 +367,7 @@ knowledge:
     type: FAQ
     module: approvals
     pageId: approvals
-    version: 1
+    version: 4
     audience: [MANAGER, HR, ADMIN]
     title: How many requests are waiting for your approval, by type
     synonyms:
@@ -373,11 +379,11 @@ knowledge:
       - how many leave requests do I need to approve
       - pending items in the approval center
     body: |
-      Managers, HR Admins and Super Admins can ask how many requests are waiting for their decision
-      and how they split by type - Leave, Regularization, Expense, Asset Request, Work From Home,
-      Partial Day, Overtime and Document Review - the same queue, and the same total, as the Approval
-      Center. A Manager's queue holds their direct reports' requests; an HR Admin's or Super Admin's
-      holds the whole organisation's.
+      People who approve requests can ask how many are waiting for their decision and how they split by type: Leave (including
+      Comp-Off leave and cancellations), Comp-Off credits, Regularization, Expense, Asset Request, Work From Home, Partial Day, Overtime, help content
+      and employee bank or ID changes - the same queue, and the same total, as the Approval Center. Team approval covers direct
+      reports; organisation-wide approval covers everyone.
+
 
   # ---------------------------------------------------------------- a caller's own direct reports
   # (Manager, HR Admin or Super Admin - whoever the reporting line makes a manager, not a role name)
@@ -455,7 +461,7 @@ knowledge:
   - knowledgeId: data.team.leave
     type: FAQ
     module: team-leave
-    pageId: leave
+    pageId: my-team
     version: 1
     audience: [MANAGER, HR, ADMIN]
     title: Your team's approved leave today and over the next two weeks
@@ -474,7 +480,7 @@ knowledge:
     type: FAQ
     module: team-penalties
     pageId: my-team-penalties
-    version: 1
+    version: 2
     audience: [MANAGER, HR, ADMIN]
     title: Active attendance penalties across your team
     synonyms:
@@ -486,8 +492,8 @@ knowledge:
       Whoever is somebody's reporting manager can ask which of their own direct reports have an
       active attendance penalty, on which date, for which discrepancy and how much was deducted -
       restricted to that caller's own reports, never the whole organisation, whatever their role.
-      A Manager, HR Admin or Super Admin can cancel a still-pending penalty from the Regularize &
-      Cancel Penalties screen.
+      A Manager, HR Admin or Super Admin can cancel a penalty that is in force from the Regularize &
+      Cancel Penalties screen, where it is shown as Applied.
 
   - knowledgeId: data.team.expenses
     type: FAQ
@@ -505,7 +511,7 @@ knowledge:
     body: |
       Whoever is somebody's reporting manager can ask about the expense claims their own direct
       reports have raised, at any stage - submitted, manager-approved, rejected or paid - the same
-      claims the Assets & Expenses page's Team tab lists, restricted to that caller's own reports.
+      claims managers see under Team Expense Claims on Team Assets & Expenses, restricted to that caller's own reports.
 
   - knowledgeId: data.team.assets
     type: FAQ
@@ -523,8 +529,8 @@ knowledge:
     body: |
       Whoever is somebody's reporting manager can ask about the asset requests their own direct
       reports have raised, at any stage, and which company assets are currently assigned to them -
-      tag, category, condition and since when - the same information the Assets & Expenses page's
-      Team tab shows, restricted to that caller's own reports.
+      tag, category, condition and since when - the same information managers see under Team Assets
+      and Team Asset Requests on Team Assets & Expenses, restricted to that caller's own reports.
 
   - knowledgeId: data.my-team.effort
     type: FAQ
@@ -607,7 +613,8 @@ knowledge:
       penalisation policy each of their own direct reports currently has, and whether a future
       shift change is already scheduled for them - the same information the Employee Assignments
       tab shows, restricted to that caller's own reports. This has no date range; it is always the
-      currently-effective assignment.
+      currently-effective assignment. On screen, HR Admins and Super Admins see everyone in this tab; the
+      assistant answers only for people who report to the caller.
 
   - knowledgeId: data.my-team.requests
     type: FAQ
@@ -627,8 +634,9 @@ knowledge:
     body: |
       Whoever is somebody's reporting manager can ask about their own direct reports'
       regularization, overtime, partial day, web clock-in and WFH requests, across every status -
-      the same five report types the Attendance Request Reports library shows, restricted to that
-      caller's own reports. Defaults to the trailing 30 days ending today unless the question names
+      the request types behind the Attendance Request Reports, restricted to that caller's own reports. On
+      screen, HR Admins and Super Admins get the whole organisation in these reports; the assistant answers
+      only for people who report to the caller. Defaults to the trailing 30 days ending today unless the question names
       a period OneHR can resolve unambiguously.
 
   - knowledgeId: data.my-team.overview
@@ -723,7 +731,7 @@ knowledge:
   - knowledgeId: data.org.leave
     type: FAQ
     module: org-leave
-    pageId: leave
+    pageId: dashboard
     version: 1
     audience: [HR, ADMIN]
     title: Who is on leave today and over the next two weeks, across the organisation
@@ -741,7 +749,7 @@ knowledge:
   - knowledgeId: data.org.penalties
     type: FAQ
     module: org-penalties
-    pageId: attendance
+    pageId: my-team-penalties
     version: 1
     audience: [HR, ADMIN]
     title: Active attendance penalties across the organisation
@@ -750,7 +758,6 @@ knowledge:
       - who has been penalized
       - attendance penalties this month
       - penalties across the company
-      - pending penalty review
     body: |
       HR Admins and Super Admins can ask how many active attendance penalties exist
       across the organisation over the last 30 days, by discrepancy type and by person - the same
@@ -759,6 +766,7 @@ knowledge:
   - knowledgeId: data.org.structure
     type: FAQ
     module: organization
+    pageId: organization
     version: 1
     audience: [HR, ADMIN]
     title: Organisation structure - departments, designations, locations, business units and shifts
@@ -776,8 +784,8 @@ knowledge:
     body: |
       HR Admins and Super Admins can ask about the organisation's master data - departments,
       designations, locations, business units, shifts, weekly-off policies and leave types - including how many
-      are active and how many employees each one has. HR Admins maintain these on Organization
-      Structure; Super Admins on Organization Masters.
+      are active and how many employees each one has. Both maintain these on
+      Organization Structure; leave types are on its Leave tab.
 
   - knowledgeId: data.org.documents
     type: FAQ
@@ -820,8 +828,8 @@ knowledge:
     type: FAQ
     module: onboarding
     pageId: onboarding
-    version: 1
-    audience: [HR]
+    version: 2
+    audience: [HR, ADMIN]
     title: Onboarding progress in figures
     synonyms:
       - how many new joiners are onboarding
@@ -830,9 +838,9 @@ knowledge:
       - pending onboarding checklists
       - how many onboardings were completed this month
     body: |
-      An HR Admin can ask how many onboarding checklists are pending, in progress, completed and
-      overdue, how many were completed this month and the average time to complete - the same
-      tiles as the Onboarding page.
+      HR Admins and Super Admins can ask how many people are waiting for onboarding to start, how many onboardings are in progress,
+      how many have overdue tasks, how many were completed this month and the average time to complete - the same tiles as the
+      Onboarding page.
 
   - knowledgeId: data.org.assets
     type: FAQ
@@ -850,7 +858,8 @@ knowledge:
     body: |
       HR Admins and Super Admins can ask how many assets are in the inventory, how many are
       assigned and available, how many are overdue for return, and how many approved asset requests
-      still await fulfilment.
+      still await fulfilment. Overdue for return means the asset is still assigned to someone who is no
+      longer active. OneHR has no return-by date.
 
   - knowledgeId: data.org.ai-usage
     type: FAQ
@@ -871,3 +880,113 @@ knowledge:
       successes, errors, API requests, tokens and latency - and this month's estimated spend against
       the monthly budget, the same figures as the API Usage page. The spend is estimated from
       OneHR's own token logs, not taken from the provider's invoice.
+
+  # ---------------------------------------------------------------- exit, comp-off, allocations, probation
+  # Status, dates and counts only. Reasons, comments, settlement amounts, letters and interview answers are
+  # never read - see ExitDataProviders.
+
+  - knowledgeId: data.self.exit
+    type: FAQ
+    module: my-exit
+    pageId: exit
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Your own resignation or exit - status, last working day and clearance
+    synonyms:
+      - what is the status of my resignation
+      - what is my last working day
+      - has my resignation been approved
+      - how much of my clearance is done
+      - when is my last day
+    body: |
+      The assistant can read your own exit case: its status, the resignation date, your last working day and how many clearance
+      tasks are done. Until HR approves the last working day it is not confirmed.
+
+      It does not read the reason you gave, comments, settlement amounts, letters or interview answers. Those are on the Exit page.
+
+  - knowledgeId: data.team.exits
+    type: FAQ
+    module: team-exits
+    pageId: exit
+    version: 1
+    audience: [MANAGER, HR, ADMIN]
+    title: Exits in your team - who is leaving and when
+    synonyms:
+      - who in my team has resigned
+      - who is leaving my team
+      - resignations in my team
+      - last working day of my team member
+      - who in my team is serving notice
+    body: |
+      Whoever is somebody's reporting manager can ask which people in their team have an open exit case, its status and the last
+      working day - the same cases as the Team view of the Exit page. Reasons, comments and settlement amounts are not read.
+
+  - knowledgeId: data.org.exits
+    type: FAQ
+    module: org-exits
+    pageId: exit
+    version: 1
+    audience: [HR, ADMIN]
+    title: Exits across the organisation in figures
+    synonyms:
+      - how many people have resigned
+      - how many people are serving notice
+      - how many exits are waiting for HR approval
+      - how many open exit cases are there
+      - pending resignations across the company
+    body: |
+      HR Admins and Super Admins can ask how many exit cases are open, how many wait for a manager or for HR, how many people are
+      serving notice and how many withdrawal requests are waiting. These are counts only; the individual cases are on the Exit
+      page.
+
+  - knowledgeId: data.self.comp-off
+    type: FAQ
+    module: comp-off
+    pageId: leave
+    version: 2
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Your Comp-Off balance and when it expires
+    synonyms:
+      - how much comp off do I have
+      - what is my comp off balance
+      - when does my comp off expire
+      - how many comp offs have I earned
+      - is my comp off credit approved
+    body: |
+      The assistant can read your Comp-Off balance and your credits with their status and expiry dates. On screen, they are
+      under My Comp-Off on the Leave page.
+
+  - knowledgeId: data.self.allocations
+    type: FAQ
+    module: my-allocations
+    pageId: profile
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Your project allocations - which projects you are on and until when
+    synonyms:
+      - which project am I on
+      - what projects am I allocated to
+      - when does my project end
+      - what is my allocation percentage
+      - am I allocated to a project
+    body: |
+      The assistant can read your current and upcoming project allocations: project, capacity percent and dates. The same list is on
+      My Profile, Job tab, under My Project Allocations. Allocations that have ended are not included.
+
+  - knowledgeId: data.org.probation
+    type: FAQ
+    module: org-probation
+    pageId: onboarding
+    version: 1
+    audience: [HR, ADMIN]
+    title: Probation in figures, and whose probation ends soon
+    synonyms:
+      - how many people are on probation
+      - whose probation is ending soon
+      - which probations are overdue
+      - who needs to be confirmed
+      - probation ending this month
+    body: |
+      HR Admins and Super Admins can ask how many people are on probation, how many end soon, how many are overdue for a decision and
+      how many were confirmed in the last 30 days, with the names and end dates of those ending soon - the same figures as the
+      Probation view of the Onboarding page.

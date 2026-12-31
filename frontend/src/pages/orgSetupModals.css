@@ -24,6 +24,7 @@
   background: color-mix(in srgb, var(--brand) 13%, var(--panel)); border: 1px solid color-mix(in srgb, var(--brand) 28%, transparent);
 }
 .nf-om-card > h2[data-kind='edit']::before { content: '\270E'; font-size: 18px; }
+.nf-om-card > h2[data-kind='info']::before { content: 'i'; font-family: Georgia, 'Times New Roman', serif; font-size: 20px; font-weight: 700; font-style: italic; }
 .nf-om-card > h2[data-kind='warn']::before {
   content: '!'; font-size: 20px; font-weight: 800; color: var(--risk);
   background: color-mix(in srgb, var(--risk) 12%, var(--panel)); border-color: color-mix(in srgb, var(--risk) 30%, transparent);

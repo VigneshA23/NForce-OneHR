@@ -4,8 +4,10 @@ import com.nforce.onehr.dto.payroll.CreatePayGroupRequest;
 import com.nforce.onehr.dto.payroll.PayGroupResponse;
 import com.nforce.onehr.dto.payroll.UpdatePayGroupRequest;
 import com.nforce.onehr.entity.PayGroup;
+import com.nforce.onehr.entity.PayrollRun;
 import com.nforce.onehr.entity.User;
 import com.nforce.onehr.repository.PayGroupRepository;
+import com.nforce.onehr.repository.PayrollRunRepository;
 import com.nforce.onehr.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -14,6 +16,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.Optional;
@@ -30,6 +33,7 @@ import static org.mockito.Mockito.*;
 class PayGroupServiceTest {
 
     @Mock private PayGroupRepository payGroupRepository;
+    @Mock private PayrollRunRepository payrollRunRepository;
     @Mock private UserRepository userRepository;
     @Mock private AuditService auditService;
     @Mock private AuditSnapshotSerializer auditSnapshot;
@@ -99,6 +103,55 @@ class PayGroupServiceTest {
         assertEquals(27, resp.getProcessingDay());
         assertEquals(26, resp.getCycleStartDay());
         verify(auditService).log(eq(actorId), eq("PAY_GROUP_UPDATED"), eq(existing.getId()), any(), any());
+    }
+
+    private PayGroup groupWithAnOpenMonth() {
+        PayGroup existing = PayGroup.builder().id(UUID.randomUUID()).name("Default pay group")
+                .frequency("MONTHLY").currency("INR").cycleStartDay(26).cycleEndDay(25).processingDay(26).active(true).build();
+        when(payGroupRepository.findById(existing.getId())).thenReturn(Optional.of(existing));
+        lenient().when(payrollRunRepository.findFirstByPayGroupIdAndStatusInOrderByCycleStartAsc(
+                existing.getId(), List.of("OPEN", "PROCESSED"))).thenReturn(Optional.of(PayrollRun.builder()
+                        .cycleStart(LocalDate.of(2026, 11, 26)).cycleEnd(LocalDate.of(2026, 12, 25)).status("PROCESSED").build()));
+        return existing;
+    }
+
+    @Test
+    void update_refusesACycleDayChange_whileAMonthIsOpen() {
+        PayGroup existing = groupWithAnOpenMonth();
+        UpdatePayGroupRequest req = new UpdatePayGroupRequest();
+        req.setCycleStartDay(1);
+        req.setCycleEndDay(31);
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> payGroupService.update(existing.getId(), req, actorEmail));
+
+        assertTrue(ex.getMessage().contains("December 2026"));
+        assertEquals(26, existing.getCycleStartDay());
+        verify(payGroupRepository, never()).save(any());
+    }
+
+    @Test
+    void update_otherFieldsStillSave_whileAMonthIsOpen_whenTheFormResendsTheSameCycleDays() {
+        PayGroup existing = groupWithAnOpenMonth();
+        UpdatePayGroupRequest req = new UpdatePayGroupRequest();
+        req.setName("Renamed");
+        req.setCycleStartDay(26);
+        req.setCycleEndDay(25);
+
+        assertEquals("Renamed", payGroupService.update(existing.getId(), req, actorEmail).getName());
+    }
+
+    @Test
+    void update_changesTheCycleDays_onceNoMonthIsOpen() {
+        PayGroup existing = PayGroup.builder().id(UUID.randomUUID()).name("Default pay group")
+                .frequency("MONTHLY").currency("INR").cycleStartDay(26).cycleEndDay(25).processingDay(26).active(true).build();
+        when(payGroupRepository.findById(existing.getId())).thenReturn(Optional.of(existing));
+        when(payrollRunRepository.findFirstByPayGroupIdAndStatusInOrderByCycleStartAsc(any(), any())).thenReturn(Optional.empty());
+        UpdatePayGroupRequest req = new UpdatePayGroupRequest();
+        req.setCycleStartDay(1);
+        req.setCycleEndDay(31);
+
+        assertEquals(1, payGroupService.update(existing.getId(), req, actorEmail).getCycleStartDay());
     }
 
     @Test

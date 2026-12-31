@@ -70,6 +70,8 @@ class AttendancePenaltyServiceTest {
     @Mock private NotificationService notificationService;
     @Mock private EmployeeService employeeService;
     @Mock private UserRepository userRepository;
+    @Mock private PenaltyDeductionService penaltyDeductionService;
+    @Mock private com.nforce.onehr.service.revert.RevertJournal revertJournal;
     @Spy private ObjectMapper objectMapper = new ObjectMapper();
     @Spy private AuditSnapshotSerializer auditSnapshot = new AuditSnapshotSerializer(new ObjectMapper());
     // The REAL permission engine over the seeded matrix, plus custom roles for the V234 tests.
@@ -92,6 +94,9 @@ class AttendancePenaltyServiceTest {
 
     @BeforeEach
     void setUp() {
+        // V310: leave credit-back goes through the real balance engine over this test's mocked repositories.
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "leaveBalanceService",
+                TestLeaveBalances.over(leaveTypeRepository, leaveBalanceRepository));
         manager = Employee.builder().userId(managerId).fullName("Manager One").build();
         employee = Employee.builder().userId(empId).fullName("Employee One").employeeCode("NF-1").build();
         lenient().when(employeeRepository.findByUser_Email(managerEmail)).thenReturn(Optional.of(manager));
@@ -123,7 +128,7 @@ class AttendancePenaltyServiceTest {
         User hrAdminUser = User.builder().roles(java.util.Set.of(hrAdminRole)).build();
         Employee hrAdmin = Employee.builder().userId(managerId).fullName("HR One").user(hrAdminUser).build();
         when(employeeRepository.findByUser_Email(managerEmail)).thenReturn(Optional.of(hrAdmin));
-        when(userRepository.findEmployeeRoleUserIds()).thenReturn(java.util.Set.of(otherEmpId));
+        when(userRepository.findAttendancePolicySubjectIds()).thenReturn(java.util.Set.of(otherEmpId));
         when(employeeRepository.findAllByIdWithScheduleDetails(List.of(otherEmpId)))
                 .thenReturn(List.of(Employee.builder().userId(otherEmpId).fullName("Other Employee").employeeCode("NF-2").build()));
         AttendancePenalty p = AttendancePenalty.builder().id(UUID.randomUUID()).employeeUserId(otherEmpId)
@@ -145,7 +150,7 @@ class AttendancePenaltyServiceTest {
         User hrAdminUser = User.builder().roles(java.util.Set.of(hrAdminRole)).build();
         Employee superAdmin = Employee.builder().userId(managerId).fullName("Super One").user(hrAdminUser).build();
         when(employeeRepository.findByUser_Email(managerEmail)).thenReturn(Optional.of(superAdmin));
-        when(userRepository.findEmployeeRoleUserIds()).thenReturn(java.util.Set.of(otherEmpId));
+        when(userRepository.findAttendancePolicySubjectIds()).thenReturn(java.util.Set.of(otherEmpId));
         AttendancePenalty p = AttendancePenalty.builder().id(UUID.randomUUID()).employeeUserId(otherEmpId)
                 .incidentDate(incidentDate).discrepancyType("LATE_ARRIVAL").status(AttendancePenaltyStatus.PENDING_REVIEW)
                 .evaluatedAt(LocalDateTime.now()).penalizedOn(LocalDateTime.now()).build();
@@ -507,7 +512,7 @@ class AttendancePenaltyServiceTest {
         // restoration detail), not the bare status string.
         org.mockito.ArgumentCaptor<String> afterCaptor = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(auditService).log(eq(managerId), eq("ATTENDANCE_PENALTY_REVERSED"), eq(p.getId()),
-                eq(AttendancePenaltyStatus.PENDING_REVIEW), afterCaptor.capture());
+                eq("{\"status\":\"PENDING_REVIEW\"}"), afterCaptor.capture()); // jsonb column: JSON, never a bare string
         assertTrue(afterCaptor.getValue().contains("\"status\":\"REVERSED\""));
         assertTrue(afterCaptor.getValue().contains("Attendance corrected via approved regularization"));
     }
@@ -581,7 +586,7 @@ class AttendancePenaltyServiceTest {
                 .incidentDate(incidentDate).discrepancyType("LATE_ARRIVAL").status(AttendancePenaltyStatus.PENDING_REVIEW)
                 .evaluatedAt(LocalDateTime.now()).penalizedOn(LocalDateTime.now()).build();
         when(attendancePenaltyRepository.findById(p.getId())).thenReturn(Optional.of(p));
-        lenient().when(userRepository.findEmployeeRoleUserIds()).thenReturn(java.util.Set.of(otherEmpId));
+        lenient().when(userRepository.findAttendancePolicySubjectIds()).thenReturn(java.util.Set.of(otherEmpId));
         return p;
     }
 
@@ -602,7 +607,7 @@ class AttendancePenaltyServiceTest {
 
     @Test
     void list_orgWide_forCustomViewAll_directReportsOnlyForManager() {
-        when(userRepository.findEmployeeRoleUserIds()).thenReturn(java.util.Set.of(otherEmpId));
+        when(userRepository.findAttendancePolicySubjectIds()).thenReturn(java.util.Set.of(otherEmpId));
         when(employeeRepository.findAllByIdWithScheduleDetails(List.of(otherEmpId)))
                 .thenReturn(List.of(Employee.builder().userId(otherEmpId).fullName("Other").employeeCode("NF-2").build()));
         when(attendancePenaltyRepository.findAll((org.springframework.data.jpa.domain.Specification<AttendancePenalty>) any()))
@@ -616,5 +621,211 @@ class AttendancePenaltyServiceTest {
         actorWithRole("MANAGER");
         service.list(managerEmail, from, to, AttendancePenaltyStatus.PENDING_REVIEW, null, null, null, null);
         verify(managerHistoryRepository).findCurrentDirectReportIds(managerId);
+    }
+
+    // ── HR Revert: reinstate / waive ─────────────────────────────────────────────────────────────
+
+    @Test
+    void reinstateForRevert_putsACancelledPenaltyBackInForce_reapplyingTheDeductionInTheSameLeaveOrder() {
+        AttendancePenalty p = penalty(AttendancePenaltyStatus.CANCELLED);
+        p.setDeductionMethod("PAID_LEAVE");
+        p.setDeductionDays(new java.math.BigDecimal("1"));
+        p.setLeaveBreakdown("{\"SL\":0.5,\"CL\":0.5}");
+        p.setCancelledBy(managerId);
+        p.setCancellationReason("Waived");
+        when(attendancePenaltyRepository.findLockedById(p.getId())).thenReturn(Optional.of(p));
+
+        service.reinstateForRevert(p.getId(), java.util.Set.of(AttendancePenaltyStatus.CANCELLED), managerId, "Cancelled by mistake");
+
+        assertEquals(AttendancePenaltyStatus.PENDING_REVIEW, p.getStatus());
+        org.junit.jupiter.api.Assertions.assertNull(p.getCancelledBy());
+        org.junit.jupiter.api.Assertions.assertNull(p.getCancellationReason());
+        verify(penaltyDeductionService).apply(p, "PAID_LEAVE", "SL,CL");
+        verify(attendancePenaltyRepository).save(p);
+        verify(auditService).log(eq(managerId), eq("ATTENDANCE_PENALTY_REINSTATED"), eq(p.getId()), any(), any());
+        verify(notificationService).send(eq(empId), eq("ATTENDANCE_PENALTY_REINSTATED"), any(), any(), any());
+    }
+
+    @Test
+    void reinstateForRevert_refusesAPenaltyNotInAnAllowedStatus() {
+        AttendancePenalty p = penalty(AttendancePenaltyStatus.PENDING_REVIEW);
+        when(attendancePenaltyRepository.findLockedById(p.getId())).thenReturn(Optional.of(p));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () ->
+                service.reinstateForRevert(p.getId(), java.util.Set.of(AttendancePenaltyStatus.CANCELLED), managerId, "x"));
+        verify(penaltyDeductionService, org.mockito.Mockito.never()).apply(any(), any(), any());
+    }
+
+    // ── Partly-on-leave day: reduce a penalty in force ───────────────────────────────────────────
+
+    @Test
+    void reduceIfActive_cutsThePenaltyDown_inPlace_redeductingFromTheSameLeaveTypes() {
+        AttendancePenalty p = penalty(AttendancePenaltyStatus.PENDING_REVIEW);
+        p.setDiscrepancyType("NO_ATTENDANCE");
+        p.setDeductionMethod("PAID_LEAVE");
+        p.setDeductionDays(new java.math.BigDecimal("1.00"));
+        p.setLeaveDeductionDays(new java.math.BigDecimal("1.00"));
+        p.setLopDays(java.math.BigDecimal.ZERO);
+        p.setLeaveBreakdown("{\"CL\":1}");
+        when(attendancePenaltyRepository.findLockedById(p.getId())).thenReturn(Optional.of(p));
+
+        service.reduceIfActive(p.getId(), new java.math.BigDecimal("0.50"), managerId, "Leave approved for 3 Aug 2026");
+
+        assertEquals(AttendancePenaltyStatus.PENDING_REVIEW, p.getStatus());
+        assertEquals(new java.math.BigDecimal("0.50"), p.getDeductionDays());
+        verify(penaltyDeductionService).apply(p, "PAID_LEAVE", "CL");
+        verify(attendancePenaltyRepository).save(p);
+        verify(attendancePenaltyRepository, org.mockito.Mockito.never()).transitionStatus(any(), any(), any(), any(), any(), any());
+        verify(auditService).log(eq(managerId), eq("ATTENDANCE_PENALTY_REDUCED"), eq(p.getId()), any(), any());
+        verify(notificationService).send(eq(empId), eq("ATTENDANCE_PENALTY_REDUCED"), any(), any(), any());
+    }
+
+    @Test
+    void reduceIfActive_neverRaisesOrTouchesAPenalty_atOrBelowTheNewAmount_orNotInForce() {
+        AttendancePenalty half = penalty(AttendancePenaltyStatus.PENDING_REVIEW);
+        half.setDeductionDays(new java.math.BigDecimal("0.50"));
+        when(attendancePenaltyRepository.findLockedById(half.getId())).thenReturn(Optional.of(half));
+        service.reduceIfActive(half.getId(), new java.math.BigDecimal("0.50"), managerId, "x");
+        service.reduceIfActive(half.getId(), java.math.BigDecimal.ONE, managerId, "x");
+
+        AttendancePenalty reversed = penalty(AttendancePenaltyStatus.REVERSED);
+        reversed.setDeductionDays(java.math.BigDecimal.ONE);
+        when(attendancePenaltyRepository.findLockedById(reversed.getId())).thenReturn(Optional.of(reversed));
+        service.reduceIfActive(reversed.getId(), new java.math.BigDecimal("0.50"), managerId, "x");
+
+        assertEquals(new java.math.BigDecimal("0.50"), half.getDeductionDays());
+        assertEquals(java.math.BigDecimal.ONE, reversed.getDeductionDays());
+        verify(penaltyDeductionService, org.mockito.Mockito.never()).apply(any(), any(), any());
+        verify(attendancePenaltyRepository, org.mockito.Mockito.never()).save(any());
+    }
+
+    @Test
+    void reduceIfActive_toZero_reversesThePenalty() {
+        AttendancePenalty p = penalty(AttendancePenaltyStatus.PENDING_REVIEW);
+        p.setDeductionDays(java.math.BigDecimal.ONE);
+        when(attendancePenaltyRepository.findLockedById(p.getId())).thenReturn(Optional.of(p));
+
+        service.reduceIfActive(p.getId(), java.math.BigDecimal.ZERO, managerId, "x");
+
+        assertEquals(AttendancePenaltyStatus.REVERSED, p.getStatus());
+        verify(penaltyDeductionService, org.mockito.Mockito.never()).apply(any(), any(), any());
+    }
+
+    // ── Leave cancelled: put back what leave reduced or reversed ─────────────────────────────────
+
+    private AttendancePenalty noAttendance(String status, String days, String beforeLeave) {
+        AttendancePenalty p = penalty(status);
+        p.setDiscrepancyType("NO_ATTENDANCE");
+        p.setDeductionMethod("PAID_LEAVE");
+        p.setDeductionDays(new java.math.BigDecimal(days));
+        p.setDeductionDaysBeforeLeave(beforeLeave == null ? null : new java.math.BigDecimal(beforeLeave));
+        p.setLeaveBreakdown("{\"CL\":" + days + "}");
+        return p;
+    }
+
+    @Test
+    void reduceIfActive_remembersTheAmountBeforeLeave_onlyTheFirstTime() {
+        AttendancePenalty p = noAttendance(AttendancePenaltyStatus.PENDING_REVIEW, "1.00", null);
+        when(attendancePenaltyRepository.findLockedById(p.getId())).thenReturn(Optional.of(p));
+
+        service.reduceIfActive(p.getId(), new java.math.BigDecimal("0.50"), managerId, "Leave approved for 3 Aug 2026");
+        assertEquals(new java.math.BigDecimal("1.00"), p.getDeductionDaysBeforeLeave());
+
+        service.reduceIfActive(p.getId(), new java.math.BigDecimal("0.25"), managerId, "Leave approved for 3 Aug 2026");
+        assertEquals(new java.math.BigDecimal("1.00"), p.getDeductionDaysBeforeLeave(), "still the original amount");
+    }
+
+    @Test
+    void reverseForLeave_remembersTheAmount_butAnyOtherReversalForgetsIt() {
+        AttendancePenalty byLeave = noAttendance(AttendancePenaltyStatus.PENDING_REVIEW, "1.00", null);
+        when(attendancePenaltyRepository.findById(byLeave.getId())).thenReturn(Optional.of(byLeave));
+        service.reverseForLeave(byLeave.getId(), managerId, "Leave approved for 3 Aug 2026");
+        assertEquals(AttendancePenaltyStatus.REVERSED, byLeave.getStatus());
+        assertEquals(new java.math.BigDecimal("1.00"), byLeave.getDeductionDaysBeforeLeave());
+
+        // Reduced by a half-day leave earlier, then reversed by a regularization: leave no longer explains it.
+        AttendancePenalty byRegularization = noAttendance(AttendancePenaltyStatus.PENDING_REVIEW, "0.50", "1.00");
+        when(attendancePenaltyRepository.findById(byRegularization.getId())).thenReturn(Optional.of(byRegularization));
+        service.reverseIfActive(byRegularization.getId(), managerId, "Attendance corrected via approved regularization", "ATTENDANCE_PENALTY_REVERSED");
+        org.junit.jupiter.api.Assertions.assertNull(byRegularization.getDeductionDaysBeforeLeave());
+    }
+
+    @Test
+    void restoreAfterLeave_raisesAReducedPenaltyBack_andForgetsTheLeave() {
+        AttendancePenalty p = noAttendance(AttendancePenaltyStatus.PENDING_REVIEW, "0.50", "1.00");
+        when(attendancePenaltyRepository.findLockedById(p.getId())).thenReturn(Optional.of(p));
+
+        service.restoreAfterLeave(p.getId(), new java.math.BigDecimal("1.00"), managerId, "Leave cancelled for 3 Aug 2026");
+
+        assertEquals(AttendancePenaltyStatus.PENDING_REVIEW, p.getStatus());
+        assertEquals(new java.math.BigDecimal("1.00"), p.getDeductionDays());
+        org.junit.jupiter.api.Assertions.assertNull(p.getDeductionDaysBeforeLeave());
+        verify(penaltyDeductionService).apply(p, "PAID_LEAVE", "CL");
+        verify(attendancePenaltyRepository).save(p);
+        verify(auditService).log(eq(managerId), eq("ATTENDANCE_PENALTY_RESTORED"), eq(p.getId()), any(), any());
+        verify(notificationService).send(eq(empId), eq("ATTENDANCE_PENALTY_RESTORED"), any(), any(), any());
+    }
+
+    @Test
+    void restoreAfterLeave_putsAReversedPenaltyBackInForce_neverAboveItsOriginalAmount() {
+        AttendancePenalty p = noAttendance(AttendancePenaltyStatus.REVERSED, "1.00", "1.00");
+        p.setCancelledBy(managerId);
+        p.setCancellationReason("Leave approved for 3 Aug 2026");
+        when(attendancePenaltyRepository.findLockedById(p.getId())).thenReturn(Optional.of(p));
+
+        // The policy now charges 2 days for No Attendance; the penalty only ever goes back to what it was.
+        service.restoreAfterLeave(p.getId(), new java.math.BigDecimal("2.00"), managerId, "Leave cancelled for 3 Aug 2026");
+
+        assertEquals(AttendancePenaltyStatus.PENDING_REVIEW, p.getStatus());
+        assertEquals(new java.math.BigDecimal("1.00"), p.getDeductionDays());
+        org.junit.jupiter.api.Assertions.assertNull(p.getCancelledBy());
+        org.junit.jupiter.api.Assertions.assertNull(p.getCancellationReason());
+        verify(penaltyDeductionService).apply(p, "PAID_LEAVE", "CL");
+    }
+
+    @Test
+    void restoreAfterLeave_partlyBack_whileOtherLeaveStillCoversTheDay_keepsTheCeiling() {
+        // Both halves were on leave (reversed); the afternoon half is cancelled: half the day is charged again.
+        AttendancePenalty p = noAttendance(AttendancePenaltyStatus.REVERSED, "1.00", "1.00");
+        when(attendancePenaltyRepository.findLockedById(p.getId())).thenReturn(Optional.of(p));
+
+        service.restoreAfterLeave(p.getId(), new java.math.BigDecimal("0.50"), managerId, "Leave cancelled for 3 Aug 2026");
+
+        assertEquals(new java.math.BigDecimal("0.50"), p.getDeductionDays());
+        assertEquals(new java.math.BigDecimal("1.00"), p.getDeductionDaysBeforeLeave());
+    }
+
+    @Test
+    void restoreAfterLeave_leavesAloneWhatLeaveDidNotChange_orAManagerCancelled() {
+        AttendancePenalty untouched = noAttendance(AttendancePenaltyStatus.REVERSED, "1.00", null);
+        when(attendancePenaltyRepository.findLockedById(untouched.getId())).thenReturn(Optional.of(untouched));
+        service.restoreAfterLeave(untouched.getId(), java.math.BigDecimal.ONE, managerId, "x");
+
+        AttendancePenalty cancelled = noAttendance(AttendancePenaltyStatus.CANCELLED, "1.00", "1.00");
+        when(attendancePenaltyRepository.findLockedById(cancelled.getId())).thenReturn(Optional.of(cancelled));
+        service.restoreAfterLeave(cancelled.getId(), java.math.BigDecimal.ONE, managerId, "x");
+
+        assertEquals(AttendancePenaltyStatus.REVERSED, untouched.getStatus());
+        assertEquals(AttendancePenaltyStatus.CANCELLED, cancelled.getStatus());
+        verify(penaltyDeductionService, org.mockito.Mockito.never()).apply(any(), any(), any());
+        verify(attendancePenaltyRepository, org.mockito.Mockito.never()).save(any());
+    }
+
+    @Test
+    void waiveForRevert_reversesAPenaltyInForce_andRefusesOneAlreadyWaived() {
+        AttendancePenalty p = penalty(AttendancePenaltyStatus.PENDING_REVIEW);
+        when(attendancePenaltyRepository.findLockedById(p.getId())).thenReturn(Optional.of(p));
+        service.waiveForRevert(p.getId(), managerId, "Applied in error");
+        assertEquals(AttendancePenaltyStatus.REVERSED, p.getStatus());
+        verify(auditService).log(eq(managerId), eq("ATTENDANCE_PENALTY_REVERSED"), eq(p.getId()), any(), any());
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () -> service.waiveForRevert(p.getId(), managerId, "again"));
+    }
+
+    @Test
+    void cancelBulk_journalsTheCancellation_forHrRevert() {
+        AttendancePenalty p = penalty(AttendancePenaltyStatus.PENDING_REVIEW);
+        when(attendancePenaltyRepository.findById(p.getId())).thenReturn(Optional.of(p));
+        service.cancelBulk(managerEmail, List.of(p.getId()), "policy waived");
+        verify(revertJournal).record(any());
     }
 }

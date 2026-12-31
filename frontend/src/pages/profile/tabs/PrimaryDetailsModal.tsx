@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { useToast } from '../../../context/ToastContext';
 import { profileApi, type ProfileData } from '../../../api/profile';
+import { changedDateOfBirthError } from '../../../lib/dateOfBirth';
+import { businessTodayIsoDate } from '../../../utils/businessDate';
 import { invalidateHeroVariantCache } from '../../../components/HeroIllustration';
 import {
   EditModal, EditField, PhoneField, SelectField, GENDERS, MARITAL_STATUSES,
@@ -36,6 +38,7 @@ export function PrimaryDetailsModal({ profile, token, onClose, onSaved }: {
     // client-side, then fail server-side with a raw error instead of this same inline feedback.
     // Unlike First/Last Name, it stays optional (routinely blank).
     middleName: validateName(middleName, 'Middle name'),
+    dateOfBirth: changedDateOfBirthError(dateOfBirth, profile.dateOfBirth, businessTodayIsoDate()),
     emName: validateName(emName, 'Contact name'),
     emPhone: validatePhone(emPhone, 'Contact phone'),
   };
@@ -78,7 +81,7 @@ export function PrimaryDetailsModal({ profile, token, onClose, onSaved }: {
         <EditField label="First Name" value={firstName} onChange={setFirstName} filter={nameCharsOnly} filterHint={NAME_FILTER_HINT} error={errors.firstName} />
         <EditField label="Middle Name" value={middleName} onChange={setMiddleName} filter={nameCharsOnly} filterHint={NAME_FILTER_HINT} error={errors.middleName} />
         <EditField label="Last Name" value={lastName} onChange={setLastName} filter={nameCharsOnly} filterHint={NAME_FILTER_HINT} error={errors.lastName} />
-        <EditField label="Date of Birth" value={dateOfBirth} onChange={setDateOfBirth} type="date" />
+        <EditField label="Date of Birth" value={dateOfBirth} onChange={setDateOfBirth} type="date" error={errors.dateOfBirth} />
         <SelectField label="Gender" value={gender} onChange={setGender} options={GENDERS} />
         <SelectField label="Marital Status" value={maritalStatus} onChange={setMaritalStatus} options={MARITAL_STATUSES} />
         <EditField label="Emergency Contact Name" value={emName} onChange={setEmName} filter={nameCharsOnly} filterHint={NAME_FILTER_HINT} error={errors.emName} />

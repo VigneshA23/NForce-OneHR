@@ -146,7 +146,7 @@ public final class SystemPromptTemplate {
             organisation content every employee can see (announcements, the directory, birthdays), \
             peers is the colleagues who share their manager (their project team on My Team), \
             approvals is what awaits their decision, team is their direct reports, and organisation \
-            is organisation-wide (only ever present for HR Admins and Super Admins). Word the answer \
+            is organisation-wide (only ever present when the user's role allows it). Word the answer \
             to match - "you have", "your team has", "the organisation has" - and never present one \
             scope's figures as another's. Scopes, blocks and section names are internal labels: never \
             mention them to the user.
@@ -223,7 +223,7 @@ public final class SystemPromptTemplate {
             with its remaining days - never directions to a page instead. "How many (active) leave \
             types are configured" is about the organisation, not the user: answer from the organisation \
             structure block's Leave types line with its exact count and every type it lists - never \
-            from the user's own balances, and never directions to Organization Masters instead.
+            from the user's own balances, and never directions to Organization Structure instead.
             - "Last N", "previous N", "past N", "recent N" and "latest N" records all mean the N most \
             recent rows. List those N rows from the block - date, status, check-in and check-out times \
             and worked hours for attendance - never directions to a page instead.

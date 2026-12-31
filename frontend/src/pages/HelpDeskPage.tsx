@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import PageTitleBlock from '../components/PageTitleBlock';
 import { useSearchParams } from 'react-router-dom';
+import { createPortal } from 'react-dom';
 import type { LucideIcon } from 'lucide-react';
 import {
   Archive, ArchiveRestore, ArrowUp, BookOpen, CheckCircle2, ChevronDown, Eye, EyeOff, FileText,
@@ -31,6 +32,7 @@ import { ReviewPublishModal } from '../components/helpContent/ReviewPublishModal
 import { AttachmentViewerModal } from '../components/helpContent/AttachmentViewerModal';
 import { ChipGroup } from '../components/TabBar';
 import { ActionDock } from '../components/ActionDock';
+import { plainText, richText, tidyDashes } from '../lib/richText';
 import '../components/helpContent/helpModals.css';
 
 // Same overlay/modal/input/label/table constants used across LeavePage, MyRequestsPage,
@@ -99,7 +101,7 @@ function StatusBadge({ status }: { status: TicketStatus }) {
 }
 
 function fmtDateTime(s?: string | null) {
-  if (!s) return '–';
+  if (!s) return '-';
   return new Date(s).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
@@ -403,7 +405,7 @@ function TicketDetailView({ ticketId, token, onBack, onChanged }: {
   return (
     <div>
       <button onClick={onBack} style={{ background: 'none', border: 'none', color: 'var(--txt-mut)', fontSize: 12.5, cursor: 'pointer', marginBottom: 14, padding: 0 }}>
-        ← Back to My Requests
+        Back to My Requests
       </button>
 
       <div style={{ background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 10, padding: 20, marginBottom: 20 }}>
@@ -438,7 +440,7 @@ function TicketDetailView({ ticketId, token, onBack, onChanged }: {
           <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
             <CheckCircle2 size={16} style={{ color: 'var(--ok)', flexShrink: 0 }} />
             <span style={{ fontSize: 12.5, color: 'var(--txt-mut)' }}>
-              HR marked this resolved. If everything looks good, close it — you can still reopen it for a week after closing if it turns out it's not actually fixed.
+              HR marked this resolved. If everything looks good, close it. You can still reopen it for a week after closing if it turns out it's not actually fixed.
             </span>
           </div>
           <button onClick={handleClose} disabled={closing} style={{ background: 'var(--brand)', color: '#fff', border: 'none', borderRadius: 7, padding: '7px 15px', fontSize: 12.5, fontWeight: 600, cursor: closing ? 'not-allowed' : 'pointer', opacity: closing ? 0.7 : 1, whiteSpace: 'nowrap' }}>
@@ -674,8 +676,8 @@ function ReasonPromptModal({ title, label, onConfirm, onClose }: {
 
 function SectionHeader({ title, description, action, icon: Icon }: { title: string; description?: string; action?: React.ReactNode; icon?: LucideIcon }) {
   return (
-    <div style={{ marginBottom: 16, display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
+    <div style={{ marginBottom: 16, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
         {Icon && <span className="nf-opp-ico"><Icon size={18} /></span>}
         <div>
           <h2 style={{ fontFamily: 'Inter, sans-serif', fontSize: 19, fontWeight: 800, letterSpacing: '-.01em', color: 'var(--txt)', margin: 0 }}>{title}</h2>
@@ -707,7 +709,7 @@ function AttachmentIndicator({ contentId, count, token, kind }: { contentId: str
     <>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <span style={{ fontSize: 12, color: 'var(--txt-mut)' }}>
-          📎 This {kind} has {count} attachment{count === 1 ? '' : 's'}. Would you like to take a look?
+          This {kind} has {count} attachment{count === 1 ? '' : 's'}. Would you like to take a look?
         </span>
         <button type="button" className="nf-act-btn" onClick={open}>
           <Paperclip size={13} />View Attachments
@@ -741,8 +743,8 @@ function GuideListItem({ item, onOpen, token, isAdmin, actions, busy }: {
     <div style={{ display: 'flex', alignItems: 'flex-start', gap: 14, padding: '16px 18px', minHeight: 56 }}>
       <span className="nf-faq-ico"><Icon size={16} /></span>
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--txt)' }}>{item.title}</div>
-        {item.description && <div style={{ fontSize: 12, color: 'var(--txt-mut)', marginTop: 3 }}>{item.description}</div>}
+        <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--txt)' }}>{tidyDashes(item.title)}</div>
+        {item.description && <div style={{ fontSize: 12, color: 'var(--txt-mut)', marginTop: 3 }}>{plainText(item.description)}</div>}
         {item.attachmentCount > 0 && (
           <div style={{ marginTop: 5 }}><AttachmentIndicator contentId={item.id} count={item.attachmentCount} token={token} kind={CONTENT_TYPE_LABEL[item.type]} /></div>
         )}
@@ -829,15 +831,15 @@ function ContentModal({ id, token, isAdmin, viewedRef, onClose, onContactHR }: {
   return (
     <div className="nf-hp-dlg" style={overlayStyle} onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="nf-hp-card" style={{ ...modalStyle, maxWidth: 620 }}>
-        <ModalHeader title={item.title} onClose={onClose} />
+        <ModalHeader title={tidyDashes(item.title)} onClose={onClose} />
         <div style={{ padding: 24 }}>
-          {item.description && <p style={{ fontSize: 13, color: 'var(--txt-mut)', marginTop: 0, marginBottom: 14 }}>{item.description}</p>}
-          {item.body && <div style={{ fontSize: 13, color: 'var(--txt)', whiteSpace: 'pre-wrap', lineHeight: 1.6, marginBottom: 16 }}>{item.body}</div>}
+          {item.description && <p style={{ fontSize: 13, color: 'var(--txt-mut)', marginTop: 0, marginBottom: 14 }}>{richText(item.description)}</p>}
+          {item.body && <div style={{ fontSize: 13, color: 'var(--txt)', whiteSpace: 'pre-wrap', lineHeight: 1.6, marginBottom: 16 }}>{richText(item.body)}</div>}
 
           {item.attachments.length > 0 && (
             <div style={{ marginBottom: 16, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <span style={{ fontSize: 12, color: 'var(--txt-mut)' }}>
-                📎 This {CONTENT_TYPE_LABEL[item.type]} has {item.attachments.length} attachment{item.attachments.length === 1 ? '' : 's'}. Would you like to take a look?
+                This {CONTENT_TYPE_LABEL[item.type]} has {item.attachments.length} attachment{item.attachments.length === 1 ? '' : 's'}. Would you like to take a look?
               </span>
               <button
                 onClick={() => setViewingAttachments(true)}
@@ -856,7 +858,7 @@ function ContentModal({ id, token, isAdmin, viewedRef, onClose, onContactHR }: {
 
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
             <button onClick={() => onContactHR(item.title)} className="nf-link-btn">
-              Still need help? Contact HR Support →
+              Still need help? Contact HR Support
             </button>
             <button onClick={onClose} style={{ background: 'var(--raised2)', color: 'var(--txt-mut)', border: '1px solid var(--line2)', borderRadius: 7, padding: '8px 16px', fontSize: 13, cursor: 'pointer' }}>
               Close
@@ -909,12 +911,12 @@ function FAQAccordion({ items, token, isAdmin, actions, busyIds }: {
               className="nf-faq-q"
             >
               <span className="nf-faq-ico"><HelpCircle size={16} /></span>
-              <span style={{ flex: 1 }}>{faq.title}</span>
+              <span style={{ flex: 1 }}>{tidyDashes(faq.title)}</span>
               <ChevronDown size={16} className="nf-faq-chev" />
             </button>
             {isOpen && (
               <div className="nf-faq-a">
-                {faq.description || 'No further detail available.'}
+                {faq.description ? richText(faq.description) : 'No further detail available.'}
                 {faq.attachmentCount > 0 && (
                   <div style={{ marginTop: 8 }}><AttachmentIndicator contentId={faq.id} count={faq.attachmentCount} token={token} kind="FAQ" /></div>
                 )}
@@ -1381,8 +1383,8 @@ export default function HelpDeskPage() {
                   <button key={r.id} onClick={() => setActiveContentId(r.id)} style={{ display: 'flex', alignItems: 'center', gap: 12, width: '100%', textAlign: 'left', background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 8, padding: '12px 14px', cursor: 'pointer' }}>
                     <Icon size={15} style={{ color: 'var(--brand)', flexShrink: 0 }} />
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--txt)' }}>{r.title}</div>
-                      {r.description && <div style={{ fontSize: 12, color: 'var(--txt-mut)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.description}</div>}
+                      <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--txt)' }}>{tidyDashes(r.title)}</div>
+                      {r.description && <div style={{ fontSize: 12, color: 'var(--txt-mut)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{plainText(r.description)}</div>}
                     </div>
                     <span style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--txt-dim)', textTransform: 'uppercase', letterSpacing: '.05em', flexShrink: 0 }}>{CONTENT_TYPE_LABEL[r.type]}</span>
                   </button>
@@ -1407,7 +1409,7 @@ export default function HelpDeskPage() {
                   )}
                   {faqs.length > 0 && (
                     <button onClick={() => setShowAllFaqs(true)} className="nf-link-btn">
-                      View all →
+                      View all
                     </button>
                   )}
                 </div>
@@ -1428,7 +1430,7 @@ export default function HelpDeskPage() {
                   )}
                   {guides.length > 0 && (
                     <button onClick={() => setShowAllGuides(true)} className="nf-link-btn">
-                      View all →
+                      View all
                     </button>
                   )}
                 </div>
@@ -1445,7 +1447,7 @@ export default function HelpDeskPage() {
           title="My Requests"
           action={!showAllRequests && tickets.length > 0 && (
             <button onClick={() => setShowAllRequests(true)} className="nf-link-btn">
-              View all requests →
+              View all requests
             </button>
           )}
         />
@@ -1504,96 +1506,102 @@ export default function HelpDeskPage() {
 
           {showAllRequests && totalPages > 1 && (
             <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 12, padding: '12px 0', borderTop: '1px solid var(--line)' }}>
-              <button onClick={() => loadTickets(page - 1)} disabled={page === 0} style={{ background: 'var(--raised)', border: '1px solid var(--line2)', borderRadius: 6, padding: '6px 12px', fontSize: 12, color: 'var(--txt-mut)', cursor: page === 0 ? 'not-allowed' : 'pointer', opacity: page === 0 ? 0.5 : 1 }}>← Prev</button>
+              <button onClick={() => loadTickets(page - 1)} disabled={page === 0} style={{ background: 'var(--raised)', border: '1px solid var(--line2)', borderRadius: 6, padding: '6px 12px', fontSize: 12, color: 'var(--txt-mut)', cursor: page === 0 ? 'not-allowed' : 'pointer', opacity: page === 0 ? 0.5 : 1 }}>Prev</button>
               <span style={{ fontSize: 12, color: 'var(--txt-dim)' }}>Page {page + 1} of {totalPages}</span>
-              <button onClick={() => loadTickets(page + 1)} disabled={page >= totalPages - 1} style={{ background: 'var(--raised)', border: '1px solid var(--line2)', borderRadius: 6, padding: '6px 12px', fontSize: 12, color: 'var(--txt-mut)', cursor: page >= totalPages - 1 ? 'not-allowed' : 'pointer', opacity: page >= totalPages - 1 ? 0.5 : 1 }}>Next →</button>
+              <button onClick={() => loadTickets(page + 1)} disabled={page >= totalPages - 1} style={{ background: 'var(--raised)', border: '1px solid var(--line2)', borderRadius: 6, padding: '6px 12px', fontSize: 12, color: 'var(--txt-mut)', cursor: page >= totalPages - 1 ? 'not-allowed' : 'pointer', opacity: page >= totalPages - 1 ? 0.5 : 1 }}>Next</button>
             </div>
           )}
         </div>
       </div>
 
-      {showContactModal && (
-        <ContactHRModal
-          categories={categories}
-          token={token}
-          initialDescription={contactPrefill}
-          onClose={() => { setShowContactModal(false); setContactPrefill(''); loadTickets(0); }}
-          onCreated={() => loadTickets(0)}
-        />
-      )}
+      {/* Portaled to <body>: a fixed overlay inside the page sits under the sticky top bar (the page wrapper is transformed), clipping the popup's header. */}
+      {createPortal(
+        <>
+        {showContactModal && (
+          <ContactHRModal
+            categories={categories}
+            token={token}
+            initialDescription={contactPrefill}
+            onClose={() => { setShowContactModal(false); setContactPrefill(''); loadTickets(0); }}
+            onCreated={() => loadTickets(0)}
+          />
+        )}
 
-      {activeContentId && (
-        <ContentModal
-          id={activeContentId}
-          token={token}
-          isAdmin={isAdmin}
-          viewedRef={viewedContentRef}
-          onClose={() => setActiveContentId(null)}
-          onContactHR={openContactFromModal}
-        />
-      )}
+        {activeContentId && (
+          <ContentModal
+            id={activeContentId}
+            token={token}
+            isAdmin={isAdmin}
+            viewedRef={viewedContentRef}
+            onClose={() => setActiveContentId(null)}
+            onContactHR={openContactFromModal}
+          />
+        )}
 
-      {showAllFaqs && (
-        <AllFaqsModal
-          token={token}
-          isAdmin={isAdmin}
-          refreshToken={contentVersion}
-          actions={isAdmin ? contentActions : undefined}
-          busyIds={busyIds}
-          onClose={() => setShowAllFaqs(false)}
-        />
-      )}
+        {showAllFaqs && (
+          <AllFaqsModal
+            token={token}
+            isAdmin={isAdmin}
+            refreshToken={contentVersion}
+            actions={isAdmin ? contentActions : undefined}
+            busyIds={busyIds}
+            onClose={() => setShowAllFaqs(false)}
+          />
+        )}
 
-      {showAllGuides && (
-        <AllGuidesModal
-          token={token}
-          isAdmin={isAdmin}
-          refreshToken={contentVersion}
-          onOpenItem={id => { setShowAllGuides(false); setActiveContentId(id); }}
-          actions={isAdmin ? contentActions : undefined}
-          busyIds={busyIds}
-          onClose={() => setShowAllGuides(false)}
-        />
-      )}
+        {showAllGuides && (
+          <AllGuidesModal
+            token={token}
+            isAdmin={isAdmin}
+            refreshToken={contentVersion}
+            onOpenItem={id => { setShowAllGuides(false); setActiveContentId(id); }}
+            actions={isAdmin ? contentActions : undefined}
+            busyIds={busyIds}
+            onClose={() => setShowAllGuides(false)}
+          />
+        )}
 
-      {formOpen && (
-        <ContentFormModal
-          editing={editingContent}
-          initialType={formInitialType}
-          token={token}
-          onClose={() => setFormOpen(false)}
-          onSaved={refreshContent}
-        />
-      )}
+        {formOpen && (
+          <ContentFormModal
+            editing={editingContent}
+            initialType={formInitialType}
+            token={token}
+            onClose={() => setFormOpen(false)}
+            onSaved={refreshContent}
+          />
+        )}
 
-      {reviewingPublish && (
-        <ReviewPublishModal
-          item={reviewingPublish}
-          token={token}
-          onClose={() => setReviewingPublish(null)}
-          onEdit={openEditFromReview}
-          onPublished={handlePublished}
-        />
-      )}
+        {reviewingPublish && (
+          <ReviewPublishModal
+            item={reviewingPublish}
+            token={token}
+            onClose={() => setReviewingPublish(null)}
+            onEdit={openEditFromReview}
+            onPublished={handlePublished}
+          />
+        )}
 
-      {withdrawing && (
-        <ReasonPromptModal
-          title={`Withdraw "${withdrawing.title}"`}
-          label="Withdrawal reason"
-          onConfirm={handleWithdrawConfirmed}
-          onClose={() => setWithdrawing(null)}
-        />
-      )}
+        {withdrawing && (
+          <ReasonPromptModal
+            title={`Withdraw "${withdrawing.title}"`}
+            label="Withdrawal reason"
+            onConfirm={handleWithdrawConfirmed}
+            onClose={() => setWithdrawing(null)}
+          />
+        )}
 
-      {confirmAction && (
-        <ConfirmModal
-          title={confirmAction.title}
-          body={confirmAction.body}
-          confirmLabel={confirmAction.confirmLabel}
-          danger={confirmAction.danger}
-          onConfirm={confirmAction.run}
-          onClose={() => setConfirmAction(null)}
-        />
+        {confirmAction && (
+          <ConfirmModal
+            title={confirmAction.title}
+            body={confirmAction.body}
+            confirmLabel={confirmAction.confirmLabel}
+            danger={confirmAction.danger}
+            onConfirm={confirmAction.run}
+            onClose={() => setConfirmAction(null)}
+          />
+        )}
+        </>,
+        document.body,
       )}
     </div>
   );

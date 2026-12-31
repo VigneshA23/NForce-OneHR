@@ -45,6 +45,20 @@ public class ProfileResponse {
     private String bankName;
     private String bankIfsc;
     private String nationalId;            // masked
+    private String panNumber;             // masked
+    private String uanNumber;             // masked
+    private String esiNumber;             // masked
+    private String accountHolderName;
+    private boolean pfEnabled;
+    private String pfNumber;              // masked
+    private LocalDate pfRegistrationDate;
+    private String nameAsPerPf;
+    private boolean esiEnabled;
+    private String professionalTaxNumber; // masked
+    /** True when the viewer lacks employee_sensitive:VIEW and sensitive fields were removed, so the UI can say "Restricted" instead of showing blanks. */
+    private boolean sensitiveRestricted;
+    /** True while the employee's own bank / government-ID edit is waiting for HR approval (their own profile only). */
+    private boolean pendingSensitiveChange;
 
     // Employment — read-only, HR-managed
     private String employeeCode;
@@ -61,7 +75,13 @@ public class ProfileResponse {
     // Job tab — read-only, HR-managed
     private String jobCode;
     private LocalDate probationEndDate;
+    private boolean exitInProgress;
+    private LocalDate exitLastWorkingDay;
     private LocalDate confirmationDate;
+
+    // Probation (V355): NOT_APPLICABLE | ON_PROBATION | EXTENDED | OVERDUE | CONFIRMED, as of today.
+    private String probationStatus;
+    private int probationExtensionCount;
     private String businessUnitName;
     private String shiftName;
     private String weeklyOffPolicyName;

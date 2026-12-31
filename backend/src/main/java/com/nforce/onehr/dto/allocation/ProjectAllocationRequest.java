@@ -27,6 +27,17 @@ public class ProjectAllocationRequest {
     @NotNull(message = "Start date is required")
     private LocalDate startDate;
 
-    @NotNull(message = "End date is required")
+    /** Optional: blank runs to the project's end date, or stays ongoing if the project has none. */
     private LocalDate endDate;
+
+    /** US-B06: resubmit with true to persist despite an over-100% warning. */
+    private boolean confirm;
+
+    /** Set by the opportunity flow, which tells the employee itself: one notification per event. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private boolean skipNotification;
+
+    /** Set by the opportunity flow, which ends the bench period itself. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private boolean skipBenchEnd;
 }

@@ -89,6 +89,10 @@ public class AttendanceService {
     // calculation that counts real attendance.
     private static final String STATUS_ON_LEAVE = "ON_LEAVE";
 
+    // A past working day with no attendance and no leave. Derived at read time like ON_LEAVE and for
+    // the same reason: no attendance row exists for it, and none is written.
+    private static final String STATUS_ABSENT = "ABSENT";
+
     /** LeaveRequest.status for leave that has actually been granted. */
     private static final String LEAVE_STATUS_APPROVED = "APPROVED";
 
@@ -108,6 +112,7 @@ public class AttendanceService {
     private final LatePenaltyService latePenaltyService;
     private final WorkingDayService workingDayService;
     private final ExpectedWorkHoursService expectedWorkHoursService;
+    private final com.nforce.onehr.service.ShiftVersionResolver shiftVersionResolver;
     // Single source of truth for shift-relative day/time computation — see its own Javadoc. Added
     // last so every existing explicit-constructor test only needs to append one argument.
     private final ShiftDayPolicy shiftDayPolicy;
@@ -333,6 +338,9 @@ public class AttendanceService {
                 .shiftName(shift.getName())
                 .shiftStart(shiftDayPolicy.resolveShiftStart(pinnedToday, configDay))
                 .shiftEnd(shiftDayPolicy.shiftEndAt(pinnedToday, configDay).toLocalTime())
+                .shiftBreakMinutes(shiftVersionResolver.resolve(shift, configDay).getBreakMinutes())
+                // Effective hours: start to end minus the allowed break.
+                .shiftWorkMinutes(expectedWorkHoursService.shiftMinutes(employee, configDay))
                 // Per-Shift-Version grace (see V168).
                 .lateGraceMinutes(shiftDayPolicy.resolveLateGraceMinutes(pinnedToday, configDay))
                 .build();
@@ -699,6 +707,7 @@ public class AttendanceService {
                 .toList();
 
         long totalMinutes = 0;
+        long gapMinutes = 0;
         long curStart = -1, curEnd = -1;
         for (long[] iv : intervals) {
             if (curStart == -1) {
@@ -708,6 +717,7 @@ public class AttendanceService {
                 curEnd = Math.max(curEnd, iv[1]);
             } else {
                 totalMinutes += (curEnd - curStart);
+                gapMinutes += (iv[0] - curEnd);
                 curStart = iv[0];
                 curEnd = iv[1];
             }
@@ -715,7 +725,8 @@ public class AttendanceService {
         if (curStart != -1) {
             totalMinutes += (curEnd - curStart);
         }
-        return (int) totalMinutes;
+        return (int) totalMinutes
+                - expectedWorkHoursService.unpaidBreakMinutes(employeeId, workDate, totalMinutes, gapMinutes);
     }
 
     // An arbitrary but internally-consistent monotonic long for interval-merge arithmetic only —
@@ -1645,6 +1656,7 @@ public class AttendanceService {
         Map<UUID, List<Attendance>> byEmployee = records.stream()
                 .collect(Collectors.groupingBy(Attendance::getEmployeeUserId));
         Set<UUID> onLeave = employeesOnApprovedLeave(employees, day);
+        Set<UUID> absent = absentEmployees(employees, byEmployee, onLeave, day);
 
         List<AttendanceResponse> rows = new ArrayList<>(employees.size());
         for (Employee employee : employees) {
@@ -1665,12 +1677,34 @@ public class AttendanceService {
                             // Only ever fills a row that would otherwise be blank. An employee with
                             // approved leave who nevertheless punched in has a real attendance
                             // record, and that record is the truth about their day.
-                            .status(onLeave.contains(employee.getUserId()) ? STATUS_ON_LEAVE : null)
+                            .status(onLeave.contains(employee.getUserId()) ? STATUS_ON_LEAVE
+                                    : absent.contains(employee.getUserId()) ? STATUS_ABSENT : null)
                             .build());
         }
         rows.sort(Comparator.comparing(AttendanceResponse::getFullName,
                 Comparator.nullsLast(String::compareToIgnoreCase)));
         return rows;
+    }
+
+    /**
+     * Which of these employees were absent on {@code day}: it was a working day for them (their own weekly
+     * offs, location holidays and leave, from the same {@link WorkingDayService} the statistics use), it is
+     * over in their own timezone, and nothing was recorded. A day still in progress is never an absence.
+     */
+    private Set<UUID> absentEmployees(List<Employee> employees, Map<UUID, List<Attendance>> records, Set<UUID> onLeave,
+                                      LocalDate day) {
+        // now() is the organisation's own clock; an employee's can only be up to a day either side of it.
+        if (day.isAfter(now().toLocalDate())) return Set.of();
+        List<Employee> candidates = employees.stream()
+                .filter(e -> !onLeave.contains(e.getUserId()))
+                .filter(e -> resolveRosterRecord(records.get(e.getUserId()), e, day) == null)
+                .filter(e -> day.isBefore(now(e).toLocalDate()))
+                .toList();
+        if (candidates.isEmpty()) return Set.of();
+        Map<UUID, WorkingDaySchedule> schedules = workingDayService.computeExpectedWorkingDaysBulk(candidates, day, day);
+        return candidates.stream().map(Employee::getUserId)
+                .filter(id -> schedules.containsKey(id) && schedules.get(id).getWorkingDates().contains(day))
+                .collect(Collectors.toSet());
     }
 
     /**

@@ -45,5 +45,12 @@ public interface AttendancePunchRepository extends JpaRepository<AttendancePunch
     // Backs the "Frequent Breaks" negligence panel (ONEHR-107) — pulls every session for a
     // batch of attendance records (already scoped to a manager's team + date range) in one
     // query, grouped/aggregated in the service layer since punches carry no employeeUserId/workDate.
+    // Every session of a set of employees over a date range in one query (overtime calculation).
+    @Query("SELECT p FROM AttendancePunch p WHERE p.attendanceRecordId IN "
+            + "(SELECT a.id FROM Attendance a WHERE a.employeeUserId IN :employeeUserIds AND a.workDate BETWEEN :from AND :to) "
+            + "ORDER BY p.checkInAt ASC")
+    List<AttendancePunch> findForEmployeesBetween(@Param("employeeUserIds") Collection<UUID> employeeUserIds,
+                                                  @Param("from") java.time.LocalDate from, @Param("to") java.time.LocalDate to);
+
     List<AttendancePunch> findByAttendanceRecordIdInOrderByCheckInAtAsc(Collection<UUID> attendanceRecordIds);
 }

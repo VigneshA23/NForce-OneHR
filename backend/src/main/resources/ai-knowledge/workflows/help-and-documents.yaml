@@ -1,0 +1,123 @@
+# My Documents & Policies: uploading documents, policy acknowledgment and announcements.
+#
+# Authored from the current code of: DocumentService, PolicyService, AnnouncementService,
+# DocumentsPage, MyDocumentsSection, AcknowledgeModal and RequiredPolicyGate.
+
+knowledge:
+
+  - knowledgeId: action.documents.upload
+    type: ACTION
+    module: my-documents
+    pageId: my-documents
+    actionId: documents.upload
+    version: 2
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Uploading or replacing your documents
+    synonyms:
+      - upload my id proof
+      - where do I upload documents
+      - submit my certificates
+      - replace a document
+      - my document was rejected
+      - document pending review
+      - withdraw a document
+      - my document has expired
+      - cannot upload a new version
+      - which documents do I need to submit
+      - action needed documents
+    body: |
+      1. Open My Documents & Policies in the sidebar and stay on the My Documents tab.
+      2. Find the document in the list and click Upload.
+      3. Choose the file. PDF, JPG, PNG and Word files are accepted.
+      4. Enter the issue date, and the expiry date if the document needs one. Expiry cannot be earlier than issue.
+      5. Submit.
+
+      The list shows only the documents that apply to your employment type and location. Your organisation sets it. If one is
+      missing, ask HR.
+
+      What the status means
+      - Not Submitted: you still need to upload it.
+      - Pending Review: HR has not checked it yet.
+      - Verified: accepted. Some documents do not need checking and are verified at once.
+      - Rejected: not accepted. The reason is shown. Upload a corrected file.
+      You are notified when HR verifies or rejects a document.
+
+      Replacing a document
+      - Verified or Rejected: click Update and upload the new file. The earlier version is kept in the history.
+      - Pending Review: click Withdraw first, then upload again. Otherwise you see "This document is pending review.
+        Withdraw it before uploading a new version."
+
+      Documents that expire within 30 days are marked as expiring soon. You are also notified 60, 30 and 7 days before a verified
+      document expires. Upload the renewed one with Update.
+
+      You cannot delete a document that HR has already checked. Bank account and ID numbers are changed on My Profile. Uploading a
+      document does not change them.
+
+      Documents are checked by people with approval rights for Documents & Compliance, by default HR Admins and Super Admins.
+      Your manager does not check them.
+
+  - knowledgeId: action.policies.acknowledge
+    type: ACTION
+    module: policies
+    pageId: my-documents
+    actionId: policies.acknowledge
+    version: 1
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Reading and acknowledging a company policy
+    synonyms:
+      - acknowledge a policy
+      - accept company policy
+      - where are the company policies
+      - a policy needs your acknowledgment
+      - why am I asked to accept the policy again
+      - undo my acknowledgment
+      - read the employee handbook
+      - policy popup when I log in
+      - I accepted by mistake
+    body: |
+      1. Open My Documents & Policies and choose the Policies tab.
+      2. Click View on the policy and read it. Open the attachment if there is one.
+      3. Tick the box to say you have read and understood it.
+      4. Click Confirm Acknowledgment.
+
+      If a required policy is waiting, "A policy needs your acknowledgment" can appear when you sign in. Click Review & Acknowledge,
+      or Remind Me Later to continue working. You are asked again next time.
+
+      Why you are asked again
+      - A new version was published. The page says it was updated since your last acknowledgment.
+      - HR reset your acknowledgment.
+
+      You cannot undo an acknowledgment yourself. If you confirmed by mistake, ask HR to reset it.
+
+      Not every policy needs confirming. Some are only for reading.
+
+      You see the policies published to your group. If you expect a policy and cannot find it, contact HR through Help & Guidance.
+
+  - knowledgeId: page.announcements.read
+    type: PAGE
+    module: announcements
+    pageId: my-documents
+    version: 2
+    audience: [EMPLOYEE, MANAGER, HR, ADMIN]
+    title: Reading company announcements
+    synonyms:
+      - company announcements
+      - where are announcements
+      - latest news from HR
+      - I missed an announcement
+      - announcement notifications
+      - company updates
+      - old announcements
+    body: |
+      1. Open My Documents & Policies in the sidebar.
+      2. Choose the Announcements tab.
+      3. Click View to read the whole text.
+
+      You are notified when a new announcement is published for you. You see the announcements meant for everyone and those meant for
+      a role you hold. You can also find one by typing part of its title or text in the search box at the top of the page.
+
+      Announcements are only for reading. You do not acknowledge or answer them.
+
+      An announcement that has disappeared was hidden or deleted by the person who published it.
+
+      By default HR Admins and Super Admins publish announcements. To suggest one, contact HR through Help & Guidance.

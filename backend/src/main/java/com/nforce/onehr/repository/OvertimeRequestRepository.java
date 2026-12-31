@@ -25,4 +25,9 @@ public interface OvertimeRequestRepository extends JpaRepository<OvertimeRequest
     // Backs the "Overtime Requests" report card (ONEHR-109) — a manager's team over a date range.
     List<OvertimeRequest> findByEmployeeUserIdInAndWorkDateBetween(
             Collection<UUID> employeeUserIds, LocalDate from, LocalDate to);
+
+    /** HR Revert: the request row locked for the rest of the transaction. */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("SELECT r FROM OvertimeRequest r WHERE r.id = :id")
+    java.util.Optional<OvertimeRequest> findLockedById(@org.springframework.data.repository.query.Param("id") java.util.UUID id);
 }

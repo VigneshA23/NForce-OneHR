@@ -1,26 +1,29 @@
-import { useEffect, useRef, useState } from 'react';
-import { PersonCell } from '../components/PersonCell';
+import { useEffect, useState } from 'react';
+import { PersonCell, PersonAvatar } from '../components/PersonCell';
 import PageTitleBlock from '../components/PageTitleBlock';
 import DashTile from '../components/DashTile';
 import { createPortal } from 'react-dom';
-import { Plus, X, ChevronDown, User as UserIcon, Users2, ShieldCheck, UserX, Search as SearchIcon, UserPlus, Pencil, KeyRound, Trash2, Power, CheckCircle2, Briefcase, MapPin, Clock, ListChecks } from 'lucide-react';
+import { Plus, User as UserIcon, Users2, ShieldCheck, UserX, Search as SearchIcon, UserCog, X as XIcon, AlertCircle, Building2, Briefcase, MapPin, Lock, Clock3, UserCheck } from 'lucide-react';
 import { KebabMenu } from '../components/KebabMenu';
 import { useAuthStore } from '../store/authStore';
-import { usersApi, employeesApi, type EmployeeRecord, type CreateUserPayload, type UpdateUserPayload, type UpdateJoiningDatePayload, type ResetPasswordResult } from '../api/employees';
-import { orgApi, type ShiftRow } from '../api/org';
-import { onboardingApi } from '../api/onboarding';
+import { usersApi, employeesApi, type EmployeeRecord, type UpdateUserPayload, type ResetPasswordResult } from '../api/employees';
+import { orgApi } from '../api/org';
+import { employeeAssignmentsApi } from '../api/employeeAssignments';
 import { useToast } from '../context/ToastContext';
-import { ShiftFormModal, fmtShiftTime } from './OrgSetupPage';
 import { InactiveEditBanner, InactiveFieldsConfirm } from '../components/EmployeeStatus';
 import { businessTodayIsoDate } from '../utils/businessDate';
+import { CreatableLocationSelect, ShiftSelect } from './user-management/SharedControls';
+import { ROLES, EMPLOYMENT_TYPES, WORK_MODES, fmtEffectiveDate, getShiftOptions, getDepartmentOptions, getDesignationOptions, getLocationOptions, getManagersForRole, type OrgOptions } from './user-management/orgOptionsHelpers';
+import { overlayStyle, modalStyle, inputStyle, labelStyle, ModalHeader, ManagerApprovalWarning } from './user-management/formPrimitives';
+import { EMAIL_PATTERN } from './user-management/wizardLogic';
+import { clearedFields, isLockedOut, organisationError } from './user-management/editLogic';
+import { CreateEmployeeWizard } from './user-management/CreateEmployeeWizard';
 import { hasPermission } from '../lib/permissions';
+import { useCan } from '../lib/access';
+import { categoriesOf, roleCountsOf, roleOptionsOf } from '../lib/roleCategories';
 import ManageUserRolesModal from '../components/ManageUserRolesModal';
 import './userManagementPolish.css';
-
-/** "Sep 16, 2026" from a plain "YYYY-MM-DD" date-input value — for the Effective From helper text. */
-function fmtEffectiveDate(iso: string): string {
-  return new Date(iso + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-}
+import './employeeEdit.css';
 
 /** Today as "YYYY-MM-DD" in the org's business timezone (see businessTodayIsoDate's own doc
  * comment) — matches what a plain <input type="date"> compares against, and matches the
@@ -30,34 +33,15 @@ function todayIso(): string {
   return businessTodayIsoDate();
 }
 
-const ROLES = [
-  { value: 'EMPLOYEE',    label: 'Employee' },
-  { value: 'MANAGER',     label: 'Manager' },
-  { value: 'HR_ADMIN',    label: 'HR Admin' },
-  { value: 'SUPER_ADMIN', label: 'Super Admin' },
-];
-
-const EMPLOYMENT_TYPES = ['FULL_TIME', 'PART_TIME', 'CONTRACT', 'INTERN'];
-const WORK_MODES = ['ONSITE', 'HYBRID', 'REMOTE'];
-
-// Letters (any language), spaces, hyphens, and apostrophes only — blocks emojis, digits,
-// and other symbols while still allowing names like "O'Brien" or "Anne-Marie". Mirrors the
-// backend's CreateUserRequest @Pattern so both sides reject the same inputs.
-const NAME_PATTERN = /^(?=.*\p{L})[\p{L}\s'-]+$/u;
-// Requires a real, letters-only TLD (2+ chars) with nothing after it — rejects domains with
-// no dot (e.g. "a@99999999999") and trailing junk after the TLD (e.g. "a@example.com123").
-// Mirrors the backend's CreateUserRequest @Pattern so both sides reject the same inputs.
-const EMAIL_PATTERN = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
-
 const ROLE_COLOR: Record<string, string> = {
   EMPLOYEE: '#2FB67C', MANAGER: '#4C8DD6', HR_ADMIN: '#E0A93B', SUPER_ADMIN: '#E4373D',
 };
 
-function RoleBadge({ role }: { role: string }) {
-  const c = ROLE_COLOR[role] ?? '#9BA1AC';
+function RoleBadge({ role, name }: { role: string; name?: string }) {
+  const c = ROLE_COLOR[role] ?? '#8B5CF6'; // custom roles use the "custom" accent
   return (
     <span style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '.03em', color: c, background: `${c}1A`, borderRadius: 6, padding: '3px 9px', whiteSpace: 'nowrap' }}>
-      {role.replace(/_/g, ' ')}
+      {name ?? role.replace(/_/g, ' ')}
     </span>
   );
 }
@@ -103,172 +87,7 @@ function RowActionsMenu({ items }: {
   onClose?: () => void;
   items: RowActionItem[];
 }) {
-  return <KebabMenu items={items} />;
-}
-
-interface OrgOptions { businessUnits: any[]; departments: any[]; designations: any[]; locations: any[]; managers: EmployeeRecord[]; shifts: ShiftRow[]; }
-
-const overlayStyle: React.CSSProperties = { position: 'fixed', inset: 0, background: 'rgba(15,17,23,.6)', backdropFilter: 'blur(3px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 500, padding: 16 };
-const modalStyle: React.CSSProperties = { background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 16, width: '94vw', maxWidth: 520, maxHeight: '92vh', overflowY: 'auto', boxShadow: '0 24px 64px rgba(0,0,0,.4)' };
-const inputStyle: React.CSSProperties = { width: '100%', background: 'var(--shell)', border: '1px solid var(--line2)', borderRadius: 9, padding: '10px 12px', color: 'var(--txt)', fontSize: 13, boxSizing: 'border-box', outline: 'none' };
-const labelStyle: React.CSSProperties = { display: 'block', fontSize: 11, fontWeight: 700, color: 'var(--txt-mut)', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '.05em' };
-const primaryBtnStyle: React.CSSProperties = { background: 'linear-gradient(135deg, var(--brand-bright), var(--brand))', color: '#fff', border: 'none', borderRadius: 9, padding: '10px 20px', fontSize: 13, fontWeight: 700, cursor: 'pointer', boxShadow: '0 6px 16px rgba(177,17,22,.25)' };
-const secondaryBtnStyle: React.CSSProperties = { background: 'var(--raised2)', color: 'var(--txt-mut)', border: '1px solid var(--line2)', borderRadius: 9, padding: '10px 18px', fontSize: 13, fontWeight: 600, cursor: 'pointer' };
-
-function headerIcon(title: string): React.ComponentType<{ size?: number }> {
-  if (title.startsWith('Add')) return UserPlus;
-  if (title.startsWith('Edit')) return Pencil;
-  if (title.startsWith('Reset')) return KeyRound;
-  if (title.startsWith('Delete')) return Trash2;
-  if (title.startsWith('Deactivate') || title.startsWith('Activate') || title.startsWith('Reactivate')) return Power;
-  if (title.includes('Created')) return CheckCircle2;
-  return UserIcon;
-}
-
-function ModalHeader({ title, subtitle, onClose }: { title: string; subtitle?: string; onClose: () => void }) {
-  const Icon = headerIcon(title);
-  return (
-    <div className="nf-um-head">
-      <span className="nf-um-head-ico"><Icon size={20} /></span>
-      <div className="nf-um-head-txt">
-        <div className="nf-um-head-title">{title}</div>
-        {subtitle && <div className="nf-um-head-sub">{subtitle}</div>}
-      </div>
-      <button onClick={onClose} className="nf-um-close" aria-label="Close"><X size={16} /></button>
-    </div>
-  );
-}
-
-// Groups related fields under a small uppercase heading, matching the premium
-// section pattern used elsewhere on the User Management page — purely a
-// visual wrapper, no effect on the fields' state, validation, or submission.
-const SECTION_ICONS: Record<string, React.ComponentType<{ size?: number }>> = {
-  'Identity': UserIcon, 'Role & Employment': Briefcase, 'Location & Reporting': MapPin, 'Shift': Clock, 'Onboarding': ListChecks,
-};
-
-function FormSection({ label, columns = 2, children }: { label: string; columns?: 1 | 2; children: React.ReactNode }) {
-  const Icon = SECTION_ICONS[label] ?? UserIcon;
-  return (
-    <div className="nf-um-sec" style={{ gridColumn: '1/-1' }}>
-      <div className="nf-um-sec-hd">
-        <span className="nf-um-sec-ico"><Icon size={15} /></span>
-        <span className="nf-um-sec-title">{label}</span>
-      </div>
-      <div className={columns === 2 ? 'nf-grid-2col-collapse' : undefined} style={{ display: 'grid', gridTemplateColumns: columns === 2 ? '1fr 1fr' : '1fr', gap: 14 }}>
-        {children}
-      </div>
-    </div>
-  );
-}
-
-function Field({ label, span, children }: { label: string; span?: 'full'; children: React.ReactNode }) {
-  return <div style={span === 'full' ? { gridColumn: '1/-1' } : undefined}><label style={labelStyle}>{label}</label>{children}</div>;
-}
-
-// ─── Creatable Location Select ────────────────────────────────────────────────
-interface Location { id: string; name: string; active?: boolean; }
-
-// Picks from existing, already-created Locations only — a new Location needs a Timezone
-// (required, and constrained to a fixed supported set — see OrgService.SUPPORTED_TIMEZONES on
-// the backend), which doesn't fit this inline assignment picker, so location CREATION happens
-// exclusively via Organization Masters → Locations (see OrgSetupPage). `token` is accepted for
-// signature compatibility with call sites, even though this component no longer calls the API.
-function CreatableLocationSelect({ locations, value, onChange, disabled }: { locations: Location[]; value: string | undefined; onChange: (id: string | undefined) => void; token: string; disabled?: boolean }) {
-  const [query, setQuery] = useState('');
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const currentName = value ? (locations.find(l => l.id === value)?.name ?? '') : '';
-  useEffect(() => { if (!open) setQuery(currentName); }, [open, currentName]);
-  useEffect(() => {
-    function out(e: MouseEvent) { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); }
-    document.addEventListener('mousedown', out);
-    return () => document.removeEventListener('mousedown', out);
-  }, []);
-  const filtered = query.trim() ? locations.filter(l => l.name.toLowerCase().includes(query.toLowerCase())) : locations;
-  return (
-    <div ref={ref} style={{ position: 'relative' }}>
-      <div style={{ position: 'relative' }}>
-        <input style={{ ...inputStyle, paddingRight: 32, opacity: disabled ? 0.6 : 1, cursor: disabled ? 'not-allowed' : 'text' }} placeholder="Select a location…"
-          disabled={disabled}
-          value={open ? query : currentName}
-          onFocus={() => { setOpen(true); setQuery(currentName); }}
-          onChange={e => { setQuery(e.target.value); setOpen(true); if (!e.target.value) onChange(undefined); }} />
-        <ChevronDown size={14} style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--txt-dim)', pointerEvents: 'none' }} />
-      </div>
-      {!disabled && open && (
-        <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, marginTop: 4, background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 7, boxShadow: '0 8px 24px rgba(0,0,0,.3)', zIndex: 100, maxHeight: 240, overflowY: 'auto' }}>
-          {filtered.length === 0 && (
-            <div style={{ padding: '10px 14px', fontSize: 13, color: 'var(--txt-dim)' }}>
-              No locations found. Add one under Organization Masters → Locations.
-            </div>
-          )}
-          {filtered.map(l => (
-            <div key={l.id} onMouseDown={() => { onChange(l.id); setOpen(false); }}
-              style={{ padding: '9px 14px', fontSize: 13, color: value === l.id ? 'var(--brand-bright)' : 'var(--txt)', background: value === l.id ? 'rgba(176,17,22,.12)' : 'transparent', cursor: 'pointer' }}
-              onMouseEnter={e => (e.currentTarget.style.background = 'var(--raised)')}
-              onMouseLeave={e => (e.currentTarget.style.background = value === l.id ? 'rgba(176,17,22,.12)' : 'transparent')}>
-              {l.name}
-            </div>
-          ))}
-          <div onMouseDown={() => { onChange(undefined); setQuery(''); setOpen(false); }}
-            style={{ padding: '9px 14px', fontSize: 12, color: 'var(--txt-dim)', borderTop: '1px solid var(--line)', cursor: 'pointer' }}>
-            – Clear - </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-// ─── Shift Select (with inline "+ Add New Shift") ─────────────────────────────
-function ShiftSelect({ shifts, value, onChange, onCreated, token, disabled }: {
-  shifts: ShiftRow[]; value: string | undefined; onChange: (id: string | undefined) => void;
-  onCreated: (shift: ShiftRow) => void; token: string; disabled?: boolean;
-}) {
-  const [open, setOpen] = useState(false);
-  const [showCreate, setShowCreate] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const current = shifts.find(s => s.id === value);
-  useEffect(() => {
-    function out(e: MouseEvent) { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); }
-    document.addEventListener('mousedown', out);
-    return () => document.removeEventListener('mousedown', out);
-  }, []);
-  const label = (s: ShiftRow) => `${s.name} - ${fmtShiftTime(s.startTime)}–${fmtShiftTime(s.endTime)}`;
-  return (
-    <div ref={ref} style={{ position: 'relative' }}>
-      <div style={{ position: 'relative' }} onClick={() => !disabled && setOpen(o => !o)}>
-        <input readOnly disabled={disabled} style={{ ...inputStyle, paddingRight: 32, cursor: disabled ? 'not-allowed' : 'pointer', opacity: disabled ? 0.6 : 1 }} placeholder="Select a shift…"
-          value={current ? label(current) : ''} />
-        <ChevronDown size={14} style={{ position: 'absolute', right: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--txt-dim)', pointerEvents: 'none' }} />
-      </div>
-      {!disabled && open && (
-        <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, marginTop: 4, background: 'var(--panel)', border: '1px solid var(--line)', borderRadius: 7, boxShadow: '0 8px 24px rgba(0,0,0,.3)', zIndex: 100, maxHeight: 220, overflowY: 'auto' }}>
-          <div onMouseDown={() => { onChange(undefined); setOpen(false); }}
-            style={{ padding: '9px 14px', fontSize: 12, color: 'var(--txt-dim)', cursor: 'pointer' }}>
-            – None - </div>
-          {shifts.map(s => (
-            <div key={s.id} onMouseDown={() => { onChange(s.id); setOpen(false); }}
-              style={{ padding: '9px 14px', fontSize: 13, color: value === s.id ? 'var(--brand-bright)' : 'var(--txt)', background: value === s.id ? 'rgba(176,17,22,.12)' : 'transparent', cursor: 'pointer' }}
-              onMouseEnter={e => (e.currentTarget.style.background = 'var(--raised)')}
-              onMouseLeave={e => (e.currentTarget.style.background = value === s.id ? 'rgba(176,17,22,.12)' : 'transparent')}>
-              {label(s)}
-            </div>
-          ))}
-          <div onMouseDown={() => { setShowCreate(true); setOpen(false); }}
-            style={{ padding: '9px 14px', fontSize: 13, color: '#4C8DD6', borderTop: '1px solid var(--line)', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span style={{ fontWeight: 700 }}>+</span> Add New Shift
-          </div>
-        </div>
-      )}
-      {showCreate && (
-        <ShiftFormModal
-          token={token}
-          onClose={() => setShowCreate(false)}
-          onSaved={(saved) => { onCreated(saved); onChange(saved.id); setShowCreate(false); }}
-        />
-      )}
-    </div>
-  );
+  return items.length ? <KebabMenu items={items} /> : null;
 }
 
 // `opts.managers` (the potential-managers list) is fetched once per page load and shared by
@@ -282,444 +101,11 @@ function syncManagerOption(managers: EmployeeRecord[], updated: EmployeeRecord):
     : [...managers, updated];
 }
 
-// Same reasoning/shape as getManagersForRole just below: `shifts` (opts.shifts) is fetched once
-// per page load and shared by Add/Edit — an inactive shift must not be a pickable option for a
-// new or changed assignment, but an employee already on a shift that's since been deactivated
-// must still see their own current assignment rendered (not silently blanked out) when the Edit
-// modal opens. `currentShiftId` is `form.shiftId`, so this is a no-op filter for Add (starts
-// undefined) and only keeps the one already-assigned entry for Edit.
-function getShiftOptions(shifts: ShiftRow[], currentShiftId: string | undefined): ShiftRow[] {
-  return shifts.filter(s => s.active !== false || s.id === currentShiftId);
-}
-
-// Same reasoning/shape as getShiftOptions just above, for the 3 other master-data dropdowns that
-// were still handing out every row (including deactivated ones) unfiltered.
-function getDepartmentOptions(departments: any[], currentId: string | undefined): any[] {
-  return departments.filter(d => d.active !== false || d.id === currentId);
-}
-
-// Designations are department-scoped (V202) — only designations mapped to the selected
-// Department are offered, so a "QA Engineer III" can no longer be picked under Finance. A
-// designation with no departmentId at all predates V202 and isn't scoped to any department yet;
-// it's excluded here as unmapped (same as any other department mismatch) until someone re-saves
-// it in Org Setup with a Department. The currently-assigned designation is always kept, exactly
-// like the active/inactive exception above, so re-saving an employee whose designation was set
-// before this filter existed doesn't silently wipe it off the form.
-function getDesignationOptions(designations: any[], currentId: string | undefined, departmentId: string | undefined): any[] {
-  return designations.filter(d => (d.active !== false || d.id === currentId) && (d.id === currentId || d.departmentId === departmentId));
-}
-
-function getLocationOptions(locations: Location[], currentId: string | undefined): Location[] {
-  return locations.filter(l => l.active !== false || l.id === currentId);
-}
-
-// Deactivated managers are deliberately kept in this list (not filtered out) so an employee
-// already reporting to one still shows that name in the dropdown instead of it silently
-// vanishing — the option is rendered disabled (see the two <option> call sites below) rather
-// than excluded, so it can't be picked for a NEW assignment. A genuinely deleted manager is
-// excluded server-side already (EmployeeService.listPotentialManagers), so nothing to do here
-// for that case.
-//
-// An Employee can report to a Manager or an HR Admin; a Manager can report to an HR Admin or a
-// Super Admin; HR Admin/Super Admin still only report to a Super Admin. HR Admin was previously
-// excluded from every tier even though EmployeeService.listPotentialManagers already treats it
-// as an eligible manager role.
-function getManagersForRole(role: string, managers: EmployeeRecord[]): EmployeeRecord[] {
-  if (role === 'EMPLOYEE') return managers.filter(m => m.role === 'MANAGER' || m.role === 'HR_ADMIN');
-  if (role === 'MANAGER') return managers.filter(m => m.role === 'HR_ADMIN' || m.role === 'SUPER_ADMIN');
-  return managers.filter(m => m.role === 'SUPER_ADMIN');
-}
-
-// ─── Add User Modal ───────────────────────────────────────────────────────────
-function AddModal({ onClose, onCreated, token, opts, setOpts }: {
-  onClose: () => void; onCreated: (e: EmployeeRecord) => void; token: string;
-  // Org-wide reference data (departments/designations/locations/managers/shifts) — fetched ONCE
-  // by the parent UserManagementPage and shared with EditModal, instead of each modal re-fetching
-  // it (including the expensive potential-managers lookup) on every single open. See
-  // UserManagementPage's own orgOptions state/effect for where this actually loads.
-  opts: OrgOptions; setOpts: React.Dispatch<React.SetStateAction<OrgOptions>>;
-}) {
-  const { showToast } = useToast();
-  // effectiveFrom defaults to today (the business rule's own default) — today is a genuinely
-  // valid, final choice, never auto-advanced to "the next working day" or any other date; the
-  // admin can still move it to any future date, but never to the past (enforced both by the
-  // date input's own `min` and, independently, by the backend).
-  // Role/Employment Type/Work Mode/Business Unit/Department/Designation all start unselected
-  // (ONEHR — "Add User Dropdowns Display Default Values Instead of Selection Placeholders"):
-  // none of these should be preselected to a value the admin never actively chose. Employment
-  // Type and Work Mode still fall back to FULL_TIME/ONSITE server-side if left blank (see
-  // UserManagementService#createUser) — that backend default is unchanged, only the UI no longer
-  // shows it as though the admin had picked it.
-  const [form, setForm] = useState<CreateUserPayload>({
-    fullName: '', email: '', role: '', joiningDate: new Date().toISOString().slice(0, 10),
-    effectiveFrom: todayIso(),
-  });
-  const [startOnboarding, setStartOnboarding] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  // Set instead of `error` specifically when the backend rejects the submitted Employee ID as
-  // already taken (EmployeeCodeGenerator#claim's exact conflict message) — rendered as its own
-  // banner with a "Click here" action that fetches a fresh suggestion via the same non-consuming
-  // preview endpoint, without touching any other field or closing this modal.
-  const [employeeCodeConflict, setEmployeeCodeConflict] = useState(false);
-  const [fetchingNewId, setFetchingNewId] = useState(false);
-  const [created, setCreated] = useState<EmployeeRecord | null>(null);
-  const [onboardingOutcome, setOnboardingOutcome] = useState<'started' | 'skipped' | 'failed' | null>(null);
-  const [onboardingError, setOnboardingError] = useState<string | null>(null);
-  const [retryingOnboarding, setRetryingOnboarding] = useState(false);
-  // Auto-populated suggestion only (see employeesApi.previewNextCode) — fetched once on open
-  // and dropped straight into the (editable) Employee ID field below as a starting value. The
-  // admin can freely overwrite it; this fetch never reserves/consumes the ID. Whatever ends up
-  // in the field — untouched or edited — is submitted to the backend verbatim and validated as
-  // the exact requested Employee ID (see handleSubmit below and EmployeeCodeGenerator#claim on
-  // the backend): a stale submission must fail with a clear conflict, never silently resolve to
-  // a different ID.
-  const [previewLoading, setPreviewLoading] = useState(true);
-
-  useEffect(() => {
-    employeesApi.previewNextCode(token)
-      .then(r => setForm(f => ({ ...f, employeeCode: f.employeeCode ?? r.employeeCode })))
-      .catch(() => { /* leave the field blank — the backend auto-assigns one if none is submitted */ })
-      .finally(() => setPreviewLoading(false));
-  }, [token]);
-
-  // No shift is preselected — a shift-less employee is a valid, permanent state (ONEHR-355): the
-  // backend no longer defaults a newly-created employee onto the organization's Default Shift, so
-  // this form must not silently reintroduce that assignment on the admin's behalf either. Default
-  // Shift remains a completely ordinary, pickable option in the dropdown below for an admin who
-  // deliberately wants it.
-
-  // Fetches a fresh suggestion via the same non-consuming preview endpoint used on open, and
-  // drops it straight into the Employee ID field — nothing else in the form is touched, and the
-  // modal stays open. Backs the "Click here" action in the conflict banner below.
-  // Onboarding is started via a separate call from user creation — the account is safe either
-  // way, so a failure here is a soft failure, not a blocker. It's surfaced with a toast and an
-  // explicit error message (rather than only a generic banner) and can be retried in place
-  // without HR having to leave this screen or navigate to the Onboarding page.
-  async function startOnboardingFor(employeeUserId: string, name: string) {
-    setRetryingOnboarding(true);
-    setOnboardingOutcome(null);
-    try {
-      await onboardingApi.start({ employeeUserId }, token);
-      setOnboardingOutcome('started');
-      setOnboardingError(null);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Could not start onboarding';
-      setOnboardingOutcome('failed');
-      setOnboardingError(msg);
-      showToast('error', `Onboarding didn't start for ${name}: ${msg}`);
-    } finally {
-      setRetryingOnboarding(false);
-    }
-  }
-
-  async function handleGetNewId() {
-    setFetchingNewId(true);
-    try {
-      const r = await employeesApi.previewNextCode(token);
-      setForm(f => ({ ...f, employeeCode: r.employeeCode }));
-      setEmployeeCodeConflict(false);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Could not fetch a new Employee ID';
-      showToast('error', msg);
-    } finally {
-      setFetchingNewId(false);
-    }
-  }
-
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    const trimmedName = form.fullName.trim();
-    const rawEmail = form.email;
-    if (!trimmedName || !rawEmail) { setError('Name and email required.'); return; }
-    if (!NAME_PATTERN.test(trimmedName)) { setError("Full name can only contain letters, spaces, hyphens, and apostrophes - no emojis or symbols."); return; }
-    // Deliberately checked against the raw value, not a trimmed one — a leading/trailing
-    // space is rejected outright rather than silently stripped before validating.
-    if (rawEmail !== rawEmail.trim()) { setError('Email must not have leading or trailing spaces.'); return; }
-    if (!EMAIL_PATTERN.test(rawEmail)) { setError('Enter a valid email address with a proper domain (e.g. name@company.com).'); return; }
-    if (!form.role) { setError('Role is required.'); return; }
-    if (!form.locationId) { setError('Location is required - Leave & Holidays depends on it.'); return; }
-    if (!form.departmentId) { setError('Department is required.'); return; }
-    if (!form.designationId) { setError('Designation is required.'); return; }
-    if (form.role !== 'SUPER_ADMIN' && !form.managerId) { setError('Reporting Manager is required for this role.'); return; }
-    // Defense-in-depth: the date input's own `required`/`min` already keep this from happening
-    // through normal use — the backend independently rejects it too regardless.
-    if (form.shiftId && (!form.effectiveFrom || form.effectiveFrom < todayIso())) {
-      setError('Effective From is required and cannot be in the past.');
-      return;
-    }
-    setSubmitting(true); setError(null); setEmployeeCodeConflict(false);
-    // Submit the Employee ID exactly as displayed — untouched or edited — and let the backend
-    // validate that exact value. If it's already taken (e.g. another admin's form showed the
-    // same suggestion and got there first), the backend rejects it outright rather than
-    // silently assigning a different one; see the catch block below.
-    const trimmedCode = (form.employeeCode ?? '').trim();
-    try {
-      const emp = await usersApi.create({ ...form, fullName: trimmedName, email: rawEmail, employeeCode: trimmedCode || undefined }, token);
-      onCreated(emp);
-      showToast('success', `${emp.fullName} created successfully`);
-      // The account is already fully created at this point — show the success screen right away
-      // instead of making the user wait on a second, unrelated request. Starting onboarding is a
-      // genuinely separate concern (its own checklist rows, its own "soft failure is fine, retry
-      // from the Onboarding page" story below) that doesn't need to block navigation; it now runs
-      // in the background and just updates the outcome banner in place once it settles.
-      setCreated(emp);
-      if (startOnboarding) {
-        startOnboardingFor(emp.userId, emp.fullName);
-      } else {
-        setOnboardingOutcome('skipped');
-      }
-    } catch (err) {
-      // The backend rejects a submitted Employee ID that's already in use (or was just taken by
-      // a concurrent request) with this exact message — surfaced as its own banner with a
-      // "Click here" recovery action instead of the generic error text, so the admin doesn't
-      // have to reopen the form (and lose everything else they typed) to get a fresh ID.
-      const msg = err instanceof Error ? err.message : 'Create failed';
-      if (msg === 'Employee ID is unavailable. Please go back and retry.') {
-        setEmployeeCodeConflict(true);
-      } else {
-        setError(msg);
-      }
-      showToast('error', msg);
-    } finally { setSubmitting(false); }
-  }
-
-  if (created) {
-    return (
-      <div style={overlayStyle}>
-        <div className="nf-um-modal" style={modalStyle}>
-          <ModalHeader title="User Created" onClose={onClose} />
-          <div style={{ padding: 24 }}>
-            <div style={{ background: 'rgba(47,182,124,.1)', border: '1px solid rgba(47,182,124,.25)', borderRadius: 8, padding: 16, marginBottom: 16 }}>
-              <div style={{ color: '#2FB67C', fontWeight: 600, marginBottom: 8 }}>Account created successfully</div>
-              <div style={{ fontSize: 13, color: 'var(--txt-mut)', lineHeight: 1.8 }}>
-                <b style={{ color: 'var(--txt)' }}>Name:</b> {created.fullName}<br />
-                <b style={{ color: 'var(--txt)' }}>Email:</b> {created.email}<br />
-                <b style={{ color: 'var(--txt)' }}>Employee ID:</b> {created.employeeCode}<br />
-                <b style={{ color: 'var(--txt)' }}>Role:</b> {created.role}
-              </div>
-            </div>
-            {onboardingOutcome === null && (
-              <div style={{ background: 'var(--raised)', border: '1px solid var(--line)', borderRadius: 8, padding: 14, marginBottom: 16, fontSize: 13, color: 'var(--txt-mut)' }}>
-                Starting onboarding checklist…
-              </div>
-            )}
-            {onboardingOutcome === 'started' && (
-              <div style={{ background: 'rgba(76,141,214,.1)', border: '1px solid rgba(76,141,214,.25)', borderRadius: 8, padding: 14, marginBottom: 16, fontSize: 13, color: '#4C8DD6' }}>
-                Onboarding checklist started - find it under Onboarding → Onboarding Started.
-              </div>
-            )}
-            {onboardingOutcome === 'failed' && (
-              <div style={{ background: 'rgba(224,169,59,.1)', border: '1px solid rgba(224,169,59,.25)', borderRadius: 8, padding: 14, marginBottom: 16, fontSize: 13, color: '#E0A93B' }}>
-                <div>Account created, but starting onboarding didn't go through{onboardingError ? ` (${onboardingError})` : ''}.</div>
-                <button
-                  onClick={() => startOnboardingFor(created.userId, created.fullName)}
-                  disabled={retryingOnboarding}
-                  style={{ marginTop: 8, background: 'none', border: '1px solid #E0A93B', color: '#E0A93B', borderRadius: 6, padding: '5px 12px', fontSize: 12.5, fontWeight: 600, cursor: retryingOnboarding ? 'default' : 'pointer' }}
-                >
-                  {retryingOnboarding ? 'Retrying…' : 'Retry now'}
-                </button>
-                <span style={{ marginLeft: 8 }}>or start it manually from the Onboarding page later.</span>
-              </div>
-            )}
-            {created.tempPassword && (
-              <div style={{ background: 'rgba(228,55,61,.08)', border: '1px solid rgba(228,55,61,.2)', borderRadius: 8, padding: 14 }}>
-                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--risk)', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '.06em' }}>Temp password - share once, store nowhere</div>
-                <code style={{ fontSize: 14, color: 'var(--txt)', fontFamily: 'Inter, sans-serif', userSelect: 'all' }}>{created.tempPassword}</code>
-              </div>
-            )}
-            <button onClick={onClose} style={{ ...primaryBtnStyle, marginTop: 20, width: '100%', padding: '11px 16px', fontSize: 14 }}>Done</button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  const set = (key: keyof CreateUserPayload, val: any) => setForm(f => ({ ...f, [key]: val || undefined }));
-
-  return (
-    <div style={overlayStyle}>
-      <div className="nf-um-modal" style={{ ...modalStyle, maxWidth: 640 }}>
-        <ModalHeader title="Add User" subtitle="Create a new account with role, department, and access details." onClose={onClose} />
-        <form onSubmit={handleSubmit} style={{ padding: 24, display: 'grid', gridTemplateColumns: '1fr', gap: 16 }}>
-          {error && !employeeCodeConflict && <div style={{ gridColumn: '1/-1', color: 'var(--risk)', background: 'rgba(228,55,61,.08)', border: '1px solid rgba(228,55,61,.2)', borderRadius: 8, padding: '10px 14px', fontSize: 13 }}>{error}</div>}
-
-          <FormSection label="Identity">
-          <Field label="Full Name *" span="full"><input style={inputStyle} value={form.fullName} onChange={e => setForm(f => ({ ...f, fullName: e.target.value }))} placeholder="Jane Smith" /></Field>
-          <Field label="Company Email *" span="full"><input type="email" style={inputStyle} value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} placeholder="jane@nforceone.com" /></Field>
-          <Field label="Employee ID">
-            <input
-              style={inputStyle}
-              value={form.employeeCode ?? ''}
-              onChange={e => setForm(f => ({ ...f, employeeCode: e.target.value }))}
-              placeholder={previewLoading ? 'Loading…' : 'e.g. NF-20260007'}
-            />
-            {employeeCodeConflict && (
-              <div style={{ marginTop: 6, color: 'var(--risk)', background: 'rgba(228,55,61,.08)', border: '1px solid rgba(228,55,61,.2)', borderRadius: 6, padding: '10px 14px', fontSize: 13 }}>
-                Employee ID already exists.{' '}
-                <button
-                  type="button"
-                  onClick={handleGetNewId}
-                  disabled={fetchingNewId}
-                  style={{ background: 'none', border: 'none', padding: 0, margin: 0, font: 'inherit', color: 'inherit', textDecoration: 'underline', cursor: fetchingNewId ? 'wait' : 'pointer' }}
-                >
-                  {fetchingNewId ? 'Fetching…' : 'Click here'}
-                </button>
-                {' '}to get a new ID.
-              </div>
-            )}
-          </Field>
-          <Field label="Joining Date *"><input type="date" style={inputStyle} value={form.joiningDate} onChange={e => setForm(f => ({ ...f, joiningDate: e.target.value }))} /></Field>
-          </FormSection>
-
-          <FormSection label="Role & Employment">
-          <Field label="Role *">
-            <select style={inputStyle} value={form.role} onChange={e => {
-              const newRole = e.target.value;
-              const newMgrs = getManagersForRole(newRole, opts.managers);
-              setForm(f => ({
-                ...f, role: newRole,
-                managerId: f.managerId && newMgrs.some(m => m.userId === f.managerId) ? f.managerId : undefined,
-              }));
-            }}>
-              <option value="" disabled>Select Role</option>
-              {ROLES.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
-            </select>
-          </Field>
-          <Field label="Employment Type">
-            <select style={inputStyle} value={form.employmentType ?? ''} onChange={e => set('employmentType', e.target.value)}>
-              <option value="">Select Employment Type</option>
-              {EMPLOYMENT_TYPES.map(t => <option key={t} value={t}>{t.replace('_', ' ')}</option>)}
-            </select>
-          </Field>
-          <Field label="Work Mode">
-            <select style={inputStyle} value={form.workMode ?? ''} onChange={e => set('workMode', e.target.value)}>
-              <option value="">Select Work Mode</option>
-              {WORK_MODES.map(m => <option key={m} value={m}>{m.charAt(0) + m.slice(1).toLowerCase()}</option>)}
-            </select>
-          </Field>
-          <Field label="Business Unit">
-            <select style={inputStyle} value={form.businessUnitId ?? ''} onChange={e => set('businessUnitId', e.target.value)}>
-              <option value="">Select Business Unit</option>{opts.businessUnits.map((b: any) => <option key={b.id} value={b.id}>{b.name}</option>)}
-            </select>
-          </Field>
-          <Field label="Department *">
-            <select style={inputStyle} value={form.departmentId ?? ''} onChange={e => setForm(f => ({ ...f, departmentId: e.target.value || undefined, designationId: undefined }))}>
-              <option value="">Select Department</option>{getDepartmentOptions(opts.departments, form.departmentId).map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}
-            </select>
-          </Field>
-          <Field label="Designation *">
-            <select style={inputStyle} value={form.designationId ?? ''} disabled={!form.departmentId} onChange={e => set('designationId', e.target.value)}>
-              <option value="">{form.departmentId ? 'Select Designation' : 'Select a Department first'}</option>
-              {getDesignationOptions(opts.designations, form.designationId, form.departmentId).map((d: any) => <option key={d.id} value={d.id}>{d.title}</option>)}
-            </select>
-          </Field>
-          </FormSection>
-
-          <FormSection label="Location & Reporting" columns={1}>
-          <div>
-            <Field label="Location *">
-              <CreatableLocationSelect locations={getLocationOptions(opts.locations, form.locationId)} value={form.locationId} onChange={id => setForm(f => ({ ...f, locationId: id }))} token={token} />
-            </Field>
-          </div>
-          <div>
-            {(() => {
-              const noRoleYet = !form.role;
-              const isSA = form.role === 'SUPER_ADMIN';
-              const mgrList = noRoleYet ? [] : getManagersForRole(form.role, opts.managers);
-              const mgrRoleLabel = form.role === 'EMPLOYEE' ? 'Manager or HR Admin'
-                : form.role === 'MANAGER' ? 'HR Admin or Super Admin'
-                : 'Super Admin';
-              return (
-                <Field label={isSA ? 'Reporting Manager' : 'Reporting Manager *'}>
-                  <select style={inputStyle} value={form.managerId ?? ''} disabled={noRoleYet} onChange={e => set('managerId', e.target.value)}>
-                    <option value="">
-                      {noRoleYet ? '– Select a Role first –' : isSA ? '– None (optional) –' : '– Select a Reporting Manager –'}
-                    </option>
-                    {/* Deactivated managers stay in the list (see getManagersForRole) but as a
-                        disabled option, so they can't be picked for a new assignment — they're
-                        only shown to explain an EXISTING selection that already points at one. */}
-                    {mgrList.map((m: any) => (
-                      <option key={m.userId} value={m.userId} disabled={m.active === false}>
-                        {m.fullName} ({m.email}){m.active === false ? ' - Inactive' : ''}
-                      </option>
-                    ))}
-                  </select>
-                  {!noRoleYet && !isSA && mgrList.length === 0 && (
-                    <div style={{ fontSize: 11, color: '#E0A93B', marginTop: 4 }}>
-                      No {mgrRoleLabel} users found - add one first.
-                    </div>
-                  )}
-                </Field>
-              );
-            })()}
-          </div>
-          </FormSection>
-
-          <FormSection label="Shift" columns={1}>
-          <div>
-            <Field label="Shift">
-              <ShiftSelect
-                shifts={getShiftOptions(opts.shifts, form.shiftId)}
-                value={form.shiftId}
-                onChange={id => setForm(f => ({ ...f, shiftId: id }))}
-                onCreated={s => setOpts(o => ({ ...o, shifts: [...o.shifts, s] }))}
-                token={token}
-              />
-            </Field>
-          </div>
-          {form.shiftId && (
-            <div>
-              <Field label="Effective From *">
-                <input
-                  type="date"
-                  style={inputStyle}
-                  value={form.effectiveFrom ?? todayIso()}
-                  min={todayIso()}
-                  required
-                  onChange={e => setForm(f => ({ ...f, effectiveFrom: e.target.value }))}
-                />
-              </Field>
-              {form.effectiveFrom && (
-                <div style={{ fontSize: 11.5, color: 'var(--txt-mut)', marginTop: 5 }}>
-                  This shift will become active for the employee from {fmtEffectiveDate(form.effectiveFrom)}.
-                </div>
-              )}
-            </div>
-          )}
-          </FormSection>
-
-          <FormSection label="Onboarding" columns={1}>
-          <div>
-            <label className="nf-um-check" style={{ display: 'flex', alignItems: 'flex-start', gap: 10, background: 'var(--raised)', border: '1px solid var(--line)', borderRadius: 10, padding: '13px 14px', cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                checked={startOnboarding}
-                onChange={e => setStartOnboarding(e.target.checked)}
-                style={{ marginTop: 2, width: 16, height: 16, flexShrink: 0, accentColor: 'var(--brand)' }}
-              />
-              <span>
-                <span style={{ display: 'block', fontSize: 13, fontWeight: 600, color: 'var(--txt)' }}>Start onboarding for this employee</span>
-                <span style={{ display: 'block', fontSize: 12, color: 'var(--txt-mut)', marginTop: 2 }}>
-                  Creates their pre-boarding, document and setup checklist right away. Leave unchecked to add the account only and start onboarding later.
-                </span>
-              </span>
-            </label>
-          </div>
-          </FormSection>
-
-          <div className="nf-um-foot" style={{ gridColumn: '1/-1', display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
-            <button type="button" onClick={onClose} style={secondaryBtnStyle}>Cancel</button>
-            <button type="submit" disabled={submitting} style={{ ...primaryBtnStyle, cursor: submitting ? 'not-allowed' : 'pointer', opacity: submitting ? 0.7 : 1 }}>{submitting ? 'Creating…' : 'Create User'}</button>
-          </div>
-        </form>
-      </div>
-    </div>
-  );
-}
+// AddModal was replaced by CreateEmployeeWizard — see
+// frontend/src/pages/user-management/CreateEmployeeWizard.tsx (rendered at the call site below).
 
 // ─── Edit Modal ───────────────────────────────────────────────────────────────
-function EditModal({ user, onClose, onUpdated, token, opts, setOpts }: {
+export function EditModal({ user, onClose, onUpdated, token, opts, setOpts }: {
   user: EmployeeRecord; onClose: () => void; onUpdated: (e: EmployeeRecord) => void; token: string;
   // Shared with AddModal — see AddModal's own comment on these two props for why this isn't
   // fetched fresh here.
@@ -746,11 +132,8 @@ function EditModal({ user, onClose, onUpdated, token, opts, setOpts }: {
   const [confirmInactiveEdit, setConfirmInactiveEdit] = useState(false);
   const gatedFieldsLocked = isInactive && !confirmInactiveEdit;
 
-  // Joining date moved in from the old standalone "Update Date of Joining" modal — same
-  // usersApi.updateJoiningDate call and audit-trail note, just triggered from this form instead
-  // of a separate 3-dot menu entry. Kept as its own request (not part of `form`/usersApi.update)
-  // because the backend deliberately keeps it a separate endpoint with its own audit trail —
-  // see UserManagementService.updateJoiningDate.
+  // Kept apart from `form` because it is sent only when changed. It goes in the same request as everything else, so
+  // the whole form is saved or none of it is; the server still gives it its own audit entry with the reason.
   const [joiningDate, setJoiningDate] = useState(user.joiningDate);
   const [joiningDateNote, setJoiningDateNote] = useState('');
 
@@ -768,7 +151,13 @@ function EditModal({ user, onClose, onUpdated, token, opts, setOpts }: {
     // (untrimmed) value is checked rather than silently trimming a leading/trailing space.
     if (rawEmail !== rawEmail.trim()) { setError('Email must not have leading or trailing spaces.'); return; }
     if (!EMAIL_PATTERN.test(rawEmail)) { setError('Enter a valid email address with a proper domain (e.g. name@company.com).'); return; }
-    if (form.role !== 'SUPER_ADMIN' && !form.managerId) { setError('Reporting Manager is required for this role.'); return; }
+    // While these fields are locked (inactive user, box not ticked) they can't be corrected here, so they aren't checked.
+    if (!gatedFieldsLocked) {
+      if (form.role !== 'SUPER_ADMIN' && !form.managerId) { setError('Reporting Manager is required for this role.'); return; }
+      const problem = organisationError(user, form);
+      if (problem) { setError(problem); return; }
+    }
+    if (!joiningDate) { setError('Date of joining is required.'); return; }
     // Defense-in-depth: the date input's own `required`/`min` already keep this from happening
     // through normal use — the backend independently rejects it too regardless. Only enforced
     // when the shift is an actual CHANGE from the employee's current one (see shiftChanged below)
@@ -779,11 +168,10 @@ function EditModal({ user, onClose, onUpdated, token, opts, setOpts }: {
     }
     setSubmitting(true); setError(null);
     try {
-      let updated = await usersApi.update(user.userId, { ...form, confirmInactiveEdit }, token);
-      if (joiningDate !== user.joiningDate) {
-        const payload: UpdateJoiningDatePayload = { newJoiningDate: joiningDate, note: joiningDateNote.trim() || undefined };
-        updated = await usersApi.updateJoiningDate(user.userId, payload, token);
-      }
+      const updated = await usersApi.update(user.userId, {
+        ...form, confirmInactiveEdit, clear: clearedFields(user, form),
+        ...(joiningDate !== user.joiningDate ? { joiningDate, joiningDateNote: joiningDateNote.trim() || undefined } : {}),
+      }, token);
       onUpdated(updated);
       showToast('success', `${updated.fullName} updated successfully`);
       onClose();
@@ -796,98 +184,77 @@ function EditModal({ user, onClose, onUpdated, token, opts, setOpts }: {
 
   const set = (key: keyof UpdateUserPayload, val: any) => setForm(f => ({ ...f, [key]: val || undefined }));
 
-  return (
-    <div style={overlayStyle}>
-      <div className="nf-um-modal" style={{ ...modalStyle, maxWidth: 580 }}>
-        <ModalHeader title={`Edit - ${user.fullName}`} onClose={onClose} />
-        <form onSubmit={handleSubmit} className="nf-grid-2col-collapse" style={{ padding: 24, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-          {error && <div style={{ gridColumn: '1/-1', color: 'var(--risk)', background: 'rgba(228,55,61,.08)', border: '1px solid rgba(228,55,61,.2)', borderRadius: 6, padding: '10px 14px', fontSize: 13 }}>{error}</div>}
-          {isInactive && <InactiveEditBanner />}
-          <div style={{ gridColumn: '1/-1' }}><Field label="Full Name"><input style={inputStyle} value={form.fullName ?? ''} onChange={e => setForm(f => ({ ...f, fullName: e.target.value }))} /></Field></div>
-          <div style={{ gridColumn: '1/-1' }}>
-            <Field label="Company Email">
-              <input type="email" style={inputStyle} value={form.email ?? ''} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} placeholder="jane@nforceone.com" />
-            </Field>
-            {emailChanged && (
-              <div style={{ fontSize: 11, color: '#E0A93B', marginTop: 4 }}>
-                Changing the email signs the user out and sends a notice to the new address with a sign-in link.
-              </div>
-            )}
+  const isSA = form.role === 'SUPER_ADMIN';
+  const mgrList = getManagersForRole(form.role ?? 'EMPLOYEE', opts.managers).filter(m => m.userId !== user.userId);
+  const mgrRoleLabel = (form.role ?? '') === 'EMPLOYEE' ? 'Manager or HR Admin'
+    : form.role === 'MANAGER' ? 'HR Admin or Super Admin'
+    : 'Super Admin';
+
+  return createPortal(
+    <div className="nf-ee-overlay" role="presentation">
+      <div className="nf-ee-modal" role="dialog" aria-modal="true" aria-label={`Edit ${user.fullName}`}>
+        <div className="nf-ee-head">
+          <span className="nf-ee-head-ico"><UserCog size={20} /></span>
+          <div className="nf-ee-head-txt">
+            <div className="nf-ee-title">Edit User</div>
+            <div className="nf-ee-sub">Update account, role, organisation and shift details.</div>
           </div>
-          <Field label="Role">
-            <select style={inputStyle} disabled={gatedFieldsLocked} value={form.role ?? 'EMPLOYEE'} onChange={e => {
-              const newRole = e.target.value;
-              const newMgrs = getManagersForRole(newRole, opts.managers).filter(m => m.userId !== user.userId);
-              setForm(f => ({
-                ...f, role: newRole,
-                managerId: f.managerId && newMgrs.some(m => m.userId === f.managerId) ? f.managerId : undefined,
-              }));
-            }}>
-              {ROLES.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
-            </select>
-          </Field>
-          <Field label="Employment Type">
-            <select style={inputStyle} disabled={gatedFieldsLocked} value={form.employmentType ?? 'FULL_TIME'} onChange={e => set('employmentType', e.target.value)}>
-              {EMPLOYMENT_TYPES.map(t => <option key={t} value={t}>{t.replace('_', ' ')}</option>)}
-            </select>
-          </Field>
-          <Field label="Work Mode">
-            <select style={inputStyle} value={form.workMode ?? 'ONSITE'} onChange={e => set('workMode', e.target.value)}>
-              {WORK_MODES.map(m => <option key={m} value={m}>{m.charAt(0) + m.slice(1).toLowerCase()}</option>)}
-            </select>
-          </Field>
-          <Field label="Business Unit">
-            <select style={inputStyle} value={form.businessUnitId ?? ''} onChange={e => set('businessUnitId', e.target.value)}>
-              <option value="">– None –</option>{opts.businessUnits.map((b: any) => <option key={b.id} value={b.id}>{b.name}</option>)}
-            </select>
-          </Field>
-          <Field label="Department">
-            <select style={inputStyle} disabled={gatedFieldsLocked} value={form.departmentId ?? ''} onChange={e => setForm(f => ({ ...f, departmentId: e.target.value || undefined, designationId: undefined }))}>
-              <option value="">– None –</option>{getDepartmentOptions(opts.departments, form.departmentId).map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}
-            </select>
-          </Field>
-          <Field label="Designation">
-            <select style={inputStyle} disabled={gatedFieldsLocked || !form.departmentId} value={form.designationId ?? ''} onChange={e => set('designationId', e.target.value)}>
-              <option value="">{form.departmentId ? '– None –' : 'Select a Department first'}</option>
-              {getDesignationOptions(opts.designations, form.designationId, form.departmentId).map((d: any) => <option key={d.id} value={d.id}>{d.title}</option>)}
-            </select>
-          </Field>
-          <Field label="Date of Joining">
-            <input type="date" style={inputStyle} value={joiningDate} onChange={e => setJoiningDate(e.target.value)} />
-          </Field>
-          {joiningDate !== user.joiningDate && (
-            <div style={{ gridColumn: '1/-1' }}>
-              <Field label="Reason for date change">
-                <textarea
-                  style={{ ...inputStyle, minHeight: 70, resize: 'vertical', fontFamily: 'inherit' }}
-                  value={joiningDateNote}
-                  onChange={e => setJoiningDateNote(e.target.value)}
-                  placeholder="Reason for changing the date of joining…"
-                />
-              </Field>
+          <button type="button" className="nf-ee-x" onClick={onClose} aria-label="Close"><XIcon size={16} /></button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="nf-ee-form">
+          <div className="nf-ee-body">
+            <div className="nf-ee-who">
+              <PersonAvatar userId={user.userId} name={user.fullName} size={44} />
+              <div className="nf-ee-who-txt">
+                <div className="nf-ee-who-name">{user.fullName}</div>
+                <div className="nf-ee-who-meta">{user.employeeCode} · {user.email}</div>
+              </div>
+              <span className={`nf-ee-pill ${user.active ? 'ok' : 'off'}`}>{user.active ? 'Active' : 'Inactive'}</span>
             </div>
-          )}
-          <div style={{ gridColumn: '1/-1' }}>
-            <Field label="Location">
-              <CreatableLocationSelect locations={getLocationOptions(opts.locations, form.locationId)} value={form.locationId} onChange={id => setForm(f => ({ ...f, locationId: id }))} token={token} disabled />
-              <div style={{ fontSize: 11, color: 'var(--txt-mut)', marginTop: 4 }}>
-                Location changes are currently unavailable when updating an employee. Contact an administrator.
+
+            {error && <div className="nf-ee-error" role="alert"><AlertCircle size={15} /><span>{error}</span></div>}
+            {isInactive && <InactiveEditBanner />}
+
+            <section className="nf-ee-sec">
+              <div className="nf-ee-sec-h"><span className="nf-ee-sec-ico"><UserIcon size={14} /></span>Account</div>
+              <div className="nf-ee-grid">
+                <div className="nf-ee-f full">
+                  <label className="nf-ee-l">Full name</label>
+                  <input className="nf-ee-in" value={form.fullName ?? ''} onChange={e => setForm(f => ({ ...f, fullName: e.target.value }))} />
+                </div>
+                <div className="nf-ee-f full">
+                  <label className="nf-ee-l">Company email</label>
+                  <input type="email" className="nf-ee-in" value={form.email ?? ''} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} placeholder="jane@nforceone.com" />
+                  {emailChanged && (
+                    <div className="nf-ee-hint warn">Changing the email signs the user out and sends a notice to the new address with a sign-in link.</div>
+                  )}
+                </div>
               </div>
-            </Field>
-          </div>
-          <div style={{ gridColumn: '1/-1' }}>
-            {(() => {
-              const isSA = form.role === 'SUPER_ADMIN';
-              const mgrList = getManagersForRole(form.role ?? 'EMPLOYEE', opts.managers).filter(m => m.userId !== user.userId);
-              const mgrRoleLabel = (form.role ?? '') === 'EMPLOYEE' ? 'Manager or HR Admin'
-                : form.role === 'MANAGER' ? 'HR Admin or Super Admin'
-                : 'Super Admin';
-              return (
-                <Field label={isSA ? 'Reporting Manager' : 'Reporting Manager *'}>
-                  <select style={inputStyle} disabled={gatedFieldsLocked} value={form.managerId ?? ''} onChange={e => set('managerId', e.target.value)}>
-                    <option value="">{isSA ? '– None (optional) –' : '– Select a Reporting Manager –'}</option>
+            </section>
+
+            <section className="nf-ee-sec">
+              <div className="nf-ee-sec-h"><span className="nf-ee-sec-ico"><UserCheck size={14} /></span>Role and reporting</div>
+              <div className="nf-ee-grid">
+                <div className="nf-ee-f full">
+                  <label className="nf-ee-l">Role</label>
+                  <select className="nf-ee-in" disabled={gatedFieldsLocked} value={form.role ?? 'EMPLOYEE'} onChange={e => {
+                    const newRole = e.target.value;
+                    const newMgrs = getManagersForRole(newRole, opts.managers).filter(m => m.userId !== user.userId);
+                    setForm(f => ({
+                      ...f, role: newRole,
+                      managerId: f.managerId && newMgrs.some(m => m.userId === f.managerId) ? f.managerId : undefined,
+                    }));
+                  }}>
+                    {ROLES.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
+                  </select>
+                </div>
+                <div className="nf-ee-f full">
+                  <label className="nf-ee-l">{isSA ? 'Reporting manager' : 'Reporting manager *'}</label>
+                  <select className="nf-ee-in" disabled={gatedFieldsLocked} value={form.managerId ?? ''} onChange={e => set('managerId', e.target.value)}>
+                    <option value="">{isSA ? 'None (optional)' : 'Select a Reporting Manager'}</option>
                     {/* Deactivated managers stay in the list (see getManagersForRole) but as a
-                        disabled option, so they can't be picked for a new assignment — they're
+                        disabled option, so they can't be picked for a new assignment. They're
                         only shown to explain an EXISTING selection that already points at one. */}
                     {mgrList.map((m: any) => (
                       <option key={m.userId} value={m.userId} disabled={m.active === false}>
@@ -896,63 +263,131 @@ function EditModal({ user, onClose, onUpdated, token, opts, setOpts }: {
                     ))}
                   </select>
                   {!isSA && mgrList.length === 0 && (
-                    <div style={{ fontSize: 11, color: '#E0A93B', marginTop: 4 }}>
-                      No {mgrRoleLabel} users found - add one first.
-                    </div>
+                    <div className="nf-ee-hint warn">No {mgrRoleLabel} users found - add one first.</div>
                   )}
-                </Field>
-              );
-            })()}
-          </div>
-          <div style={{ gridColumn: '1/-1' }}>
-            <Field label="Shift">
-              <ShiftSelect
-                shifts={getShiftOptions(opts.shifts, form.shiftId)}
-                value={form.shiftId}
-                onChange={id => setForm(f => ({ ...f, shiftId: id }))}
-                onCreated={s => setOpts(o => ({ ...o, shifts: [...o.shifts, s] }))}
-                token={token}
-              />
-            </Field>
-            {shiftChanged && form.shiftId && (
-              <div style={{ marginTop: 10 }}>
-                <Field label="Effective From *">
+                  <ManagerApprovalWarning manager={mgrList.find((m: any) => m.userId === form.managerId)} />
+                </div>
+              </div>
+            </section>
+
+            <section className="nf-ee-sec">
+              <div className="nf-ee-sec-h"><span className="nf-ee-sec-ico"><Building2 size={14} /></span>Organisation</div>
+              <div className="nf-ee-grid">
+                <div className="nf-ee-f">
+                  <label className="nf-ee-l">Business unit</label>
+                  <select className="nf-ee-in" value={form.businessUnitId ?? ''} onChange={e => set('businessUnitId', e.target.value)}>
+                    <option value="">None</option>{opts.businessUnits.map((b: any) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                  </select>
+                </div>
+                <div className="nf-ee-f">
+                  <label className="nf-ee-l">Department</label>
+                  <select className="nf-ee-in" disabled={gatedFieldsLocked} value={form.departmentId ?? ''} onChange={e => setForm(f => ({ ...f, departmentId: e.target.value || undefined, designationId: undefined }))}>
+                    {!user.departmentId && <option value="">None</option>}{getDepartmentOptions(opts.departments, form.departmentId).map((d: any) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                  </select>
+                </div>
+                <div className="nf-ee-f full">
+                  <label className="nf-ee-l">Designation</label>
+                  <select className="nf-ee-in" disabled={gatedFieldsLocked || !form.departmentId} value={form.designationId ?? ''} onChange={e => set('designationId', e.target.value)}>
+                    {!(user.designationId && form.designationId) && (
+                      <option value="">{!form.departmentId ? 'Select a Department first' : user.designationId ? 'Select a Designation' : 'None'}</option>
+                    )}
+                    {getDesignationOptions(opts.designations, form.designationId, form.departmentId).map((d: any) => <option key={d.id} value={d.id}>{d.title}</option>)}
+                  </select>
+                </div>
+              </div>
+            </section>
+
+            <section className="nf-ee-sec">
+              <div className="nf-ee-sec-h"><span className="nf-ee-sec-ico"><Briefcase size={14} /></span>Employment</div>
+              <div className="nf-ee-grid">
+                <div className="nf-ee-f">
+                  <label className="nf-ee-l">Employment type</label>
+                  <select className="nf-ee-in" disabled={gatedFieldsLocked} value={form.employmentType ?? 'FULL_TIME'} onChange={e => set('employmentType', e.target.value)}>
+                    {EMPLOYMENT_TYPES.map(t => <option key={t} value={t}>{t.replace('_', ' ')}</option>)}
+                  </select>
+                </div>
+                <div className="nf-ee-f">
+                  <label className="nf-ee-l">Work mode</label>
+                  <select className="nf-ee-in" value={form.workMode ?? 'ONSITE'} onChange={e => set('workMode', e.target.value)}>
+                    {WORK_MODES.map(m => <option key={m} value={m}>{m.charAt(0) + m.slice(1).toLowerCase()}</option>)}
+                  </select>
+                </div>
+                <div className="nf-ee-f full">
+                  <label className="nf-ee-l">Date of joining</label>
+                  <input type="date" className="nf-ee-in" value={joiningDate} onChange={e => setJoiningDate(e.target.value)} />
+                </div>
+                {joiningDate !== user.joiningDate && (
+                  <div className="nf-ee-f full">
+                    <label className="nf-ee-l">Reason for date change</label>
+                    <textarea
+                      className="nf-ee-in"
+                      value={joiningDateNote}
+                      onChange={e => setJoiningDateNote(e.target.value)}
+                      placeholder="Reason for changing the date of joining…"
+                    />
+                  </div>
+                )}
+              </div>
+            </section>
+
+            <section className="nf-ee-sec">
+              <div className="nf-ee-sec-h"><span className="nf-ee-sec-ico"><Clock3 size={14} /></span>Shift</div>
+              <div className="nf-ee-f">
+                <ShiftSelect
+                  shifts={getShiftOptions(opts.shifts, form.shiftId)}
+                  value={form.shiftId}
+                  onChange={id => setForm(f => ({ ...f, shiftId: id }))}
+                  onCreated={sh => setOpts(o => ({ ...o, shifts: [...o.shifts, sh] }))}
+                  token={token}
+                  allowNone={!user.shiftId}
+                />
+              </div>
+              {shiftChanged && form.shiftId && (
+                <div className="nf-ee-f" style={{ marginTop: 12 }}>
+                  <label className="nf-ee-l">Effective from *</label>
                   <input
                     type="date"
-                    style={inputStyle}
+                    className="nf-ee-in"
                     value={form.shiftEffectiveFrom ?? todayIso()}
                     min={todayIso()}
                     required
                     onChange={e => setForm(f => ({ ...f, shiftEffectiveFrom: e.target.value }))}
                   />
-                </Field>
-                {form.shiftEffectiveFrom && (
-                  <div style={{ fontSize: 11.5, color: 'var(--txt-mut)', marginTop: 5 }}>
-                    This shift will become active for the employee from {fmtEffectiveDate(form.shiftEffectiveFrom)}.
-                  </div>
-                )}
+                  {form.shiftEffectiveFrom && (
+                    <div className="nf-ee-hint">This shift will become active for the employee from {fmtEffectiveDate(form.shiftEffectiveFrom)}.</div>
+                  )}
+                </div>
+              )}
+            </section>
+
+            <section className="nf-ee-sec">
+              <div className="nf-ee-sec-h"><span className="nf-ee-sec-ico"><MapPin size={14} /></span>Location<span className="nf-ee-lock"><Lock size={11} /> Locked</span></div>
+              <div className="nf-ee-f">
+                <CreatableLocationSelect locations={getLocationOptions(opts.locations, form.locationId)} value={form.locationId} onChange={id => setForm(f => ({ ...f, locationId: id }))} token={token} disabled />
+                <div className="nf-ee-hint">
+                  Location changes are currently unavailable when updating an employee. Contact an administrator.
+                </div>
               </div>
+            </section>
+
+            {isInactive && (
+              <InactiveFieldsConfirm checked={confirmInactiveEdit} onChange={setConfirmInactiveEdit} fields="Role, Reporting Manager, Department, Designation, or Employment Type" />
             )}
           </div>
-          {isInactive && (
-            <InactiveFieldsConfirm checked={confirmInactiveEdit} onChange={setConfirmInactiveEdit} fields="Role, Reporting Manager, Department, Designation, or Employment Type" />
-          )}
-          <div className="nf-um-foot" style={{ gridColumn: '1/-1', display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
-            <button type="button" onClick={onClose} style={secondaryBtnStyle}>Cancel</button>
-            <button type="submit" disabled={submitting || gatedFieldsLocked} style={{ ...primaryBtnStyle, cursor: (submitting || gatedFieldsLocked) ? 'not-allowed' : 'pointer', opacity: (submitting || gatedFieldsLocked) ? 0.7 : 1 }}>{submitting ? 'Saving…' : 'Save Changes'}</button>
+
+          <div className="nf-ee-foot">
+            <button type="button" className="nf-ee-cancel" onClick={onClose}>Cancel</button>
+            <button type="submit" className="nf-ee-save" disabled={submitting}>{submitting ? 'Saving…' : 'Save Changes'}</button>
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
-// Date-of-joining update now lives inline in EditModal above (see its joiningDate/joiningDateNote
-// state) instead of this separate modal — same usersApi.updateJoiningDate call, just reached from
-// the "Edit" action instead of its own 3-dot menu entry.
-
 // ─── Reset Password Modal ─────────────────────────────────────────────────────
-function ResetPasswordModal({ user, onClose, token }: { user: EmployeeRecord; onClose: () => void; token: string }) {
+function ResetPasswordModal({ user, onClose, onReset, token }: { user: EmployeeRecord; onClose: () => void; onReset: () => void; token: string }) {
   const { showToast } = useToast();
   const [state, setState] = useState<'confirm' | 'loading' | 'done' | 'error'>('confirm');
   const [result, setResult] = useState<ResetPasswordResult | null>(null);
@@ -964,6 +399,7 @@ function ResetPasswordModal({ user, onClose, token }: { user: EmployeeRecord; on
       const r = await usersApi.resetPassword(user.userId, token);
       setResult(r);
       setState('done');
+      onReset();
       showToast('success', `Password reset for ${user.fullName}`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Reset failed';
@@ -981,7 +417,7 @@ function ResetPasswordModal({ user, onClose, token }: { user: EmployeeRecord; on
           {state === 'confirm' && (
             <>
               <p style={{ fontSize: 13, color: 'var(--txt-mut)', marginBottom: 20 }}>
-                Reset password for <b style={{ color: 'var(--txt)' }}>{user.fullName}</b>? A new temporary password will be generated. The user must change it on next login.
+                Reset password for <b style={{ color: 'var(--txt)' }}>{user.fullName}</b>? A new temporary password will be generated and emailed to the user, who must change it on next login. This also unlocks the account if it is locked.
               </p>
               <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
                 <button onClick={onClose} style={{ background: 'var(--raised2)', color: 'var(--txt-mut)', border: '1px solid var(--line2)', borderRadius: 7, padding: '9px 18px', fontSize: 13, cursor: 'pointer' }}>Cancel</button>
@@ -1002,6 +438,11 @@ function ResetPasswordModal({ user, onClose, token }: { user: EmployeeRecord; on
                 <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--risk)', marginBottom: 6, textTransform: 'uppercase', letterSpacing: '.06em' }}>New temp password - share once, store nowhere</div>
                 <code style={{ fontSize: 15, color: 'var(--txt)', fontFamily: 'Inter, sans-serif', userSelect: 'all' }}>{result.tempPassword}</code>
               </div>
+              <p style={{ fontSize: 12.5, color: 'var(--txt-mut)', margin: '0 0 20px' }}>
+                {result.emailedTo
+                  ? <>Also being emailed to <b style={{ color: 'var(--txt)' }}>{result.emailedTo}</b>.</>
+                  : 'No email was sent (the account is inactive, or has no address that can be used), so pass it on yourself.'}
+              </p>
               <button onClick={onClose} style={{ width: '100%', background: 'var(--brand)', color: '#fff', border: 'none', borderRadius: 7, padding: '10px 16px', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Done</button>
             </>
           )}
@@ -1091,7 +532,7 @@ function DeleteModal({ user, onClose, onDeleted, token }: { user: EmployeeRecord
     try {
       await usersApi.softDelete(user.userId, token);
       onDeleted(user.userId);
-      showToast('success', `${user.fullName} permanently deleted`);
+      showToast('success', `${user.fullName} deleted`);
       onClose();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Delete failed';
@@ -1107,9 +548,9 @@ function DeleteModal({ user, onClose, onDeleted, token }: { user: EmployeeRecord
         <ModalHeader title="Delete User" onClose={onClose} />
         <div style={{ padding: 24 }}>
           <div style={{ background: 'rgba(228,55,61,.08)', border: '1px solid rgba(228,55,61,.25)', borderRadius: 8, padding: 14, marginBottom: 20 }}>
-            <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--risk)', marginBottom: 8 }}>This action is permanent</div>
+            <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--risk)', marginBottom: 8 }}>They lose access at once</div>
             <div style={{ fontSize: 13, color: 'var(--txt-mut)', lineHeight: 1.7 }}>
-              Deleting <b style={{ color: 'var(--txt)' }}>{user.fullName}</b> ({user.email}) will immediately invalidate their session. This cannot be undone.
+              Deleting <b style={{ color: 'var(--txt)' }}>{user.fullName}</b> ({user.email}) signs them out and removes them from the user lists. If it was a mistake, someone with permission to revert employee changes can restore them from Recent changes in Employee Master.
             </div>
           </div>
           <label style={{ ...labelStyle, marginBottom: 6 }}>Type the user's email to confirm</label>
@@ -1128,7 +569,7 @@ function DeleteModal({ user, onClose, onDeleted, token }: { user: EmployeeRecord
           <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
             <button onClick={onClose} style={{ background: 'var(--raised2)', color: 'var(--txt-mut)', border: '1px solid var(--line2)', borderRadius: 7, padding: '9px 18px', fontSize: 13, cursor: 'pointer' }}>Cancel</button>
             <button onClick={confirm} disabled={!match || loading} style={{ background: match ? '#C0392B' : 'var(--raised2)', color: match ? '#fff' : 'var(--txt-dim)', border: `1px solid ${match ? 'transparent' : 'var(--line2)'}`, borderRadius: 7, padding: '9px 20px', fontSize: 13, fontWeight: 600, cursor: !match || loading ? 'not-allowed' : 'pointer', opacity: loading ? 0.7 : 1 }}>
-              {loading ? 'Deleting…' : 'Delete Permanently'}
+              {loading ? 'Deleting…' : 'Delete User'}
             </button>
           </div>
         </div>
@@ -1143,6 +584,8 @@ export default function UserManagementPage() {
   const token = useAuthStore(s => s.token)!;
   const currentUserEmail = useAuthStore(s => s.user?.email)?.toLowerCase();
   const permissions = useAuthStore(s => s.permissions);
+  const can = useCan();
+  const { showToast } = useToast();
   // Manage Roles needs the user's role view (user_roles) and the role list (roles) — see RoleController.
   const canManageRoles = hasPermission(permissions, 'user_roles', 'VIEW', 'ALL') && hasPermission(permissions, 'roles', 'VIEW', 'ALL');
   const [managingRoles, setManagingRoles] = useState<EmployeeRecord | null>(null);
@@ -1153,6 +596,18 @@ export default function UserManagementPage() {
   const [resetting, setResetting] = useState<EmployeeRecord | null>(null);
   const [toggling, setToggling] = useState<EmployeeRecord | null>(null);
   const [deleting, setDeleting] = useState<EmployeeRecord | null>(null);
+  async function unlock(u: EmployeeRecord) {
+    try {
+      await usersApi.unlock(u.userId, token);
+      markUnlocked(u.userId);
+      showToast('success', `${u.fullName}'s account is unlocked. Their password hasn't changed.`);
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'Could not unlock the account');
+    }
+  }
+  function markUnlocked(userId: string) {
+    setUsers(prev => prev.map(x => x.userId === userId ? { ...x, lockedUntil: null } : x));
+  }
   // Which row's RowActionsMenu is open (by userId) — a single value, so only one menu can be
   // open at a time. Purely UI state; has no effect on which actions a row offers.
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
@@ -1184,19 +639,25 @@ export default function UserManagementPage() {
       orgApi.listLocations(token),
       employeesApi.potentialManagers(token),
       orgApi.listShifts(token),
-    ]).then(([bu, d, des, l, m, sh]) => setOrgOptions({ businessUnits: bu, departments: d, designations: des, locations: l, managers: m, shifts: sh }));
+      // Step 3 (Work & Policy Configuration) dropdown data for the employee creation wizard —
+      // same single existing endpoint the My Team bulk-assignment screen already uses, fetched
+      // once here alongside everything else above rather than as a separate wizard-only call.
+      employeeAssignmentsApi.lookups(token),
+    ]).then(([bu, d, des, l, m, sh, lookups]) => setOrgOptions({
+      businessUnits: bu, departments: d, designations: des, locations: l, managers: m, shifts: sh,
+      weeklyOffPolicies: lookups.weeklyOffPolicies, penalisationPolicies: lookups.penalisationPolicies,
+    }));
   }, [token]);
 
   // Derived filter options from real data
   const departments = Array.from(new Set(users.map(u => u.departmentName).filter(Boolean))) as string[];
-  const roles = Array.from(new Set(users.map(u => u.role).filter(Boolean))) as string[];
+  const roleOptions = roleOptionsOf(users);
 
   // Stats
   const total = users.length;
   const active = users.filter(u => u.active).length;
   const inactive = total - active;
-  const roleCounts: Record<string, number> = {};
-  users.forEach(u => { if (u.role) roleCounts[u.role] = (roleCounts[u.role] ?? 0) + 1; });
+  const roleCounts = roleCountsOf(users);
   const activeSuperAdminCount = users.filter(u => u.role === 'SUPER_ADMIN' && u.active).length;
 
   // Filter logic
@@ -1206,7 +667,7 @@ export default function UserManagementPage() {
     if (statusFilter === 'ACTIVE' && !u.active) return false;
     if (statusFilter === 'INACTIVE' && u.active) return false;
     if (deptFilter && u.departmentName !== deptFilter) return false;
-    if (roleFilter && u.role !== roleFilter) return false;
+    if (roleFilter && !categoriesOf(u).some(c => c.code === roleFilter)) return false;
     return true;
   });
 
@@ -1216,11 +677,25 @@ export default function UserManagementPage() {
   // Reset to page 1 when filters change
   useEffect(() => { setPage(1); }, [search, statusFilter, deptFilter, roleFilter]);
 
-  const thStyle: React.CSSProperties = { padding: '13px 16px', textAlign: 'left', fontSize: 11, fontWeight: 700, color: 'var(--txt-mut)', textTransform: 'uppercase', letterSpacing: '.06em', borderBottom: '1px solid var(--line)', whiteSpace: 'nowrap', background: 'var(--raised)' };
+  const thStyle: React.CSSProperties = { padding: '13px 16px', textAlign: 'left', fontSize: 11, fontWeight: 800, color: 'var(--brand)', textTransform: 'uppercase', letterSpacing: '.09em', borderBottom: '1px solid color-mix(in srgb, var(--brand) 22%, var(--line))', whiteSpace: 'nowrap', background: 'color-mix(in srgb, var(--brand) 7%, var(--raised))' };
   const tdStyle: React.CSSProperties = { padding: '13px 16px', fontSize: 13, color: 'var(--txt-mut)', borderBottom: '1px solid var(--line)', verticalAlign: 'middle' };
   const filterSelect: React.CSSProperties = { background: 'var(--raised)', border: '1px solid var(--line2)', borderRadius: 8, padding: '9px 12px', color: 'var(--txt-mut)', fontSize: 12.5, fontWeight: 500, cursor: 'pointer', outline: 'none' };
 
-  const ROLE_LABEL: Record<string, string> = { EMPLOYEE: 'Employee', MANAGER: 'Manager', HR_ADMIN: 'HR Admin', SUPER_ADMIN: 'Super Admin' };
+
+  // Full-page view switch — replaces the whole table/filters body with the Create Employee
+  // wizard, still inside this same /access route (same Shell sidebar/topbar, same Super Admin
+  // route protection). No portal, no overlay: CreateEmployeeWizard renders as plain page content.
+  if (showAdd) {
+    return (
+      <CreateEmployeeWizard
+        token={token}
+        opts={orgOptions}
+        setOpts={setOrgOptions}
+        onClose={() => setShowAdd(false)}
+        onCreated={u => setUsers(prev => [u, ...prev])}
+      />
+    );
+  }
 
   return (
     <div>
@@ -1234,16 +709,18 @@ export default function UserManagementPage() {
           {/* Matches the primary "Add/Create" button used across Organization Masters and Workflow
               Studio (var(--brand) fill, '+' glyph) rather than a one-off gradient + custom icon —
               see hr-ux-audit finding UI-003. */}
+          {can('user_management', 'CREATE') && (
           <button onClick={() => setShowAdd(true)} style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'var(--brand)', color: '#fff', border: 'none', borderRadius: 7, padding: '8px 16px', fontSize: 13, fontWeight: 600, cursor: 'pointer', justifyContent: 'center' }}>
             <Plus size={14} /> Add User
           </button>
+          )}
         </div>
       </div>
 
       {/* Stats tiles */}
       {!loading && (
         <div style={{ marginBottom: 20 }}>
-          <AccessStatTiles total={total} active={active} inactive={inactive} roleSummary={Object.entries(roleCounts).map(([r, c]) => `${c} ${ROLE_LABEL[r] ?? r}`).join(' · ')} />
+          <AccessStatTiles total={total} active={active} inactive={inactive} roleSummary={roleOptions.map(r => `${roleCounts[r.code] ?? 0} ${r.name}`).join(' · ')} />
         </div>
       )}
 
@@ -1269,7 +746,7 @@ export default function UserManagementPage() {
         </select>
         <select value={roleFilter} onChange={e => setRoleFilter(e.target.value)} style={filterSelect}>
           <option value="">All Roles</option>
-          {roles.map(r => <option key={r} value={r}>{ROLE_LABEL[r] ?? r}</option>)}
+          {roleOptions.map(r => <option key={r.code} value={r.code}>{r.name}</option>)}
         </select>
         {(search || statusFilter !== 'ALL' || deptFilter || roleFilter) && (
           <button onClick={() => { setSearch(''); setStatusFilter('ALL'); setDeptFilter(''); setRoleFilter(''); }}
@@ -1316,40 +793,57 @@ export default function UserManagementPage() {
                       </td>
                       <td style={{ ...tdStyle, color: 'var(--txt)' }}>{u.email}</td>
                       <td style={tdStyle}>
-                        <RoleBadge role={u.role} />
                         {(() => {
-                          // Roles beyond the primary one (custom roles, a manager who is also HR…);
-                          // Employee is implied for everyone so it isn't counted.
-                          const extra = (u.roleNames ?? []).filter(n => n !== 'Employee' && n !== ROLE_LABEL[u.role]);
-                          return extra.length > 0 && (
-                            <span title={extra.join(', ')} style={{ marginLeft: 6, fontSize: 10.5, fontWeight: 700, color: 'var(--txt-mut)', background: 'var(--raised2)', borderRadius: 6, padding: '3px 7px', whiteSpace: 'nowrap' }}>
-                              +{extra.length}
+                          // One badge per role list the person is in (never "Employee" alongside an
+                          // administrative or custom role); the first two are shown, the rest as +N.
+                          const cats = categoriesOf(u);
+                          const shown = cats.slice(0, 2);
+                          const rest = cats.slice(2);
+                          return (
+                            <span style={{ display: 'inline-flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}>
+                              {shown.map(c => <RoleBadge key={c.code} role={c.code} name={c.name} />)}
+                              {rest.length > 0 && (
+                                <span title={rest.map(c => c.name).join(', ')} style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--txt-mut)', background: 'var(--raised2)', borderRadius: 6, padding: '3px 7px', whiteSpace: 'nowrap' }}>
+                                  +{rest.length}
+                                </span>
+                              )}
                             </span>
                           );
                         })()}
                       </td>
-                      <td style={tdStyle}>{u.departmentName ?? <span style={{ color: 'var(--txt-dim)' }}>–</span>}</td>
-                      <td style={tdStyle}>{u.currentManager ? u.currentManager.fullName : <span style={{ color: 'var(--txt-dim)' }}>–</span>}</td>
-                      <td style={tdStyle}><StatusBadge active={u.active} /></td>
+                      <td style={tdStyle}>{u.departmentName ?? <span style={{ color: 'var(--txt-dim)' }}>-</span>}</td>
+                      <td style={tdStyle}>{u.currentManager ? u.currentManager.fullName : <span style={{ color: 'var(--txt-dim)' }}>-</span>}</td>
+                      <td style={tdStyle}>
+                        <span style={{ display: 'inline-flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}>
+                          <StatusBadge active={u.active} />
+                          {isLockedOut(u, Date.now()) && (
+                            <span title={`Too many wrong passwords. Unlocks by itself at ${new Date(u.lockedUntil!).toLocaleString()}.`}
+                              style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, fontWeight: 600, color: '#E0A93B', background: 'rgba(224,169,59,.16)', borderRadius: 20, padding: '3px 9px', whiteSpace: 'nowrap' }}>
+                              <Lock size={11} aria-hidden /> Locked
+                            </span>
+                          )}
+                        </span>
+                      </td>
                       <td style={{ ...tdStyle, padding: '8px 12px', width: 44 }}>
                         <RowActionsMenu
                           open={openMenuId === u.userId}
                           onToggle={() => setOpenMenuId(id => id === u.userId ? null : u.userId)}
                           onClose={() => setOpenMenuId(null)}
                           items={[
-                          { label: 'Edit', onClick: () => setEditing(u) },
+                          ...(can('user_management', 'EDIT') ? [{ label: 'Edit', onClick: () => setEditing(u) }] : []),
                           ...(canManageRoles ? [{ label: 'Manage Roles', onClick: () => setManagingRoles(u) }] : []),
-                          { label: 'Reset Password', onClick: () => setResetting(u) },
+                          ...(can('user_management', 'EDIT') ? [{ label: 'Reset Password', onClick: () => setResetting(u) }] : []),
+                          ...(can('user_management', 'EDIT') && isLockedOut(u, Date.now()) ? [{ label: 'Unlock Account', onClick: () => { void unlock(u); } }] : []),
                           // Deactivate is hidden outright for the logged-in Super Admin's own row
                           // and for the last remaining active Super Admin — both are unrecoverable
                           // in-app once a session ends, so there's no "disabled with tooltip"
                           // middle ground here (see setActiveStatus on the backend for the
                           // matching, authoritative check).
-                          ...(u.active && (isSelf || isLastActiveSuperAdmin) ? [] : [
+                          ...(!can('user_management', 'EDIT') || (u.active && (isSelf || isLastActiveSuperAdmin)) ? [] : [
                             { label: u.active ? 'Deactivate' : 'Reactivate', onClick: () => setToggling(u) },
                           ]),
                           // Self-delete carries the exact same lockout risk as self-deactivation.
-                          ...(isSelf ? [] : [
+                          ...(isSelf || !can('user_management', 'DELETE') ? [] : [
                             { label: 'Delete', onClick: () => setDeleting(u), danger: true, dividerBefore: true },
                           ]),
                           ]}
@@ -1398,7 +892,6 @@ export default function UserManagementPage() {
           transformed ancestor is positioned against that ancestor, not the window, which pushed these dialogs under
           the sticky top bar. Same approach DetailDrawer uses on the Attendance page. */}
       {createPortal(<>
-      {showAdd && <AddModal token={token} opts={orgOptions} setOpts={setOrgOptions} onClose={() => setShowAdd(false)} onCreated={u => setUsers(prev => [u, ...prev])} />}
       {editing && <EditModal user={editing} token={token} opts={orgOptions} setOpts={setOrgOptions} onClose={() => setEditing(null)} onUpdated={updated => {
         setUsers(prev => prev.map(u => u.userId === updated.userId ? updated : u));
         setOrgOptions(o => ({ ...o, managers: syncManagerOption(o.managers, updated) }));
@@ -1409,7 +902,7 @@ export default function UserManagementPage() {
           onClose={() => setManagingRoles(null)}
           onSaved={() => { usersApi.list(token).then(setUsers).catch(() => {}); }} />
       )}
-      {resetting && <ResetPasswordModal user={resetting} token={token} onClose={() => setResetting(null)} />}
+      {resetting && <ResetPasswordModal user={resetting} token={token} onClose={() => setResetting(null)} onReset={() => markUnlocked(resetting.userId)} />}
       {toggling && (
         <StatusModal
           user={toggling}

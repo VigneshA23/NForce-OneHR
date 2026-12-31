@@ -36,6 +36,12 @@ public class MistralEmbeddingProvider implements EmbeddingProvider {
      */
     private static final int MAX_BATCH = 32;
 
+    /**
+     * The provider also limits the total text in one request. 32 of the longer knowledge units come to
+     * about 61,000 characters, so the size is capped as well as the count.
+     */
+    private static final int MAX_BATCH_CHARS = 40_000;
+
     private final MistralHttpClient httpClient;
     private final AiProperties properties;
 
@@ -71,9 +77,16 @@ public class MistralEmbeddingProvider implements EmbeddingProvider {
         if (texts == null || texts.isEmpty()) return List.of();
 
         List<float[]> all = new ArrayList<>(texts.size());
-        for (int start = 0; start < texts.size(); start += MAX_BATCH) {
-            List<String> batch = texts.subList(start, Math.min(start + MAX_BATCH, texts.size()));
-            all.addAll(embedOneBatch(batch));
+        int start = 0;
+        while (start < texts.size()) {
+            int end = start + 1; // always at least one, however long it is
+            int chars = texts.get(start).length();
+            while (end < texts.size() && end - start < MAX_BATCH
+                    && chars + texts.get(end).length() <= MAX_BATCH_CHARS) {
+                chars += texts.get(end++).length();
+            }
+            all.addAll(embedOneBatch(texts.subList(start, end)));
+            start = end;
         }
         return all;
     }

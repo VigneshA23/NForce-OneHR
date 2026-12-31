@@ -23,6 +23,14 @@ public class WorkingDaySchedule {
     @Builder.Default
     private Set<LocalDate> workingDates = Set.of();
 
+    /**
+     * Would-be working days left out of {@link #workingDates} only because approved leave covers part of them (a half
+     * day, quarter day or hours) and no leave covers them whole. Every consumer keeps treating them as non-working days;
+     * the No Attendance penalty alone still looks at them, for the part not on leave.
+     */
+    @Builder.Default
+    private Set<LocalDate> partialLeaveDates = Set.of();
+
     public int getExpectedWorkingDays() {
         return workingDates.size();
     }

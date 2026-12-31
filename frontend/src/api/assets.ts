@@ -66,6 +66,8 @@ export interface AssetRequestResponse {
   fulfilledAt: string | null;
   rejectionReason: string | null;
   createdAt: string;
+  /** The signed-in person's own request: someone else decides it. */
+  own?: boolean;
 }
 
 export interface AssetTileEmployee {
@@ -86,6 +88,35 @@ export interface AssetTileHR {
   available: number;
   overdueReturns: number;
   pendingFulfillment: number;
+}
+
+export interface AssetBulkRow {
+  rowNumber: number;
+  assetTag: string;
+  category: string;
+  brand: string | null;
+  model: string | null;
+  serialNumber: string | null;
+  purchaseDate: string | null;
+  purchaseCost: string | null;
+  warrantyExpiry: string | null;
+  condition: string;
+  location: string | null;
+  errors: { column: string; message: string }[];
+}
+
+export interface AssetBulkValidation {
+  totalRows: number;
+  validRows: number;
+  invalidRows: number;
+  rows: AssetBulkRow[];
+}
+
+// Multipart — no Content-Type header, the browser sets the boundary for us.
+function postFile<T>(path: string, file: File, token: string) {
+  const form = new FormData();
+  form.append('file', file);
+  return fetch(`${BASE}${path}`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form }).then(handle<T>);
 }
 
 export const assetsApi = {
@@ -132,6 +163,28 @@ export const assetsApi = {
     warrantyExpiry?: string; condition?: string; locationId?: string;
   }, token: string) =>
     fetch(`${BASE}`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify(payload) }).then(handle<AssetResponse>),
+
+  // Bulk Add (assets:CREATE:ALL)
+  downloadBulkTemplate: async (token: string): Promise<Blob> => {
+    const res = await fetch(`${BASE}/bulk/template`, { headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) return handle<Blob>(res);
+    return res.blob();
+  },
+
+  validateBulk: (file: File, token: string) => postFile<AssetBulkValidation>('/bulk/validate', file, token),
+
+  importBulk: (file: File, token: string) => postFile<{ imported: number; message: string }>('/bulk/import', file, token),
+
+  updateAsset: (assetId: number, payload: {
+    assetTag: string; categoryId: number; brand?: string; model?: string;
+    serialNumber?: string; purchaseDate?: string; purchaseCost?: number;
+    warrantyExpiry?: string; condition?: string; locationId?: string;
+  }, token: string) =>
+    fetch(`${BASE}/${assetId}`, { method: 'PUT', headers: authHeaders(token), body: JSON.stringify(payload) }).then(handle<AssetResponse>),
+
+  /** Back from repair: the asset becomes available again in the given condition (GOOD or FAIR). */
+  completeRepair: (assetId: number, condition: string, token: string) =>
+    fetch(`${BASE}/${assetId}/complete-repair`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify({ condition }) }).then(handle<AssetResponse>),
 
   assignAsset: (assetId: number, employeeUserId: string, token: string) =>
     fetch(`${BASE}/${assetId}/assign`, { method: 'POST', headers: authHeaders(token), body: JSON.stringify({ employeeUserId }) }).then(handle<AssetResponse>),

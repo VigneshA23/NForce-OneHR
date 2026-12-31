@@ -17,6 +17,7 @@ public class OnboardingItemDto {
     private String source;        // "Documents" | "Assets" | null
     private LocalDate dueDate;
     private boolean done;
+    private boolean notApplicable;
     private Instant doneAt;
     private String doneByName;    // "System" for auto items
     private String meta;          // e.g. asset tag, or "2 of 4 required documents verified"

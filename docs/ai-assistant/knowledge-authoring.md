@@ -21,19 +21,21 @@ indexing knowing anything changed.
 ai-knowledge/
   foundations/onehr-overview.yaml     what OneHR is, global rules, the "Access denied" table
   roles/role-definitions.yaml         what each role can do, who approves what
-  modules/overview.yaml               one unit per module, shallow
-  actions/leave.yaml                  deep: steps, validations, outcomes
-  actions/attendance.yaml
-  workflows/requests-and-approvals.yaml
+  modules/overview.yaml               one short pointer per module
+  actions/*.yaml                      steps, validations, outcomes: one file per area
+  workflows/*.yaml                    approvals, requests, help, documents
+  data/live-data.yaml                 what the assistant can read live, and how people ask for it
   pages/registry.yaml                 NOT knowledge — see below
 ```
 
 `pages/registry.yaml` is configuration for navigation and is excluded from knowledge loading.
 
-**Coverage is deliberately uneven.** Attendance, Regularization, WFH, Overtime, Leave, Approvals,
-My Requests, Help Desk, Help & Guidance, Profile and Dashboard are deep, at action level. Everything
-else has a module overview. A shallow answer that points at the right page beats a detailed answer
-that is out of date.
+**Every shipped page has step-level coverage** (since December 2026; see
+[knowledge-audit-2026-12.md](knowledge-audit-2026-12.md)). Keep `modules/overview.yaml` short, or the
+overviews outrank the detailed units.
+
+When a feature changes, change its unit in the same pull request. Take facts from the code, not from
+comments or older knowledge. Write configurable limits as "set by your organisation".
 
 ## The schema
 
@@ -59,8 +61,9 @@ knowledge:
 
 No audience rows in the index means readable by **nobody**. An untagged unit is a build failure with
 a filename, not a unit that quietly becomes visible to everyone. Tag the narrowest set that is
-correct: `module.onboarding` is `[HR]` only, and the evaluation set proves an Employee asking the
-same question retrieves nothing.
+correct: `module.onboarding` is `[HR, ADMIN]`, so an Employee asking the same question gets only what
+onboarding means for them. Audiences know four roles only, so name the needed permission in the text where a
+custom role can hold it.
 
 (Help & Guidance ingestion applies the opposite default — no tags means everyone — because that is
 what `/help` already shows people. Being stricter than the page the article appears on would hide
@@ -125,12 +128,14 @@ sidebar names it differently. Offering "Open My Requests" to an HR Admin would d
 are not about to get.
 
 Mark a Phase 2 module with `placeholder: true`. `NavigationValidator` never emits a placeholder as a
-target, but the model is still told it exists so it can say "that is on the roadmap" — the user can
-see it in their own sidebar, so "that does not exist" would be visibly wrong.
+target, but the model is still told it exists so it can say "that is planned". Placeholders are in
+nobody's sidebar.
 
-`PageRegistryParityTest` parses `frontend/src/lib/nav.config.ts` and fails the build if the registry
-and the real sidebar disagree on keys, labels or which roles have what. No backend code imports that
-file, so nothing else would ever notice them diverging.
+The sidebar is `visibleNavItems()` and `navLabel()` in `frontend/src/lib/access.ts`: it shows every page
+the user's permissions open. The per-role lists in `nav.config.ts` are only a fallback; do not copy them.
+`PageRegistryParityTest` compares the registry with the pages each role's seeded permissions open, and
+`frontend/src/lib/ai/registryLabels.test.ts` compares the labels. `KnowledgeBaseIntegrityTest` fails when a
+shipped page has no unit for a role that has it.
 
 ## Help & Guidance
 
@@ -148,7 +153,8 @@ until someone re-indexes.
 ## After editing
 
 ```bash
-cd backend && mvn test -Dtest='AiEvaluationSetTest,PageRegistryParityTest'   # free, no API calls
+cd backend && mvn test -Dtest='KnowledgeBaseIntegrityTest,AiEvaluationSetTest,PageRegistryParityTest'   # free, no API calls
+cd frontend && npx vitest run src/lib/ai
 ```
 
 Then re-index (see [operations.md](operations.md)) and spot-check the questions your edit affects in

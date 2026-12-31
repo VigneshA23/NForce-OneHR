@@ -382,6 +382,56 @@ class ConfiguredAttendancePolicyEngineTest {
         assertEquals(PolicyDecisionType.APPLY_PENALTY, decision.getType());
     }
 
+    @Test
+    void noAttendance_onAHalfDayLeaveDay_chargesOnlyTheHalfNotOnLeave() {
+        PenalizationPolicyVersion version = baseVersion(1).noAttendanceEnabled(true).naDeductionDays(BigDecimal.ONE).build();
+        when(versionRepository.findVersionsEffectiveAt(date.atStartOfDay())).thenReturn(List.of(version));
+        engine = newEngine();
+
+        PolicyDecision decision = engine.evaluate(baseContext(ExceptionType.NO_ATTENDANCE)
+                .noAttendanceDayShare(new BigDecimal("0.5000")).build());
+
+        assertEquals(PolicyDecisionType.APPLY_PENALTY, decision.getType());
+        assertEquals(new BigDecimal("0.50"), decision.getDeductionDays());
+    }
+
+    @Test
+    void noAttendance_scalesTheConfiguredAmount_roundedToTwoPlaces() {
+        PenalizationPolicyVersion version = baseVersion(1).noAttendanceEnabled(true).naDeductionDays(new BigDecimal("2")).build();
+        when(versionRepository.findVersionsEffectiveAt(date.atStartOfDay())).thenReturn(List.of(version));
+        engine = newEngine();
+
+        // 2 hours of hourly leave on an 8h-45m shift leaves 0.7714 of the day.
+        PolicyDecision decision = engine.evaluate(baseContext(ExceptionType.NO_ATTENDANCE)
+                .noAttendanceDayShare(new BigDecimal("0.7714")).build());
+
+        assertEquals(new BigDecimal("1.54"), decision.getDeductionDays());
+    }
+
+    @Test
+    void noAttendance_whenLeaveCoversTheWholeDay_isExempt() {
+        PenalizationPolicyVersion version = baseVersion(1).noAttendanceEnabled(true).naDeductionDays(BigDecimal.ONE).build();
+        when(versionRepository.findVersionsEffectiveAt(date.atStartOfDay())).thenReturn(List.of(version));
+        engine = newEngine();
+
+        PolicyDecision decision = engine.evaluate(baseContext(ExceptionType.NO_ATTENDANCE)
+                .noAttendanceDayShare(BigDecimal.ZERO).build());
+
+        assertEquals(PolicyDecisionType.EXEMPT, decision.getType());
+    }
+
+    @Test
+    void noAttendance_withNoLeave_chargesTheFullConfiguredAmount() {
+        PenalizationPolicyVersion version = baseVersion(1).noAttendanceEnabled(true).naDeductionDays(BigDecimal.ONE).build();
+        when(versionRepository.findVersionsEffectiveAt(date.atStartOfDay())).thenReturn(List.of(version));
+        engine = newEngine();
+
+        PolicyDecision decision = engine.evaluate(baseContext(ExceptionType.NO_ATTENDANCE)
+                .noAttendanceDayShare(new BigDecimal("1.0000")).build());
+
+        assertEquals(BigDecimal.ONE, decision.getDeductionDays());
+    }
+
     // ── Supported exemption: approved regularization -> EXEMPT ──
     @Test
     void approvedRegularization_returnsExempt() {

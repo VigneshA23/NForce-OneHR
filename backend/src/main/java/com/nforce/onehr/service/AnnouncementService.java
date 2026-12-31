@@ -6,14 +6,19 @@ import com.nforce.onehr.entity.User;
 import com.nforce.onehr.repository.AnnouncementRepository;
 import com.nforce.onehr.repository.UserRepository;
 import com.nforce.onehr.security.EffectivePermissionService;
+import com.nforce.onehr.util.RoleUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
 import java.util.NoSuchElementException;
+import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 @Service
@@ -25,13 +30,23 @@ public class AnnouncementService {
     // isSuperAdmin override: see others' drafts and act on another author's announcement.
     private static final String MANAGE_ANY = "announcements:CONFIGURE:ALL";
 
+    /** The audiences the form offers. EMPLOYEE is everyone, as for policies (PolicyService). */
+    private static final Set<String> AUDIENCE_ROLES = PolicyService.ALL_ROLE_CODES;
+    /** A scheduled announcement missed by more than this (e.g. an old draft) is left for its author to publish. */
+    private static final Duration SCHEDULE_CATCH_UP = Duration.ofDays(2);
+    static final String LINK = "/my-documents?tab=announcements";
+
     private final AnnouncementRepository announcementRepo;
     private final UserRepository userRepo;
     private final EffectivePermissionService effectivePermissionService;
+    private final NotificationService notificationService;
 
+    /** What this person reads on My Documents: published announcements addressed to one of their roles. */
     @Transactional(readOnly = true)
-    public List<AnnouncementResponse> listPublished() {
+    public List<AnnouncementResponse> listPublished(String viewerEmail) {
+        Set<String> viewerRoles = RoleUtils.effectiveRoleCodes(requireUser(viewerEmail).getRoles());
         return announcementRepo.findPublished(Instant.now()).stream()
+                .filter(a -> isForEveryone(a.getAudience()) || audienceRoles(a.getAudience()).stream().anyMatch(viewerRoles::contains))
                 .map(AnnouncementResponse::from)
                 .collect(Collectors.toList());
     }
@@ -49,24 +64,46 @@ public class AnnouncementService {
     @Transactional
     public AnnouncementResponse create(String actorEmail, CreateAnnouncementRequest req) {
         User actor = requireAuthority(actorEmail, "announcements:CREATE:ALL");
+        requireKnownAudience(req.getAudience());
+        if (!req.isPublishNow()) requireFutureSchedule(req.getScheduledFor());
         Announcement a = Announcement.builder()
                 .title(req.getTitle())
                 .body(req.getBody())
                 .audience(req.getAudience() != null ? req.getAudience() : "All Employees")
-                .scheduledFor(req.getScheduledFor())
+                .scheduledFor(req.isPublishNow() ? null : req.getScheduledFor())
                 .publishedAt(req.isPublishNow() ? Instant.now() : null)
                 .createdBy(actor.getId())
                 .build();
-        return AnnouncementResponse.from(announcementRepo.save(a));
+        a = announcementRepo.save(a);
+        if (a.getPublishedAt() != null) notifyAudience(a);
+        return AnnouncementResponse.from(a);
     }
 
     @Transactional
     public AnnouncementResponse publish(String actorEmail, Long id) {
         User actor = requireAuthority(actorEmail, "announcements:EDIT:ALL");
         Announcement a = findOwned(actor, id);
-        a.setPublishedAt(Instant.now());
+        Instant now = Instant.now();
+        boolean first = a.getPublishedAt() == null && announcementRepo.claimPublish(id, now) == 1;
+        a.setPublishedAt(now);
         a.setActive(true);
-        return AnnouncementResponse.from(announcementRepo.save(a));
+        a = announcementRepo.save(a);
+        if (first) notifyAudience(a);
+        return AnnouncementResponse.from(a);
+    }
+
+    /** Ids of the scheduled announcements to publish now (AnnouncementPublishScheduler). */
+    @Transactional(readOnly = true)
+    public List<Long> dueScheduled(Instant now) {
+        return announcementRepo.findDueScheduled(now, now.minus(SCHEDULE_CATCH_UP));
+    }
+
+    /** Publishes one due announcement and tells its audience; false when someone published it first. */
+    @Transactional
+    public boolean publishScheduled(Long id, Instant now) {
+        if (announcementRepo.claimPublish(id, now) != 1) return false;
+        announcementRepo.findById(id).ifPresent(this::notifyAudience);
+        return true;
     }
 
     @Transactional
@@ -75,7 +112,18 @@ public class AnnouncementService {
         Announcement a = findOwned(actor, id);
         if (req.getTitle() != null && !req.getTitle().isBlank()) a.setTitle(req.getTitle());
         if (req.getBody() != null && !req.getBody().isBlank()) a.setBody(req.getBody());
-        if (req.getAudience() != null && !req.getAudience().isBlank()) a.setAudience(req.getAudience());
+        if (req.getAudience() != null && !req.getAudience().isBlank()) {
+            if (!req.getAudience().equals(a.getAudience())) requireKnownAudience(req.getAudience());
+            a.setAudience(req.getAudience());
+        }
+        if (a.getPublishedAt() == null) {
+            if (req.isClearSchedule()) {
+                a.setScheduledFor(null);
+            } else if (req.getScheduledFor() != null && !req.getScheduledFor().equals(a.getScheduledFor())) {
+                requireFutureSchedule(req.getScheduledFor());
+                a.setScheduledFor(req.getScheduledFor());
+            }
+        }
         return AnnouncementResponse.from(announcementRepo.save(a));
     }
 
@@ -100,6 +148,37 @@ public class AnnouncementService {
         User actor = requireAuthority(actorEmail, "announcements:DELETE:ALL");
         Announcement a = findOwned(actor, id);
         announcementRepo.delete(a);
+    }
+
+    // Sent once the announcement is committed, as one batch: the audience can be the whole company.
+    private void notifyAudience(Announcement a) {
+        List<UUID> recipients = isForEveryone(a.getAudience())
+                ? userRepo.findCurrentUserIds()
+                : userRepo.findCurrentUserIdsByRoleCodes(audienceRoles(a.getAudience()));
+        String title = a.getTitle();
+        AuditService.afterCommit(() -> notificationService.sendToAll(recipients, "ANNOUNCEMENT",
+                "New announcement", title, LINK));
+    }
+
+    private static boolean isForEveryone(String audience) {
+        return audience == null || audience.isBlank() || audience.equalsIgnoreCase("ALL")
+                || audience.equalsIgnoreCase("All Employees") || audienceRoles(audience).contains("EMPLOYEE");
+    }
+
+    private static Set<String> audienceRoles(String audience) {
+        return Arrays.stream(audience.split(",")).map(String::trim).collect(Collectors.toSet());
+    }
+
+    private static void requireKnownAudience(String audience) {
+        if (!isForEveryone(audience) && !AUDIENCE_ROLES.containsAll(audienceRoles(audience))) {
+            throw new IllegalArgumentException("Unknown audience: " + audience);
+        }
+    }
+
+    private static void requireFutureSchedule(Instant scheduledFor) {
+        if (scheduledFor != null && !scheduledFor.isAfter(Instant.now())) {
+            throw new IllegalArgumentException("Choose a publishing time in the future");
+        }
     }
 
     private User requireUser(String email) {

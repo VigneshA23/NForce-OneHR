@@ -51,10 +51,17 @@ public class PayrollRun {
 
     @Column(nullable = false, length = 20)
     @Builder.Default
-    private String status = PayrollRunStatus.DRAFT;
+    private String status = PayrollRunStatus.OPEN;
 
     @Column(name = "employee_count", nullable = false)
     private int employeeCount;
+
+    // Bank-details ticket (Keka-walkthrough amendments) — 0 on first generation ("Draft 1" to a
+    // reader), incremented every time generateDraft regenerates an ALREADY-existing run, so the
+    // Pay Register can print which attempt Finance is looking at after a correction.
+    @Column(name = "regenerate_count", nullable = false)
+    @Builder.Default
+    private int regenerateCount = 0;
 
     @Column(name = "total_gross", nullable = false)
     private BigDecimal totalGross;
@@ -74,11 +81,27 @@ public class PayrollRun {
     @Column(name = "disbursed_at")
     private LocalDateTime disbursedAt;
 
+    // PRK-01 — who last ran Process Payroll and when; who locked the run and when.
+    @Column(name = "processed_at")
+    private LocalDateTime processedAt;
+
+    @Column(name = "processed_by")
+    private UUID processedBy;
+
+    @Column(name = "locked_at")
+    private LocalDateTime lockedAt;
+
+    @Column(name = "locked_by")
+    private UUID lockedBy;
+
     @Column(name = "last_rolled_back_at")
     private LocalDateTime lastRolledBackAt;
 
     @Column(name = "last_rollback_reason", columnDefinition = "TEXT")
     private String lastRollbackReason;
+
+    @Column(name = "last_rolled_back_by")
+    private UUID lastRolledBackBy;
 
     // US-C09 — snapshotted at submit() time from whichever ApprovalRule is active for PAYROLL_RUN,
     // same convention as ExpenseClaim.approvalStages: comma-separated role codes, e.g.

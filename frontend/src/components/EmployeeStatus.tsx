@@ -35,17 +35,15 @@ export function InactiveEditBanner({ message }: { message?: string }) {
 
 /**
  * Confirmation gate shown when editing a deactivated employee's record — unchecked by default,
- * so both the fields that imply active employment (manager, department, designation, employment
- * type, role — disabled until checked) AND the Save action itself (disabled until checked) stay
- * locked until HR explicitly confirms the edit is intentional. Fields that don't imply active
- * employment (name, contact info, location, exit details) stay editable regardless, but the save
- * still can't be submitted without this confirmation while the record is inactive.
+ * so the fields that imply active employment (manager, department, designation, employment type,
+ * role) stay locked until HR explicitly confirms the edit is intentional. Everything else (name,
+ * contact info, business unit, joining date) can be edited and saved without it.
  */
 export function InactiveFieldsConfirm({ checked, onChange, fields }: { checked: boolean; onChange: (v: boolean) => void; fields: string }) {
   return (
     <label style={{ gridColumn: '1/-1', display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 12, color: 'var(--txt-mut)', cursor: 'pointer' }}>
       <input type="checkbox" checked={checked} onChange={e => onChange(e.target.checked)} style={{ marginTop: 2, width: 14, height: 14, flexShrink: 0, accentColor: 'var(--brand)' }} />
-      <span>I understand this employee is inactive and want to save these changes. (Required to change {fields}.)</span>
+      <span>I understand this employee is inactive. Unlock {fields} for editing. Other details can be saved without this.</span>
     </label>
   );
 }

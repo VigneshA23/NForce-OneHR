@@ -17,6 +17,9 @@ public interface ApprovalRuleRepository extends JpaRepository<ApprovalRule, UUID
     // unique index guaranteeing there is never more than one of these per requestType.
     Optional<ApprovalRule> findByRequestTypeAndActiveTrue(String requestType);
 
+    /** LV-12: the active LEAVE rules in the order they are tried (lowest priority first, then oldest). */
+    List<ApprovalRule> findByRequestTypeAndActiveTrueOrderByPriorityAscCreatedAtAsc(String requestType);
+
     boolean existsByRequestTypeAndConditionFieldAndOperatorAndConditionValueAndIdNot(
             String requestType, String conditionField, String operator, String conditionValue, UUID excludedId);
 }

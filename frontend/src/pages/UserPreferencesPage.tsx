@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Bell, Check, Info, Monitor, Moon, Palette, Sun, SlidersHorizontal, Accessibility, Mail, Smartphone, Megaphone, CalendarDays, ClipboardCheck, FileText, Contrast, Wind, Keyboard } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -7,28 +7,14 @@ import './userPreferences.css';
 import { useTheme, type ThemeMode } from '../lib/theme';
 import { ACCENT_SWATCHES, useAccentColor, type AccentColor } from '../lib/accentColor';
 import { useAccessibilityPrefs, type FontSize } from '../lib/accessibilityPrefs';
-
-// ── Generic persisted-preference helper (Notifications tab only — see its own note below) ──
-
-function usePersistedBool(key: string, fallback: boolean): [boolean, (v: boolean) => void] {
-  const [value, setValue] = useState<boolean>(() => {
-    try {
-      const v = window.localStorage.getItem(key);
-      return v === null ? fallback : v === 'true';
-    } catch {
-      return fallback;
-    }
-  });
-  function update(next: boolean) {
-    setValue(next);
-    try { window.localStorage.setItem(key, String(next)); } catch { /* best effort */ }
-  }
-  return [value, update];
-}
+import { DENSITIES, useDensity } from '../lib/density';
+import { alertPermission, browserAlertsOn, setBrowserAlerts } from '../lib/browserAlerts';
+import { notificationsApi, type NotificationPreferences } from '../api/notifications';
+import { useAuthStore } from '../store/authStore';
+import { useToast } from '../context/ToastContext';
 
 // ── Field option lists ────────────────────────────────────────────────────────────
 
-const DENSITIES = ['Compact', 'Comfortable', 'Spacious'] as const;
 const FONT_SIZES: readonly FontSize[] = ['Small', 'Default', 'Large'];
 
 const DISPLAY_MODES: { key: ThemeMode; label: string; icon: typeof Sun }[] = [
@@ -62,7 +48,7 @@ function Section({ icon: Icon, title, sub, children }: { icon: LucideIcon; title
   );
 }
 
-function PlaceholderNote({ children }: { children: React.ReactNode }) {
+function Note({ children }: { children: React.ReactNode }) {
   return <p className="nf-up-note"><Info size={14} /><span>{children}</span></p>;
 }
 
@@ -89,13 +75,14 @@ function Segmented<T extends string>({ label, value, options, onChange }: {
   );
 }
 
-function Switch({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
+function Switch({ checked, onChange, label, disabled = false }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
       aria-label={label}
+      disabled={disabled}
       onClick={() => onChange(!checked)}
       className={`nf-up-switch${checked ? ' is-on' : ''}`}
     >
@@ -104,8 +91,8 @@ function Switch({ checked, onChange, label }: { checked: boolean; onChange: (v: 
   );
 }
 
-function ToggleRow({ icon: Icon, label, sub, checked, onChange }: {
-  icon: LucideIcon; label: string; sub?: string; checked: boolean; onChange: (v: boolean) => void;
+function ToggleRow({ icon: Icon, label, sub, checked, onChange, disabled }: {
+  icon: LucideIcon; label: string; sub?: string; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean;
 }) {
   return (
     <div className={`nf-up-row${checked ? ' is-on' : ''}`}>
@@ -114,7 +101,7 @@ function ToggleRow({ icon: Icon, label, sub, checked, onChange }: {
         <div className="nf-up-row-label">{label}</div>
         {sub && <div className="nf-up-row-sub">{sub}</div>}
       </div>
-      <Switch checked={checked} onChange={onChange} label={label} />
+      <Switch checked={checked} onChange={onChange} label={label} disabled={disabled} />
     </div>
   );
 }
@@ -131,27 +118,45 @@ export default function UserPreferencesPage() {
   } = useAccessibilityPrefs();
   const [tab, setTab] = useState<Tab>('Appearance');
 
-  // Appearance
-  const [density, setDensity] = useState<typeof DENSITIES[number]>(() => {
-    try {
-      const v = window.localStorage.getItem('onehr.density');
-      return (DENSITIES as readonly string[]).includes(v ?? '') ? (v as typeof DENSITIES[number]) : 'Comfortable';
-    } catch {
-      return 'Comfortable';
-    }
-  });
-  function handleDensityChange(next: typeof DENSITIES[number]) {
-    setDensity(next);
-    try { window.localStorage.setItem('onehr.density', next); } catch { /* best effort */ }
+  const { density, setDensity } = useDensity();
+
+  // Notifications: kept on the server, which applies them when it creates a notification or an email copy.
+  // Browser alerts are the exception, since both the choice and the permission belong to this browser.
+  const token = useAuthStore(s => s.token)!;
+  const { showToast } = useToast();
+  const [prefs, setPrefs] = useState<NotificationPreferences | null>(null);
+  const [prefsError, setPrefsError] = useState('');
+  const [savingPrefs, setSavingPrefs] = useState(false);
+  const [browserAlerts, setBrowserAlertsState] = useState(browserAlertsOn);
+  const permission = alertPermission();
+
+  useEffect(() => {
+    let live = true;
+    notificationsApi.preferences(token)
+      .then(p => { if (live) { setPrefs(p); setPrefsError(''); } })
+      .catch(e => { if (live) setPrefsError(e instanceof Error ? e.message : 'Could not load your notification settings'); });
+    return () => { live = false; };
+  }, [token]);
+
+  async function changePref(key: keyof NotificationPreferences, value: boolean) {
+    if (!prefs) return;
+    const before = prefs;
+    setPrefs({ ...prefs, [key]: value });
+    setSavingPrefs(true);
+    try { setPrefs(await notificationsApi.savePreferences(token, { ...before, [key]: value })); }
+    catch (e) { setPrefs(before); showToast('error', e instanceof Error ? e.message : 'Could not save the setting'); }
+    finally { setSavingPrefs(false); }
   }
 
-  // Notifications — all placeholders (no backend notification-preferences endpoint exists yet)
-  const [emailNotif, setEmailNotif]           = usePersistedBool('onehr.notif.email', true);
-  const [pushNotif, setPushNotif]             = usePersistedBool('onehr.notif.push', true);
-  const [hrAnnouncements, setHrAnnouncements] = usePersistedBool('onehr.notif.hrAnnouncements', true);
-  const [leaveUpdates, setLeaveUpdates]       = usePersistedBool('onehr.notif.leaveUpdates', true);
-  const [approvalUpdates, setApprovalUpdates] = usePersistedBool('onehr.notif.approvalUpdates', true);
-  const [docReminders, setDocReminders]       = usePersistedBool('onehr.notif.docReminders', true);
+  async function changeBrowserAlerts(on: boolean) {
+    const effective = await setBrowserAlerts(on);
+    setBrowserAlertsState(effective);
+    if (on && !effective) showToast('error', 'Your browser is blocking notifications from this site. Allow them in the browser settings first.');
+  }
+
+  const row = (key: keyof NotificationPreferences) => ({
+    checked: prefs?.[key] ?? true, disabled: !prefs || savingPrefs, onChange: (v: boolean) => { void changePref(key, v); },
+  });
 
   return (
     <div className="nf-up" style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 980 }}>
@@ -208,8 +213,7 @@ export default function UserPreferencesPage() {
               </Section>
 
               <Section icon={SlidersHorizontal} title="Density" sub="How tightly packed lists, tables, and cards should feel.">
-                <Segmented label="Density" value={density} options={DENSITIES} onChange={handleDensityChange} />
-                <PlaceholderNote>Saved, but no page adjusts its spacing based on this yet.</PlaceholderNote>
+                <Segmented label="Density" value={density} options={DENSITIES} onChange={setDensity} />
               </Section>
             </>
           )}
@@ -217,18 +221,19 @@ export default function UserPreferencesPage() {
           {tab === 'Notifications' && (
             <Section icon={Bell} title="Notifications" sub="Choose what NForce OneHR notifies you about.">
               <div className="nf-up-rows">
-                <ToggleRow icon={Mail} label="Email notifications" sub="Receive a copy of your notifications by email" checked={emailNotif} onChange={setEmailNotif} />
-                <ToggleRow icon={Smartphone} label="Push notifications" sub="Browser/device push alerts when the app is in the background" checked={pushNotif} onChange={setPushNotif} />
-                <ToggleRow icon={Megaphone} label="HR announcements" sub="Company-wide announcements and policy updates" checked={hrAnnouncements} onChange={setHrAnnouncements} />
-                <ToggleRow icon={CalendarDays} label="Leave updates" sub="Your leave requests being approved, rejected, or commented on" checked={leaveUpdates} onChange={setLeaveUpdates} />
-                <ToggleRow icon={ClipboardCheck} label="Approval updates" sub="Items in your Approval Center changing status" checked={approvalUpdates} onChange={setApprovalUpdates} />
-                <ToggleRow icon={FileText} label="Document reminders" sub="Pending document uploads or verifications" checked={docReminders} onChange={setDocReminders} />
+                <ToggleRow icon={Mail} label="Email notifications" sub="Email copies of updates the app already shows you, such as leave year-end notices, attendance early warnings and tax reminders" {...row('emailCopies')} />
+                <ToggleRow icon={Smartphone} label="Browser alerts" checked={browserAlerts} disabled={permission === 'unsupported'} onChange={on => { void changeBrowserAlerts(on); }}
+                  sub={permission === 'unsupported' ? 'This browser does not support alerts' : 'Alerts from this browser while OneHR is open in another tab. Set separately on each device'} />
+                <ToggleRow icon={Megaphone} label="HR announcements" sub="Company-wide announcements. Policies you must read always arrive" {...row('hrAnnouncements')} />
+                <ToggleRow icon={CalendarDays} label="Leave updates" sub="Your leave requests being approved or rejected" {...row('leaveUpdates')} />
+                <ToggleRow icon={ClipboardCheck} label="Approval updates" sub="Requests in your Approval Center being withdrawn, cancelled or approved automatically. New requests always arrive" {...row('approvalUpdates')} />
+                <ToggleRow icon={FileText} label="Document reminders" sub="Reminders to upload documents, and documents being verified. Rejected or expiring documents always arrive" {...row('documentReminders')} />
               </div>
-              <PlaceholderNote>
-                These switches are saved but not yet enforced - every notification type above still
-                arrives today regardless of what's toggled off here. Muting a category would need a
-                matching preference on the backend's notification pipeline.
-              </PlaceholderNote>
+              {prefsError && <Note>{prefsError}</Note>}
+              <Note>
+                Messages about your account and security, and anything waiting for you to act, always arrive.
+                Switching something off applies to new notifications; the ones you already have stay.
+              </Note>
             </Section>
           )}
 

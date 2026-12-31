@@ -31,4 +31,9 @@ public interface AssetRequestRepository extends JpaRepository<AssetRequest, Long
     List<AssetRequest> findByStatusInAndEmployeeUserIdIn(List<String> statuses, List<UUID> employeeUserIds);
 
     long countByEmployeeUserIdAndStatus(UUID employeeUserId, String status);
+
+    /** HR Revert: the row locked for the rest of the revert transaction. */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("SELECT x FROM AssetRequest x WHERE x.id = :id")
+    java.util.Optional<AssetRequest> findLockedById(@org.springframework.data.repository.query.Param("id") Long id);
 }

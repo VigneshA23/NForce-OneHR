@@ -69,6 +69,12 @@ public class PayrollLopCalculation {
     @Column(name = "computed_lop_days", nullable = false)
     private BigDecimal computedLopDays;
 
+    // V365: the part of computedLopDays charged for leave debts (leave taken beyond credits that never arrived, marked
+    // loss of pay in the run's review). Not an absence in this cycle, so the leave accrual pause leaves it out.
+    @Column(name = "leave_debt_lop_days", nullable = false)
+    @Builder.Default
+    private BigDecimal leaveDebtLopDays = BigDecimal.ZERO;
+
     // JSON array of ISO dates — no-attendance working days where paid leave balance exists, so
     // auto-LOP wasn't applied; a human (US-C23) must choose deduct-paid-leave / mark-LOP / mark-present.
     @JdbcTypeCode(SqlTypes.JSON)

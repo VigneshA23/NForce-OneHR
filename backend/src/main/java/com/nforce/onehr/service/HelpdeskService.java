@@ -92,8 +92,9 @@ public class HelpdeskService {
 
         auditService.log(employee.getId(), "HELPDESK_TICKET_CREATED", ticket.getId());
 
-        // Active-only: a deactivated HR/Super Admin shouldn't be paged for a brand-new ticket.
-        for (UUID hrUserId : userRepo.findActiveAdminUserIds()) {
+        // Active-only, and permission-driven: whoever holds helpdesk:EDIT:ALL (seeded HR Admin +
+        // Super Admin, or any custom role granted it) is paged — a deactivated agent isn't.
+        for (UUID hrUserId : assignableUserIds()) {
             notificationService.send(hrUserId, "HELPDESK_TICKET_CREATED",
                     "New Help Desk ticket",
                     "Ticket " + ticket.getTicketNumber() + " (" + category.getName() + ") raised by "
@@ -193,7 +194,7 @@ public class HelpdeskService {
                     "New reply on ticket " + ticket.getTicketNumber(), LINK_ADMIN_QUEUE);
         } else {
             // Active-only, same reasoning as createTicket's fan-out above.
-            for (UUID hrUserId : userRepo.findActiveAdminUserIds()) {
+            for (UUID hrUserId : assignableUserIds()) {
                 notificationService.send(hrUserId, "HELPDESK_TICKET_REPLIED",
                         "Employee replied on an unassigned ticket",
                         "New reply on ticket " + ticket.getTicketNumber(), LINK_ADMIN_QUEUE);
@@ -225,6 +226,7 @@ public class HelpdeskService {
             ticket.setResolvedAt(Instant.now());
             ticket.setResolvedBy(actor.getId());
         }
+        if (target == TicketStatus.CLOSED) ticket.setClosedAt(Instant.now());
         ticketRepo.save(ticket);
 
         if (req.getComment() != null && !req.getComment().isBlank()) {
@@ -295,6 +297,7 @@ public class HelpdeskService {
         }
 
         ticket.setStatus(TicketStatus.CLOSED.name());
+        ticket.setClosedAt(Instant.now());
         ticketRepo.save(ticket);
 
         String before = auditSnapshot.toJson(Map.of("status", current.name()));
@@ -340,6 +343,7 @@ public class HelpdeskService {
         ticket.setStatus(TicketStatus.OPEN.name());
         ticket.setResolvedAt(null);
         ticket.setResolvedBy(null);
+        ticket.setClosedAt(null);
         ticket.setSatisfactionRating(null);
         ticket.setSatisfactionComment(null);
         ticket.setSatisfactionSubmittedAt(null);
@@ -368,7 +372,7 @@ public class HelpdeskService {
                     "Ticket reopened",
                     "Ticket " + ticket.getTicketNumber() + " was reopened by the employee", LINK_ADMIN_QUEUE);
         } else {
-            for (UUID hrUserId : userRepo.findActiveAdminUserIds()) {
+            for (UUID hrUserId : assignableUserIds()) {
                 notificationService.send(hrUserId, "HELPDESK_TICKET_REOPENED",
                         "Ticket reopened",
                         "Ticket " + ticket.getTicketNumber() + " was reopened by the employee", LINK_ADMIN_QUEUE);
@@ -378,12 +382,14 @@ public class HelpdeskService {
         return toDetail(ticket, true);
     }
 
-    /** CLOSED, and closed within the window — {@code updatedAt} is effectively "closedAt" here:
-     *  nothing else touches a CLOSED ticket's fields (replies are blocked once CLOSED) until
-     *  this exact method runs, so the last update timestamp IS the moment it was closed. */
+    /** CLOSED, and closed within the window. A ticket closed before closed_at existed falls back to its last update. */
     private boolean canReopen(HelpdeskTicket ticket) {
         if (!TicketStatus.CLOSED.name().equals(ticket.getStatus())) return false;
-        return ticket.getUpdatedAt().isAfter(Instant.now().minus(REOPEN_WINDOW_DAYS, ChronoUnit.DAYS));
+        return closedAt(ticket).isAfter(Instant.now().minus(REOPEN_WINDOW_DAYS, ChronoUnit.DAYS));
+    }
+
+    private static Instant closedAt(HelpdeskTicket ticket) {
+        return ticket.getClosedAt() != null ? ticket.getClosedAt() : ticket.getUpdatedAt();
     }
 
     // ── Satisfaction rating (CLOSED only; owning employee only; once) ────
@@ -407,6 +413,8 @@ public class HelpdeskService {
         ticket.setSatisfactionRating(req.getRating());
         ticket.setSatisfactionComment(req.getComment() != null && !req.getComment().isBlank() ? req.getComment().trim() : null);
         ticket.setSatisfactionSubmittedAt(Instant.now());
+        // Pinned before this save moves updatedAt: rating a ticket must not give more days to reopen it.
+        ticket.setClosedAt(closedAt(ticket));
         ticketRepo.save(ticket);
 
         // Self-submitted feedback, not an operational decision — intentionally not added to
@@ -442,6 +450,32 @@ public class HelpdeskService {
                 "Ticket assigned to you",
                 "Ticket " + ticket.getTicketNumber() + " has been assigned to you", LINK_ADMIN_QUEUE);
 
+        return toDetail(ticket, false);
+    }
+
+    // ── Priority (HR only) ───────────────────────────────────
+
+    /** Every ticket starts at MEDIUM; HR raises or lowers it while it is being worked on. */
+    @Transactional
+    public TicketDetailDto updatePriority(UUID ticketId, String priority, String actorEmail) {
+        User actor = requireAuthority(actorEmail, HELPDESK_EDIT_ALL);
+        HelpdeskTicket ticket = ticketRepo.findById(ticketId)
+                .orElseThrow(() -> new NoSuchElementException("Ticket not found: " + ticketId));
+        TicketPriority target;
+        try {
+            target = TicketPriority.valueOf(priority == null ? "" : priority.trim().toUpperCase(java.util.Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("Priority must be Low, Medium, High or Urgent");
+        }
+        if (TicketStatus.CLOSED.name().equals(ticket.getStatus())) {
+            throw new IllegalStateException("The priority of a closed ticket cannot be changed");
+        }
+        String current = ticket.getPriority();
+        if (target.name().equals(current)) return toDetail(ticket, false);
+        ticket.setPriority(target.name());
+        ticketRepo.save(ticket);
+        auditService.log(actor.getId(), "HELPDESK_TICKET_PRIORITY_CHANGED", ticket.getId(),
+                auditSnapshot.toJson(Map.of("priority", current)), auditSnapshot.toJson(Map.of("priority", target.name())));
         return toDetail(ticket, false);
     }
 
@@ -511,13 +545,15 @@ public class HelpdeskService {
         // Every active user who can be assigned a ticket (same set assignTicket validates against),
         // plus findAdminUserIds' deactivated HR/Super Admins, which this list has always shown
         // (active=false) so tickets still assigned to them stay filterable.
-        Set<UUID> agentIds = new java.util.HashSet<>(assignableUserIds());
+        Set<UUID> assignable = assignableUserIds();
+        Set<UUID> agentIds = new java.util.HashSet<>(assignable);
         agentIds.addAll(userRepo.findAdminUserIds());
         return agentIds.stream()
                 .map(id -> AssignableAgentDto.builder()
                         .userId(id)
                         .name(employeeOrEmailName(id))
                         .active(userRepo.findById(id).map(User::isActive).orElse(false))
+                        .assignable(assignable.contains(id))
                         .build())
                 .sorted((a, b) -> a.getName().compareToIgnoreCase(b.getName()))
                 .collect(Collectors.toList());
@@ -642,8 +678,8 @@ public class HelpdeskService {
         return actor;
     }
 
-    /** Active users who can work (and so be assigned) a ticket — helpdesk:EDIT:ALL, seeded to the
-     *  same HR_ADMIN + SUPER_ADMIN pair findActiveAdminUserIds returns. */
+    /** Active users who can work (be assigned and be paged about) a ticket — helpdesk:EDIT:ALL, seeded
+     *  to HR_ADMIN + SUPER_ADMIN; a custom role granted it qualifies too. */
     private Set<UUID> assignableUserIds() {
         return effectivePermissionService.activeUserIdsWithAuthority("helpdesk", "EDIT", "ALL");
     }

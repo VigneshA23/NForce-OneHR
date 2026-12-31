@@ -47,6 +47,19 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void kudosRefusalSaysWhy_butAnyOtherAccessDenialStaysGeneric() {
+        // Through Spring's own handler choice, so the specific one really wins over the generic one.
+        var resolver = new org.springframework.web.method.annotation.ExceptionHandlerMethodResolver(GlobalExceptionHandler.class);
+        assertEquals("handleKudosNotAllowed", resolver.resolveMethod(new KudosNotAllowedException("why")).getName());
+        assertTrue(!"handleKudosNotAllowed".equals(resolver.resolveMethod(
+                new org.springframework.security.access.AccessDeniedException("internal detail")).getName()));
+
+        ResponseEntity<ApiError> response = handler.handleKudosNotAllowed(new KudosNotAllowedException("You can only appreciate your peers"));
+        assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
+        assertEquals("You can only appreciate your peers", response.getBody().getMessage());
+    }
+
+    @Test
     void genuinelyUnhandledException_stillReturns500WithGenericMessage() {
         ResponseEntity<ApiError> response = handler.handleGeneral(new RuntimeException("boom"));
 

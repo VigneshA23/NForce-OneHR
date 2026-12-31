@@ -57,6 +57,46 @@ public class CreateUserRequest {
 
     private UUID managerId;
 
+    // Probation (V355): an explicit last day of probation (on or after joiningDate), or
+    // noProbation=true for none. Both omitted = the probation policy's default for the
+    // employment type — see ProbationService#applyOnCreate.
+    private LocalDate probationEndDate;
+    private Boolean noProbation;
+
     // Deliberately NO timezone field — see CreateEmployeeRequest's identical comment. locationId
     // above (mandatory here) is the only timezone-relevant input.
+
+    // ONEHR — four-step employee creation wizard, Step 1 (Basic Information). All optional: these
+    // map straight onto the same nullable Employee columns ProfileService/My Profile already
+    // read/write (see Employee entity + ProfileService#updateProfile) — reused, not duplicated.
+    // Deliberately NOT fed back into fullName above: fullName stays exactly as submitted, its own
+    // independent required field, to avoid changing any existing auth/display/search behavior
+    // that already depends on it.
+    private String firstName;
+    private String middleName;
+    private String lastName;
+    private LocalDate dateOfBirth;
+    private String gender;
+    private String maritalStatus;
+    private String phone;
+    private String personalEmail;
+    private String emergencyContactName;
+    private String emergencyContactPhone;
+    private String emergencyContactRelationship;
+
+    // Step 3 (Work & Policy Configuration) — Weekly-Off and Attendance (Penalisation) Policy.
+    // Both optional, both mirror shiftId/effectiveFrom's existing contract: an effective date is
+    // required whenever the corresponding policy id is chosen, never silently defaulted, and
+    // validated in UserManagementService#createUser (not here) since it's conditional rather than
+    // always-mandatory.
+    private UUID weeklyOffPolicyId;
+    private LocalDate weeklyOffEffectiveFrom;
+    private UUID penalisationPolicyId;
+    private LocalDate penalisationEffectiveFrom;
+
+    // High-risk confirmation (V346): when the role picked here gains or removes Super Admin, or HIGH-sensitivity /
+    // Account-Owner-fenced permissions, the request must carry confirmHighRisk=true and a reason (else 428).
+    @jakarta.validation.constraints.Size(max = 500)
+    private String reason;
+    private Boolean confirmHighRisk;
 }

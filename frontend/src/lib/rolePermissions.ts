@@ -7,7 +7,7 @@ export type GrantMap = Record<string, string>;
 
 export const ACTION_LABEL: Record<string, string> = {
   VIEW: 'View', CREATE: 'Create', EDIT: 'Edit', DELETE: 'Delete',
-  APPROVE: 'Approve', REVERT: 'Revert', EXPORT: 'Export', CONFIGURE: 'Configure',
+  APPROVE: 'Approve', REVERT: 'Revert', EXPORT: 'Export', CONFIGURE: 'Configure', ADJUST: 'Adjust',
 };
 
 export const SCOPE_LABEL: Record<string, string> = {
@@ -43,9 +43,20 @@ export function toGrants(map: GrantMap, catalogue: CatalogueModule[]): Grant[] {
 }
 
 /** The scopes this administrator may grant for module:action — only what they hold themselves
- *  (mirrors the server's privilege ceiling, which is the real check). */
+ *  (mirrors the server's privilege ceiling, which is the real check). A permission an Account Owner has
+ *  fenced (V346) follows a different rule: only what an active delegation grant covers, held or not. */
 export function grantableScopes(mine: MyPermissionsResponse | null | undefined, module: string, action: string): string[] {
+  if (isFenced(mine, module, action)) {
+    const delegated = mine?.delegablePermissions?.[grantKey(module, action)];
+    const widest = delegated ? OFFERED_SCOPES.indexOf(delegated) : -1;
+    return widest < 0 ? [] : OFFERED_SCOPES.slice(0, widest + 1);
+  }
   return OFFERED_SCOPES.filter((s) => hasPermission(mine, module, action, s));
+}
+
+/** True when an Account Owner fence governs module:action — assigning it then needs a delegation grant. */
+export function isFenced(mine: MyPermissionsResponse | null | undefined, module: string, action: string): boolean {
+  return !!mine?.fencedPermissions?.includes(grantKey(module, action));
 }
 
 export type CategoryState = 'none' | 'some' | 'all';

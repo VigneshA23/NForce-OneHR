@@ -10,9 +10,11 @@ import { assetsExpensesView } from '../../../lib/permissions';
 import { panelStyle, thStyle, tdStyle, StatusBadge, fmtDate, fmtCurrency, EmptyRow, Modal } from '../../assets/shared';
 import { useEmployeeAssetsData } from '../../assets/useEmployeeAssetsData';
 import { RequestAssetModal } from '../../assets/RequestAssetModal';
+import { WithdrawRequestDialog } from '../../assets/WithdrawRequestDialog';
 import { ManagerView, HRView, SubmitExpenseModal } from '../../AssetsExpensesPage';
 import { SectionHeader } from '../shared';
-import { TabBar } from '../../../components/TabBar';
+import { ChipGroup, TabBar } from '../../../components/TabBar';
+import { canWithdrawAssetRequest } from '../../../lib/assetsExpenses';
 
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -77,7 +79,8 @@ function RequestTrackingModal({ request, onClose }: { request: AssetRequestRespo
 /**
  * Role-aware entry point: mirrors the standalone Assets & Expenses page's own role branch
  * (AssetsExpensesPage.tsx), reusing its exported Manager/HR views as-is so My Profile always
- * shows the same sections a role is entitled to see there. The Employee case keeps this tab's
+ * shows the same sections a role is entitled to see there, next to the person's own items (shown
+ * first: this is their profile). The Employee case keeps this tab's
  * own layout/actions (Withdraw, View Details, Track Fulfillment, Request Replacement) since the
  * standalone EmployeeView doesn't offer them — only the missing "My Expense Claims" section is
  * added below, reusing the same expensesApi + SubmitExpenseModal used by that view.
@@ -86,9 +89,21 @@ export function AssetsTab({ token }: { token: string }) {
   const user = useAuthStore(s => s.user);
   const view = assetsExpensesView(useAuthStore(s => s.permissions), user?.role);
 
-  if (view === 'manager') return <ManagerView token={token} hideTiles />;
-  if (view === 'hr') return <HRView token={token} hideTiles />;
-  return <EmployeeAssetsTab token={token} />;
+  const [scope, setScope] = useState<'mine' | 'others'>('mine');
+
+  if (view === 'employee') return <EmployeeAssetsTab token={token} />;
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <ChipGroup
+        ariaLabel="Whose assets and expenses"
+        options={[{ key: 'mine', label: 'My Own' }, { key: 'others', label: view === 'hr' ? 'Company' : 'My Team' }]}
+        value={scope}
+        onChange={setScope}
+      />
+      {scope === 'mine' ? <EmployeeAssetsTab token={token} />
+        : view === 'hr' ? <HRView token={token} hideTiles /> : <ManagerView token={token} hideTiles />}
+    </div>
+  );
 }
 
 function EmployeeAssetsTab({ token }: { token: string }) {
@@ -99,7 +114,7 @@ function EmployeeAssetsTab({ token }: { token: string }) {
   const [trackingRequest, setTrackingRequest] = useState<AssetRequestResponse | null>(null);
   const [replacementFor, setReplacementFor] = useState<AssetAssignmentResponse | null>(null);
   const [showRequestModal, setShowRequestModal] = useState(false);
-  const [withdrawing, setWithdrawing] = useState<number | null>(null);
+  const [withdrawTarget, setWithdrawTarget] = useState<AssetRequestResponse | null>(null);
 
   const [claims, setClaims] = useState<ExpenseClaimResponse[]>([]);
   const [expCategories, setExpCategories] = useState<ExpenseCategory[]>([]);
@@ -124,15 +139,12 @@ function EmployeeAssetsTab({ token }: { token: string }) {
   const claimStatusOptions = Array.from(new Set(claims.map(c => c.status)));
 
   async function handleWithdraw(id: number) {
-    setWithdrawing(id);
     try {
       const updated = await assetsApi.withdrawRequest(id, token);
       setRequests(prev => prev.map(r => r.id === updated.id ? updated : r));
       showToast('success', 'Request withdrawn');
     } catch (e) {
       showToast('error', e instanceof Error ? e.message : 'Withdraw failed');
-    } finally {
-      setWithdrawing(null);
     }
   }
 
@@ -211,9 +223,9 @@ function EmployeeAssetsTab({ token }: { token: string }) {
                       <KebabMenu items={[
                         { label: 'View', onClick: () => setTrackingRequest(r) },
                         { label: 'Track Fulfillment', onClick: () => setTrackingRequest(r) },
-                        ...(r.status === 'PENDING' ? [{
-                          label: withdrawing === r.id ? 'Withdrawing…' : 'Withdraw',
-                          onClick: () => handleWithdraw(r.id),
+                        ...(canWithdrawAssetRequest(r.status) ? [{
+                          label: 'Withdraw',
+                          onClick: () => setWithdrawTarget(r),
                           danger: true,
                           dividerBefore: true,
                         }] : []),
@@ -282,6 +294,13 @@ function EmployeeAssetsTab({ token }: { token: string }) {
 
       {viewingAsset && <AssetDetailsModal asset={viewingAsset} onClose={() => setViewingAsset(null)} />}
       {trackingRequest && <RequestTrackingModal request={trackingRequest} onClose={() => setTrackingRequest(null)} />}
+      {withdrawTarget && (
+        <WithdrawRequestDialog
+          request={withdrawTarget}
+          onConfirm={() => handleWithdraw(withdrawTarget.id)}
+          onClose={() => setWithdrawTarget(null)}
+        />
+      )}
       {replacementFor && (
         <RequestAssetModal
           categories={categories}
@@ -297,7 +316,7 @@ function EmployeeAssetsTab({ token }: { token: string }) {
           categories={categories}
           token={token}
           onClose={() => setShowRequestModal(false)}
-          onCreated={() => { reload(); showToast('success', 'Asset request submitted - pending manager approval'); }}
+          onCreated={() => { reload(); showToast('success', 'Asset request submitted for approval'); }}
         />
       )}
       {showExpModal && (

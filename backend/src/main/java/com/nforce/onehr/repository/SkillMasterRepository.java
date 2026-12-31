@@ -15,6 +15,9 @@ public interface SkillMasterRepository extends JpaRepository<SkillMaster, UUID> 
     // ordinary equality lookup from the JPA side.
     Optional<SkillMaster> findByName(String name);
 
+    /** Case-insensitive in the query itself, for callers that must not depend on how the parameter is typed. */
+    Optional<SkillMaster> findFirstByNameIgnoreCase(String name);
+
     List<SkillMaster> findByActiveTrueOrderByNameAsc();
 
     List<SkillMaster> findAllByOrderByNameAsc();

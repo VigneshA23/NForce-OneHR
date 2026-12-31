@@ -74,6 +74,19 @@ class NavigationValidatorTest {
             assertThat(action.get().getLabel()).isEqualTo("User Management");
         }
 
+        /** The sidebar shows a Super Admin every page their permissions open, not a preset list. */
+        @Test
+        void superAdminCanBeSentToEveryPageTheirPermissionsOpen() {
+            var superAdmin = contextFor(ShellRole.SUPER_ADMIN, AudienceBucket.ADMIN, AudienceBucket.EMPLOYEE);
+
+            for (String page : Set.of("my-team", "exceptions", "employees", "onboarding", "documents",
+                    "allocations", "bench", "my-skills")) {
+                assertThat(validator.validate(page, superAdmin)).as(page).isPresent();
+            }
+            assertThat(validator.validate("organization", superAdmin).orElseThrow().getLabel()).isEqualTo("Organization Structure");
+            assertThat(validator.validate("leave", superAdmin).orElseThrow().getLabel()).isEqualTo("Leave & Holidays");
+        }
+
         @Test
         void surroundingWhitespaceFromTheModelIsTolerated() {
             assertThat(validator.validate("  leave  ", contextFor(ShellRole.EMPLOYEE, AudienceBucket.EMPLOYEE)))
@@ -166,25 +179,21 @@ class NavigationValidatorTest {
             assertThat(validator.validate("masters", employee)).isEmpty();
         }
 
-        /**
-         * The specific bug that motivated {@link ShellRole}. A Super Admin holds the EMPLOYEE
-         * audience bucket for real, so bucket-based authorisation would have offered them my-team,
-         * which is in the Employee, Manager and HR Admin navs but not theirs.
-         */
         @Test
-        void superAdminIsNotOfferedMyTeamDespiteHoldingTheEmployeeBucket() {
-            var superAdmin = contextFor(ShellRole.SUPER_ADMIN, AudienceBucket.ADMIN, AudienceBucket.EMPLOYEE);
-
-            assertThat(superAdmin.getAudiences()).contains(AudienceBucket.EMPLOYEE);
-            assertThat(validator.validate("my-team", superAdmin)).isEmpty();
+        void aListedRoleWithoutThePermissionIsRefused() {
+            // Being named on a registry variant only chooses the wording; the permission opens the page.
+            var stripped = AssistantRequestContext.builder().userId(UUID.randomUUID())
+                    .shellRole(ShellRole.HR_ADMIN).audiences(Set.of(AudienceBucket.HR)).authorities(Set.of()).build();
+            for (String gated : Set.of("payroll-runs", "employees", "organization", "exceptions")) {
+                assertThat(validator.validate(gated, stripped)).as(gated).isEmpty();
+            }
         }
 
         @Test
-        void superAdminIsNotOfferedTheExceptionDashboard() {
-            // exceptions is Manager and HR Admin only, despite Super Admin outranking both.
-            assertThat(validator.validate("exceptions",
-                    contextFor(ShellRole.SUPER_ADMIN, AudienceBucket.ADMIN, AudienceBucket.EMPLOYEE)))
-                    .isEmpty();
+        void organizationMastersIsNotAPageOfItsOwn() {
+            // Same screen as organization, and skipped from every sidebar.
+            assertThat(validator.validate("masters",
+                    contextFor(ShellRole.SUPER_ADMIN, AudienceBucket.ADMIN, AudienceBucket.EMPLOYEE))).isEmpty();
         }
 
         @Test
@@ -281,6 +290,10 @@ class NavigationValidatorTest {
         @Test
         @DisplayName("with the seeded roles, every role (and real combination) reaches exactly its nav, as before")
         void systemRolesReachExactlyTheirOwnNav() {
+            // Pages in a role's nav that its default grants deliberately don't open (the sidebar hides them
+            // until the permission is granted in Roles & Permissions). Reviewed list - add to it on purpose only.
+            // finances: V306 copies finance:CONFIGURE from payroll:CONFIGURE:ALL, Super-Admin-only since V275.
+            final Map<ShellRole, Set<String>> HIDDEN_BY_DEFAULT = Map.of(ShellRole.HR_ADMIN, Set.of("finances"));
             Map<ShellRole, String[]> holders = Map.of(
                     ShellRole.EMPLOYEE, new String[] {"EMPLOYEE"},
                     ShellRole.MANAGER, new String[] {"EMPLOYEE", "MANAGER"},
@@ -291,8 +304,10 @@ class NavigationValidatorTest {
                     var context = AssistantRequestContext.builder().shellRole(role)
                             .authorities(SeedAuthorities.ofRoles(Arrays.stream(codes).distinct().toArray(String[]::new)))
                             .customAuthorities(Set.of()).build();
+                    Set<String> hidden = HIDDEN_BY_DEFAULT.getOrDefault(role, Set.of());
                     assertThat(registry.reachable(context)).as("%s %s", role, Arrays.toString(codes))
-                            .containsExactlyElementsOf(registry.forRole(role));
+                            .containsExactlyElementsOf(registry.forRole(role).stream()
+                                    .filter(ref -> !hidden.contains(ref.getPageId())).toList());
                 }
             }
         }
@@ -315,21 +330,24 @@ class NavigationValidatorTest {
         @Test
         @DisplayName("without the permission, a custom role reaches nothing beyond its primary role's nav")
         void customRoleWithoutThePermissionDoesNot() {
-            var context = employeeWithCustomRole(Map.of("leave:VIEW", "ALL"));
+            // A permission that opens no registry page (leave:VIEW now opens Comp-Off Management).
+            var context = employeeWithCustomRole(Map.of("holidays:VIEW", "ALL"));
 
             assertThat(validator.validate("access", context)).isEmpty();
             assertThat(registry.reachable(context)).containsExactlyElementsOf(registry.forRole(ShellRole.EMPLOYEE));
         }
 
         @Test
-        @DisplayName("a custom-granted page uses the highest role's label, and same-requirement pages are offered once")
+        @DisplayName("a custom-granted page uses the highest role's label, and every page a permission opens is offered")
         void customGrantsMirrorTheSidebar() {
             var reports = employeeWithCustomRole(Map.of("reports:VIEW", "ALL", "organization:EDIT", "ALL"));
 
             assertThat(validator.labelFor("reports", reports)).contains("Reports & Analytics");
-            // organization and masters share one requirement; the sidebar adds only the first.
             assertThat(validator.validate("organization", reports)).isPresent();
-            assertThat(validator.validate("masters", reports)).isEmpty();
+            // Two pages behind one permission: the sidebar shows both.
+            var payroll = employeeWithCustomRole(Map.of("payroll:CONFIGURE", "ALL"));
+            assertThat(validator.validate("payroll-setup", payroll)).isPresent();
+            assertThat(validator.validate("statutory-compliance", payroll)).isPresent();
         }
     }
 }

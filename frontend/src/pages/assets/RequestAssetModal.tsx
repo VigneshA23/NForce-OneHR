@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useToast } from '../../context/ToastContext';
+import { localToday } from '../../lib/exitRules';
 import { assetsApi, type AssetCategory, type AssetRequestResponse } from '../../api/assets';
 import { Modal, FormRow, BtnPrimary, BtnGhost, inputStyle, labelStyle } from './shared';
 
@@ -18,6 +19,10 @@ export function RequestAssetModal({ categories: propCategories, token, onClose, 
   const [localCats, setLocalCats] = useState<AssetCategory[]>([]);
   const { showToast } = useToast();
 
+  const today = localToday();
+  // `min` only limits the picker; a past date can still be typed.
+  const isPastDate = !!requiredByDate && requiredByDate < today;
+
   // Self-fetch as fallback when parent state hasn't propagated yet
   useEffect(() => {
     if (propCategories.length === 0) {
@@ -29,7 +34,7 @@ export function RequestAssetModal({ categories: propCategories, token, onClose, 
   const categories = propCategories.length > 0 ? propCategories : localCats;
 
   async function submit() {
-    if (!categoryId || !reason.trim()) return;
+    if (!categoryId || !reason.trim() || isPastDate) return;
     setSubmitting(true);
     try {
       const result = await assetsApi.submitRequest(
@@ -59,11 +64,22 @@ export function RequestAssetModal({ categories: propCategories, token, onClose, 
       </FormRow>
       <FormRow>
         <label style={labelStyle}>Required By (optional)</label>
-        <input type="date" value={requiredByDate} onChange={e => setRequiredByDate(e.target.value)} style={inputStyle} />
+        <input
+          type="date"
+          min={today}
+          value={requiredByDate}
+          onChange={e => setRequiredByDate(e.target.value)}
+          style={{ ...inputStyle, borderColor: isPastDate ? '#E4373D' : undefined }}
+        />
+        {isPastDate && (
+          <div style={{ fontSize: 11, color: '#E4373D', marginTop: 4 }}>
+            Required By date cannot be in the past.
+          </div>
+        )}
       </FormRow>
       <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
         <BtnGhost onClick={onClose}>Cancel</BtnGhost>
-        <BtnPrimary onClick={submit} disabled={!categoryId || !reason.trim() || submitting}>{submitting ? 'Submitting…' : 'Submit Request'}</BtnPrimary>
+        <BtnPrimary onClick={submit} disabled={!categoryId || !reason.trim() || isPastDate || submitting}>{submitting ? 'Submitting…' : 'Submit Request'}</BtnPrimary>
       </div>
     </Modal>
   );

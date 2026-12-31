@@ -22,13 +22,24 @@ public interface PolicyRepository extends JpaRepository<Policy, Long> {
     // list load pulled every policy's full attachment over the wire from the DB.
     @Query("SELECT new com.nforce.onehr.dto.doc.PolicyListItem(p.id, p.title, p.version, p.description, "
          + "p.audience, p.required, p.publishedAt, p.publishedBy, p.active, p.versionNumber, "
-         + "p.previousVersionId, p.attachmentName) FROM Policy p WHERE p.active = true ORDER BY p.publishedAt DESC")
+         + "p.previousVersionId, p.attachmentName) FROM Policy p WHERE p.active = true AND p.archivedAt IS NULL ORDER BY p.publishedAt DESC")
     List<PolicyListItem> findActiveListItems();
 
     @Query("SELECT new com.nforce.onehr.dto.doc.PolicyListItem(p.id, p.title, p.version, p.description, "
          + "p.audience, p.required, p.publishedAt, p.publishedBy, p.active, p.versionNumber, "
-         + "p.previousVersionId, p.attachmentName) FROM Policy p ORDER BY p.publishedAt DESC")
+         + "p.previousVersionId, p.attachmentName) FROM Policy p WHERE p.archivedAt IS NULL ORDER BY p.publishedAt DESC")
     List<PolicyListItem> findAllListItems();
+
+    // D7: the archived policies (deleted from the HR list, kept with their acknowledgments).
+    @Query("SELECT new com.nforce.onehr.dto.doc.PolicyListItem(p.id, p.title, p.version, p.description, "
+         + "p.audience, p.required, p.publishedAt, p.publishedBy, p.active, p.versionNumber, "
+         + "p.previousVersionId, p.attachmentName) FROM Policy p WHERE p.archivedAt IS NOT NULL ORDER BY p.archivedAt DESC")
+    List<PolicyListItem> findArchivedListItems();
+
+    /** HR Revert: the policy locked for the rest of the transaction. */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM Policy p WHERE p.id = :id")
+    Optional<Policy> findLockedById(@org.springframework.data.repository.query.Param("id") Long id);
 
     List<Policy> findByTitleOrderByPublishedAtDesc(String title);
 

@@ -1,0 +1,18 @@
+.nf-updated-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 20px;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: .01em;
+  white-space: nowrap;
+  vertical-align: middle;
+  color: var(--info);
+  background: color-mix(in srgb, var(--info) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--info) 28%, transparent);
+  cursor: help;
+}
+.nf-updated-tag svg { color: inherit !important; flex-shrink: 0; }

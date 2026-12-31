@@ -537,7 +537,7 @@ public class OrgService {
         if (req.getLateGraceMinutes() != null && req.getLateGraceMinutes() < 0) {
             throw new IllegalArgumentException("Grace period cannot be negative");
         }
-        validateShiftDuration(req.getStartTime(), req.getEndTime());
+        validateShiftDuration(req.getStartTime(), req.getEndTime(), req.getBreakMinutes());
         // flexible is still not settable through this API (P2 — see CreateShiftRequest's own
         // comment) — left at its entity default (false).
         Shift saved = shiftRepo.save(Shift.builder()
@@ -587,7 +587,7 @@ public class OrgService {
         if (req.getLateGraceMinutes() != null && req.getLateGraceMinutes() < 0) {
             throw new IllegalArgumentException("Grace period cannot be negative");
         }
-        validateShiftDuration(req.getStartTime(), req.getEndTime());
+        validateShiftDuration(req.getStartTime(), req.getEndTime(), req.getBreakMinutes());
         // A Shift change is always future-effective — the current configuration must remain in
         // effect through today exactly as it already was; only a future date's Attendance may be
         // governed by the new one. Today itself is deliberately rejected (not just past dates):
@@ -730,8 +730,12 @@ public class OrgService {
      * attendance/logical-workday processing are two separate safeguards that happen to share a
      * limit and a rollover rule, not one one shared code path; this method never touches either of
      * those classes.
+     *
+     * <p>The allowed break must also be shorter than that span: effective shift hours are the span
+     * minus the break (see {@link ExpectedWorkHoursService#shiftMinutes}), so a break as long as the
+     * shift would leave no working time at all.
      */
-    private void validateShiftDuration(LocalTime start, LocalTime end) {
+    private void validateShiftDuration(LocalTime start, LocalTime end, Integer breakMinutes) {
         long minutes = Duration.between(start, end).toMinutes();
         if (!end.isAfter(start)) {
             minutes += 24 * 60; // overnight — rolls into the next calendar day
@@ -740,6 +744,9 @@ public class OrgService {
         if (minutes > Math.round(maxHours * 60)) {
             throw new IllegalArgumentException(
                     "Shift duration cannot exceed the organization's Maximum Shift Day Duration of " + maxHours + " hours");
+        }
+        if (breakMinutes != null && breakMinutes >= minutes) {
+            throw new IllegalArgumentException("Break duration must be shorter than the shift (" + minutes + " minutes)");
         }
     }
 

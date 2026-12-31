@@ -158,7 +158,7 @@ class BenchAgingServiceTest {
                 .thenReturn(Optional.of(EmployeeManagerHistory.builder().managerUserId(managerId).build()));
         when(employeeRepository.findById(employeeId))
                 .thenReturn(Optional.of(Employee.builder().userId(employeeId).fullName("Asha Rao").build()));
-        when(benchRepository.countByActiveTrue()).thenReturn(1L);
+        when(benchRepository.countActiveForActiveEmployees()).thenReturn(1L);
         when(employeeRepository.countActiveEmployees()).thenReturn(10L);
 
         service.recomputeAll();

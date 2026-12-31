@@ -13,14 +13,17 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
 public class CustomUserDetailsService implements UserDetailsService {
 
+    /** Held only by active Account Owners (account_owners); gates /api/governance/**. */
+    public static final String ACCOUNT_OWNER_AUTHORITY = "ACCOUNT_OWNER";
+
     private final UserRepository userRepository;
     private final EffectivePermissionService effectivePermissionService;
+    private final GovernanceFenceService governanceFenceService;
 
     @Override
     @Transactional(readOnly = true)
@@ -31,16 +34,16 @@ public class CustomUserDetailsService implements UserDetailsService {
         // Roles are re-resolved from the DB on every request (this method runs fresh per
         // request, not cached off the JWT — see JwtAuthenticationFilter), so a permission
         // change (same as a role change) takes effect on the user's very next request, no
-        // re-login required. ROLE_* is kept alongside the new module:ACTION:SCOPE authorities
-        // during the Phase 3 migration, while hasRole/hasAnyRole call sites still exist.
-        List<SimpleGrantedAuthority> roleAuthorities = EffectivePermissionService.activeRoles(user.getRoles()).stream()
-                .map(role -> new SimpleGrantedAuthority("ROLE_" + role.getCode()))
-                .collect(Collectors.toList());
-        List<SimpleGrantedAuthority> permissionAuthorities = effectivePermissionService.computeAuthorities(user.getRoles());
-
-        List<GrantedAuthority> authorities = new ArrayList<>(roleAuthorities.size() + permissionAuthorities.size());
-        authorities.addAll(roleAuthorities);
-        authorities.addAll(permissionAuthorities);
+        // re-login required. The only authorities are module:ACTION:SCOPE strings computed from the
+        // roles' explicit grants: no ROLE_<code> authority is issued (nothing checks one — see
+        // NoRawRoleChecksTest), so a role name can never authorize anything by itself.
+        // Account Owner fences (V346) are applied here too, so every @PreAuthorize sees the fenced set.
+        List<GrantedAuthority> authorities = new ArrayList<>(effectivePermissionService.computeAuthoritiesFor(user));
+        // An Account Owner gets one synthetic authority that no role_permissions row can ever produce (it is not
+        // in the module:ACTION:SCOPE format): it unlocks the governance endpoints and nothing else.
+        if (governanceFenceService.isOwner(user.getId())) {
+            authorities.add(new SimpleGrantedAuthority(ACCOUNT_OWNER_AUTHORITY));
+        }
 
         boolean disabled = !user.isActive() || user.getDeletedAt() != null;
         return new AppUserPrincipal(user.getId(), user.getEmail(), user.getPasswordHash(),

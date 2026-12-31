@@ -14,15 +14,7 @@ public final class OnboardingDataProviders {
 
     private OnboardingDataProviders() {}
 
-    /**
-     * Behind the Onboarding page's own grant ({@code onboarding:VIEW:ALL}), but - as before - not for
-     * a Super Admin: the page is not in their sidebar, so the figures follow where they are actually
-     * shown, even though the endpoint also admits them.
-     *
-     * <p>ponytail: "not a Super Admin" is expressed as standing aside for user_management:VIEW:ALL
-     * (seeded for Super Admin alone), so a custom role holding both grants also loses these figures;
-     * gate on the caller's reachable pages instead if that combination ever matters.
-     */
+    /** Behind the Onboarding page's own grant ({@code onboarding:VIEW:ALL}): HR Admin and Super Admin by default. */
     @Component
     @RequiredArgsConstructor
     public static class OnboardingSummary implements AssistantDataProvider {
@@ -33,7 +25,6 @@ public final class OnboardingDataProviders {
         @Override public DataScope scope() { return DataScope.ORGANISATION; }
         @Override public String title() { return "Onboarding progress across new joiners"; }
         @Override public Set<String> authorities() { return Set.of("onboarding:VIEW:ALL"); }
-        @Override public Set<String> standsAsideFor() { return Set.of(OrganisationDataProviders.USER_MANAGEMENT); }
         @Override public Set<String> modules() { return Set.of("onboarding"); }
 
         @Override

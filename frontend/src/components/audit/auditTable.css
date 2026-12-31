@@ -19,3 +19,42 @@
 @media (max-width: 900px) {
   .nf-audit-table { table-layout: auto; min-width: 760px; }
 }
+
+/* An event that affected a set of employees (leave plan / penalization policy change): a clickable count that
+   opens AffectedUsersDialog. */
+.nf-audit-count {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; cursor: pointer;
+  font: inherit; font-size: 12.5px; font-weight: 700; color: var(--pc, var(--brand)); white-space: nowrap;
+  background: color-mix(in srgb, var(--pc, var(--brand)) 10%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--pc, var(--brand)) 35%, var(--line));
+  text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 3px; transition: background .15s, text-decoration-color .15s;
+}
+.nf-audit-count svg { color: inherit !important; stroke: currentColor; flex-shrink: 0; }
+.nf-audit-count:hover { background: color-mix(in srgb, var(--pc, var(--brand)) 18%, var(--panel)); text-decoration-color: currentColor; }
+.nf-audit-count:focus-visible { outline: 2px solid var(--pc, var(--brand)); outline-offset: 2px; }
+
+.nf-audit-aff-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; z-index: 600; }
+.nf-audit-aff { max-width: 520px; display: flex; flex-direction: column; overflow: hidden; }
+.nf-audit-aff .nf-audit-modal-body { min-height: 0; flex: 1; }
+.nf-audit-aff-search {
+  display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 10px; color: var(--txt-dim);
+  background: var(--raised); border: 1px solid var(--line2);
+}
+.nf-audit-aff-search:focus-within { border-color: var(--pc); }
+.nf-audit-aff-search input {
+  flex: 1; min-width: 0; height: auto; margin: 0; padding: 0 !important; border: none !important; outline: none; box-shadow: none !important;
+  background: transparent !important; font: inherit; font-size: 13px; color: var(--txt);
+}
+.nf-audit-aff-list { display: flex; flex-direction: column; max-height: min(46vh, 380px); overflow-y: auto; border: 1px solid var(--line); border-radius: 12px; }
+.nf-audit-aff-row {
+  display: flex; align-items: center; gap: 10px; padding: 9px 12px; cursor: pointer; font: inherit; text-align: left; width: 100%;
+  background: transparent; border: none; border-bottom: 1px solid var(--line);
+}
+.nf-audit-aff-row:last-child { border-bottom: none; }
+.nf-audit-aff-row:hover { background: var(--raised2); }
+.nf-audit-aff-name { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; color: var(--txt); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nf-audit-aff-code {
+  flex-shrink: 0; font-size: 11.5px; font-weight: 700; letter-spacing: .02em; color: var(--txt-mut); padding: 2px 8px; border-radius: 6px;
+  background: var(--raised); border: 1px solid var(--line2); font-variant-numeric: tabular-nums;
+}
+.nf-audit-aff-empty { padding: 18px 12px; text-align: center; font-size: 12.5px; color: var(--txt-dim); }

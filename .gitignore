@@ -6,7 +6,6 @@ backend/*.log
 *.jar
 *.war
 *.ear
-
 # Environment / secrets — never commit these
 .env
 .env.*

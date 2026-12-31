@@ -53,8 +53,8 @@ const labelStyle: React.CSSProperties = { display: 'block', fontSize: 11, fontWe
 // lib/nav.config.ts NAV table, purely for visual fidelity of the static shell replica.
 const NAV_LABELS: Record<PreviewRole, { attendance: string; leave: string }> = {
   employee: { attendance: 'My Attendance', leave: 'Leave & Holidays' },
-  manager: { attendance: 'Team Attendance', leave: 'Team Leave & Holidays' },
-  hr: { attendance: 'Attendance Administration', leave: 'Leave Administration' },
+  manager: { attendance: 'Team Attendance', leave: 'Leave & Holidays' },
+  hr: { attendance: 'Attendance Administration', leave: 'Leave & Holidays' },
   superAdmin: { attendance: 'Attendance Administration', leave: 'Leave & Holidays' },
 };
 

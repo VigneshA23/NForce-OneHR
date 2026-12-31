@@ -90,6 +90,27 @@ public class Employee {
     @Column(name = "last_working_day")
     private LocalDate lastWorkingDay;
 
+    /** Set by the scheduled exit job at the end of the last working day (US-E13); null for current employees. */
+    @Column(name = "exited_at")
+    private java.time.LocalDateTime exitedAt;
+
+    /** Left the company: processed by the exit job, or the last working day is already past. */
+    public boolean hasExited(LocalDate today) {
+        return exitedAt != null || (lastWorkingDay != null && lastWorkingDay.isBefore(today));
+    }
+
+    /**
+     * Sets the display name from a single "full name" field and re-splits it into first/middle/last, which My
+     * Profile shows: otherwise the two keep showing different names.
+     */
+    public void rename(String newFullName) {
+        String[] parts = newFullName.trim().split("\\s+");
+        fullName = String.join(" ", parts);
+        firstName = parts[0];
+        lastName = parts.length > 1 ? parts[parts.length - 1] : null;
+        middleName = parts.length > 2 ? String.join(" ", java.util.Arrays.copyOfRange(parts, 1, parts.length - 1)) : null;
+    }
+
     // Self-service profile fields — employee updates these themselves
     @Column(name = "phone", length = 30)
     private String phone;
@@ -155,6 +176,42 @@ public class Employee {
     @Column(name = "national_id", length = 50)
     private String nationalId;
 
+    // US-C15/US-C21 — statutory IDs "My Finances" needs alongside bank details. Same self-service,
+    // masked-on-read treatment as nationalId/bankAccountNumber above (see ProfileService).
+    @Column(name = "pan_number", length = 20)
+    private String panNumber;
+
+    @Column(name = "uan_number", length = 20)
+    private String uanNumber;
+
+    @Column(name = "esi_number", length = 20)
+    private String esiNumber;
+
+    // US-C21 (ONEHR-621/621) — the rest of the "statutory and finance identifiers" set. Merged
+    // into this same storage/access rule as bank/PAN/UAN/ESI above, per that ticket's own dev note.
+    @Column(name = "account_holder_name", length = 150)
+    private String accountHolderName;
+
+    @Column(name = "pf_enabled", nullable = false)
+    @Builder.Default
+    private boolean pfEnabled = false;
+
+    @Column(name = "pf_number", length = 30)
+    private String pfNumber;
+
+    @Column(name = "pf_registration_date")
+    private LocalDate pfRegistrationDate;
+
+    @Column(name = "name_as_per_pf", length = 150)
+    private String nameAsPerPf;
+
+    @Column(name = "esi_enabled", nullable = false)
+    @Builder.Default
+    private boolean esiEnabled = false;
+
+    @Column(name = "professional_tax_number", length = 30)
+    private String professionalTaxNumber;
+
     // Job tab — read-only, HR-managed.
     @Column(name = "job_code", length = 50)
     private String jobCode;
@@ -164,6 +221,18 @@ public class Employee {
 
     @Column(name = "confirmation_date")
     private LocalDate confirmationDate;
+
+    // Probation management (V355): how many times probation was extended, and the end date the
+    // daily ProbationScheduler last sent its "ending soon" / "ended" notice for (idempotency).
+    @Column(name = "probation_extension_count", nullable = false)
+    @Builder.Default
+    private int probationExtensionCount = 0;
+
+    @Column(name = "probation_reminder_sent_for")
+    private LocalDate probationReminderSentFor;
+
+    @Column(name = "probation_due_notified_for")
+    private LocalDate probationDueNotifiedFor;
 
     // Deliberately NO timezone field. The finalized Location/Timezone model (see V169's migration
     // comment) makes Location the single, non-bypassable source of an employee's effective

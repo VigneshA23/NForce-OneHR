@@ -2,9 +2,10 @@ package com.nforce.onehr.service;
 
 import com.nforce.onehr.dto.allocation.ProjectAllocationRequest;
 import com.nforce.onehr.dto.allocation.ProjectAllocationResponse;
-import com.nforce.onehr.dto.opportunity.OpportunityDtos.CloseOpportunityRequest;
+import com.nforce.onehr.dto.opportunity.OpportunityDtos.AssignOpportunityRequest;
 import com.nforce.onehr.dto.opportunity.OpportunityDtos.OpportunityRequest;
 import com.nforce.onehr.dto.opportunity.OpportunityDtos.OpportunityResponse;
+import com.nforce.onehr.entity.BenchStatus;
 import com.nforce.onehr.entity.Employee;
 import com.nforce.onehr.entity.InternalOpportunity;
 import com.nforce.onehr.entity.OpportunityInterest;
@@ -113,6 +114,7 @@ class OpportunityServiceTest {
         InternalOpportunity o = InternalOpportunity.builder().id(UUID.randomUUID()).title("Backend help")
                 .durationWeeks(6).postedByUserId(manager.getId()).requiredSkillIds(Set.of(skillId)).build();
         lenient().when(opportunityRepository.findById(o.getId())).thenReturn(Optional.of(o));
+        lenient().when(opportunityRepository.findByIdForUpdate(o.getId())).thenReturn(Optional.of(o));
         return o;
     }
 
@@ -120,7 +122,7 @@ class OpportunityServiceTest {
 
     @Test
     void post_isAllowedForHrAndManager_withTaxonomySkills() {
-        OpportunityResponse res = service.post("mgr@t", new OpportunityRequest("Backend help", 6, Set.of(skillId)));
+        OpportunityResponse res = service.post("mgr@t", new OpportunityRequest("Backend help", 6, Set.of(skillId), 1));
 
         assertEquals(OpportunityStatus.OPEN, res.status());
         assertEquals(List.of("Java"), res.requiredSkills());
@@ -129,14 +131,14 @@ class OpportunityServiceTest {
     @Test
     void post_isRefusedForARegularEmployee() {
         assertThrows(AccessDeniedException.class,
-                () -> service.post("active@t", new OpportunityRequest("x", 1, Set.of(skillId))));
+                () -> service.post("active@t", new OpportunityRequest("x", 1, Set.of(skillId), 1)));
         verify(opportunityRepository, never()).save(any());
     }
 
     @Test
     void post_rejectsASkillThatIsNotInTheTaxonomy() {
         assertThrows(NoSuchElementException.class,
-                () -> service.post("hr@t", new OpportunityRequest("x", 1, Set.of(UUID.randomUUID()))));
+                () -> service.post("hr@t", new OpportunityRequest("x", 1, Set.of(UUID.randomUUID()), 1)));
     }
 
     @Test
@@ -168,12 +170,12 @@ class OpportunityServiceTest {
         when(opportunityRepository.findAllByOrderByCreatedAtDesc()).thenReturn(List.of(opp));
         for (String email : List.of("hr@t", "sa@t", "mgr@t", "poster@t")) {
             assertEquals(OpportunityStatus.OPEN,
-                    service.post(email, new OpportunityRequest("x", 1, Set.of(skillId))).status(), email);
+                    service.post(email, new OpportunityRequest("x", 1, Set.of(skillId), 1)).status(), email);
             assertEquals(1, service.list(email).size(), email);
         }
         // the assigner holds APPROVE but neither CREATE nor VIEW:ALL, and is not on bench
         assertThrows(AccessDeniedException.class,
-                () -> service.post("assigner@t", new OpportunityRequest("x", 1, Set.of(skillId))));
+                () -> service.post("assigner@t", new OpportunityRequest("x", 1, Set.of(skillId), 1)));
         assertTrue(service.list("assigner@t").isEmpty());
     }
 
@@ -240,48 +242,48 @@ class OpportunityServiceTest {
 
     // ---- US-A12 ----
 
-    private CloseOpportunityRequest closeRequest() {
-        return new CloseOpportunityRequest(benchedEmployee.getId(), UUID.randomUUID(), 100,
-                LocalDate.now(), LocalDate.now().plusWeeks(6));
+    private AssignOpportunityRequest assignRequest() {
+        return new AssignOpportunityRequest(benchedEmployee.getId(), UUID.randomUUID(), 100,
+                LocalDate.now(), LocalDate.now().plusWeeks(6), false);
     }
 
     @Test
-    void close_allocates_endsBench_thenClosesTheOpportunity() {
+    void assign_allocates_endsBench_thenClosesTheOpportunity() {
         InternalOpportunity opp = openOpportunity();
         UUID allocationId = UUID.randomUUID();
         when(allocationService.allocate(anyString(), any(ProjectAllocationRequest.class)))
                 .thenReturn(ProjectAllocationResponse.builder().id(allocationId).build());
 
-        OpportunityResponse res = service.close("hr@t", opp.getId(), closeRequest());
+        OpportunityResponse res = service.assign("hr@t", opp.getId(), assignRequest());
 
         InOrder order = inOrder(allocationService, benchStatusService, opportunityRepository);
         order.verify(allocationService).allocate(anyString(), any(ProjectAllocationRequest.class));
         order.verify(benchStatusService).endForAllocation(eq(hr.getId()), eq(benchedEmployee.getId()), eq(allocationId), any());
         order.verify(opportunityRepository).save(opp);
         assertEquals(OpportunityStatus.CLOSED, res.status());
-        assertEquals(benchedEmployee.getId(), opp.getAssignedEmployeeUserId());
+        assertEquals(Set.of(benchedEmployee.getId()), opp.getAssignedEmployeeUserIds());
         verify(auditService).log(eq(hr.getId()), eq("INTERNAL_OPPORTUNITY_CLOSED"), eq(benchedEmployee.getId()), isNull(), any());
     }
 
     @Test
-    void close_worksWhenThePosterIsAlsoTheAssignee() {
+    void assign_worksWhenThePosterIsAlsoTheAssignee() {
         InternalOpportunity opp = openOpportunity();
         opp.setPostedByUserId(benchedEmployee.getId());
         when(allocationService.allocate(anyString(), any(ProjectAllocationRequest.class)))
                 .thenReturn(ProjectAllocationResponse.builder().id(UUID.randomUUID()).build());
 
-        OpportunityResponse res = service.close("hr@t", opp.getId(), closeRequest());
+        OpportunityResponse res = service.assign("hr@t", opp.getId(), assignRequest());
 
         assertEquals(OpportunityStatus.CLOSED, res.status());
     }
 
     @Test
-    void close_whenTheAllocationFails_leavesBenchAndOpportunityUntouched() {
+    void assign_whenTheAllocationFails_leavesBenchAndOpportunityUntouched() {
         InternalOpportunity opp = openOpportunity();
         when(allocationService.allocate(anyString(), any(ProjectAllocationRequest.class)))
                 .thenThrow(new IllegalArgumentException("Capacity exceeds 100%"));
 
-        assertThrows(IllegalArgumentException.class, () -> service.close("hr@t", opp.getId(), closeRequest()));
+        assertThrows(IllegalArgumentException.class, () -> service.assign("hr@t", opp.getId(), assignRequest()));
 
         verifyNoInteractions(benchStatusService);
         verify(opportunityRepository, never()).save(any());
@@ -290,36 +292,145 @@ class OpportunityServiceTest {
     }
 
     @Test
-    void close_whenEndingBenchFails_neverClosesTheOpportunity() {
+    void assign_whenEndingBenchFails_neverClosesTheOpportunity() {
         InternalOpportunity opp = openOpportunity();
         when(allocationService.allocate(anyString(), any(ProjectAllocationRequest.class)))
                 .thenReturn(ProjectAllocationResponse.builder().id(UUID.randomUUID()).build());
         when(benchStatusService.endForAllocation(any(), any(), any(), any()))
                 .thenThrow(new IllegalStateException("Employee is not on bench"));
 
-        assertThrows(IllegalStateException.class, () -> service.close("hr@t", opp.getId(), closeRequest()));
+        assertThrows(IllegalStateException.class, () -> service.assign("hr@t", opp.getId(), assignRequest()));
 
         verify(opportunityRepository, never()).save(any());
         assertEquals(OpportunityStatus.OPEN, opp.getStatus());
     }
 
     @Test
-    void close_isHrOnly_andRejectsAnAlreadyClosedOpportunity() {
+    void assign_isHrOnly_andRejectsAnAlreadyClosedOpportunity() {
         InternalOpportunity opp = openOpportunity();
-        assertThrows(AccessDeniedException.class, () -> service.close("mgr@t", opp.getId(), closeRequest()));
+        assertThrows(AccessDeniedException.class, () -> service.assign("mgr@t", opp.getId(), assignRequest()));
 
         opp.setStatus(OpportunityStatus.CLOSED);
-        assertThrows(IllegalStateException.class, () -> service.close("hr@t", opp.getId(), closeRequest()));
+        assertThrows(IllegalStateException.class, () -> service.assign("hr@t", opp.getId(), assignRequest()));
         verifyNoInteractions(allocationService);
     }
 
     @Test
-    void close_followsOpportunitiesApprove_forSuperAdminAndCustomRoles() {
+    void assign_followsOpportunitiesApprove_forSuperAdminAndCustomRoles() {
         when(allocationService.allocate(anyString(), any(ProjectAllocationRequest.class)))
                 .thenReturn(ProjectAllocationResponse.builder().id(UUID.randomUUID()).build());
         for (String email : List.of("sa@t", "assigner@t")) {
-            assertEquals(OpportunityStatus.CLOSED, service.close(email, openOpportunity().getId(), closeRequest()).status(), email);
+            assertEquals(OpportunityStatus.CLOSED, service.assign(email, openOpportunity().getId(), assignRequest()).status(), email);
         }
-        assertThrows(AccessDeniedException.class, () -> service.close("poster@t", openOpportunity().getId(), closeRequest()));
+        assertThrows(AccessDeniedException.class, () -> service.assign("poster@t", openOpportunity().getId(), assignRequest()));
+    }
+
+    @Test
+    void assign_over100Percent_returnsTheWarningAndChangesNothing_thenAssignsOnceConfirmed() {
+        InternalOpportunity opp = openOpportunity();
+        when(allocationService.allocate(anyString(), any(ProjectAllocationRequest.class))).thenAnswer(inv -> {
+            ProjectAllocationRequest r = inv.getArgument(1);
+            return ProjectAllocationResponse.builder().id(r.isConfirm() ? UUID.randomUUID() : null)
+                    .warning("Employee would be allocated 150% for this date range (over 100%)").build();
+        });
+
+        OpportunityResponse held = service.assign("hr@t", opp.getId(), assignRequest());
+        assertTrue(held.warning().contains("150%"), held.warning());
+        assertEquals(OpportunityStatus.OPEN, held.status());
+        assertTrue(opp.getAssignedEmployeeUserIds().isEmpty());
+        verifyNoInteractions(benchStatusService, notificationService, auditService);
+        verify(opportunityRepository, never()).save(any());
+
+        AssignOpportunityRequest r = assignRequest();
+        OpportunityResponse done = service.assign("hr@t", opp.getId(), new AssignOpportunityRequest(r.employeeId(), r.projectId(),
+                r.capacityPercent(), r.startDate(), r.endDate(), true));
+        assertEquals(OpportunityStatus.CLOSED, done.status());
+        assertNull(done.warning());
+    }
+
+    @Test
+    void assign_tellsTheAssigneeOnce_notAlsoAboutTheAllocation() {
+        InternalOpportunity opp = openOpportunity();
+        when(allocationService.allocate(anyString(), argThat(ProjectAllocationRequest::isSkipNotification)))
+                .thenReturn(ProjectAllocationResponse.builder().id(UUID.randomUUID()).build());
+        service.assign("hr@t", opp.getId(), assignRequest());
+        verify(notificationService, times(1)).send(eq(benchedEmployee.getId()), eq("OPPORTUNITY_ASSIGNED"), any(), contains("Backend help"), any());
+        verifyNoMoreInteractions(notificationService);
+    }
+
+    @Test
+    void list_carriesTheLinkedMasterSkillIds() {
+        UUID masterId = UUID.randomUUID();
+        when(taxonomyRepository.findAll()).thenReturn(List.of(
+                SkillTaxonomy.builder().id(skillId).skill("Java").category("Eng").skillMasterId(masterId).build()));
+        InternalOpportunity opp = openOpportunity();
+        when(opportunityRepository.findAllByOrderByCreatedAtDesc()).thenReturn(List.of(opp));
+        assertEquals(List.of(masterId), service.list("hr@t").get(0).requiredSkillMasterIds());
+    }
+
+    // ---- ONEHR-1180: anyone on bench can be assigned ----
+
+    @Test
+    void candidates_areEveryoneOnBench_interestedFirst_withoutThoseAlreadyAssigned() {
+        InternalOpportunity opp = openOpportunity();
+        UUID asha = UUID.randomUUID(), bala = UUID.randomUUID(), taken = UUID.randomUUID();
+        opp.getAssignedEmployeeUserIds().add(taken);
+        when(benchRepository.findActiveForActiveEmployees()).thenReturn(java.util.stream.Stream.of(asha, bala, taken)
+                .map(id -> BenchStatus.builder().employeeUserId(id).build()).toList());
+        when(interestRepository.findByOpportunityIdOrderByExpressedAtAsc(opp.getId())).thenReturn(List.of(
+                OpportunityInterest.builder().opportunityId(opp.getId()).employeeUserId(bala).build()));
+        when(employeeRepository.findAllById(List.of(asha, bala))).thenReturn(List.of(
+                Employee.builder().userId(asha).fullName("Asha").build(),
+                Employee.builder().userId(bala).fullName("Bala").build()));
+
+        var candidates = service.candidates("hr@t", opp.getId());
+
+        assertEquals(List.of("Bala", "Asha"), candidates.stream().map(c -> c.employeeName()).toList());
+        assertThrows(AccessDeniedException.class, () -> service.candidates("mgr@t", opp.getId()));
+    }
+
+    // ---- ONEHR-1182: several positions ----
+
+    @Test
+    void assign_staysOpenUntilEveryPositionIsFilled() {
+        InternalOpportunity opp = openOpportunity();
+        opp.setPositions(2);
+        when(allocationService.allocate(anyString(), any(ProjectAllocationRequest.class)))
+                .thenReturn(ProjectAllocationResponse.builder().id(UUID.randomUUID()).build());
+
+        assertEquals(OpportunityStatus.OPEN, service.assign("hr@t", opp.getId(), assignRequest()).status());
+        assertThrows(IllegalStateException.class, () -> service.assign("hr@t", opp.getId(), assignRequest()));
+
+        AssignOpportunityRequest r = assignRequest();
+        OpportunityResponse done = service.assign("hr@t", opp.getId(), new AssignOpportunityRequest(UUID.randomUUID(),
+                r.projectId(), r.capacityPercent(), r.startDate(), r.endDate(), false));
+        assertEquals(OpportunityStatus.CLOSED, done.status());
+        assertEquals(2, opp.getAssignedEmployeeUserIds().size());
+    }
+
+    // ---- ONEHR-1181: closing without filling ----
+
+    @Test
+    void close_closesWithoutAllocating_andTellsThoseInterested() {
+        InternalOpportunity opp = openOpportunity();
+        when(interestRepository.findByOpportunityIdOrderByExpressedAtAsc(opp.getId())).thenReturn(List.of(
+                OpportunityInterest.builder().opportunityId(opp.getId()).employeeUserId(benchedEmployee.getId()).build()));
+
+        assertEquals(OpportunityStatus.CLOSED, service.close("hr@t", opp.getId()).status());
+
+        verifyNoInteractions(allocationService, benchStatusService);
+        verify(notificationService).send(eq(benchedEmployee.getId()), eq("OPPORTUNITY_CLOSED"), any(), any(), any());
+        assertThrows(IllegalStateException.class, () -> service.close("hr@t", opp.getId()));
+    }
+
+    @Test
+    void close_isForHrAndThePosterOnly() {
+        for (String email : List.of("mgr@t", "sa@t", "assigner@t")) { // the manager posted it
+            assertEquals(OpportunityStatus.CLOSED, service.close(email, openOpportunity().getId()).status(), email);
+        }
+        for (String email : List.of("poster@t", "benched@t")) {
+            UUID id = openOpportunity().getId();
+            assertThrows(AccessDeniedException.class, () -> service.close(email, id), email);
+        }
     }
 }

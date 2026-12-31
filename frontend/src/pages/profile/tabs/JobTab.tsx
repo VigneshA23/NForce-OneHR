@@ -6,6 +6,10 @@ import { hierarchyApi, type PersonCard } from '../../../api/hierarchy';
 import { dashboardApi, type DirectReport } from '../../../api/dashboard';
 import { SectionHeader, ReadField } from '../shared';
 import { PersonCell } from '../../../components/PersonCell';
+import { MyAllocationsCard } from './MyAllocationsCard';
+import { ProbationCard } from '../ProbationCard';
+import { hasPermission } from '../../../lib/permissions';
+import { useAuthStore } from '../../../store/authStore';
 
 function Card({ title, badge, icon, children }: { title: string; badge?: string; icon?: LucideIcon; children: React.ReactNode }) {
   return (
@@ -37,12 +41,15 @@ export function JobTab({ profile, token }: { profile: ProfileData; token: string
     return () => { cancelled = true; };
   }, [token, profile.userId]);
 
+  const canSeeTeam = hasPermission(useAuthStore(s => s.permissions), 'employees', 'VIEW', 'TEAM');
   useEffect(() => {
+    // The direct-reports endpoint needs employees:VIEW:TEAM; without it there is nothing to show.
+    if (!canSeeTeam) { setReportsLoaded(true); return; }
     dashboardApi.managerDashboard(token)
       .then(d => setDirectReports(d.directReports))
       .catch(() => {})
       .finally(() => setReportsLoaded(true));
-  }, [token]);
+  }, [token, canSeeTeam]);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
@@ -53,16 +60,19 @@ export function JobTab({ profile, token }: { profile: ProfileData; token: string
           <ReadField label="Employment Type" value={profile.employmentType?.replace('_', ' ')} />
           <ReadField label="Employment Status" value={profile.active ? 'Active' : 'Inactive'} />
           <ReadField label="Date of Joining" value={profile.joiningDate} />
-          <ReadField label="Confirmation Date" value={profile.confirmationDate} />
           <ReadField label="Reporting Manager" value={profile.managerName} />
           <ReadField label="Work Mode" value={profile.workMode} />
         </div>
       </Card>
 
+      {/* Self view: own probation status and dates (read-only; HR manages them from the employee's profile). */}
+      <ProbationCard userId={profile.userId} token={token} manage={false}
+        fallback={{ status: profile.probationStatus, probationEndDate: profile.probationEndDate, confirmationDate: profile.confirmationDate,
+          joiningDate: profile.joiningDate, extensionCount: profile.probationExtensionCount }} />
+
       <Card title="Employee Time" icon={Clock}>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 16 }} className="nf-grid-2col-collapse">
           <ReadField label="Shift / Work Schedule" value={profile.shiftName} />
-          <ReadField label="Attendance Time Tracking Policy" value={null} />
           <ReadField label="Attendance Penalization Policy" value={profile.attendancePenalizationPolicyName} />
         </div>
       </Card>
@@ -93,6 +103,8 @@ export function JobTab({ profile, token }: { profile: ProfileData; token: string
           </div>
         </div>
       </Card>
+
+      <MyAllocationsCard token={token} />
     </div>
   );
 }

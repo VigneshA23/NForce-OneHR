@@ -4,11 +4,12 @@ import PageTitleBlock from '../components/PageTitleBlock';
 import DashTile from '../components/DashTile';
 import { useSearchParams } from 'react-router-dom';
 import {
-  ArrowLeft, CheckCircle2, ChevronLeft, ChevronRight, CircleDot, Clock, Eye, History, Inbox, Info,
+  ArrowLeft, BarChart3, CheckCircle2, ChevronLeft, ChevronRight, CircleDot, Clock, Eye, History, Inbox, Info,
   Lock, MessageSquareText, Paperclip, Play, Search, Send, SlidersHorizontal, Star, Ticket, UserPlus,
 } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import { useToast } from '../context/ToastContext';
+import { useCan } from '../lib/access';
 import { TabBar } from '../components/TabBar';
 import {
   helpdeskApi,
@@ -16,10 +17,12 @@ import {
   type AssignableAgent,
   type ReplyItem,
   type TicketDetail,
+  type TicketPriority,
   type TicketStatus,
   type TicketSummary,
 } from '../api/helpdesk';
 import './RequestsPage.css';
+import HelpDeskStatistics from './HelpDeskStatistics';
 
 // Presentational only — tone class per status (see RequestsPage.css).
 const STATUS_TONES: Record<TicketStatus, string> = {
@@ -35,6 +38,13 @@ function StatusBadge({ status }: { status: TicketStatus }) {
       {status.replace(/_/g, ' ')}
     </span>
   );
+}
+
+const PRIORITY_LABELS: Record<TicketPriority, string> = { LOW: 'Low', MEDIUM: 'Medium', HIGH: 'High', URGENT: 'Urgent' };
+const PRIORITY_TONES: Record<TicketPriority, string> = { LOW: 'tone-mute', MEDIUM: 'tone-indigo', HIGH: 'tone-warn', URGENT: 'tone-risk' };
+
+function PriorityBadge({ priority }: { priority: TicketPriority }) {
+  return <span className={`nf-rq-badge ${PRIORITY_TONES[priority] ?? 'tone-mute'}`}>{PRIORITY_LABELS[priority] ?? priority}</span>;
 }
 
 const KPI_ACCENT: Record<string, string> = {
@@ -65,10 +75,10 @@ function Person({ name, fallback, large, userId }: { name?: string | null; fallb
   return (
     <div className="nf-rq-person">
       <span className={`nf-rq-avatar${large ? ' nf-rq-avatar--lg' : ''}${name ? '' : ' nf-rq-avatar--muted'}`} aria-hidden="true">
-        {name ? initials(name) : '–'}
+        {name ? initials(name) : '-'}
       </span>
       <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-        <span className={name ? 'nf-rq-strong' : 'nf-rq-dim'}>{name ?? fallback ?? '–'}</span>
+        <span className={name ? 'nf-rq-strong' : 'nf-rq-dim'}>{name ?? fallback ?? '-'}</span>
         {userId && <EmpCode userId={userId} />}
       </span>
     </div>
@@ -87,7 +97,7 @@ function PageHeader({ subtitle }: { subtitle?: string }) {
 }
 
 function fmtDateTime(s?: string | null) {
-  if (!s) return '–';
+  if (!s) return '-';
   return new Date(s).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
@@ -154,6 +164,7 @@ function TicketDetailView({ ticketId, token, agents, onBack, onChanged }: {
   ticketId: string; token: string; agents: AssignableAgent[]; onBack: () => void; onChanged: () => void;
 }) {
   const { showToast } = useToast();
+  const canEdit = useCan()('helpdesk', 'EDIT');
   const [ticket, setTicket] = useState<TicketDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState('');
@@ -163,6 +174,7 @@ function TicketDetailView({ ticketId, token, agents, onBack, onChanged }: {
   const [assigneeId, setAssigneeId] = useState('');
   const [savingAssign, setSavingAssign] = useState(false);
   const [savingStatus, setSavingStatus] = useState(false);
+  const [savingPriority, setSavingPriority] = useState(false);
 
   function load() {
     hrHelpdeskApi.getTicket(ticketId, token).then(t => { setTicket(t); setAssigneeId(t.assignedTo ?? ''); }).finally(() => setLoading(false));
@@ -195,6 +207,18 @@ function TicketDetailView({ ticketId, token, agents, onBack, onChanged }: {
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : 'Failed to assign ticket');
     } finally { setSavingAssign(false); }
+  }
+
+  async function handlePriorityChange(priority: TicketPriority) {
+    setSavingPriority(true);
+    try {
+      await hrHelpdeskApi.updatePriority(ticketId, priority, token);
+      showToast('success', `Priority set to ${PRIORITY_LABELS[priority]}`);
+      load();
+      onChanged();
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'Failed to change priority');
+    } finally { setSavingPriority(false); }
   }
 
   async function handleStatusChange(newStatus: TicketStatus) {
@@ -241,6 +265,7 @@ function TicketDetailView({ ticketId, token, agents, onBack, onChanged }: {
               )}
             </div>
 
+            {canEdit && (
             <form onSubmit={handleReply} className="nf-rq-composer">
               <textarea
                 className="nf-rq-textarea"
@@ -265,10 +290,12 @@ function TicketDetailView({ ticketId, token, agents, onBack, onChanged }: {
                 </button>
               </div>
             </form>
+            )}
           </div>
         </div>
 
         <div className="nf-rq-stack">
+          {canEdit && (
           <div className="nf-rq-panel">
             <div className="nf-rq-panel-head">
               <h3 className="nf-rq-panel-title"><SlidersHorizontal size={16} /> Manage Ticket</h3>
@@ -278,7 +305,20 @@ function TicketDetailView({ ticketId, token, agents, onBack, onChanged }: {
                 <label className="nf-rq-field-label" htmlFor="nf-rq-assignee">Assigned To</label>
                 <select id="nf-rq-assignee" className="nf-rq-select nf-rq-select--block" value={assigneeId} disabled={savingAssign} onChange={e => handleAssign(e.target.value)}>
                   <option value="">Unassigned</option>
-                  {agents.filter(a => a.active !== false).map(a => <option key={a.userId} value={a.userId}>{a.name}</option>)}
+                  {/* The current holder stays listed even when they can no longer be given new tickets. */}
+                  {agents.filter(a => a.assignable || a.userId === assigneeId).map(a => <option key={a.userId} value={a.userId}>{a.name}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="nf-rq-field-label" htmlFor="nf-rq-priority">Priority</label>
+                <select
+                  id="nf-rq-priority"
+                  className="nf-rq-select nf-rq-select--block"
+                  value={ticket.priority}
+                  disabled={savingPriority || ticket.status === 'CLOSED'}
+                  onChange={e => handlePriorityChange(e.target.value as TicketPriority)}
+                >
+                  {(Object.keys(PRIORITY_LABELS) as TicketPriority[]).map(p => <option key={p} value={p}>{PRIORITY_LABELS[p]}</option>)}
                 </select>
               </div>
               <div>
@@ -296,6 +336,7 @@ function TicketDetailView({ ticketId, token, agents, onBack, onChanged }: {
               </div>
             </div>
           </div>
+          )}
 
           <div className="nf-rq-panel">
             <div className="nf-rq-panel-head">
@@ -352,6 +393,7 @@ function TicketPreview({ ticketId, token, agents, onBack, onOpenWorkspace, onCha
   onBack: () => void; onOpenWorkspace: (id: string) => void; onChanged: () => void;
 }) {
   const { showToast } = useToast();
+  const canEdit = useCan()('helpdesk', 'EDIT');
   const [ticket, setTicket] = useState<TicketDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [starting, setStarting] = useState(false);
@@ -425,6 +467,10 @@ function TicketPreview({ ticketId, token, agents, onBack, onOpenWorkspace, onCha
                 <div className="nf-rq-field-label">Assigned To</div>
                 <Person name={ticket.assignedToName} fallback="Unassigned" />
               </div>
+              <div>
+                <div className="nf-rq-field-label">Priority</div>
+                <div className="nf-rq-field-value"><PriorityBadge priority={ticket.priority} /></div>
+              </div>
               {ticket.satisfactionRating != null && (
                 <div>
                   <div className="nf-rq-field-label">Employee Rating</div>
@@ -462,7 +508,7 @@ function TicketPreview({ ticketId, token, agents, onBack, onOpenWorkspace, onCha
               <>
                 <select className="nf-rq-select nf-rq-select--block" aria-label="Assign To" value={assigneeChoice} onChange={e => setAssigneeChoice(e.target.value)}>
                   <option value="">Select an HR Admin…</option>
-                  {agents.filter(a => a.active !== false).map(a => <option key={a.userId} value={a.userId}>{a.name}</option>)}
+                  {agents.filter(a => a.assignable).map(a => <option key={a.userId} value={a.userId}>{a.name}</option>)}
                 </select>
                 <div className="nf-rq-actions-row" style={{ marginTop: 14 }}>
                   <button onClick={() => setShowAssignPanel(false)} className="nf-rq-btn nf-rq-btn--ghost">Cancel</button>
@@ -477,12 +523,12 @@ function TicketPreview({ ticketId, token, agents, onBack, onOpenWorkspace, onCha
               </>
             ) : (
               <div className="nf-rq-actions">
-                {canStartWorking && (
+                {canStartWorking && canEdit && (
                   <button onClick={handleStartWorking} disabled={starting} className="nf-rq-btn nf-rq-btn--primary nf-rq-btn--block">
                     <Play size={14} /> {starting ? 'Starting…' : 'Start Working'}
                   </button>
                 )}
-                {canReassign && (
+                {canReassign && canEdit && (
                   <button onClick={() => setShowAssignPanel(true)} className="nf-rq-btn nf-rq-btn--outline nf-rq-btn--block">
                     <UserPlus size={14} /> Assign to HR
                   </button>
@@ -494,7 +540,7 @@ function TicketPreview({ ticketId, token, agents, onBack, onOpenWorkspace, onCha
                 )}
                 {canStartWorking && (
                   <div style={{ textAlign: 'center', marginTop: 4 }}>
-                    <button onClick={() => onOpenWorkspace(ticketId)} className="nf-rq-link">View conversation without starting work →</button>
+                    <button onClick={() => onOpenWorkspace(ticketId)} className="nf-rq-link">View conversation without starting work</button>
                   </div>
                 )}
               </div>
@@ -519,7 +565,7 @@ const QUEUE_FILTERS: QueueFilter[] = [
   { key: 'CLOSED', label: 'Closed', statuses: ['CLOSED'] },
 ];
 
-const TABLE_HEADERS = ['Ticket Number', 'Employee', 'Topic', 'Status', 'Assigned To', 'Last Update'];
+const TABLE_HEADERS = ['Ticket Number', 'Employee', 'Topic', 'Priority', 'Status', 'Assigned To', 'Last Update'];
 
 export default function HelpDeskAdminPage() {
   const token = useAuthStore(s => s.token)!;
@@ -536,6 +582,7 @@ export default function HelpDeskAdminPage() {
   const [loading, setLoading] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [previewId, setPreviewId] = useState<string | null>(null);
+  const [showStatistics, setShowStatistics] = useState(false);
 
   // Deep-link support: the header/global search's Helpdesk results link here as
   // /requests?ticketId=<id> (opens the read-only preview, same as clicking a row) or
@@ -611,9 +658,26 @@ export default function HelpDeskAdminPage() {
     );
   }
 
+  if (showStatistics) {
+    return (
+      <div className="nf-rq">
+        <PageHeader subtitle="Help Desk statistics across all tickets." />
+        <button onClick={() => setShowStatistics(false)} className="nf-rq-back">
+          <ArrowLeft size={15} /> Back to queue
+        </button>
+        <HelpDeskStatistics token={token} />
+      </div>
+    );
+  }
+
   return (
     <div className="nf-rq">
       <PageHeader subtitle="Help Desk tickets raised by employees across the organization." />
+      <div>
+        <button type="button" onClick={() => setShowStatistics(true)} className="nf-rq-btn nf-rq-btn--outline nf-rq-btn--sm">
+          <BarChart3 size={14} /> Statistics
+        </button>
+      </div>
 
       <div className="nf-rq-kpis">
         <Kpi icon={<Inbox size={20} />} tone="tone-brand" label="Active Queue" value={dashboard.openCount + dashboard.inProgressCount} danger
@@ -634,7 +698,8 @@ export default function HelpDeskAdminPage() {
       <div className="nf-rq-card">
         <TabBar
           ariaLabel="Filter by ticket status"
-          style={{ padding: '0 14px' }}
+          className="nf-tabs-card"
+          style={{ margin: '14px 14px 6px' }}
           active={statusFilter}
           onChange={setStatusFilter}
           tabs={QUEUE_FILTERS}
@@ -677,6 +742,7 @@ export default function HelpDeskAdminPage() {
                     <td className="nf-rq-td-lead"><span className="nf-rq-skel" style={{ width: 90 }} /></td>
                     <td><span className="nf-rq-skel" style={{ width: 140 }} /></td>
                     <td><span className="nf-rq-skel" style={{ width: 120 }} /></td>
+                    <td><span className="nf-rq-skel" style={{ width: 70 }} /></td>
                     <td><span className="nf-rq-skel" style={{ width: 80 }} /></td>
                     <td><span className="nf-rq-skel" style={{ width: 110 }} /></td>
                     <td><span className="nf-rq-skel" style={{ width: 120 }} /></td>
@@ -705,8 +771,9 @@ export default function HelpDeskAdminPage() {
                     <td className="nf-rq-td-lead" data-label="Ticket Number"><span className="nf-rq-ticket-no">{t.ticketNumber}</span></td>
                     <td data-label="Employee"><Person name={t.employeeName} userId={t.employeeUserId} /></td>
                     <td data-label="Topic">{t.categoryName}</td>
+                    <td data-label="Priority"><PriorityBadge priority={t.priority} /></td>
                     <td data-label="Status"><StatusBadge status={t.status} /></td>
-                    <td data-label="Assigned To">{t.assignedToName ? <Person name={t.assignedToName} /> : <span className="nf-rq-dim">–</span>}</td>
+                    <td data-label="Assigned To">{t.assignedToName ? <Person name={t.assignedToName} /> : <span className="nf-rq-dim">-</span>}</td>
                     <td data-label="Last Update" className="nf-rq-nowrap">{fmtDateTime(t.updatedAt)}</td>
                     <td className="nf-rq-td-actions">
                       {/* Same action as clicking the row — opens the read-only preview. */}

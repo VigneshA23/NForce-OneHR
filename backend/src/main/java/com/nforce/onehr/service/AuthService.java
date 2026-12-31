@@ -8,6 +8,7 @@ import com.nforce.onehr.repository.EmployeeRepository;
 import com.nforce.onehr.repository.UserRepository;
 import com.nforce.onehr.security.JwtTokenProvider;
 import com.nforce.onehr.util.RoleUtils;
+import com.nforce.onehr.util.TemporaryPassword;
 import com.nforce.onehr.validation.PasswordPolicy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -18,7 +19,6 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -27,8 +27,6 @@ import java.time.Instant;
 @RequiredArgsConstructor
 @Slf4j
 public class AuthService {
-
-    private static final SecureRandom RANDOM = new SecureRandom();
 
     private final UserRepository userRepository;
     private final EmployeeRepository employeeRepository;
@@ -49,7 +47,8 @@ public class AuthService {
     // the transaction when the method exits via one of these exceptions.
     @Transactional(noRollbackFor = {BadCredentialsException.class, AccountLockedException.class})
     public LoginResponse login(LoginRequest request, String ipAddress, String userAgent) {
-        User user = userRepository.findByEmail(request.getEmail().toLowerCase().trim()).orElse(null);
+        String loginId = request.getEmail().toLowerCase().trim();
+        User user = userRepository.findByEmail(loginId).orElse(null);
 
         if (user != null && isCurrentlyLocked(user)) {
             throw new AccountLockedException(user.getEmail(), user.getLockedUntil());
@@ -224,9 +223,12 @@ public class AuthService {
             throw new DisabledException("This account has been deactivated. Please contact your HR administrator");
         }
 
-        String tempPassword = generateTempPassword();
+        String tempPassword = TemporaryPassword.generate();
         user.updatePasswordHash(passwordEncoder.encode(tempPassword));
         user.setMustChangePassword(true);
+        // The emailed password has to work straight away, so a reset also ends a lockout. That gives whoever was guessing
+        // no advantage: the password they were guessing at is gone and the new one is random (see TemporaryPassword).
+        user.clearLoginLock();
         // Invalidates any JWT issued under the old password (see JwtAuthenticationFilter).
         user.setTokenVersion(user.getTokenVersion() + 1);
         user.setTokenVersionReason("PASSWORD_CHANGED");
@@ -250,8 +252,4 @@ public class AuthService {
                 .build();
     }
 
-    private String generateTempPassword() {
-        int digits = 100000 + RANDOM.nextInt(900000);
-        return "OneHR@" + digits;
-    }
 }

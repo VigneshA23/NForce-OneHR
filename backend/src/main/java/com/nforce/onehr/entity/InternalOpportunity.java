@@ -32,8 +32,16 @@ public class InternalOpportunity {
     @Column(name = "posted_by_user_id", nullable = false)
     private UUID postedByUserId;
 
-    @Column(name = "assigned_employee_user_id")
-    private UUID assignedEmployeeUserId;
+    /** How many people the opportunity needs; it closes when that many are assigned. */
+    @Column(nullable = false)
+    @Builder.Default
+    private int positions = 1;
+
+    @ElementCollection(fetch = FetchType.EAGER)
+    @CollectionTable(name = "opportunity_assignments", joinColumns = @JoinColumn(name = "opportunity_id"))
+    @Column(name = "employee_user_id")
+    @Builder.Default
+    private Set<UUID> assignedEmployeeUserIds = new HashSet<>();
 
     @ElementCollection(fetch = FetchType.EAGER)
     @CollectionTable(name = "opportunity_required_skills", joinColumns = @JoinColumn(name = "opportunity_id"))

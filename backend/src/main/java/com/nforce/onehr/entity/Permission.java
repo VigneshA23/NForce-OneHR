@@ -26,6 +26,8 @@ public class Permission {
     public static final String REVERT = "REVERT";
     public static final String EXPORT = "EXPORT";
     public static final String CONFIGURE = "CONFIGURE";
+    /** LV-11: leave:ADJUST — manual credit / debit of leave balances. */
+    public static final String ADJUST = "ADJUST";
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

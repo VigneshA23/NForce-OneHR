@@ -187,11 +187,11 @@ class ContentModulesCustomRolePermissionTest {
                     mock(NotificationRepository.class), mock(NotificationService.class), permissions);
             policies = new PolicyService(mock(PolicyRepository.class), mock(PolicyAcknowledgmentRepository.class), userRepo,
                     employeeRepo, mock(NotificationService.class), permissions);
-            announcements = new AnnouncementService(announcementRepo, userRepo, permissions);
+            announcements = new AnnouncementService(announcementRepo, userRepo, permissions, mock(NotificationService.class));
             onboarding = new OnboardingService(mock(OnboardingChecklistRepository.class), mock(OnboardingChecklistItemRepository.class),
                     employeeRepo, mock(EmployeeManagerHistoryRepository.class), userRepo, mock(EmployeeService.class),
                     mock(DocumentService.class), mock(AssetService.class), mock(AuditService.class),
-                    mock(NotificationService.class), permissions);
+                    mock(NotificationService.class), org.mockito.Mockito.mock(com.nforce.onehr.repository.ExitCaseRepository.class), permissions);
 
             when(userRepo.findByEmail(anyString())).thenAnswer(inv -> Optional.ofNullable(users.get(inv.<String>getArgument(0))));
             // Someone else's document, so the owner exception never applies.

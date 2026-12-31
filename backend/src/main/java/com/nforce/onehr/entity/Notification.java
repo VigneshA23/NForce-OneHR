@@ -18,7 +18,7 @@ public class Notification {
     @Column(name = "user_id", nullable = false)
     private UUID userId;
 
-    @Column(name = "type", nullable = false, length = 30)
+    @Column(name = "type", nullable = false, length = 80)
     private String type;
 
     @Column(name = "title", nullable = false, length = 150)

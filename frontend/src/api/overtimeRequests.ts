@@ -50,11 +50,21 @@ export interface SubmitOvertimeRequestPayload {
   notifyUserId?: string;
 }
 
+/** The days overtime can be requested for right now: up to `today` (the employee's own), except the `waiting` ones. */
+export interface OvertimeWindow {
+  today: string;
+  /** Days whose shift has not ended yet. Requests open at `shiftEndAt`, in the employee's local time. */
+  waiting: { workDate: string; shiftEndAt: string }[];
+}
+
 export const overtimeRequestApi = {
   submit: (payload: SubmitOvertimeRequestPayload, token: string) =>
     fetch(BASE, {
       method: 'POST', headers: authHeaders(token), body: JSON.stringify(payload),
     }).then(r => handle<OvertimeRequestRecord>(r)),
+
+  window: (token: string) =>
+    fetch(`${BASE}/window`, { headers: authHeaders(token) }).then(r => handle<OvertimeWindow>(r)),
 
   mine: (token: string) =>
     fetch(`${BASE}/mine`, { headers: authHeaders(token) }).then(r => handle<OvertimeRequestRecord[]>(r)),

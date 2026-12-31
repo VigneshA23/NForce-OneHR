@@ -1,5 +1,6 @@
 package com.nforce.onehr.service;
 
+import com.nforce.onehr.entity.ExitCase;
 import com.nforce.onehr.dto.EmployeeResponse;
 import com.nforce.onehr.dto.asset.AssetAssignmentResponse;
 import com.nforce.onehr.dto.doc.RequiredDocumentDto;
@@ -10,6 +11,7 @@ import com.nforce.onehr.entity.OnboardingChecklist;
 import com.nforce.onehr.entity.OnboardingChecklistItem;
 import com.nforce.onehr.entity.User;
 import com.nforce.onehr.repository.*;
+import com.nforce.onehr.security.ApprovalGuards;
 import com.nforce.onehr.security.EffectivePermissionService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -53,6 +55,7 @@ public class OnboardingService {
     private final AssetService assetService;
     private final AuditService auditService;
     private final NotificationService notificationService;
+    private final ExitCaseRepository exitCaseRepository;
     private final EffectivePermissionService effectivePermissionService;
 
     // ── Start a new flow ───────────────────────────────────
@@ -66,6 +69,7 @@ public class OnboardingService {
             throw new NoSuchElementException("Employee not found: " + employeeUserId);
         }
 
+        requireNotExiting(employeeUserId);
         if (checklistRepo.existsByEmployeeUserId(employeeUserId)) {
             throw new IllegalStateException("Onboarding has already been started for this employee");
         }
@@ -94,7 +98,7 @@ public class OnboardingService {
         notificationService.send(employeeUserId, "ONBOARDING_STARTED",
                 "Onboarding started",
                 "Your onboarding checklist has been created. HR will guide you through the next steps.",
-                "/documents");
+                "/my-documents");
 
         return detail(checklist.getId());
     }
@@ -124,7 +128,7 @@ public class OnboardingService {
                 .map(OnboardingChecklist::getEmployeeUserId)
                 .collect(Collectors.toSet());
         return employeeService.listEmployees().stream()
-                .filter(e -> !onboarded.contains(e.getUserId()))
+                .filter(e -> e.isActive() && !onboarded.contains(e.getUserId()))
                 .collect(Collectors.toList());
     }
 
@@ -225,7 +229,8 @@ public class OnboardingService {
         LocalDate today = LocalDate.now();
         Computed c = compute(checklist, emp, today);
         boolean archived = "COMPLETED".equals(checklist.getStatus());
-        boolean readyToComplete = "IN_PROGRESS".equals(checklist.getStatus()) && c.doneItems == c.totalItems;
+        boolean locked = isExiting(checklist.getEmployeeUserId());
+        boolean readyToComplete = !locked && "IN_PROGRESS".equals(checklist.getStatus()) && c.doneItems == c.totalItems;
 
         List<TimelineEntryDto> timeline = new ArrayList<>();
         timeline.add(TimelineEntryDto.builder().at(checklist.getStartedAt())
@@ -252,6 +257,7 @@ public class OnboardingService {
                 .joiningDate(emp.getJoiningDate())
                 .active(isActive(emp))
                 .archived(archived)
+                .locked(locked)
                 .status(archived ? "COMPLETE" : c.statusLabel)
                 .completedAt(checklist.getCompletedAt())
                 .readyToComplete(readyToComplete)
@@ -272,6 +278,8 @@ public class OnboardingService {
         User actor = requireAuthority(actorEmail, "onboarding:APPROVE:ALL");
         OnboardingChecklist checklist = checklistRepo.findById(checklistId)
                 .orElseThrow(() -> new NoSuchElementException("Onboarding checklist not found: " + checklistId));
+        ApprovalGuards.assertNotOwn(actor.getId(), checklist.getEmployeeUserId(), "onboarding");
+        requireNotExiting(checklist.getEmployeeUserId());
         if (!"IN_PROGRESS".equals(checklist.getStatus())) {
             throw new IllegalStateException("This onboarding flow is not in progress");
         }
@@ -310,6 +318,10 @@ public class OnboardingService {
         if ("COMPLETED".equals(checklist.getStatus())) {
             throw new IllegalStateException("This onboarding flow is already complete and archived");
         }
+        requireNotExiting(checklist.getEmployeeUserId());
+        if (item.isNotApplicable()) {
+            throw new IllegalStateException("This task was marked Not Applicable");
+        }
 
         item.setDone(!item.isDone());
         if (item.isDone()) {
@@ -325,6 +337,62 @@ public class OnboardingService {
                 checklist.getEmployeeUserId());
 
         return detail(checklistId);
+    }
+
+    // ── Exit ────────────────────────────────────────────────
+
+    private static final Set<String> EXIT_APPROVED =
+            Set.of(ExitCase.APPROVED, ExitCase.CLEARANCE_COMPLETED, ExitCase.COMPLETED);
+
+    private boolean isExiting(UUID employeeUserId) {
+        return exitCaseRepository.findFirstByEmployeeUserIdAndStatusIn(employeeUserId, EXIT_APPROVED).isPresent();
+    }
+
+    private void requireNotExiting(UUID employeeUserId) {
+        if (isExiting(employeeUserId)) {
+            throw new IllegalStateException("This employee's exit is approved, so onboarding can no longer be changed");
+        }
+    }
+
+    /** The unfinished manual tasks of someone whose exit is approved. The caller is guarded by the exit permission. */
+    @Transactional(readOnly = true)
+    public List<OnboardingItemDto> pendingForExit(UUID caseId) {
+        return unfinishedItems(approvedExit(caseId)).stream().map(this::toManualDto).collect(Collectors.toList());
+    }
+
+    /** The one change still allowed after approval: recording that unfinished tasks will not be done. */
+    @Transactional
+    public List<OnboardingItemDto> markNotApplicable(UUID caseId, Collection<UUID> itemIds, String actorEmail) {
+        User actor = userRepo.findByEmail(actorEmail).orElseThrow(() -> new IllegalStateException("Actor not found"));
+        ExitCase exit = approvedExit(caseId);
+        if (exit.getEmployeeUserId().equals(actor.getId())) {
+            throw new AccessDeniedException("You cannot change your own onboarding");
+        }
+        List<OnboardingChecklistItem> marked = unfinishedItems(exit).stream()
+                .filter(i -> itemIds.contains(i.getId())).collect(Collectors.toList());
+        marked.forEach(i -> i.setNotApplicable(true));
+        itemRepo.saveAll(marked);
+        if (!marked.isEmpty()) {
+            auditService.log(actor.getId(), "ONBOARDING_ITEM_NOT_APPLICABLE", exit.getEmployeeUserId());
+        }
+        return pendingForExit(caseId);
+    }
+
+    private ExitCase approvedExit(UUID caseId) {
+        ExitCase exit = exitCaseRepository.findById(caseId)
+                .orElseThrow(() -> new NoSuchElementException("Exit case not found"));
+        if (!EXIT_APPROVED.contains(exit.getStatus())) {
+            throw new IllegalStateException("The exit is not approved yet");
+        }
+        return exit;
+    }
+
+    private List<OnboardingChecklistItem> unfinishedItems(ExitCase exit) {
+        return checklistRepo.findByEmployeeUserId(exit.getEmployeeUserId())
+                .filter(c -> !"COMPLETED".equals(c.getStatus()))
+                .map(c -> itemRepo.findByChecklistIdOrderByDueDateAsc(c.getId()).stream()
+                        .filter(i -> !i.isDone() && !i.isNotApplicable()).collect(Collectors.toList()))
+                .orElseGet(List::of);
     }
 
     // ── Computation ─────────────────────────────────────────
@@ -378,12 +446,13 @@ public class OnboardingService {
                 .meta(verifiedCount + " of " + required.size() + " required documents verified")
                 .build();
 
-        int total = preBoarding.size() + setup.size() + 1;
-        int done = (int) (preBoarding.stream().filter(OnboardingItemDto::isDone).count()
-                + setup.stream().filter(OnboardingItemDto::isDone).count()
+        int total = (int) Stream.concat(preBoarding.stream(), setup.stream()).filter(i -> !i.isNotApplicable()).count() + 1;
+        int done = (int) (preBoarding.stream().filter(i -> i.isDone() && !i.isNotApplicable()).count()
+                + setup.stream().filter(i -> i.isDone() && !i.isNotApplicable()).count()
                 + (docsComplete ? 1 : 0));
 
-        List<OnboardingItemDto> dueTracked = Stream.concat(preBoarding.stream(), setup.stream()).collect(Collectors.toList());
+        List<OnboardingItemDto> dueTracked = Stream.concat(preBoarding.stream(), setup.stream())
+                .filter(i -> !i.isNotApplicable()).collect(Collectors.toList());
         boolean anyOverdue = dueTracked.stream()
                 .anyMatch(i -> !i.isDone() && i.getDueDate() != null && i.getDueDate().isBefore(today));
         boolean anySoon = dueTracked.stream()
@@ -408,7 +477,7 @@ public class OnboardingService {
         LocalDate nextDueDate = null;
         if (!archived) {
             List<OnboardingItemDto> incomplete = Stream.concat(c.preBoarding.stream(), c.setup.stream())
-                    .filter(i -> !i.isDone())
+                    .filter(i -> !i.isDone() && !i.isNotApplicable())
                     .sorted(Comparator.comparing(OnboardingItemDto::getDueDate, Comparator.nullsLast(Comparator.naturalOrder())))
                     .collect(Collectors.toList());
             if (!incomplete.isEmpty()) {
@@ -452,6 +521,7 @@ public class OnboardingService {
                 .auto(false)
                 .dueDate(item.getDueDate())
                 .done(item.isDone())
+                .notApplicable(item.isNotApplicable())
                 .doneAt(item.getDoneAt())
                 .doneByName(item.getDoneBy() != null ? employeeOrEmailName(item.getDoneBy()) : null)
                 .build();

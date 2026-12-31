@@ -1,5 +1,10 @@
 package com.nforce.onehr.service;
 
+import com.nforce.onehr.service.talent.SkillTextNormalizer;
+import com.nforce.onehr.repository.SkillMasterRepository;
+import com.nforce.onehr.repository.SkillAliasRepository;
+import com.nforce.onehr.entity.SkillMaster;
+import com.nforce.onehr.entity.SkillAlias;
 import com.nforce.onehr.dto.skill.SkillDtos.RatingRequest;
 import com.nforce.onehr.dto.skill.SkillDtos.RatingResponse;
 import com.nforce.onehr.dto.skill.SkillDtos.SkillRequest;
@@ -45,6 +50,8 @@ public class SkillService {
     private final UserRepository userRepository;
     private final DirectReportScopeService directReportScopeService;
     private final EffectivePermissionService effectivePermissionService;
+    private final SkillMasterRepository skillMasterRepository;
+    private final SkillAliasRepository skillAliasRepository;
 
     // ---- taxonomy ----
 
@@ -63,8 +70,16 @@ public class SkillService {
             throw new IllegalStateException("Skill \"" + skill + "\" already exists");
         }
         SkillTaxonomy saved = taxonomyRepository.save(
-                SkillTaxonomy.builder().skill(skill).category(req.category().trim()).build());
+                SkillTaxonomy.builder().skill(skill).category(req.category().trim())
+                        .skillMasterId(masterIdFor(skill)).build());
         return new SkillResponse(saved.getId(), saved.getSkill(), saved.getCategory());
+    }
+
+    /** The skill of the same name, or alternate spelling, in the employee skill list; null when there is none. */
+    private UUID masterIdFor(String skill) {
+        return skillMasterRepository.findFirstByNameIgnoreCase(skill).filter(SkillMaster::isActive).map(SkillMaster::getId)
+                .or(() -> skillAliasRepository.findByNormalizedAlias(SkillTextNormalizer.normalize(skill)).map(SkillAlias::getSkillId))
+                .orElse(null);
     }
 
     // ---- self ratings ----

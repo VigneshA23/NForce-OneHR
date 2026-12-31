@@ -82,6 +82,16 @@ public interface ExpenseClaimRepository extends JpaRepository<ExpenseClaim, UUID
          + "WHERE c.status IN :statuses AND u.deletedAt IS NULL")
     List<ExpenseClaim> findByStatusIn(@Param("statuses") Collection<String> statuses);
 
+    // What one person has claimed in a category for one expense date (the category's Daily Limit), leaving out
+    // the given (rejected) statuses.
+    @Query("SELECT COALESCE(SUM(c.amount), 0) FROM ExpenseClaim c WHERE c.employeeUserId = :userId "
+         + "AND c.categoryId = :categoryId AND c.expenseDate = :date AND c.status NOT IN :excluded")
+    BigDecimal sumClaimedOnDate(@Param("userId") UUID userId, @Param("categoryId") Integer categoryId,
+                                @Param("date") LocalDate date, @Param("excluded") Collection<String> excluded);
+
+    // Claims waiting at a stage named after one of these roles (a custom role as an approval stage).
+    boolean existsByStatusAndPendingFinalStageIn(String status, Collection<String> stages);
+
     long countByEmployeeUserIdInAndStatus(List<UUID> employeeUserIds, String status);
 
     @Query("SELECT COALESCE(SUM(c.amount), 0) FROM ExpenseClaim c " +
@@ -96,20 +106,27 @@ public interface ExpenseClaimRepository extends JpaRepository<ExpenseClaim, UUID
            "AND c.managerDecidedAt >= :from AND c.managerDecidedAt < :to")
     List<ExpenseClaim> findManagerApprovedInWindow(UUID managerId, Instant from, Instant to);
 
-    // Employee "approved this month" tile: CLEARED_FOR_PAYROLL or PAID, EXPENSE_DATE (not the
-    // decision/clearance date) falling in the current month - the card is meant to answer "how much
-    // of what I spent this month has been cleared/paid", not "how much got cleared this month
-    // regardless of when it was spent". A claim submitted in one month and cleared the next must
-    // still count toward the month it was actually incurred.
+    // Employee "approved this month" tile: CLEARED_FOR_PAYROLL or PAID claims whose CLEARANCE falls in the
+    // current month, whatever the expense date. The clearance date is what decides which payroll pays the
+    // claim, so a 15 Oct expense cleared in November counts in November. The clearance moment is the final
+    // (HR / Super Admin) decision, or the manager's decision when the manager alone clears the claim (no
+    // second stage), where final_decided_at is never set.
     @Query("SELECT COALESCE(SUM(c.amount), 0) FROM ExpenseClaim c " +
            "WHERE c.employeeUserId = :userId " +
            "AND c.status IN ('CLEARED_FOR_PAYROLL', 'PAID') " +
-           "AND c.expenseDate >= :from AND c.expenseDate < :to")
-    BigDecimal sumApprovedThisMonth(UUID userId, LocalDate from, LocalDate to);
+           "AND COALESCE(c.finalDecidedAt, c.managerDecidedAt) >= :from " +
+           "AND COALESCE(c.finalDecidedAt, c.managerDecidedAt) < :to")
+    BigDecimal sumApprovedThisMonth(UUID userId, Instant from, Instant to);
 
     @Query("SELECT COUNT(c) FROM ExpenseClaim c " +
            "WHERE c.employeeUserId = :userId " +
            "AND c.status IN ('CLEARED_FOR_PAYROLL', 'PAID') " +
-           "AND c.expenseDate >= :from AND c.expenseDate < :to")
-    long countApprovedThisMonth(UUID userId, LocalDate from, LocalDate to);
+           "AND COALESCE(c.finalDecidedAt, c.managerDecidedAt) >= :from " +
+           "AND COALESCE(c.finalDecidedAt, c.managerDecidedAt) < :to")
+    long countApprovedThisMonth(UUID userId, Instant from, Instant to);
+
+    /** HR Revert: the claim locked for the rest of the transaction. */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT c FROM ExpenseClaim c WHERE c.id = :id")
+    java.util.Optional<ExpenseClaim> findLockedById(@Param("id") UUID id);
 }

@@ -4,6 +4,7 @@ import com.nforce.onehr.dto.attendance.WorkingDaySchedule;
 import com.nforce.onehr.entity.Employee;
 import com.nforce.onehr.entity.EmployeeWeeklyOffPolicyAssignment;
 import com.nforce.onehr.entity.Holiday;
+import com.nforce.onehr.entity.LeaveDurationType;
 import com.nforce.onehr.entity.LeaveRequest;
 import com.nforce.onehr.entity.WeeklyOffPolicyVersion;
 import com.nforce.onehr.repository.HolidayRepository;
@@ -115,13 +116,22 @@ public class WorkingDayService {
         return candidate;
     }
 
+    /** Whether {@code date} is neither a weekly off nor a holiday for this employee. Approved leave is not consulted. */
+    public boolean isWorkingDay(Employee employee, LocalDate date) {
+        if (weeklyOffDaysResolver(List.of(employee.getUserId())).offDaysOn(employee.getUserId(), date)
+                .contains(date.getDayOfWeek())) return false;
+        return employee.getLocation() == null || !loadHolidaysByLocation(List.of(employee))
+                .getOrDefault(employee.getLocation().getId(), Set.of()).contains(date);
+    }
+
     public Map<UUID, WorkingDaySchedule> computeExpectedWorkingDaysBulk(List<Employee> employees, LocalDate from, LocalDate to) {
         if (employees.isEmpty() || from.isAfter(to)) {
             return Map.of();
         }
 
         Map<UUID, Set<LocalDate>> holidaysByLocation = loadHolidaysByLocation(employees);
-        Map<UUID, Set<LocalDate>> leaveDatesByEmployee = loadApprovedLeaveDates(employees, from, to);
+        Map<UUID, Set<LocalDate>> partialLeaveDatesByEmployee = new HashMap<>();
+        Map<UUID, Set<LocalDate>> leaveDatesByEmployee = loadApprovedLeaveDates(employees, from, to, partialLeaveDatesByEmployee);
         WeeklyOffBatchResolver offDaysResolver = weeklyOffDaysResolver(
                 employees.stream().map(Employee::getUserId).collect(Collectors.toSet()));
 
@@ -131,9 +141,11 @@ public class WorkingDayService {
                     ? holidaysByLocation.getOrDefault(employee.getLocation().getId(), Set.of())
                     : Set.of();
             Set<LocalDate> leaveDates = leaveDatesByEmployee.getOrDefault(employee.getUserId(), Set.of());
+            Set<LocalDate> partialLeaveDates = partialLeaveDatesByEmployee.getOrDefault(employee.getUserId(), Set.of());
 
             LocalDate rangeStart = clampToJoiningDate(employee, from);
             Set<LocalDate> workingDates = new TreeSet<>();
+            Set<LocalDate> partlyOnLeave = new TreeSet<>();
             if (!rangeStart.isAfter(to)) {
                 rangeStart.datesUntil(to.plusDays(1)).forEach(date -> {
                     // Resolved PER DATE, not once for the whole range — a policy reassignment or a
@@ -141,13 +153,17 @@ public class WorkingDayService {
                     // from its own effective date onward (see WeeklyOffBatchResolver's own Javadoc).
                     if (offDaysResolver.offDaysOn(employee.getUserId(), date).contains(date.getDayOfWeek())) return;
                     if (holidays.contains(date)) return;
-                    if (leaveDates.contains(date)) return;
+                    if (leaveDates.contains(date)) {
+                        if (partialLeaveDates.contains(date)) partlyOnLeave.add(date);
+                        return;
+                    }
                     workingDates.add(date);
                 });
             }
             result.put(employee.getUserId(), WorkingDaySchedule.builder()
                     .employeeUserId(employee.getUserId())
                     .workingDates(workingDates)
+                    .partialLeaveDates(partlyOnLeave)
                     .build());
         }
         return result;
@@ -218,25 +234,49 @@ public class WorkingDayService {
         }
         List<Holiday> holidays = holidayRepository.findByLocation_IdInAndActiveTrue(locationIds);
         return holidays.stream()
+                // LV-14: an optional holiday is a working day except for employees who took it — and those have it
+                // as approved leave, which loadApprovedLeaveDates already removes from their schedule.
+                .filter(h -> !h.isOptional())
                 .collect(Collectors.groupingBy(h -> h.getLocation().getId(),
                         Collectors.mapping(Holiday::getHolidayDate, Collectors.toSet())));
     }
 
-    private Map<UUID, Set<LocalDate>> loadApprovedLeaveDates(List<Employee> employees, LocalDate from, LocalDate to) {
+    /**
+     * Every date any approved leave touches (all of them leave the working days). Into {@code partialOut} go the dates
+     * that only partial leave touches — no leave covers them whole (see {@link #coversWholeDay}).
+     */
+    private Map<UUID, Set<LocalDate>> loadApprovedLeaveDates(List<Employee> employees, LocalDate from, LocalDate to,
+                                                             Map<UUID, Set<LocalDate>> partialOut) {
         Collection<UUID> employeeIds = employees.stream().map(Employee::getUserId).collect(Collectors.toSet());
         List<LeaveRequest> approvedLeave = leaveRequestRepository
                 .findByEmployeeUserIdInAndStatusAndStartDateLessThanEqualAndEndDateGreaterThanEqual(
                         employeeIds, LEAVE_STATUS_APPROVED, to, from);
 
         Map<UUID, Set<LocalDate>> leaveDatesByEmployee = new HashMap<>();
+        Map<UUID, Set<LocalDate>> wholeDatesByEmployee = new HashMap<>();
         for (LeaveRequest leave : approvedLeave) {
             LocalDate start = leave.getStartDate().isBefore(from) ? from : leave.getStartDate();
             LocalDate end = leave.getEndDate().isAfter(to) ? to : leave.getEndDate();
             if (start.isAfter(end)) continue;
-            leaveDatesByEmployee
-                    .computeIfAbsent(leave.getEmployeeUserId(), k -> new HashSet<>())
-                    .addAll(start.datesUntil(end.plusDays(1)).collect(Collectors.toSet()));
+            for (LocalDate date : start.datesUntil(end.plusDays(1)).toList()) {
+                leaveDatesByEmployee.computeIfAbsent(leave.getEmployeeUserId(), k -> new HashSet<>()).add(date);
+                if (coversWholeDay(leave, date)) {
+                    wholeDatesByEmployee.computeIfAbsent(leave.getEmployeeUserId(), k -> new HashSet<>()).add(date);
+                }
+            }
         }
+        leaveDatesByEmployee.forEach((employeeId, dates) -> {
+            Set<LocalDate> whole = wholeDatesByEmployee.getOrDefault(employeeId, Set.of());
+            Set<LocalDate> partial = dates.stream().filter(d -> !whole.contains(d)).collect(Collectors.toSet());
+            if (!partial.isEmpty()) partialOut.put(employeeId, partial);
+        });
         return leaveDatesByEmployee;
+    }
+
+    /** Whether {@code leave} takes the whole of {@code date}: not a half of it, and not quarter-day or hourly leave. */
+    public static boolean coversWholeDay(LeaveRequest leave, LocalDate date) {
+        return !leave.isHalfOn(date)
+                && !LeaveDurationType.QUARTER_DAY.equals(leave.getDurationType())
+                && !LeaveDurationType.HOURLY.equals(leave.getDurationType());
     }
 }

@@ -207,4 +207,27 @@ class ApprovalRuleEvaluationServiceTest {
 
         assertFalse(evaluationService.evaluateExpense(new BigDecimal("100")).secondApprovalRequired());
     }
+
+    // ── Combined with the category's "Second Approval Above": the stricter wins ─────────
+
+    @Test
+    void categoryAmount_addsTheSecondApprovalAManagerOnlyRuleWouldSkip() {
+        when(ruleRepository.findByRequestTypeAndActiveTrue("EXPENSE")).thenReturn(Optional.of(ruleAbove500("MANAGER,HR_ADMIN")));
+
+        ApprovalRuleEvaluationService.Decision above = evaluationService.evaluateExpense(new BigDecimal("300"), new BigDecimal("200"));
+        assertTrue(above.secondApprovalRequired());
+        assertEquals(List.of("MANAGER", "HR_ADMIN"), above.requiredStages());
+
+        assertFalse(evaluationService.evaluateExpense(new BigDecimal("200"), new BigDecimal("200")).secondApprovalRequired(), "only above the amount");
+        assertFalse(evaluationService.evaluateExpense(new BigDecimal("300"), null).secondApprovalRequired());
+    }
+
+    @Test
+    void categoryAmount_neverRemovesAStageTheRuleRequires() {
+        when(ruleRepository.findByRequestTypeAndActiveTrue("EXPENSE")).thenReturn(Optional.of(ruleAbove500("MANAGER,CUSTOM_FIN")));
+
+        ApprovalRuleEvaluationService.Decision decision = evaluationService.evaluateExpense(new BigDecimal("750"), new BigDecimal("10000"));
+
+        assertEquals(List.of("MANAGER", "CUSTOM_FIN"), decision.requiredStages());
+    }
 }

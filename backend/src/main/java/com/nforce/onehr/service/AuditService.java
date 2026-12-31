@@ -4,12 +4,14 @@ import com.nforce.onehr.entity.AuditLog;
 import com.nforce.onehr.repository.AuditLogRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.util.List;
 import java.util.UUID;
 
 @Service
@@ -18,6 +20,12 @@ import java.util.UUID;
 public class AuditService {
 
     private final AuditLogRepository auditLogRepository;
+    private final JdbcTemplate jdbcTemplate;
+
+    /** One row of {@link #logAll}: whose record it is about, and what to put in after_state. */
+    public record Target(UUID targetId, String afterState) {}
+
+    private static final int BATCH = 500;
 
     // Must carry its own REQUIRES_NEW, not just delegate to the 5-arg overload: a plain internal
     // call to another method on this same bean is a self-invocation that bypasses Spring's AOP
@@ -43,6 +51,34 @@ public class AuditService {
             auditLogRepository.save(entry);
         } catch (Exception e) {
             log.error("Failed to write audit log: action={} actor={}", action, actorId, e);
+        }
+    }
+
+    /**
+     * Writes one entry per target, same as calling {@link #log(UUID, String, UUID, String, String)} for
+     * each, but as JDBC batches: a bulk read over every employee (~780 on staging) would otherwise make
+     * one round trip to Neon per row and run past the 30s transaction timeout. Like log(), it never
+     * throws: an audit failure must not fail the caller. occurred_at is the database's own clock, not a
+     * bound java.sql.Timestamp, which would go through the JVM zone (see AuditLog#occurredAt).
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW, noRollbackFor = Exception.class)
+    public void logAll(UUID actorId, String action, List<Target> targets) {
+        if (targets == null || targets.isEmpty()) return;
+        try {
+            for (int i = 0; i < targets.size(); i += BATCH) {
+                List<Target> chunk = targets.subList(i, Math.min(i + BATCH, targets.size()));
+                jdbcTemplate.batchUpdate(
+                        "INSERT INTO audit_log (actor_id, action, target_id, before_state, after_state, occurred_at) "
+                                + "VALUES (?, ?, ?, NULL, CAST(? AS jsonb), CURRENT_TIMESTAMP)",
+                        chunk, chunk.size(), (ps, t) -> {
+                            ps.setObject(1, actorId);
+                            ps.setString(2, action);
+                            ps.setObject(3, t.targetId());
+                            ps.setString(4, t.afterState());
+                        });
+            }
+        } catch (Exception e) {
+            log.error("Failed to write audit log batch: action={} actor={} rows={}", action, actorId, targets.size(), e);
         }
     }
 

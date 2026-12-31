@@ -58,6 +58,8 @@ export function LearningEntryModal({ token, existing, statusOptions = LEARNING_S
         certificateExpiryDate: certificateExpiryDate || undefined,
         certificateUrl: certificateUrl.trim() || undefined,
         notes: notes.trim() || undefined,
+        // Not on this form: send them back unchanged so saving never clears them.
+        skillsDeveloped: existing?.skillsDeveloped,
       };
       const saved = existing
         ? await profileLearningApi.update(token, existing.id, payload)

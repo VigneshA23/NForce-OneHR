@@ -25,6 +25,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -64,6 +65,8 @@ class ExceptionServiceDetectionTest {
     @Mock private EmployeeShiftAssignmentResolver employeeShiftAssignmentResolver;
     @Mock private EmployeeWeeklyOffPolicyAssignmentResolver employeeWeeklyOffPolicyAssignmentResolver;
     @Mock private WeeklyOffPolicyVersionResolver weeklyOffPolicyVersionResolver;
+    @Mock private AttendanceRequestRepository attendanceRequestRepository;
+    @Mock private AttendanceBreakCalculator attendanceBreakCalculator;
 
     private ExceptionService exceptionService;
     // Tracks whatever Shift employee() most recently built — this file has only one test employee,
@@ -118,10 +121,11 @@ class ExceptionServiceDetectionTest {
     void setUp() {
         AttendancePolicyEngine policyEngine = new ConfiguredAttendancePolicyEngine(versionRepository, tierRepository, lateHoursTierRepository);
         AuditSnapshotSerializer snapshotSerializer = new AuditSnapshotSerializer(new ObjectMapper());
-        PenaltyDeductionService penaltyDeductionService = new PenaltyDeductionService(leaveTypeRepository, leaveBalanceRepository, snapshotSerializer);
+        PenaltyDeductionService penaltyDeductionService = new PenaltyDeductionService(leaveTypeRepository, TestLeaveBalances.over(leaveTypeRepository, leaveBalanceRepository), snapshotSerializer);
         AttendancePenaltyEvaluationService penaltyEvaluationService =
                 new AttendancePenaltyEvaluationService(policyEngine, attendancePenaltyRepository, penaltyDeductionService,
-                        notificationService, employeeService, employeeRepository, emailService, auditService, snapshotSerializer);
+                        notificationService, employeeService, employeeRepository, auditService, snapshotSerializer,
+                        org.mockito.Mockito.mock(com.nforce.onehr.service.revert.RevertJournal.class));
         WorkingDayService workingDayService = new WorkingDayService(holidayRepository, leaveRequestRepository,
                 employeeWeeklyOffPolicyAssignmentResolver, weeklyOffPolicyVersionResolver);
         PenalizationPolicyService penalizationPolicyService = new PenalizationPolicyService(versionRepository, tierRepository,
@@ -129,7 +133,7 @@ class ExceptionServiceDetectionTest {
                 attendanceProperties, employeeRepository, notificationService);
         lenient().when(allocationRepository.findEffectiveAt(any(), any())).thenReturn(List.of());
         PenalizationPolicyResolutionService policyResolutionService =
-                new PenalizationPolicyResolutionService(versionRepository, allocationRepository, penalizationPolicyService, employeeRepository, attendanceProperties);
+                new PenalizationPolicyResolutionService(versionRepository, allocationRepository, penalizationPolicyService, employeeRepository, attendanceProperties, org.mockito.Mockito.mock(com.nforce.onehr.service.assignment.AssignmentRuleEngine.class));
         ExpectedWorkHoursService expectedWorkHoursService = new ExpectedWorkHoursService(leaveRequestRepository, shiftVersionResolver, employeeShiftAssignmentResolver);
         WorkHoursShortageCalculationService workHoursShortageCalculationService =
                 new WorkHoursShortageCalculationService(attendanceRepository, expectedWorkHoursService, workingDayService, shiftVersionResolver, shiftRepository);
@@ -138,7 +142,8 @@ class ExceptionServiceDetectionTest {
                 regularizationRequestRepository, attendanceProperties, emailService, penaltyEvaluationService,
                 workingDayService, holidayRepository, policyResolutionService, expectedWorkHoursService,
                 workHoursShortageCalculationService, policyEngine, attendancePenaltyRepository, attendancePenaltyService,
-                shiftVersionResolver, shiftRepository, SeedMatrix.permissionService());
+                shiftVersionResolver, shiftRepository, SeedMatrix.permissionService(), org.mockito.Mockito.mock(org.springframework.transaction.PlatformTransactionManager.class),
+                attendanceRequestRepository, attendanceBreakCalculator, org.mockito.Mockito.mock(EarlyWarningService.class));
 
         lenient().when(employeeShiftAssignmentResolver.resolve(any(), any())).thenAnswer(inv ->
                 EmployeeShiftAssignment.builder().employeeUserId(employeeId).shift(currentEmployeeShift).effectiveFrom(LocalDate.MIN).build());
@@ -150,7 +155,7 @@ class ExceptionServiceDetectionTest {
                 currentEmployeeShift == null ? Optional.empty()
                         : Optional.of(EmployeeShiftAssignment.builder().employeeUserId(employeeId).shift(currentEmployeeShift).effectiveFrom(LocalDate.MIN).build()));
         lenient().when(attendanceProperties.getZone()).thenReturn("Asia/Kolkata");
-        lenient().when(userRepository.findEmployeeRoleUserIds()).thenReturn(Set.of(employeeId));
+        lenient().when(userRepository.findAttendancePolicySubjectIds()).thenReturn(Set.of(employeeId));
         lenient().when(userRepository.findByEmail(hrEmail)).thenReturn(Optional.of(hrUser()));
         lenient().when(leaveRequestRepository.findByEmployeeUserIdInAndStatusAndStartDateLessThanEqualAndEndDateGreaterThanEqual(
                 any(), anyString(), any(), any())).thenReturn(List.of());
@@ -217,6 +222,67 @@ class ExceptionServiceDetectionTest {
         exceptionService.getExceptionsForCaller(hrEmail, targetDate, targetDate);
 
         verify(attendancePenaltyRepository, org.mockito.Mockito.never()).saveAndFlush(any());
+    }
+
+    // ── Buffer period: a penalty held back on first detection is applied once the buffer is over ──
+    // (it used to be lost for good: detection only ever evaluates an occurrence once.)
+
+    @Test
+    void bufferPeriodNotOver_noPenaltyYet_dueDateRecordedOnTheException() {
+        when(attendanceRepository.findByEmployeeUserIdInAndWorkDateBetween(List.of(employeeId), targetDate, targetDate))
+                .thenReturn(List.of());
+        when(employeeRepository.findAllByIdWithScheduleDetails(any())).thenReturn(List.of(employee(null)));
+        PenalizationPolicyVersion buffered = noAttendanceVersion();
+        buffered.setBufferPeriodDays(30);
+        when(versionRepository.findVersionsEffectiveAt(targetDate.atStartOfDay())).thenReturn(List.of(buffered));
+
+        exceptionService.getExceptionsForCaller(hrEmail, targetDate, targetDate);
+
+        verify(attendancePenaltyRepository, org.mockito.Mockito.never()).saveAndFlush(any());
+        ArgumentCaptor<AttendanceException> saved = ArgumentCaptor.forClass(AttendanceException.class);
+        verify(attendanceExceptionRepository, org.mockito.Mockito.atLeastOnce()).save(saved.capture());
+        assertEquals(targetDate.plusDays(30), saved.getValue().getPenaltyDueOn());
+    }
+
+    @Test
+    void scheduledRun_bufferOver_appliesTheHeldBackPenalty_andClearsTheDueDate() {
+        when(userRepository.findAllNonDeletedUserIds()).thenReturn(Set.of(employeeId));
+        when(attendanceRepository.findByEmployeeUserIdInAndWorkDateBetween(any(), any(), any())).thenReturn(List.of());
+        when(employeeRepository.findAllByIdWithScheduleDetails(any())).thenReturn(List.of());
+        AttendanceException held = AttendanceException.builder().employeeUserId(employeeId).exceptionDate(targetDate)
+                .exceptionType(ExceptionType.NO_ATTENDANCE).penaltyDueOn(targetDate.plusDays(2)).build();
+        when(attendanceExceptionRepository.findByEmployeeUserIdAndPenaltyDueOnLessThanEqual(eq(employeeId), any()))
+                .thenReturn(List.of(held));
+        PenalizationPolicyVersion buffered = noAttendanceVersion();
+        buffered.setBufferPeriodDays(2);
+        lenient().when(versionRepository.findVersionsEffectiveAt(targetDate.atStartOfDay())).thenReturn(List.of(buffered));
+
+        exceptionService.runScheduledPenaltyEvaluation(1);
+
+        ArgumentCaptor<AttendancePenalty> captor = ArgumentCaptor.forClass(AttendancePenalty.class);
+        verify(attendancePenaltyRepository).saveAndFlush(captor.capture());
+        assertEquals(ExceptionType.NO_ATTENDANCE, captor.getValue().getDiscrepancyType());
+        assertEquals(targetDate, captor.getValue().getIncidentDate());
+        assertNull(held.getPenaltyDueOn(), "evaluated once more, then off the re-check list");
+    }
+
+    @Test
+    void scheduledRun_heldBackDayNowAttended_noPenalty() {
+        when(userRepository.findAllNonDeletedUserIds()).thenReturn(Set.of(employeeId));
+        when(attendanceRepository.findByEmployeeUserIdInAndWorkDateBetween(any(), any(), any())).thenReturn(List.of());
+        when(employeeRepository.findAllByIdWithScheduleDetails(any())).thenReturn(List.of());
+        AttendanceException held = AttendanceException.builder().employeeUserId(employeeId).exceptionDate(targetDate)
+                .exceptionType(ExceptionType.NO_ATTENDANCE).penaltyDueOn(targetDate.plusDays(2)).build();
+        when(attendanceExceptionRepository.findByEmployeeUserIdAndPenaltyDueOnLessThanEqual(eq(employeeId), any()))
+                .thenReturn(List.of(held));
+        // A punch was added for that day since (e.g. an approved regularization): no longer a no-attendance day.
+        when(attendanceRepository.findByEmployeeUserIdAndWorkDate(employeeId, targetDate))
+                .thenReturn(Optional.of(Attendance.builder().employeeUserId(employeeId).workDate(targetDate).build()));
+
+        exceptionService.runScheduledPenaltyEvaluation(1);
+
+        verify(attendancePenaltyRepository, org.mockito.Mockito.never()).saveAndFlush(any());
+        assertNull(held.getPenaltyDueOn());
     }
 
     // ── WORK_HOURS_SHORTAGE: previously "reserved"/undetectable — a completed day short of the
@@ -345,6 +411,152 @@ class ExceptionServiceDetectionTest {
         assertTrue(savedExceptionTypes().contains(ExceptionType.EARLY_DEPARTURE));
     }
 
+    // ── PN-05: Early Going and Excess Break, evaluated by the same nightly detection pass ──
+    private PenalizationPolicyVersion.PenalizationPolicyVersionBuilder pn05Version() {
+        return PenalizationPolicyVersion.builder().id(UUID.randomUUID()).policyId(UUID.randomUUID()).version(1)
+                .effectiveFrom(targetDate.minusMonths(1).atStartOfDay());
+    }
+
+    private Attendance earlyLeaver(Shift shift, int checkOutHour, int checkOutMinute) {
+        return Attendance.builder().employeeUserId(employeeId).workDate(targetDate).shiftId(shift.getId())
+                .checkInAt(targetDate.atTime(9, 0)).checkOutAt(targetDate.atTime(checkOutHour, checkOutMinute))
+                .workedMinutes(450).lateByMinutes(0).build();
+    }
+
+    private void givenDay(Shift shift, Attendance day, PenalizationPolicyVersion version) {
+        when(attendanceRepository.findByEmployeeUserIdInAndWorkDateBetween(List.of(employeeId), targetDate, targetDate))
+                .thenReturn(List.of(day));
+        when(employeeRepository.findAllByIdWithScheduleDetails(any())).thenReturn(List.of(employee(shift)));
+        lenient().when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(employee(shift)));
+        when(shiftRepository.findById(shift.getId())).thenReturn(Optional.of(shift));
+        when(versionRepository.findVersionsEffectiveAt(targetDate.atStartOfDay())).thenReturn(List.of(version));
+    }
+
+    private void givenRecordedExceptions(String type, int minutes) {
+        AttendanceException row = AttendanceException.builder().employeeUserId(employeeId).exceptionDate(targetDate)
+                .exceptionType(type).minutesLate(minutes).build();
+        lenient().when(attendanceExceptionRepository.findByEmployeeUserIdAndExceptionTypeAndExceptionDateBetween(
+                eq(employeeId), eq(type), any(), any())).thenReturn(List.of(row));
+    }
+
+    private List<AttendancePenalty> savedPenalties() {
+        ArgumentCaptor<AttendancePenalty> captor = ArgumentCaptor.forClass(AttendancePenalty.class);
+        verify(attendancePenaltyRepository, org.mockito.Mockito.atLeast(0)).saveAndFlush(captor.capture());
+        return captor.getAllValues();
+    }
+
+    @Test
+    void earlyGoingEnabled_leftBeyondGraceAndExemptCount_appliesPenaltyWithMinutesRecorded() {
+        Shift shift = shift("Regular", LocalTime.of(9, 0), LocalTime.of(18, 0));
+        givenDay(shift, earlyLeaver(shift, 16, 30), pn05Version().earlyGoingEnabled(true).egGracePeriodMinutes(15)
+                .egExemptCount(0).egExemptPeriod("MONTH").egDeductionDays(new java.math.BigDecimal("0.5")).build());
+        givenRecordedExceptions(ExceptionType.EARLY_DEPARTURE, 90);
+
+        exceptionService.getExceptionsForCaller(hrEmail, targetDate, targetDate);
+
+        ArgumentCaptor<AttendanceException> exc = ArgumentCaptor.forClass(AttendanceException.class);
+        verify(attendanceExceptionRepository, org.mockito.Mockito.atLeastOnce()).save(exc.capture());
+        assertEquals(90, exc.getAllValues().stream().filter(e -> ExceptionType.EARLY_DEPARTURE.equals(e.getExceptionType()))
+                .findFirst().orElseThrow().getMinutesLate());
+        AttendancePenalty penalty = savedPenalties().stream()
+                .filter(p -> ExceptionType.EARLY_DEPARTURE.equals(p.getDiscrepancyType())).findFirst().orElseThrow();
+        assertEquals(new java.math.BigDecimal("0.5"), penalty.getDeductionDays());
+    }
+
+    @Test
+    void earlyGoingEnabled_leftWithinGrace_noPenalty() {
+        Shift shift = shift("Regular", LocalTime.of(9, 0), LocalTime.of(18, 0));
+        givenDay(shift, earlyLeaver(shift, 17, 50), pn05Version().earlyGoingEnabled(true).egGracePeriodMinutes(15)
+                .egExemptCount(0).egExemptPeriod("MONTH").egDeductionDays(new java.math.BigDecimal("0.5")).build());
+        givenRecordedExceptions(ExceptionType.EARLY_DEPARTURE, 10);
+
+        exceptionService.getExceptionsForCaller(hrEmail, targetDate, targetDate);
+
+        assertTrue(savedPenalties().isEmpty());
+    }
+
+    @Test
+    void earlyGoingEnabled_approvedPartialDayLeavingEarly_exemptsTheDay() {
+        Shift shift = shift("Regular", LocalTime.of(9, 0), LocalTime.of(18, 0));
+        givenDay(shift, earlyLeaver(shift, 16, 30), pn05Version().earlyGoingEnabled(true).egGracePeriodMinutes(0)
+                .egExemptCount(0).egExemptPeriod("MONTH").egDeductionDays(new java.math.BigDecimal("0.5")).build());
+        givenRecordedExceptions(ExceptionType.EARLY_DEPARTURE, 90);
+        when(attendanceRequestRepository.findByEmployeeUserIdInAndRequestTypeAndRequestDateBetween(any(), eq("PARTIAL_DAY"), any(), any()))
+                .thenReturn(List.of(AttendanceRequest.builder().employeeUserId(employeeId).requestType("PARTIAL_DAY")
+                        .partialDayMode("LEAVING_EARLY").requestDate(targetDate).status("APPROVED").build()));
+
+        exceptionService.getExceptionsForCaller(hrEmail, targetDate, targetDate);
+
+        assertTrue(savedPenalties().stream().noneMatch(p -> ExceptionType.EARLY_DEPARTURE.equals(p.getDiscrepancyType())));
+    }
+
+    @Test
+    void earlyGoingEnabled_pendingPartialDayDoesNotExempt() {
+        Shift shift = shift("Regular", LocalTime.of(9, 0), LocalTime.of(18, 0));
+        givenDay(shift, earlyLeaver(shift, 16, 30), pn05Version().earlyGoingEnabled(true).egGracePeriodMinutes(0)
+                .egExemptCount(0).egExemptPeriod("MONTH").egDeductionDays(new java.math.BigDecimal("0.5")).build());
+        givenRecordedExceptions(ExceptionType.EARLY_DEPARTURE, 90);
+        when(attendanceRequestRepository.findByEmployeeUserIdInAndRequestTypeAndRequestDateBetween(any(), eq("PARTIAL_DAY"), any(), any()))
+                .thenReturn(List.of(AttendanceRequest.builder().employeeUserId(employeeId).requestType("PARTIAL_DAY")
+                        .partialDayMode("LEAVING_EARLY").requestDate(targetDate).status("PENDING").build()));
+
+        exceptionService.getExceptionsForCaller(hrEmail, targetDate, targetDate);
+
+        assertTrue(savedPenalties().stream().anyMatch(p -> ExceptionType.EARLY_DEPARTURE.equals(p.getDiscrepancyType())));
+    }
+
+    @Test
+    void earlyGoingDisabled_stillDetectedButNeverPenalized() {
+        Shift shift = shift("Regular", LocalTime.of(9, 0), LocalTime.of(18, 0));
+        givenDay(shift, earlyLeaver(shift, 16, 30), pn05Version().earlyGoingEnabled(false).build());
+
+        exceptionService.getExceptionsForCaller(hrEmail, targetDate, targetDate);
+
+        assertTrue(savedExceptionTypes().contains(ExceptionType.EARLY_DEPARTURE));
+        assertTrue(savedPenalties().isEmpty());
+    }
+
+    @Test
+    void excessBreakEnabled_overLimit_detectsExceptionAndAppliesPenalty() {
+        Shift shift = shift("Regular", LocalTime.of(9, 0), LocalTime.of(18, 0));
+        givenDay(shift, earlyLeaver(shift, 18, 0), pn05Version().excessBreakEnabled(true).ebMaxBreakMinutes(60)
+                .ebExemptCount(0).ebExemptPeriod("MONTH").ebDeductionDays(new java.math.BigDecimal("0.25")).build());
+        when(attendanceBreakCalculator.breakMinutes(eq(employeeId), any(), eq(targetDate))).thenReturn(95);
+        givenRecordedExceptions(ExceptionType.EXCESS_BREAK, 35);
+
+        exceptionService.getExceptionsForCaller(hrEmail, targetDate, targetDate);
+
+        ArgumentCaptor<AttendanceException> exc = ArgumentCaptor.forClass(AttendanceException.class);
+        verify(attendanceExceptionRepository, org.mockito.Mockito.atLeastOnce()).save(exc.capture());
+        assertEquals(35, exc.getAllValues().stream().filter(e -> ExceptionType.EXCESS_BREAK.equals(e.getExceptionType()))
+                .findFirst().orElseThrow().getMinutesLate());
+        AttendancePenalty penalty = savedPenalties().stream()
+                .filter(p -> ExceptionType.EXCESS_BREAK.equals(p.getDiscrepancyType())).findFirst().orElseThrow();
+        assertEquals(new java.math.BigDecimal("0.25"), penalty.getDeductionDays());
+    }
+
+    @Test
+    void excessBreakEnabled_withinLimit_nothingDetected() {
+        Shift shift = shift("Regular", LocalTime.of(9, 0), LocalTime.of(18, 0));
+        givenDay(shift, earlyLeaver(shift, 18, 0), pn05Version().excessBreakEnabled(true).ebMaxBreakMinutes(60)
+                .ebExemptCount(0).ebExemptPeriod("MONTH").ebDeductionDays(new java.math.BigDecimal("0.25")).build());
+        when(attendanceBreakCalculator.breakMinutes(eq(employeeId), any(), eq(targetDate))).thenReturn(60);
+
+        exceptionService.getExceptionsForCaller(hrEmail, targetDate, targetDate);
+
+        assertFalse(savedExceptionTypes().contains(ExceptionType.EXCESS_BREAK));
+    }
+
+    @Test
+    void excessBreakDisabled_breaksAreNeverEvenMeasured() {
+        Shift shift = shift("Regular", LocalTime.of(9, 0), LocalTime.of(18, 0));
+        givenDay(shift, earlyLeaver(shift, 18, 0), pn05Version().excessBreakEnabled(false).build());
+
+        exceptionService.getExceptionsForCaller(hrEmail, targetDate, targetDate);
+
+        org.mockito.Mockito.verifyNoInteractions(attendanceBreakCalculator);
+    }
+
     // ── Weekly cycle (Section 34): exempt-count window follows the configured cycle, not always
     // the calendar month ──
     @Test
@@ -370,7 +582,8 @@ class ExceptionServiceDetectionTest {
 
         LocalDate expectedMonday = targetDate.minusDays(targetDate.getDayOfWeek().getValue() - 1L);
         assertEquals(expectedMonday, fromCaptor.getValue());
-        assertEquals(expectedMonday.plusDays(6), toCaptor.getValue());
+        // A running count: up to this occurrence's own date, never the rest of the week.
+        assertEquals(targetDate, toCaptor.getValue());
         // Never the calendar-month window this policy would have used before WEEK support existed.
         assertNotEquals(targetDate.withDayOfMonth(1), fromCaptor.getValue());
     }
@@ -725,6 +938,49 @@ class ExceptionServiceDetectionTest {
     }
 
     @Test
+    void twoOppositeHalfDayLeavesBeforeHoliday_makeAFullDayOfLeave_holidayNotPenalised() {
+        // Paid Leave in the morning + Unpaid Leave from the afternoon (raised when the balance ran short): a full
+        // day of leave, even where half-day leave counts as no attendance. It used to read as whichever came last.
+        LocalDate holidayDate = priorMidWeekday();
+        LocalDate before = holidayDate.minusDays(1);
+        LocalDate after = holidayDate.plusDays(1);
+        Location location = Location.builder().id(UUID.randomUUID()).name("HQ").build();
+        Employee employeeAtLocation = Employee.builder().userId(employeeId)
+                .user(User.builder().id(employeeId).email("employee@test.com").build())
+                .employeeCode("NF-1").fullName("Test Employee")
+                .joiningDate(holidayDate.minusYears(1)).location(location).build();
+
+        when(attendanceRepository.findByEmployeeUserIdInAndWorkDateBetween(List.of(employeeId), before, after))
+                .thenReturn(List.of());
+        when(leaveRequestRepository.findByEmployeeUserIdInAndStatusAndStartDateLessThanEqualAndEndDateGreaterThanEqual(
+                any(), anyString(), any(), any())).thenReturn(List.of(
+                LeaveRequest.builder().id(UUID.randomUUID()).employeeUserId(employeeId).startDate(before).endDate(before)
+                        .status("APPROVED").halfDay(true).halfDaySession("FIRST_HALF").build(),
+                LeaveRequest.builder().id(UUID.randomUUID()).employeeUserId(employeeId).startDate(before).endDate(before)
+                        .status("APPROVED").halfDay(true).halfDaySession("SECOND_HALF").build()));
+        when(employeeRepository.findAllByIdWithScheduleDetails(any())).thenReturn(List.of(employeeAtLocation));
+        when(holidayRepository.findByLocation_IdInAndActiveTrue(any())).thenReturn(List.of(
+                Holiday.builder().id(UUID.randomUUID()).holidayName("Test Holiday")
+                        .holidayDate(holidayDate).location(location).active(true).build()));
+
+        PenalizationPolicyVersion version = PenalizationPolicyVersion.builder()
+                .id(UUID.randomUUID()).policyId(UUID.randomUUID()).version(1)
+                .effectiveFrom(holidayDate.minusMonths(1).atStartOfDay())
+                .noAttendanceEnabled(true).naDeductionDays(new java.math.BigDecimal("1"))
+                .naAdjoiningHolidayEnabled(true).naAdjoiningHolidayCondition("SANDWICHED")
+                .naAdjoiningHolidayIgnoreHalfDayLeave(false)
+                .build();
+        when(versionRepository.findVersionsEffectiveAt(any())).thenReturn(List.of(version));
+
+        exceptionService.getExceptionsForCaller(hrEmail, before, after);
+
+        ArgumentCaptor<AttendancePenalty> captor = ArgumentCaptor.forClass(AttendancePenalty.class);
+        verify(attendancePenaltyRepository, org.mockito.Mockito.atLeastOnce()).saveAndFlush(captor.capture());
+        assertFalse(captor.getAllValues().stream().anyMatch(p -> p.getIncidentDate().equals(holidayDate)),
+                "two halves on leave make a full day of leave: the holiday must NOT be penalised");
+    }
+
+    @Test
     void halfDayLeaveBeforeHoliday_ignoreHalfDay_false_countsAsNoAttendance_holidayPenalised() {
         LocalDate holidayDate = priorMidWeekday();
         LocalDate before = holidayDate.minusDays(1);
@@ -782,6 +1038,23 @@ class ExceptionServiceDetectionTest {
         assertEquals(expectedFrom, fromCaptor.getValue());
         assertEquals(expectedTo, toCaptor.getValue());
         assertTrue(toCaptor.getValue().isBefore(expectedToday), "must never evaluate today, an in-progress day");
+    }
+
+    // Each employee is evaluated in its own transaction: one failing (or timing out) must not stop
+    // the rest — a single company-wide transaction used to lose everyone's penalties every night.
+    @Test
+    void runScheduledPenaltyEvaluation_oneEmployeeFails_othersStillEvaluated() {
+        UUID failing = UUID.randomUUID();
+        when(userRepository.findAllNonDeletedUserIds()).thenReturn(new java.util.LinkedHashSet<>(List.of(failing, employeeId)));
+        when(attendanceRepository.findByEmployeeUserIdInAndWorkDateBetween(eq(List.of(failing)), any(), any()))
+                .thenThrow(new org.springframework.transaction.TransactionTimedOutException("deadline passed"));
+        when(attendanceRepository.findByEmployeeUserIdInAndWorkDateBetween(eq(List.of(employeeId)), any(), any()))
+                .thenReturn(List.of());
+        lenient().when(employeeRepository.findAllByIdWithScheduleDetails(any())).thenReturn(List.of());
+
+        exceptionService.runScheduledPenaltyEvaluation(7);
+
+        verify(attendanceRepository).findByEmployeeUserIdInAndWorkDateBetween(eq(List.of(employeeId)), any(), any());
     }
 
     @Test
@@ -888,6 +1161,45 @@ class ExceptionServiceDetectionTest {
         assertEquals(ExceptionType.WORK_HOURS_SHORTAGE, captor.getValue().getDiscrepancyType());
         assertEquals(sunday, captor.getValue().getIncidentDate(), "the week's single penalty must be dated on the cycle's own last day");
         assertEquals(new java.math.BigDecimal("1"), captor.getValue().getDeductionDays());
+    }
+
+    // A weekly shortage held back for its buffer is raised on the week's Sunday, not a working day:
+    // the buffer re-check must still apply it (the engine re-aggregates the week).
+    @Test
+    void scheduledRun_heldBackWeeklyShortageOnASunday_appliedOnceTheBufferIsOver() {
+        LocalDate monday = LocalDate.of(2024, 3, 4);
+        LocalDate sunday = monday.plusDays(6);
+        Shift shift = shift("Regular", java.time.LocalTime.of(9, 0), java.time.LocalTime.of(18, 0));
+        Employee employee = employeeWithShift(shift);
+        List<Attendance> weekRecords = monday.datesUntil(sunday.plusDays(1))
+                .filter(d -> d.getDayOfWeek() != DayOfWeek.SATURDAY && d.getDayOfWeek() != DayOfWeek.SUNDAY)
+                .map(d -> fullSpanAttendance(employeeId, d, java.time.LocalTime.of(9, 0), java.time.LocalTime.of(17, 0), 480))
+                .toList();
+        lenient().when(attendanceRepository.findByEmployeeUserIdInAndWorkDateBetween(List.of(employeeId), monday, sunday))
+                .thenReturn(weekRecords);
+        lenient().when(employeeRepository.findAllByIdWithScheduleDetails(any())).thenReturn(List.of());
+        lenient().when(employeeRepository.findById(employeeId)).thenReturn(Optional.of(employee));
+        when(userRepository.findAllNonDeletedUserIds()).thenReturn(Set.of(employeeId));
+        PenalizationPolicyVersion version = PenalizationPolicyVersion.builder()
+                .id(UUID.randomUUID()).policyId(UUID.randomUUID()).version(1)
+                .effectiveFrom(monday.minusMonths(1).atStartOfDay()).bufferPeriodDays(2)
+                .workHoursShortageEnabled(true).whsDeductionPeriod("WEEK").build();
+        when(versionRepository.findVersionsEffectiveAt(any())).thenReturn(List.of(version));
+        when(tierRepository.findByPolicyVersionIdOrderBySortOrderAsc(version.getId())).thenReturn(List.of(
+                PenalizationPolicyWorkHoursTier.builder().thresholdPercent(new java.math.BigDecimal("90"))
+                        .deductionDays(new java.math.BigDecimal("1")).sortOrder(0).build()));
+        AttendanceException held = AttendanceException.builder().employeeUserId(employeeId).exceptionDate(sunday)
+                .exceptionType(ExceptionType.WORK_HOURS_SHORTAGE).penaltyDueOn(sunday.plusDays(2)).build();
+        when(attendanceExceptionRepository.findByEmployeeUserIdAndPenaltyDueOnLessThanEqual(eq(employeeId), any()))
+                .thenReturn(List.of(held));
+
+        exceptionService.runScheduledPenaltyEvaluation(1);
+
+        ArgumentCaptor<AttendancePenalty> captor = ArgumentCaptor.forClass(AttendancePenalty.class);
+        verify(attendancePenaltyRepository).saveAndFlush(captor.capture());
+        assertEquals(ExceptionType.WORK_HOURS_SHORTAGE, captor.getValue().getDiscrepancyType());
+        assertEquals(sunday, captor.getValue().getIncidentDate());
+        assertNull(held.getPenaltyDueOn());
     }
 
     @Test

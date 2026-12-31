@@ -3,6 +3,9 @@ import { Info, X, ShieldCheck, Clock, Home, Pencil, FileText, Laptop, Hourglass 
 import '../pages/attendanceModals.css';
 import { TabBar } from './TabBar';
 import { getMyCurrentPolicy, type PenalizationPolicy } from '../api/penalizationPolicy';
+import { attendanceRequestApi, type WfhPolicy } from '../api/attendanceRequests';
+import { regularizationApi, type RegularizationBalance } from '../api/attendance';
+import { earlyGoingBlocks, excessBreakBlocks, timeTrackingBlocks, type PolicyBlock } from '../lib/attendancePolicyText';
 
 /**
  * Section 25: the Penalisation Policy tab is now driven by the employee's own real resolved
@@ -10,21 +13,13 @@ import { getMyCurrentPolicy, type PenalizationPolicy } from '../api/penalization
  * allocation → legacy → org-default priority, the same one the attendance engine itself uses),
  * not hardcoded copy that could silently contradict whatever HR actually configured.
  *
- * The Time Tracking tab (WFH/regularization/partial-day limits) remains static intentionally —
- * there is no backend policy document for those yet (no WFH/regularization policy entity exists
- * in this codebase), so nothing to point it at. Converting it would mean inventing a new backend
- * model, out of scope for this pass; see the constant below for the exact same caveat this file
- * already carried before this change.
+ * The Time Tracking tab reads the employee's own rules too: Work From Home and Partial Day from the
+ * WFH policy in effect for them today, regularization from the same balance the request form shows.
+ * The wording is built in lib/attendancePolicyText.
  *
  * Layout is a full-page takeover (not a small centered dialog) matching Keka's reference —
  * see nf-attpolicy-* rules in index.css for the mobile breakpoint.
  */
-
-type PolicyBlock =
-  | { type: 'heading'; text: string }
-  | { type: 'text'; text: string }
-  | { type: 'callout'; text: string }
-  | { type: 'bullets'; items: string[] };
 
 const DEDUCTION_PERIOD_LABEL: Record<string, string> = { DAY: 'day', WEEK: 'week', MONTH: 'month' };
 
@@ -46,7 +41,7 @@ function noAttendanceBlocks(policy: PenalizationPolicy): PolicyBlock[] {
   }
   const blocks: PolicyBlock[] = [
     { type: 'heading', text: 'No Attendance' },
-    { type: 'text', text: `You will be penalized ${na.deductionDays ?? '–'} day(s) for every day with no recorded attendance.` },
+    { type: 'text', text: `You will be penalized ${na.deductionDays ?? '-'} day(s) for every day with no recorded attendance.` },
   ];
   if (policy.basicInfo.bufferPeriodDays) {
     blocks.push({ type: 'callout', text: `You have a buffer period of ${policy.basicInfo.bufferPeriodDays} day(s) to regularize your attendance before the penalization applies.` });
@@ -67,15 +62,15 @@ function lateArrivalBlocks(policy: PenalizationPolicy): PolicyBlock[] {
     if (la.gracePeriodMinutes != null) {
       blocks.push({ type: 'callout', text: `You have a grace period of ${la.gracePeriodMinutes} minute(s) beyond which your arrival is considered late.` });
     }
-    blocks.push({ type: 'text', text: `Once your total late minutes in a ${la.exemptPeriod.toLowerCase()} exceed ${la.allowedHours ?? '–'} hour(s), a penalty applies based on the tier your total falls into:` });
+    blocks.push({ type: 'text', text: `Once your total late minutes in a ${la.exemptPeriod.toLowerCase()} exceed ${la.allowedHours ?? '-'} hour(s), a penalty applies based on the tier your total falls into:` });
     if (la.lateHoursTiers.length > 0) {
       blocks.push({ type: 'bullets', items: la.lateHoursTiers.map(t => `More than ${t.thresholdHours} total hour(s) late: ${t.deductionDays} day(s) penalty`) });
     }
   } else {
     const perShifts = la.deductionPerShifts && la.deductionPerShifts > 1 ? la.deductionPerShifts : 1;
     const rateText = perShifts > 1
-      ? `you will be penalized ${la.deductionDays ?? '–'} day(s) for every ${perShifts} incident(s) beyond that`
-      : `you will be penalized ${la.deductionDays ?? '–'} day(s) for every incident beyond that`;
+      ? `you will be penalized ${la.deductionDays ?? '-'} day(s) for every ${perShifts} incident(s) beyond that`
+      : `you will be penalized ${la.deductionDays ?? '-'} day(s) for every incident beyond that`;
     blocks.push({ type: 'text', text: `You can arrive late ${la.exemptCount ?? 0} time(s) per ${la.exemptPeriod.toLowerCase()} without penalty, ${rateText}.` });
   }
   if (la.ignoreWhenEffectiveHoursMetEnabled) {
@@ -117,10 +112,10 @@ function missingLogsBlocks(policy: PenalizationPolicy): PolicyBlock[] {
   }
   const perShifts = ml.deductionMode === 'IRRESPECTIVE' ? null : (ml.deductionPerShifts && ml.deductionPerShifts > 1 ? ml.deductionPerShifts : 1);
   const rateText = ml.deductionMode === 'IRRESPECTIVE'
-    ? `you will be penalized ${ml.deductionDays ?? '–'} day(s) once for the period`
+    ? `you will be penalized ${ml.deductionDays ?? '-'} day(s) once for the period`
     : perShifts && perShifts > 1
-      ? `you will be penalized ${ml.deductionDays ?? '–'} day(s) for every ${perShifts} occurrence(s) beyond that`
-      : `you will be penalized ${ml.deductionDays ?? '–'} day(s) for every occurrence beyond that`;
+      ? `you will be penalized ${ml.deductionDays ?? '-'} day(s) for every ${perShifts} occurrence(s) beyond that`
+      : `you will be penalized ${ml.deductionDays ?? '-'} day(s) for every occurrence beyond that`;
   const blocks: PolicyBlock[] = [
     { type: 'heading', text: 'Missing Swipes' },
     { type: 'text', text: `You can have ${ml.exemptDays ?? 0} missing-swipe day(s) per ${ml.exemptPeriod.toLowerCase()} without penalty, ${rateText}.` },
@@ -137,37 +132,12 @@ function buildPenalisationBlocks(policy: PenalizationPolicy): PolicyBlock[] {
     ...leaveOrderBullets(policy),
     ...noAttendanceBlocks(policy),
     ...lateArrivalBlocks(policy),
+    ...earlyGoingBlocks(policy),
     ...workHoursShortageBlocks(policy),
     ...missingLogsBlocks(policy),
+    ...excessBreakBlocks(policy),
   ];
 }
-
-const TIME_TRACKING_POLICY_BLOCKS: PolicyBlock[] = [
-  { type: 'text', text: 'Below are the details of the time tracking policy assigned to you' },
-
-  { type: 'heading', text: 'Check-in' },
-  { type: 'text', text: 'Your attendance is tracked via check-in/check-out on this page, or via Check-in when working remotely (subject to approval).' },
-
-  { type: 'heading', text: 'Work from Home (WFH)' },
-  { type: 'text', text: 'You are allowed to take 2 day(s) of WFH in a Month.' },
-  { type: 'text', text: 'You can request for full day, half-day' },
-  { type: 'text', text: 'You are required to clock-in/out when doing WFH. In case of late clock-in, no clock-in, or less effective/gross hours clocked, the system will penalise based on the penalisation policy assigned to you.' },
-  { type: 'text', text: 'WFH request requires 2 day(s) of prior notice, containing at least 0 working day(s)' },
-  { type: 'callout', text: 'Approval is required for all WFH requests.' },
-
-  { type: 'heading', text: 'Regularization & Partial Day' },
-  { type: 'text', text: 'In case of penalisation due to attendance discrepancy, you are allowed to request regularisation, 3 time(s) in a Month.' },
-  { type: 'text', text: 'You are allowed to raise a regularisation request for the past 5 day(s).' },
-  { type: 'text', text: 'You are allowed to apply for below partial work day request(s), based on number of cumulative (total) hours in a period' },
-  { type: 'callout', text: 'Partial day is allowed for a cumulative hours of 120 minutes in a Month.' },
-  { type: 'bullets', items: [
-    'Late Arrival: You are allowed to request for maximum 120 minutes (each instance) of late arrival (after shift start time)',
-    'Early Leaving: You are allowed to request for maximum 120 minutes (each instance) of early leaving (before shift end time)',
-    'Anytime during the shift: You are allowed to request for maximum 120 minutes (each instance) of partial day leave (during the shift)',
-  ] },
-  { type: 'text', text: 'Partial day request cannot be made sooner than 1 day(s).' },
-  { type: 'callout', text: 'Approval is required for all Regularization / Partial Day requests.' },
-];
 
 /** Groups the flat block list into one card per heading (blocks before the first heading stay as an intro). */
 function groupBlocks(blocks: PolicyBlock[]): { heading: string | null; blocks: PolicyBlock[] }[] {
@@ -180,12 +150,15 @@ function groupBlocks(blocks: PolicyBlock[]): { heading: string | null; blocks: P
   return groups;
 }
 
+const todayIsoDate = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+
 function headingIcon(text: string): React.ComponentType<{ size?: number }> {
   const t = text.toLowerCase();
   if (t.includes('check-in')) return Laptop;
   if (t.includes('work from home') || t.includes('wfh')) return Home;
   if (t.includes('regulariz')) return Pencil;
-  if (t.includes('late')) return Clock;
+  if (t.includes('late') || t.includes('early')) return Clock;
+  if (t.includes('break') || t.includes('partial day')) return Hourglass;
   if (t.includes('hour')) return Hourglass;
   if (t.includes('swipe')) return Pencil;
   return FileText;
@@ -218,6 +191,18 @@ export function AttendancePolicyModal({ token, onClose }: { token: string; onClo
     return () => { cancelled = true; };
   }, [token]);
 
+  // undefined = still loading, null = could not be read (that part then says so instead of guessing).
+  const [wfhPolicy, setWfhPolicy] = useState<WfhPolicy | null | undefined>(undefined);
+  const [regularization, setRegularization] = useState<RegularizationBalance | null | undefined>(undefined);
+  useEffect(() => {
+    let cancelled = false;
+    attendanceRequestApi.wfhPolicy(todayIsoDate(), token)
+      .then((p) => { if (!cancelled) setWfhPolicy(p.policy); }).catch(() => { if (!cancelled) setWfhPolicy(null); });
+    regularizationApi.balance(token)
+      .then((b) => { if (!cancelled) setRegularization(b); }).catch(() => { if (!cancelled) setRegularization(null); });
+    return () => { cancelled = true; };
+  }, [token]);
+
   let penalisationBlocks: PolicyBlock[];
   if (loadState === 'loading') {
     penalisationBlocks = [{ type: 'text', text: 'Loading your attendance policy…' }];
@@ -228,7 +213,7 @@ export function AttendancePolicyModal({ token, onClose }: { token: string; onClo
   } else {
     penalisationBlocks = buildPenalisationBlocks(policy);
   }
-  const blocks = tab === 'PENALISATION' ? penalisationBlocks : TIME_TRACKING_POLICY_BLOCKS;
+  const blocks = tab === 'PENALISATION' ? penalisationBlocks : timeTrackingBlocks(wfhPolicy, regularization);
 
   // This is a full-page takeover that covers the viewport, but the Attendance page behind it
   // stays in the DOM and keeps document.body scrollable — without this, the body's native

@@ -5,8 +5,9 @@ to a page. This is how, and what bounds it.
 
 ## What it can read
 
-Sixteen providers in `ai/data/`. Fifteen each call exactly one existing service method; one,
-`approvals.summary`, is a documented exception — see below.
+The table shows the original providers. The complete, reviewed list is in
+`DataProviderSafetyTest.noProviderAppearsWithoutReview`. Each calls an existing service method;
+`approvals.summary` is a documented exception — see below.
 
 | Provider | Reads | Who |
 |---|---|---|
@@ -25,7 +26,15 @@ Sixteen providers in `ai/data/`. Fifteen each call exactly one existing service 
 | `overtime.pending-approvals` | `OvertimeRequestService.listPendingForApprover` | Manager, HR, Admin |
 | `asset.my-requests` | `AssetService.myRequests` | everyone |
 | `asset.pending-approvals` | `AssetService.listPendingForApprover` | Manager, HR, Admin |
-| `approvals.summary` | six of the methods above, counts only | Manager, HR, Admin |
+| `approvals.summary` | the Approval Center queue, counts only | Manager, HR, Admin |
+| `exit.my-status` | `ExitService.mine` | everyone |
+| `team-exits.cases` | `ExitService.team` | Manager, HR, Admin |
+| `org-exits.summary` | `ExitService.dashboard`, counts only | HR, Admin |
+| `comp-off.my-balance` | `CompOffService.mine` | everyone |
+| `allocations.my-projects` | `MyAllocationService.myCurrentAndUpcoming` | everyone |
+| `org-probation.summary` | `ProbationService.list` | HR, Admin |
+
+Your own probation status is part of the profile provider.
 
 Work From Home and Partial Day share one provider pair, not two, because they share one underlying
 model — `AttendanceRequestService`/`AttendanceRequestResponse`, distinguished only by a
@@ -94,6 +103,8 @@ a slot whenever the page or the question is genuinely about the aggregate.
 
 - **Leave reasons.** The most personal field on a leave row, and it adds nothing to an answer about
   status. Excluded even though the row is the asker's own.
+- **Pay and exit details.** No salary, payslip or tax figures. From an exit, only status, dates and clearance
+  progress: never the reason, comments, rehire eligibility, settlement amounts, letters or interview answers.
 - **Anyone else's records.** Manager-facing providers return the reports' names and request details
   because that is the approval queue's whole purpose, but there is no provider that reads a person
   the caller has no relationship with.

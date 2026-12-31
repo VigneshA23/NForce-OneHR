@@ -54,6 +54,9 @@ class OvertimeRequestServiceTest {
     @Mock private AuditService auditService;
     @Mock private NotificationService notificationService;
     @Mock private AuditSnapshotSerializer auditSnapshot;
+    @Mock private OtConfigService otConfigService;
+    @Mock private CompOffPolicyService compOffPolicyService;
+    @Mock private com.nforce.onehr.repository.CompOffClaimRepository compOffClaimRepository;
     // The real seed, plus custom roles: one granted overtime:APPROVE at TEAM, one at ALL, and one
     // granted only an unrelated module's APPROVE.
     @Spy private EffectivePermissionService effectivePermissionService = SeedMatrix.permissionService(Map.of(
@@ -63,8 +66,13 @@ class OvertimeRequestServiceTest {
 
     @InjectMocks private OvertimeRequestService service;
 
+    @Mock private com.nforce.onehr.service.revert.RevertJournal revertJournal;
+    @Mock private OvertimeWindowService overtimeWindowService;
+
+
     private final UUID employeeId = UUID.randomUUID();
     private final UUID hrAdminId = UUID.randomUUID();
+    private final UUID superAdminId = UUID.randomUUID();
     private final String hrAdminEmail = "hr@test.com";
     private final String employeeEmail = "employee@test.com";
 
@@ -79,6 +87,43 @@ class OvertimeRequestServiceTest {
         lenient().when(requestRepository.save(any(OvertimeRequest.class))).thenAnswer(inv -> inv.getArgument(0));
         lenient().when(employeeRepository.findById(any())).thenReturn(Optional.empty());
         lenient().when(userRepository.findById(any())).thenReturn(Optional.empty());
+        lenient().doReturn(Set.of(hrAdminId, superAdminId)).when(effectivePermissionService)
+                .activeUserIdsWithAuthority("overtime", "APPROVE", "ALL");
+        lenient().when(compOffPolicyService.overtimeEnabled()).thenReturn(true);
+        lenient().when(otConfigService.settings()).thenReturn(com.nforce.onehr.entity.OtSettings.builder()
+                .maxRequestMinutes(720).allowDuplicateRequests(false).build());
+    }
+
+    @org.junit.jupiter.api.Test
+    void submit_rejectsSecondPendingRequestForSameDate() {
+        LocalDate date = LocalDate.of(2026, 8, 10);
+        when(requestRepository.findByEmployeeUserIdOrderByCreatedAtDesc(employeeId)).thenReturn(List.of(
+                OvertimeRequest.builder().employeeUserId(employeeId).workDate(date).status("PENDING").build()));
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> service.submit(overtimeRequest(date), employeeEmail));
+        verify(requestRepository, never()).save(any(OvertimeRequest.class));
+    }
+
+    @org.junit.jupiter.api.Test
+    void submit_rejectsRequestLongerThanConfiguredMaximum() {
+        LocalDate date = LocalDate.of(2026, 8, 10);
+        when(otConfigService.settings()).thenReturn(com.nforce.onehr.entity.OtSettings.builder()
+                .maxRequestMinutes(60).allowDuplicateRequests(false).build());
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> service.submit(overtimeRequest(date), employeeEmail)); // 2h request, 1h cap
+    }
+
+    @Test
+    void submit_isRefusedWhileTheDayIsNotOpenYet() {
+        LocalDate date = LocalDate.of(2026, 8, 10);
+        doThrow(new IllegalArgumentException("You can request overtime for today after your shift ends at 6:30 PM."))
+                .when(overtimeWindowService).assertOpen(employeeId, date);
+
+        assertThrows(IllegalArgumentException.class, () -> service.submit(overtimeRequest(date), employeeEmail));
+        verify(requestRepository, never()).save(any());
+        verifyNoInteractions(notificationService);
     }
 
     private CreateOvertimeRequest overtimeRequest(LocalDate workDate) {
@@ -126,6 +171,37 @@ class OvertimeRequestServiceTest {
         assertEquals(LocalDate.of(2026, 8, 5), resp.getWorkDate());
     }
 
+    private void verifyAskedToReview(UUID userId, int times) {
+        verify(notificationService, times(times)).send(eq(userId), eq("OVERTIME_SUBMITTED"), any(), any(), eq("/approvals?type=OVERTIME"));
+    }
+
+    @Test
+    void submit_asksTheManagerAndHrToReview_onceEach() {
+        UUID managerId = UUID.randomUUID();
+        when(historyRepository.findByEmployeeUserIdAndEffectiveToIsNull(employeeId)).thenReturn(Optional.of(
+                com.nforce.onehr.entity.EmployeeManagerHistory.builder().employeeUserId(employeeId).managerUserId(managerId).build()));
+        when(userRepository.findActiveHrAdminUserIds()).thenReturn(Set.of(hrAdminId));
+        when(userRepository.existsById(managerId)).thenReturn(true);
+        CreateOvertimeRequest req = overtimeRequest(LocalDate.of(2026, 8, 5));
+        req.setNotifyUserId(managerId); // also picked as the colleague to tell
+
+        service.submit(req, employeeEmail);
+
+        verifyAskedToReview(managerId, 1);
+        verifyAskedToReview(hrAdminId, 1);
+        verifyAskedToReview(superAdminId, 0);
+        verifyNoMoreInteractions(notificationService); // no second, for-information note to the manager
+    }
+
+    @Test
+    void submit_withNoManagerAndNoHrAdmin_asksEveryoneWhoCanApprove() {
+        service.submit(overtimeRequest(LocalDate.of(2026, 8, 5)), employeeEmail);
+
+        verifyAskedToReview(hrAdminId, 1);
+        verifyAskedToReview(superAdminId, 1);
+        verifyNoMoreInteractions(notificationService);
+    }
+
     @Test
     void approve_notifiesOriginalRequester_notApprover() {
         OvertimeRequest req = pendingRequest();
@@ -157,6 +233,19 @@ class OvertimeRequestServiceTest {
 
         assertDoesNotThrow(() -> service.reject(req.getId(), null, hrAdminEmail));
         verify(notificationService, times(1)).send(eq(employeeId), eq("OVERTIME_REJECTED"), any(), any(), any());
+    }
+
+    @Test
+    void approve_andReject_ownRequestIsRefused_evenForTheOrgWideHolder() {
+        OvertimeRequest own = pendingRequest();
+        own.setEmployeeUserId(hrAdminId);
+        when(requestRepository.findById(own.getId())).thenReturn(Optional.of(own));
+
+        assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                () -> service.approve(own.getId(), "ok", hrAdminEmail));
+        assertThrows(org.springframework.security.access.AccessDeniedException.class,
+                () -> service.reject(own.getId(), "no", hrAdminEmail));
+        assertEquals("PENDING", own.getStatus());
     }
 
     @Test

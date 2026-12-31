@@ -393,7 +393,7 @@ class LiveDataProvidersTest {
                 .fetch(as(ShellRole.HR_ADMIN, AudienceBucket.HR, AudienceBucket.EMPLOYEE)).orElseThrow();
 
         assertThat(out).contains("4 total awaiting your decision");
-        assertThat(out).contains("- Leave: 2").contains("- Expense: 1").contains("- Document Review");
+        assertThat(out).contains("- Leave: 2").contains("- Expense: 1").contains("- Help & Guidance content");
     }
 
     @Test
@@ -555,5 +555,28 @@ class LiveDataProvidersTest {
     private static AssetRequestResponse assetRequest(String employeeName, String categoryName, LocalDateTime createdAt) {
         return AssetRequestResponse.builder().id(1L).employeeName(employeeName).categoryName(categoryName)
                 .status("PENDING").createdAt(createdAt.atZone(ZONE).toInstant()).build();
+    }
+
+    @Test
+    @DisplayName("upcoming birthdays are listed soonest first, as on the birthdays screen")
+    void upcomingBirthdaysSoonestFirst() {
+        when(employeeService.listUpcomingBirthdays()).thenReturn(List.of(birthday("Far", 6), birthday("Near", 1), birthday("Middle", 3)));
+
+        String facts = new PeopleDataProviders.UpcomingBirthdays(employeeService).fetch(null).orElseThrow();
+
+        assertThat(facts).containsSubsequence("Near", "Middle", "Far");
+    }
+
+    private static com.nforce.onehr.dto.BirthdayEntryDto birthday(String name, int daysUntil) {
+        return com.nforce.onehr.dto.BirthdayEntryDto.builder().fullName(name).birthdayMonth(12).birthdayDay(10 + daysUntil).daysUntil(daysUntil).build();
+    }
+
+    @Test
+    @DisplayName("anyone who can open the Approval Center gets the approval total")
+    void approvalSummaryIsForEveryApproverThePageIsFor() {
+        java.util.Set<String> page = java.util.Set.copyOf(com.nforce.onehr.security.PermissionCatalogue.loaded().routes().stream()
+                .filter(r -> r.path().equals("/approvals")).findFirst().orElseThrow().requires());
+
+        assertThat(new ApprovalSummaryProvider(approvalCenterService).authorities()).isEqualTo(page);
     }
 }

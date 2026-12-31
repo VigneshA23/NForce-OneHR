@@ -114,6 +114,105 @@ class PenalizationPolicyServiceTest {
         assertEquals(false, response.getWorkHoursShortage().isPenalizeShortageCausedByMissingLogsEnabled());
     }
 
+    // ── PN-05: Early Going and Excess Break are versioned with the policy ──
+
+    @Test
+    void save_earlyGoingAndExcessBreak_roundTripThroughToResponse() {
+        when(versionRepository.findByPolicyIdAndEffectiveToIsNull(any())).thenReturn(Optional.empty());
+        PenalizationPolicyRequest req = minimalRequest();
+        EarlyGoingConfigDto eg = new EarlyGoingConfigDto();
+        eg.setEnabled(true); eg.setGracePeriodMinutes(15); eg.setExemptCount(2); eg.setExemptPeriod("WEEK");
+        eg.setDeductionDays(new java.math.BigDecimal("0.5")); eg.setDeductionPerShifts(3);
+        req.setEarlyGoing(eg);
+        ExcessBreakConfigDto eb = new ExcessBreakConfigDto();
+        eb.setEnabled(true); eb.setMaxBreakMinutes(60); eb.setExemptCount(1); eb.setExemptPeriod("MONTH");
+        eb.setDeductionDays(new java.math.BigDecimal("0.25"));
+        req.setExcessBreak(eb);
+
+        PenalizationPolicyResponse response = service.save(null, req, "hr@test.com");
+
+        assertEquals(true, response.getEarlyGoing().isEnabled());
+        assertEquals(15, response.getEarlyGoing().getGracePeriodMinutes());
+        assertEquals(2, response.getEarlyGoing().getExemptCount());
+        assertEquals("WEEK", response.getEarlyGoing().getExemptPeriod());
+        assertEquals(3, response.getEarlyGoing().getDeductionPerShifts());
+        assertEquals(true, response.getExcessBreak().isEnabled());
+        assertEquals(60, response.getExcessBreak().getMaxBreakMinutes());
+        assertEquals(1, response.getExcessBreak().getExemptCount());
+    }
+
+    @Test
+    void save_enabledEarlyGoingWithoutADeduction_rejected_doesNotSaveVersion() {
+        PenalizationPolicyRequest req = minimalRequest();
+        EarlyGoingConfigDto eg = new EarlyGoingConfigDto();
+        eg.setEnabled(true);
+        req.setEarlyGoing(eg);
+
+        assertThrows(IllegalArgumentException.class, () -> service.save(null, req, "hr@test.com"));
+        verify(versionRepository, never()).save(any());
+    }
+
+    @Test
+    void save_enabledExcessBreakNeedsItsLimitAndDeduction_rejected() {
+        PenalizationPolicyRequest noLimit = minimalRequest();
+        ExcessBreakConfigDto eb = new ExcessBreakConfigDto();
+        eb.setEnabled(true); eb.setDeductionDays(java.math.BigDecimal.ONE);
+        noLimit.setExcessBreak(eb);
+        assertThrows(IllegalArgumentException.class, () -> service.save(null, noLimit, "hr@test.com"));
+
+        PenalizationPolicyRequest noDeduction = minimalRequest();
+        ExcessBreakConfigDto eb2 = new ExcessBreakConfigDto();
+        eb2.setEnabled(true); eb2.setMaxBreakMinutes(60);
+        noDeduction.setExcessBreak(eb2);
+        assertThrows(IllegalArgumentException.class, () -> service.save(null, noDeduction, "hr@test.com"));
+        verify(versionRepository, never()).save(any());
+    }
+
+    @Test
+    void save_withoutTheNewSections_leavesBothRulesOff_soOlderClientsKeepWorking() {
+        when(versionRepository.findByPolicyIdAndEffectiveToIsNull(any())).thenReturn(Optional.empty());
+
+        PenalizationPolicyResponse response = service.save(null, minimalRequest(), "hr@test.com");
+
+        assertEquals(false, response.getEarlyGoing().isEnabled());
+        assertEquals(false, response.getExcessBreak().isEnabled());
+    }
+
+    @Test
+    void save_changingOnlyEarlyGoingOrExcessBreak_isNotTreatedAsUnchanged() {
+        when(attendanceProperties.getZone()).thenReturn("Asia/Kolkata");
+        UUID policyId = UUID.randomUUID();
+        PenalizationPolicyVersion current = saveAndCaptureVersion(policyId, minimalRequest());
+        when(tierRepository.findByPolicyVersionIdOrderBySortOrderAsc(current.getId())).thenReturn(List.of());
+        when(lateHoursTierRepository.findByPolicyVersionIdOrderBySortOrderAsc(current.getId())).thenReturn(List.of());
+
+        PenalizationPolicyRequest changed = minimalRequest();
+        ExcessBreakConfigDto eb = new ExcessBreakConfigDto();
+        eb.setEnabled(true); eb.setMaxBreakMinutes(45); eb.setDeductionDays(java.math.BigDecimal.ONE);
+        changed.setExcessBreak(eb);
+        service.save(policyId, changed, "hr@test.com");
+
+        verify(versionRepository, atLeastOnce()).save(any());
+    }
+
+    // PN-03 early-warning settings were missing from the "nothing changed" comparison.
+    @Test
+    void save_changingOnlyTheEarlyWarningBlock_isNotTreatedAsUnchanged() {
+        when(attendanceProperties.getZone()).thenReturn("Asia/Kolkata");
+        UUID policyId = UUID.randomUUID();
+        PenalizationPolicyVersion current = saveAndCaptureVersion(policyId, minimalRequest());
+        when(tierRepository.findByPolicyVersionIdOrderBySortOrderAsc(current.getId())).thenReturn(List.of());
+        when(lateHoursTierRepository.findByPolicyVersionIdOrderBySortOrderAsc(current.getId())).thenReturn(List.of());
+
+        PenalizationPolicyRequest changed = minimalRequest();
+        EarlyWarningConfigDto ew = new EarlyWarningConfigDto();
+        ew.setEnabled(true);
+        changed.getBasicInfo().setEarlyWarning(ew);
+        service.save(policyId, changed, "hr@test.com");
+
+        verify(versionRepository, atLeastOnce()).save(any());
+    }
+
     @Test
     void firstSave_createsVersion1_andAuditsCreated() {
         when(versionRepository.findByPolicyIdAndEffectiveToIsNull(any())).thenReturn(Optional.empty());
@@ -465,16 +564,30 @@ class PenalizationPolicyServiceTest {
     }
 
     @Test
-    void save_requestedEffectiveFrom_today_rejected() {
+    void save_requestedEffectiveFrom_today_replacesTheVersionScheduledForLater() {
         when(attendanceProperties.getZone()).thenReturn("Asia/Kolkata");
+        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
+        UUID policyId = UUID.randomUUID();
+        PenalizationPolicyVersion scheduled = PenalizationPolicyVersion.builder()
+                .id(UUID.randomUUID()).policyId(policyId).version(2)
+                .effectiveFrom(today.plusDays(11).atStartOfDay()).build();
+        PenalizationPolicyVersion running = PenalizationPolicyVersion.builder()
+                .id(UUID.randomUUID()).policyId(policyId).version(1)
+                .effectiveFrom(today.minusMonths(6).atStartOfDay())
+                .effectiveTo(today.plusDays(11).atStartOfDay().minusNanos(1_000)).build();
+        lenient().when(versionRepository.findByPolicyIdAndEffectiveToIsNull(policyId)).thenReturn(Optional.of(scheduled));
+        when(versionRepository.findByPolicyIdOrderByVersionDesc(policyId)).thenReturn(java.util.List.of(scheduled, running));
+        lenient().when(userRepository.findByEmail("hr@test.com")).thenReturn(Optional.of(
+                com.nforce.onehr.entity.User.builder().id(UUID.randomUUID()).email("hr@test.com").build()));
         PenalizationPolicyRequest req = minimalRequest();
-        req.getBasicInfo().setRequestedEffectiveFrom(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")));
+        req.getBasicInfo().setRequestedEffectiveFrom(today);
 
-        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
-                () -> service.save(null, req, "hr@test.com"));
+        PenalizationPolicyResponse response = service.save(policyId, req, "hr@test.com");
 
-        assertEquals("Effective date must be in the future", ex.getMessage());
-        verify(versionRepository, never()).save(any());
+        assertEquals(today.atStartOfDay(), response.getEffectiveFrom());
+        // The scheduled one is left with an empty range; the running one now ends just before today.
+        assertTrue(scheduled.getEffectiveTo().isBefore(scheduled.getEffectiveFrom()));
+        assertEquals(today.atStartOfDay().minusNanos(1_000), running.getEffectiveTo());
     }
 
     @Test
@@ -484,26 +597,6 @@ class PenalizationPolicyServiceTest {
         req.getBasicInfo().setRequestedEffectiveFrom(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).minusDays(1));
 
         assertThrows(IllegalArgumentException.class, () -> service.save(null, req, "hr@test.com"));
-        verify(versionRepository, never()).save(any());
-    }
-
-    @Test
-    void save_requestedEffectiveFrom_notAfterAlreadyScheduledVersion_rejected() {
-        when(attendanceProperties.getZone()).thenReturn("Asia/Kolkata");
-        PenalizationPolicyVersion alreadyScheduled = PenalizationPolicyVersion.builder()
-                .id(UUID.randomUUID()).policyId(UUID.randomUUID()).version(1)
-                .effectiveFrom(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).plusMonths(2).atStartOfDay())
-                .build();
-        when(versionRepository.findByPolicyIdAndEffectiveToIsNull(alreadyScheduled.getPolicyId()))
-                .thenReturn(Optional.of(alreadyScheduled));
-        PenalizationPolicyRequest req = minimalRequest();
-        // Same date as the already-scheduled version — not strictly after it.
-        req.getBasicInfo().setRequestedEffectiveFrom(alreadyScheduled.getEffectiveFrom().toLocalDate());
-
-        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
-                () -> service.save(alreadyScheduled.getPolicyId(), req, "hr@test.com"));
-
-        assertTrue(ex.getMessage().contains("must be after the currently scheduled version's effective date"));
         verify(versionRepository, never()).save(any());
     }
 

@@ -1,5 +1,6 @@
 package com.nforce.onehr.controller;
 
+import com.nforce.onehr.dto.OwnSensitiveProfileResponse;
 import com.nforce.onehr.dto.ProfileResponse;
 import com.nforce.onehr.dto.ProfileTimelineEvent;
 import com.nforce.onehr.dto.SetAvatarRequest;
@@ -28,12 +29,31 @@ public class ProfileController {
         return ResponseEntity.ok(profileService.getProfile(auth.getName()));
     }
 
+    /** The eye button on the caller's own profile: their own masked values, unmasked. Audit-logged. */
+    @GetMapping("/sensitive")
+    public ResponseEntity<OwnSensitiveProfileResponse> getOwnSensitive(Authentication auth) {
+        return ResponseEntity.ok(profileService.getOwnSensitive(auth.getName()));
+    }
+
     // "View Profile" from the People Directory — any other employee's About/Job detail, with
     // sensitive self-service fields redacted unless the caller is HR_ADMIN/SUPER_ADMIN. See
     // ProfileService#getProfileForViewer.
     @GetMapping("/{userId}")
     public ResponseEntity<ProfileResponse> getProfileForViewer(@PathVariable UUID userId, Authentication auth) {
         return ResponseEntity.ok(profileService.getProfileForViewer(auth.getName(), userId));
+    }
+
+    /**
+     * HR corrects an existing employee's basic personal details (name, date of birth, gender, marital status) from
+     * their profile. Needs both the employee master edit right and the sensitive-data right (these fields are
+     * sensitive). See ProfileService#updatePersonalDetailsByHr.
+     */
+    @PatchMapping("/{userId}/personal-details")
+    @org.springframework.security.access.prepost.PreAuthorize(
+            "hasAuthority('employees:EDIT:ALL') and hasAuthority('employee_sensitive:VIEW:ALL')")
+    public ResponseEntity<ProfileResponse> updatePersonalDetails(@PathVariable UUID userId,
+            @jakarta.validation.Valid @RequestBody com.nforce.onehr.dto.HrPersonalDetailsRequest req, Authentication auth) {
+        return ResponseEntity.ok(profileService.updatePersonalDetailsByHr(auth.getName(), userId, req));
     }
 
     @GetMapping("/timeline")

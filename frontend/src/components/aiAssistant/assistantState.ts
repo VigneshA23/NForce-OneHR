@@ -124,17 +124,19 @@ export function assistantReducer(state: AssistantState, action: AssistantAction)
       return {
         ...state,
         conversationId: action.conversationId,
-        sending: false,
-        error: null,
         // Replayed turns carry no steps or navigation - only the prose was stored - so an offer to
         // open a page is deliberately not resurrected. Re-offering a destination without the
         // answer that justified it would be worse than not offering it.
-        messages: action.messages.map((message, index) => ({
-          id: `${action.conversationId}:${index}`,
-          sender: message.sender,
-          content: message.content,
-          responseType: message.responseType,
-        })),
+        // History goes above anything asked while it was still loading.
+        messages: [
+          ...action.messages.map((message, index) => ({
+            id: `${action.conversationId}:${index}`,
+            sender: message.sender,
+            content: message.content,
+            responseType: message.responseType,
+          })),
+          ...state.messages,
+        ],
       };
 
     case 'DISMISS_ERROR':

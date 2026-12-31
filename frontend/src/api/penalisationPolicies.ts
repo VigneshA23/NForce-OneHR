@@ -12,7 +12,7 @@ async function handle<T>(res: Response): Promise<T> {
   return body as T;
 }
 
-/** Section 5: Policy List — the named/assignable PenalisationPolicy records themselves, distinct
+/** Section 5: Policy List - the named/assignable PenalisationPolicy records themselves, distinct
  * from the rule configuration a policy holds (see api/penalizationPolicy.ts). */
 export interface PenalisationPolicySummary {
   id: string;
@@ -28,7 +28,7 @@ export interface PenalisationPolicySummary {
   createdAt: string;
 }
 
-/** Section 7: DEFAULT_POLICY or REQUIRE_ALLOCATION — read-only, a deploy-time config value. */
+/** Section 7: DEFAULT_POLICY or REQUIRE_ALLOCATION - read-only, a deploy-time config value. */
 export type PenalizationFallbackStrategy = 'DEFAULT_POLICY' | 'REQUIRE_ALLOCATION';
 
 export const penalisationPoliciesApi = {

@@ -45,7 +45,9 @@ public class TeamGrowthService {
         User actor = userRepository.findByEmail(actorEmail)
                 .orElseThrow(() -> new IllegalStateException("Actor not found"));
         boolean isOverride = effectivePermissionService.hasAuthority(actor, "talent_skills:VIEW:ALL");
-        if (!isOverride && !directReportScopeService.isDirectReport(actorEmail, employeeUserId)) {
+        // Reporting line is eligibility only: the relationship path also needs skill_ratings:VIEW:TEAM.
+        boolean teamViewer = effectivePermissionService.hasAuthority(actor, "skill_ratings:VIEW:TEAM");
+        if (!isOverride && !(teamViewer && directReportScopeService.isDirectReport(actorEmail, employeeUserId))) {
             throw new AccessDeniedException("This person is not your direct report");
         }
         String employeeName = employeeRepository.findById(employeeUserId)
@@ -64,6 +66,12 @@ public class TeamGrowthService {
     // row per direct report, built from 3 bulk queries total rather than 3-per-employee.
     @Transactional(readOnly = true)
     public List<TeamGrowthSummary> listTeamGrowthSummaries(String actorEmail) {
+        // Same rule as getEmployeeGrowth's relationship path: a reporting line is eligibility only.
+        User actor = userRepository.findByEmail(actorEmail)
+                .orElseThrow(() -> new IllegalStateException("Actor not found"));
+        if (!effectivePermissionService.hasAuthority(actor, "skill_ratings:VIEW:TEAM")) {
+            throw new AccessDeniedException("Not authorized to view your team's skills");
+        }
         List<Employee> reports = directReportScopeService.directReports(actorEmail);
         if (reports.isEmpty()) return List.of();
         List<UUID> ids = reports.stream().map(Employee::getUserId).collect(Collectors.toList());

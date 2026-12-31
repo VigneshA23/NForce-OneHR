@@ -12,6 +12,8 @@ export const TYPE_LABELS: Record<RequestType, string> = {
   PARTIAL_DAY: 'Partial Day',
   OVERTIME: 'Overtime',
   HELP_CONTENT: 'FAQs & Guides',
+  PROFILE_CHANGE: 'Profile Change',
+  COMP_OFF_CREDIT: 'Comp-Off Credit',
 };
 
 export const TYPE_COLORS: Record<RequestType, string> = {
@@ -23,6 +25,8 @@ export const TYPE_COLORS: Record<RequestType, string> = {
   PARTIAL_DAY: 'rgba(224,169,59,.18)',
   OVERTIME: 'rgba(236,72,153,.18)',
   HELP_CONTENT: 'rgba(20,184,166,.18)',
+  PROFILE_CHANGE: 'rgba(234,88,12,.18)',
+  COMP_OFF_CREDIT: 'rgba(20,184,166,.18)',
 };
 
 export const TYPE_TEXT: Record<RequestType, string> = {
@@ -34,6 +38,8 @@ export const TYPE_TEXT: Record<RequestType, string> = {
   PARTIAL_DAY: '#E0A93B',
   OVERTIME: '#EC4899',
   HELP_CONTENT: '#14B8A6',
+  PROFILE_CHANGE: '#EA580C',
+  COMP_OFF_CREDIT: '#14B8A6',
 };
 
 export function groupRequestsByType(requests: ApprovalItem[]): Array<{ type: RequestType; count: number }> {
@@ -49,8 +55,8 @@ export function groupRequestsByType(requests: ApprovalItem[]): Array<{ type: Req
   return orderedKeys.map(type => ({ type, count: counts.get(type)! }));
 }
 
-export function TypeBadge({ type, count }: { type: RequestType; count?: number }) {
-  const label = TYPE_LABELS[type] ?? type;
+export function TypeBadge({ type, count, cancellation }: { type: RequestType; count?: number; cancellation?: boolean }) {
+  const label = cancellation ? 'Leave Cancellation' : TYPE_LABELS[type] ?? type;
   const suffix = count && count > 1 ? ` +${count - 1}` : '';
   return (
     <span
@@ -60,8 +66,8 @@ export function TypeBadge({ type, count }: { type: RequestType; count?: number }
         fontWeight: 700,
         padding: '3px 8px',
         borderRadius: 20,
-        background: TYPE_COLORS[type] ?? 'rgba(99,102,241,.18)',
-        color: TYPE_TEXT[type] ?? '#818CF8',
+        background: cancellation ? 'rgba(239,68,68,.15)' : TYPE_COLORS[type] ?? 'rgba(99,102,241,.18)',
+        color: cancellation ? '#EF4444' : TYPE_TEXT[type] ?? '#818CF8',
         whiteSpace: 'nowrap',
       }}
     >

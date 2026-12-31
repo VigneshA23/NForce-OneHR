@@ -31,4 +31,9 @@ public class ApprovalRulePreviewRequest {
     private List<String> approvalStages;
 
     private BigDecimal sampleValue;
+    /** LV-12 (LEAVE only): the draft rule's leave type (null = every type) and levels. */
+    private java.util.UUID leaveTypeId;
+    private List<ApprovalRuleLevelDto> levels;
+    /** LV-12 (LEAVE only): the sample request's leave type (null = the rule's own type). */
+    private java.util.UUID sampleLeaveTypeId;
 }

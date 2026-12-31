@@ -22,4 +22,9 @@ public interface HelpContentApprovalRepository extends JpaRepository<HelpContent
     List<HelpContentApproval> findByApproverIdAndStatus(UUID approverId, String status);
 
     List<HelpContentApproval> findByStatus(String status);
+
+    /** HR Revert: the row locked for the rest of the revert transaction. */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("SELECT x FROM HelpContentApproval x WHERE x.id = :id")
+    java.util.Optional<HelpContentApproval> findLockedById(@org.springframework.data.repository.query.Param("id") java.util.UUID id);
 }

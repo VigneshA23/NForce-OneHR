@@ -2,6 +2,8 @@ package com.nforce.onehr.controller;
 
 import com.nforce.onehr.dto.payroll.AddAdHocPaymentRequest;
 import com.nforce.onehr.dto.payroll.AdHocPaymentResponse;
+import com.nforce.onehr.dto.payroll.BulkAdHocPaymentResult;
+import com.nforce.onehr.dto.payroll.BulkAddAdHocPaymentRequest;
 import com.nforce.onehr.service.AdHocPaymentService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -28,6 +30,12 @@ public class AdHocPaymentController {
         return adHocPaymentService.add(runId, req, principal.getName());
     }
 
+    @PostMapping("/bulk")
+    @PreAuthorize("hasAuthority('payroll:CONFIGURE:ALL')")
+    public BulkAdHocPaymentResult bulkAdd(@PathVariable UUID runId, @Valid @RequestBody BulkAddAdHocPaymentRequest req, Principal principal) {
+        return adHocPaymentService.bulkAdd(runId, req, principal.getName());
+    }
+
     @DeleteMapping("/{paymentId}")
     @PreAuthorize("hasAuthority('payroll:CONFIGURE:ALL')")
     public void remove(@PathVariable UUID runId, @PathVariable UUID paymentId, Principal principal) {
@@ -36,7 +44,7 @@ public class AdHocPaymentController {
 
     @GetMapping
     @PreAuthorize("hasAuthority('payroll:VIEW:ALL')")
-    public List<AdHocPaymentResponse> list(@PathVariable UUID runId) {
-        return adHocPaymentService.list(runId);
+    public List<AdHocPaymentResponse> list(@PathVariable UUID runId, @RequestParam(required = false) String kind) {
+        return adHocPaymentService.list(runId, kind);
     }
 }
