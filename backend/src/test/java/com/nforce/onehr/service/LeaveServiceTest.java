@@ -1186,7 +1186,9 @@ class LeaveServiceTest {
                 .thenReturn(Optional.of(balanceOf(new BigDecimal("15"), BigDecimal.ZERO)));
         stubPendingReserved(new BigDecimal("13")); // an earlier PENDING request already reserved 13 of 15
 
-        LocalDate start = LocalDate.now();
+        // Three days that stay inside one year, even when the test runs at the end of December.
+        LocalDate today = LocalDate.now();
+        LocalDate start = today.getMonthValue() == 12 && today.getDayOfMonth() > 29 ? LocalDate.of(today.getYear() + 1, 1, 4) : today; // past dates are refused
         stubWorkingDays(start);
         // Only 2 days available (15 - 0 - 13); requesting 3 must be rejected.
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
