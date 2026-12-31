@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { exitApi, type DocumentsState, type ExitCaseDetail, type ExitDocument, type FnfLine, type FnfSheet } from '../../api/exit';
 import { useAuthStore } from '../../store/authStore';
 import { useToast } from '../../context/ToastContext';
+import { ConfirmDialog } from '../leave-config/leaveConfigUi';
 import { btn, btnGhost, card, Field, fmt, fmtTime, input, labelStyle } from './shared';
 
 const money = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -42,6 +43,7 @@ export function FnfCard({ caseId, editable, onChanged }: { caseId: string; edita
   const [reopening, setReopening] = useState(false);
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
+  const [confirmingFinalize, setConfirmingFinalize] = useState(false);
 
   useEffect(() => { exitApi.fnf(token, caseId).then(setSheet).catch((e) => showToast('error', e instanceof Error ? e.message : 'Could not load the F&F')); }, [token, caseId, showToast]);
 
@@ -126,9 +128,13 @@ export function FnfCard({ caseId, editable, onChanged }: { caseId: string; edita
       {editable && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         {!finalized && <button style={btnGhost} disabled={busy} onClick={() => run(() => exitApi.calculateFnf(token, caseId), 'F&F calculated')}>{sheet.calculated ? 'Recalculate' : 'Calculate F&F'}</button>}
         {!finalized && sheet.calculated && !adding && <button style={btnGhost} onClick={() => setAdding(true)}>+ Add line</button>}
-        {!finalized && sheet.canFinalize && <button style={btn} disabled={busy} onClick={() => { if (window.confirm('Finalize the F&F? It cannot be edited afterwards without a reopen.')) void run(() => exitApi.finalizeFnf(token, caseId), 'F&F finalized'); }}>Finalize</button>}
+        {!finalized && sheet.canFinalize && <button style={btn} disabled={busy} onClick={() => setConfirmingFinalize(true)}>Finalize</button>}
         {finalized && !reopening && <button style={btnGhost} onClick={() => setReopening(true)}>Reopen…</button>}
       </div>}
+      {confirmingFinalize && (
+        <ConfirmDialog title="Finalize F&F" body="Finalize the F&F? It cannot be edited afterwards without a reopen." confirmLabel="Finalize"
+          onConfirm={() => run(() => exitApi.finalizeFnf(token, caseId), 'F&F finalized')} onClose={() => setConfirmingFinalize(false)} />
+      )}
     </div>
   );
 }
